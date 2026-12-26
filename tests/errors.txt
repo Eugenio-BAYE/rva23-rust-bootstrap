@@ -11,7 +11,6 @@ fn entry() -> u64 { break; }
 fn entry() -> u64 { if 1 { } return 1; }
 fn entry() -> u64 { return 12ab; }
 fn entry() -> u64 { return 1 +; }
-fn entry() -> u64 { return 1 }
 fn entry() -> u64 { let let: u8 = 1; return 1; }
 fn entry() -> u64 { return 1;
 fn entry() -> u64 { }
@@ -78,3 +77,25 @@ fn f(s: [u8]) { } fn entry() { }
 fn f(s: &[u8; 2]) { } fn g(s: &[u8]) { f(s); } fn entry() { }
 fn entry() { let p: *mut u8 = b"abc".as_ptr(); }
 fn f(s: &mut [u8]) { } fn g(s: &[u8]) { f(s); } fn entry() { }
+enum K { A } fn entry() -> u64 { let k = K::B; 1 }
+enum K { A(u8) } fn entry() -> u64 { let k = K::A(1, 2); 1 }
+enum K { A(u8) } fn entry() -> u64 { let k = K::A(1u16); 1 }
+enum K { A, A } fn entry() { }
+enum K { A } fn entry() -> u64 { K::A }
+enum K { A(u8) } fn entry() -> u64 { K::A(1) as u64 }
+enum K { A } fn entry() -> u64 { let k = 0 as K; 1 }
+enum K { A } enum L { A } fn entry() -> u64 { match K::A { L::A => 1 } }
+fn entry() -> u64 { if 1 == 1 { 5 } 3 }
+fn entry() -> u64 { if 1 == 1 { 5 } else { true } }
+fn entry() -> u64 { if 1 == 1 { 5 } }
+fn entry() -> u64 { match 1u8 { 256 => 1, _ => 2 } }
+fn entry() -> u64 { match 1 { 1 => 1, _ => 2u8 } }
+fn entry() -> u64 { let x = 5; x; }
+enum K { A(u8), B(u8) } fn entry() -> u64 { match K::A(1) { K::A(x) | K::B(y) => 1 } }
+enum K { A { x: u8, y: u8 } } fn entry() -> u64 { match (K::A { x: 1, y: 2 }) { K::A { x } => 1 } }
+enum K { A(K) } fn entry() { }
+fn entry() -> u64 { while true { 5 } 1 }
+enum K { A(u8) } fn entry() -> u64 { match K::A(1) { K::A(x) => 1, } x }
+fn g(a: &mut u64) { } fn entry() { let mut n = 1u64; let r = &n; g(&mut r); }
+enum K { A(u64) } struct H<'a> { k: &'a mut K } fn f(h: &H) { match h { H { k: K::A(n) } => { let m: &mut u64 = n; } } } fn entry() { }
+fn f(a: &&mut u64) -> &mut u64 { a } fn entry() { }

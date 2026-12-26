@@ -45,7 +45,7 @@ unsafe fn put_one(text: *mut u8, size: usize, n: u64) {
 }
 
 // Types: 0 u64, 1 i64, 2 u8, 3 usize, 4 bool, 5 u16, 6 u32, 7 i8, 8 i16, 9 i32,
-// 10 isize, from 11 structs and arrays
+// 10 isize, from 11 structs, enums and arrays
 
 static mut LARGE_TYPES: u64 = 6;
 static mut LAST_TYPE: u64 = 11;
@@ -55,12 +55,15 @@ static mut LAST_TYPE: u64 = 11;
 struct Type {
     count: u64,
     is_array: bool,
+    // Each field is then in its own variant: V0, V1(field) or V2 { x: field }, and
+    // so on. V0 and V3 have no field
+    is_enum: bool,
     // Count of all the numbers inside
     leaves: u64,
     fields: [u64; 6],
 }
 
-static mut TYPES: [Type; 20] = [Type { count: 0, is_array: false, leaves: 1, fields: [0; 6] }; 20];
+static mut TYPES: [Type; 20] = [Type { count: 0, is_array: false, is_enum: false, leaves: 1, fields: [0; 6] }; 20];
 
 unsafe fn random_type() -> u64 {
     if random(4) == 0 && LAST_TYPE > 11 { return 11 + random(LAST_TYPE - 11); }
@@ -76,6 +79,8 @@ unsafe fn add_type() {
     let mut i: u64 = 0;
     let mut leaves: u64 = 0;
     TYPES[t].is_array = random(2) == 0;
+    // The first one is not an enum, put_part needs one
+    TYPES[t].is_enum = !TYPES[t].is_array && t > 11 && random(2) == 0;
     TYPES[t].count = 1 + random(5);
     while i < TYPES[t].count {
         let mut field = random_type();
@@ -157,10 +162,42 @@ unsafe fn find_variable(t: u64) -> usize {
     return 0;
 }
 
+unsafe fn put_variant(t: u64, i: u64) {
+    put_type(t);
+    put(b"::V\0".as_ptr() as *mut u8);
+    put_number(i);
+}
+
+// The pattern of a variant, with a variable for its field
+unsafe fn put_variant_pattern(t: u64, i: u64, name: u64, mutable: bool) {
+    put_variant(t, i);
+    if i % 3 == 0 { return; }
+    if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); } else { put(b" { x: \0".as_ptr() as *mut u8); }
+    if mutable { put(b"mut \0".as_ptr() as *mut u8); }
+    put_variable(name);
+    if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
+}
+
 // Write a value of a large type, only with numbers for a static
 unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
     let array = TYPES[t as usize].is_array;
     let mut i: u64 = 0;
+    if TYPES[t as usize].is_enum {
+        i = random(TYPES[t as usize].count);
+        let field = TYPES[t as usize].fields[i as usize];
+        put_variant(t, i);
+        if i % 3 == 0 { return; }
+        if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); } else { put(b" { x: \0".as_ptr() as *mut u8); }
+        if !is_static {
+            expression(field, depth, 0);
+        } else if is_large(field) {
+            put_large(field, 0, true);
+        } else {
+            put_literal(field);
+        }
+        if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
+        return;
+    }
     if !array && !is_static && random(2) == 0 {
         put_type(t);
         put(b"::new(\0".as_ptr() as *mut u8);
@@ -209,6 +246,7 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
 unsafe fn put_part(most: u64, read: bool) -> u64 {
     let mut depth = most;
     let mut t = 11 + random(LAST_TYPE - 11);
+    if !read && TYPES[t as usize].is_enum { t = 11; }
     let v = find_variable(t);
     let form = random(8);
     if form == 0 { put(b"(*(&raw mut \0".as_ptr() as *mut u8); }
@@ -239,10 +277,10 @@ unsafe fn put_part(most: u64, read: bool) -> u64 {
     if form == 1 && TYPES[t as usize].is_array && random(2) == 0 { put(b"[..]\0".as_ptr() as *mut u8); }
     if form == 0 { put(b"))\0".as_ptr() as *mut u8); }
     if form == 1 || form == 2 { put(b")\0".as_ptr() as *mut u8); }
-    while is_large(t) {
+    while is_large(t) && (read || !TYPES[t as usize].is_enum) {
         let i = random(TYPES[t as usize].count);
         if !TYPES[t as usize].is_array {
-            let getter = read && random(3) == 0;
+            let getter = read && (random(3) == 0 || TYPES[t as usize].is_enum);
             if getter { put(b".get\0".as_ptr() as *mut u8); } else { put(b".f\0".as_ptr() as *mut u8); }
             put_number(i);
             if getter { put(b"()\0".as_ptr() as *mut u8); }
@@ -409,6 +447,111 @@ unsafe fn put_item(t: u64, depth: u64) -> bool {
     return true;
 }
 
+static mut IN_LOOP: bool = false;
+
+// The value of a case. In all of them but the last one, it can be a number
+// without a type
+unsafe fn put_case(t: u64, depth: u64, last: bool) {
+    let form = random(6);
+    if form == 0 && !last && t != 4 && !is_large(t) {
+        put_free_literal(t);
+    } else if form == 1 {
+        let variables = VARIABLES;
+        let name = random(12);
+        let u = random_type();
+        put(b"{ \0".as_ptr() as *mut u8);
+        if IN_LOOP && random(2) == 0 {
+            put(b"if \0".as_ptr() as *mut u8);
+            expression(4, depth, 0);
+            if random(2) == 0 { put(b" { break; } \0".as_ptr() as *mut u8); } else { put(b" { continue } \0".as_ptr() as *mut u8); }
+        }
+        put(b"let mut \0".as_ptr() as *mut u8);
+        put_variable(name);
+        put(b" = \0".as_ptr() as *mut u8);
+        expression(u, depth, 0);
+        put(b"; \0".as_ptr() as *mut u8);
+        add_variable(name, u);
+        expression(t, depth, 0);
+        put(b" }\0".as_ptr() as *mut u8);
+        VARIABLES = variables;
+    } else {
+        expression(t, depth, 0);
+    }
+}
+
+unsafe fn put_if_value(t: u64, depth: u64) {
+    let variables = VARIABLES;
+    let u = 11 + random(LAST_TYPE - 11);
+    put(b"(if \0".as_ptr() as *mut u8);
+    if TYPES[u as usize].is_enum {
+        let i = random(TYPES[u as usize].count);
+        let name = random(12);
+        put(b"let \0".as_ptr() as *mut u8);
+        put_variant_pattern(u, i, name, true);
+        put(b" = (\0".as_ptr() as *mut u8);
+        expression(u, depth, 0);
+        put(b")\0".as_ptr() as *mut u8);
+        if i % 3 > 0 { add_variable(name, TYPES[u as usize].fields[i as usize]); }
+    } else {
+        expression(4, depth, 0);
+    }
+    put(b" { \0".as_ptr() as *mut u8);
+    put_case(t, depth, false);
+    VARIABLES = variables;
+    put(b" } else { \0".as_ptr() as *mut u8);
+    put_case(t, depth, true);
+    put(b" })\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_match(t: u64, depth: u64) {
+    let mut u = random_type();
+    let variables = VARIABLES;
+    let mut i: u64 = 0;
+    if is_large(u) && !TYPES[u as usize].is_enum || u == 4 { u = 1; }
+    put(b"(match (\0".as_ptr() as *mut u8);
+    expression(u, depth, 0);
+    put(b") { \0".as_ptr() as *mut u8);
+    while i < 4 {
+        let form = random(5);
+        let name = random(12);
+        if is_large(u) {
+            if i < TYPES[u as usize].count {
+                put_variant_pattern(u, i, name, true);
+                if i % 3 > 0 { add_variable(name, TYPES[u as usize].fields[i as usize]); }
+            } else {
+                break;
+            }
+        } else if form == 0 {
+            let n = random(60);
+            put_number(n);
+            put(b"..=\0".as_ptr() as *mut u8);
+            put_number(n + random(60));
+        } else if form == 1 {
+            put_digits(u, 1);
+            put(b" | \0".as_ptr() as *mut u8);
+            put_digits(u, 0);
+        } else if form == 2 {
+            put(b"mut \0".as_ptr() as *mut u8);
+            put_variable(name);
+            add_variable(name, u);
+        } else {
+            put_digits(u, 0);
+        }
+        if form == 2 || form == 3 {
+            put(b" if \0".as_ptr() as *mut u8);
+            expression(4, depth, 0);
+        }
+        put(b" => \0".as_ptr() as *mut u8);
+        put_case(t, depth, false);
+        VARIABLES = variables;
+        put(b", \0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b"_ => \0".as_ptr() as *mut u8);
+    put_case(t, depth, true);
+    put(b" })\0".as_ptr() as *mut u8);
+}
+
 unsafe fn put_simple(t: u64, depth: u64) {
     let form: u64 = random(10);
     if form < 4 {
@@ -442,6 +585,14 @@ unsafe fn put_simple(t: u64, depth: u64) {
     if form == 9 && random(2) == 0 {
         put(b"C\0".as_ptr() as *mut u8);
         put_static(t);
+        return;
+    }
+    if depth > 0 && random(8) == 0 {
+        put_if_value(t, depth - 1);
+        return;
+    }
+    if depth > 0 && random(8) == 0 {
+        put_match(t, depth - 1);
         return;
     }
     if depth > 0 && random(6) == 0 {
@@ -637,6 +788,8 @@ unsafe fn put_let() {
 }
 
 unsafe fn put_block(depth: u64, in_loop: bool) {
+    let old = IN_LOOP;
+    IN_LOOP = in_loop;
     let variables: usize = VARIABLES;
     let mut n: u64 = 1 + random(4);
     put(b" {\0".as_ptr() as *mut u8);
@@ -648,6 +801,7 @@ unsafe fn put_block(depth: u64, in_loop: bool) {
     put_line(depth + 1);
     put(b"}\0".as_ptr() as *mut u8);
     VARIABLES = variables;
+    IN_LOOP = old;
 }
 
 unsafe fn put_if(depth: u64, in_loop: bool) {
@@ -696,7 +850,11 @@ unsafe fn put_while(depth: u64) {
     put_number(1 + random(4));
     if random(3) == 0 {
         put(b" && \0".as_ptr() as *mut u8);
+        // break is not possible in a condition
+        let old = IN_LOOP;
+        IN_LOOP = false;
         expression(4, 2, 2);
+        IN_LOOP = old;
     }
     put(b" {\0".as_ptr() as *mut u8);
     put_line(depth - 1);
@@ -835,6 +993,12 @@ unsafe fn put_function() {
     put_type(*FUNCTION_TYPE.add(FUNCTION as usize));
     put(b" {\0".as_ptr() as *mut u8);
     put_body();
+    if random(2) == 0 {
+        put(b"\n    \0".as_ptr() as *mut u8);
+        expression(*FUNCTION_TYPE.add(FUNCTION as usize), 4, 0);
+        put(b"\n}\n\n\0".as_ptr() as *mut u8);
+        return;
+    }
     put(b"\n    return \0".as_ptr() as *mut u8);
     expression(*FUNCTION_TYPE.add(FUNCTION as usize), 4, 0);
     put(b";\n}\n\n\0".as_ptr() as *mut u8);
@@ -875,6 +1039,62 @@ unsafe fn put_helpers(t: u64) {
     put(b") -> &'a mut \0".as_ptr() as *mut u8);
     put_type(t);
     put(b" { return r; }\n\0".as_ptr() as *mut u8);
+}
+
+// The same methods for an enum. With another variant, they give the value 0
+// or the one that they got
+unsafe fn put_enum_methods(t: u64) {
+    let mut i: u64 = 0;
+    put(b"impl T\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b" {\n    fn tag(&self) -> u64 { match *self { \0".as_ptr() as *mut u8);
+    while i < TYPES[t as usize].count {
+        put_variant(t, i);
+        if i % 3 == 1 { put(b"(..)\0".as_ptr() as *mut u8); }
+        if i % 3 == 2 { put(b" { .. }\0".as_ptr() as *mut u8); }
+        put(b" => \0".as_ptr() as *mut u8);
+        put_number(i * 3 + 1);
+        put(b", \0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b"} }\n\0".as_ptr() as *mut u8);
+    i = 0;
+    while i < TYPES[t as usize].count {
+        let field = TYPES[t as usize].fields[i as usize];
+        put(b"    fn get\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b"(&self) -> \0".as_ptr() as *mut u8);
+        put_type(field);
+        put(b" { match self { \0".as_ptr() as *mut u8);
+        put_variant_pattern(t, i, 1, false);
+        if i % 3 == 0 {
+            put(b" => \0".as_ptr() as *mut u8);
+            put_large_or_number(field);
+        } else {
+            put(b" => *v1\0".as_ptr() as *mut u8);
+        }
+        put(b", _ => \0".as_ptr() as *mut u8);
+        put_large_or_number(field);
+        put(b" } }\n    fn set\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b"(&mut self, value: \0".as_ptr() as *mut u8);
+        put_type(field);
+        put(b") -> \0".as_ptr() as *mut u8);
+        put_type(field);
+        put(b" { \0".as_ptr() as *mut u8);
+        if i % 3 > 0 {
+            put(b"if let \0".as_ptr() as *mut u8);
+            put_variant_pattern(t, i, 1, false);
+            put(b" = self { let old = *v1; *v1 = value; return old; } \0".as_ptr() as *mut u8);
+        }
+        put(b"value }\n\0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b"}\n\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_large_or_number(t: u64) {
+    if is_large(t) { put_large(t, 0, true); } else { put_literal(t); }
 }
 
 unsafe fn put_methods(t: u64) {
@@ -932,7 +1152,24 @@ unsafe fn put_types() {
     while t < LAST_TYPE {
         let mut i: u64 = 0;
         put_helpers(t);
-        if !TYPES[t as usize].is_array {
+        if TYPES[t as usize].is_enum {
+            put(b"#[derive(Clone, Copy)]\nenum T\0".as_ptr() as *mut u8);
+            put_number(t);
+            put(b" { \0".as_ptr() as *mut u8);
+            while i < TYPES[t as usize].count {
+                put(b"V\0".as_ptr() as *mut u8);
+                put_number(i);
+                if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); }
+                if i % 3 == 2 { put(b" { x: \0".as_ptr() as *mut u8); }
+                if i % 3 > 0 { put_type(TYPES[t as usize].fields[i as usize]); }
+                if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); }
+                if i % 3 == 2 { put(b" }\0".as_ptr() as *mut u8); }
+                put(b", \0".as_ptr() as *mut u8);
+                i += 1;
+            }
+            put(b"}\n\0".as_ptr() as *mut u8);
+            put_enum_methods(t);
+        } else if !TYPES[t as usize].is_array {
             put(b"#[derive(Clone, Copy)]\nstruct T\0".as_ptr() as *mut u8);
             put_number(t);
             put(b" { \0".as_ptr() as *mut u8);
@@ -992,12 +1229,21 @@ unsafe fn put_mix(t: u64) {
         put(b" as u64;\0".as_ptr() as *mut u8);
         return;
     }
+    if TYPES[t as usize].is_enum {
+        put(b"\n    h = (h ^ h << 7 ^ h >> 9) + \0".as_ptr() as *mut u8);
+        put(&raw mut PATH as *mut u8);
+        put(b".tag();\0".as_ptr() as *mut u8);
+    }
     while i < TYPES[t as usize].count {
         let start = SIZE;
         if TYPES[t as usize].is_array {
             put(b"[\0".as_ptr() as *mut u8);
             put_number(i);
             put(b"]\0".as_ptr() as *mut u8);
+        } else if TYPES[t as usize].is_enum {
+            put(b".get\0".as_ptr() as *mut u8);
+            put_number(i);
+            put(b"()\0".as_ptr() as *mut u8);
         } else {
             put(b".f\0".as_ptr() as *mut u8);
             put_number(i);
