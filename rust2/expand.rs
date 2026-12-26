@@ -90,7 +90,7 @@ unsafe fn visibility_module(item: u32, module: u32) -> u32 {
 
 unsafe fn add_import(first: usize, module: u32, name: u32, visibility: u32, is_star: bool) {
     IMPORTS_COUNT += 1;
-    *IMPORTS.add(IMPORTS_COUNT as usize) = Import { module, first, end: STEPS_COUNT, name, scope: SCOPE, visibility, is_star };
+    *IMPORTS.add(IMPORTS_COUNT as usize) = Import { module, first, end: STEPS_COUNT, name, scope: SCOPE, visibility, is_star, definition: 0, after: 0 };
 }
 
 // before is the first step of the path around, up to end
@@ -829,6 +829,7 @@ unsafe fn find_prelude(c: u32) {
 
 unsafe fn load_crate(c: u32) {
     let x = crate_(c);
+    x.trees = TREES_COUNT;
     let first = read_tokens(x.path, x.edition);
     let mut p = new_parser(first, x.edition);
     let f = p.file();
@@ -888,6 +889,8 @@ unsafe fn init_expand() {
     BODIES = reserve() as *mut Later;
     init_types();
     init_traits();
+    init_infer();
+    UNNAMED = reserve() as *mut u32;
     DERIVED = reserve() as *mut Later;
     RIBS = reserve() as *mut Rib;
     IMPLS = reserve() as *mut Implementation;

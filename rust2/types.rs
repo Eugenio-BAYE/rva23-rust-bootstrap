@@ -26,7 +26,8 @@ enum Is {
     // The type of a function. a is its tree, or the definition of a Constructor if
     // b is 1. The parts are the arguments
     FunctionItem,
-    // a is the tree of the closure
+    // a is its tree. The parts are the tuple of its parameters, its result, and the
+    // parameters of the function around
     Closure,
     // TraitUse first if it is not only Send and Sync, Equal..., TraitUse...
     Dyn,
@@ -89,6 +90,9 @@ static mut IMPL_TREES: *mut u32 = 0 as *mut u32;
 static mut IMPL_TREES_COUNT: u32 = 0;
 static mut FUNCTIONS: *mut u32 = 0 as *mut u32;
 static mut FUNCTIONS_COUNT: u32 = 0;
+// Constants and statics with a value
+static mut CONSTANTS: *mut u32 = 0 as *mut u32;
+static mut CONSTANTS_COUNT: u32 = 0;
 
 unsafe fn init_types() {
     KNOWN_TYPES = reserve() as *mut Type;
@@ -97,6 +101,7 @@ unsafe fn init_types() {
     STACK = reserve() as *mut u32;
     IMPL_TREES = reserve() as *mut u32;
     FUNCTIONS = reserve() as *mut u32;
+    CONSTANTS = reserve() as *mut u32;
     new_type(Is::Unknown, 0, 0, 0);
     new_type(Is::Never, 0, 0, 0);
     new_type(Is::Tuple, 0, 0, 0);
@@ -226,6 +231,14 @@ unsafe fn parameters_count(item: u32) -> u32 {
     return if g == 0 { 0 } else { tree(g).rest };
 }
 
+// Value of a constant or of a static, or 0
+unsafe fn constant_value(t: u32) -> u32 {
+    let kind = tree(t).kind;
+    if kind != Node::Constant && kind != Node::Static { return 0; }
+    let v = child(t, if kind == Node::Constant { 3 } else { 2 });
+    return if tree(v).kind == Node::Nothing { 0 } else { v };
+}
+
 // owner is the impl or the trait around, or 0
 unsafe fn number_items(t: u32, owner: u32) {
     let kind = tree(t).kind;
@@ -233,6 +246,7 @@ unsafe fn number_items(t: u32, owner: u32) {
     if has_generics(kind) {
         number_parameters(t, owner);
         if kind == Node::Impl || kind == Node::Trait { inside = t; }
+        if kind == Node::Trait { add_members(t, t); }
         if kind == Node::Impl {
             *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = t;
             IMPL_TREES_COUNT += 1;
@@ -241,6 +255,10 @@ unsafe fn number_items(t: u32, owner: u32) {
             *FUNCTIONS.add(FUNCTIONS_COUNT as usize) = t;
             FUNCTIONS_COUNT += 1;
         }
+    }
+    if constant_value(t) != 0 {
+        *CONSTANTS.add(CONSTANTS_COUNT as usize) = t;
+        CONSTANTS_COUNT += 1;
     }
     if kind == Node::Items { inside = owner; }
     let mut c = tree(t).first;
@@ -546,9 +564,12 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
     }
 }
 
+// In a value, Vec::new() does not use the default types
+static mut IN_VALUE: bool = false;
+
 unsafe fn default_argument(target: u32, p: u32, start: usize, without_self: bool) -> u32 {
     let t = child(p, 1);
-    if tree(t).kind == Node::Nothing { return UNKNOWN; }
+    if IN_VALUE || tree(t).kind == Node::Nothing { return UNKNOWN; }
     let end = STACK_COUNT;
     let known = if tree(p).kind == Node::ConstParameter { constant_from(t, target) } else { type_from(t, target) };
     if type_(known).has & HAS_PARAMETER == 0 { return known; }

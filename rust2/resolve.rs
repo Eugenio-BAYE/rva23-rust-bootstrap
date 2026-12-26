@@ -241,7 +241,10 @@ impl Resolver {
     unsafe fn pattern(&mut self, p: u32, first: usize) {
         match tree(p).kind {
             Node::PatternName => self.pattern_name(p, first),
-            Node::PatternPath => self.path(tree(p).first, VALUES),
+            Node::PatternPath => {
+                tree(p).other = self.module;
+                self.path(tree(p).first, VALUES);
+            }
             Node::PatternTupleStruct => {
                 self.path(tree(p).first, VALUES);
                 self.patterns(tree(tree(p).first).next, first);
@@ -330,6 +333,7 @@ impl Resolver {
     }
 
     unsafe fn block(&mut self, b: u32) {
+        tree(b).rest = self.module;
         let ribs = RIBS_COUNT;
         let module = self.module;
         if tree(b).other != 0 {
@@ -396,6 +400,7 @@ impl Resolver {
     }
 
     unsafe fn item_children(&mut self, i: u32) {
+        if tree(i).kind == Node::Constant || tree(i).kind == Node::Static { tree(i).other = self.module; }
         let mut c = tree(i).first;
         while c != 0 {
             let kind = tree(c).kind;
@@ -413,7 +418,14 @@ impl Resolver {
         let ribs = RIBS_COUNT;
         let first = tree(t).first;
         match kind {
-            Node::ValuePath => self.path(first, VALUES),
+            Node::ValuePath => {
+                tree(t).other = self.module;
+                self.path(first, VALUES);
+            }
+            Node::MethodCall => {
+                tree(t).other = self.module;
+                self.walk_children(t);
+            }
             Node::TypePath => self.type_path(t),
             Node::StructValue => {
                 self.path(first, TYPES);

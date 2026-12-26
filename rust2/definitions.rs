@@ -322,7 +322,13 @@ struct Import {
     scope: u32,
     visibility: u32,
     is_star: bool,
+    // For use a::b as _: what it is, and the next one of the module
+    definition: u32,
+    after: u32,
 }
+
+// First import with the name _ of each module
+static mut UNNAMED: *mut u32 = 0 as *mut u32;
 
 static mut IMPORTS: *mut Import = 0 as *mut Import;
 static mut IMPORTS_COUNT: u32 = 0;
@@ -345,8 +351,16 @@ unsafe fn resolve_star(n: u32, i: &Import) -> bool {
 }
 
 unsafe fn resolve_import(n: u32) -> bool {
-    let i = &*IMPORTS.add(n as usize);
+    let i = &mut *IMPORTS.add(n as usize);
     if i.is_star { return resolve_star(n, i); }
+    if i.name == K__ {
+        if i.definition != 0 { return false; }
+        i.definition = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
+        if i.definition == 0 { return false; }
+        i.after = *UNNAMED.add(i.module as usize);
+        *UNNAMED.add(i.module as usize) = n;
+        return true;
+    }
     let mut changed = false;
     let mut space: u32 = 0;
     while space < 3 {

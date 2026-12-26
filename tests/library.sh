@@ -3,8 +3,9 @@
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Compare rust2 with rustc on the crates of the standard library for RVA23:
-# the source after the macros, what each name means, or the types.
-# Usage: tests/library.sh macros|names|types rust2 [crate...]
+# the source after the macros, what each name means, the types of the functions,
+# or the types of all the values and patterns.
+# Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -85,8 +86,9 @@ compare_trees() {
 
 compare_names() { compare_trees "$1" hir-tree; }
 compare_types() { compare_trees "$1" thir-tree; }
+compare_values() { compare_trees "$1" thir-tree; }
 
-[ "$what" = macros ] || rustc -O --edition 2024 -o compare "$root/tests/$what.rs" || exit 1
+[ "$what" = macros ] || rustc -O --edition 2024 -o compare "$root/tests/${what/values/types}.rs" || exit 1
 last=$(cut -d' ' -f1 "$list" | grep -xF "$(printf '%s\n' "$@")" | tail -1)
 while read -r name edition path features uses; do
     prepare "$name" "$edition" "$path" "$features" "$uses"

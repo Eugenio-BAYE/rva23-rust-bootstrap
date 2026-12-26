@@ -460,3 +460,53 @@ unsafe fn put_signatures() {
         i += 1;
     }
 }
+
+// Types of the values and of the patterns inside a tree
+unsafe fn put_value_types(t: u32) {
+    // The function that a method call uses is at its name
+    if tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0 {
+        let s = child(t, 1);
+        let name = token(tree(s).token as usize);
+        if name.file != 0 {
+            put_file_place(tree(s).token, name.start);
+            put(b" ");
+            put_number(name.end as u64);
+            put(b"\t");
+            put_type(known_all(normal(known_all(*CALLS.add(t as usize)))));
+            put(b"\n");
+        }
+    }
+    let kind = tree(t).kind;
+    if is_item(kind) || kind == Node::Nothing { return; }
+    let found = *TREE_TYPES.add(t as usize);
+    if found != 0 && kind != Node::Paren && kind != Node::PatternParen { put_typed(t, known_all(normal(known_all(found)))); }
+    let mut c = tree(t).first;
+    while c != 0 {
+        put_value_types(c);
+        c = tree(c).next;
+    }
+}
+
+unsafe fn put_values() {
+    collect_impls();
+    find_core();
+    let mut i: u32 = 0;
+    while i < FUNCTIONS_COUNT {
+        let f = *FUNCTIONS.add(i as usize);
+        if f > LAST_CRATE_TREE {
+            infer_item(f);
+            put_value_types(child(f, 2));
+            put_value_types(child(f, 5));
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < CONSTANTS_COUNT {
+        let c = *CONSTANTS.add(i as usize);
+        if c > LAST_CRATE_TREE {
+            infer_item(c);
+            put_value_types(constant_value(c));
+        }
+        i += 1;
+    }
+}

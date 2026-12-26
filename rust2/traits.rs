@@ -12,6 +12,8 @@ const FLOAT: u32 = 2;
 // Value of each variable, 0 if it is not known
 static mut VARIABLES: *mut u32 = 0 as *mut u32;
 static mut VARIABLES_COUNT: u32 = 0;
+// Kind of each variable
+static mut IS_NUMBER: *mut u8 = 0 as *mut u8;
 // Variables that got a value, to remove it after a try
 static mut TRAIL: *mut u32 = 0 as *mut u32;
 static mut TRAIL_COUNT: usize = 0;
@@ -19,6 +21,7 @@ static mut TRAIL_COUNT: usize = 0;
 unsafe fn new_variable(kind: u32) -> u32 {
     VARIABLES_COUNT += 1;
     *VARIABLES.add(VARIABLES_COUNT as usize) = 0;
+    *IS_NUMBER.add(VARIABLES_COUNT as usize) = kind as u8;
     return simple_type(Is::Variable, VARIABLES_COUNT, kind);
 }
 
@@ -93,6 +96,21 @@ unsafe fn can_set(v: u32, t: u32) -> bool {
 
 // Make two types equal. If it is not possible, some variables can have a value:
 // use go_back
+// Function that is read now: inside it, its impl Trait can be any type
+static mut DEFINING: u32 = 0;
+// The variable that holds this type, by TypeImpl tree
+static mut HIDDEN: *mut u32 = 0 as *mut u32;
+
+unsafe fn is_defining(t: u32) -> bool {
+    return DEFINING != 0 && type_(t).is == Is::Opaque && opaque_item(type_(t).a) == DEFINING;
+}
+
+unsafe fn hidden_type(t: u32) -> u32 {
+    let h = HIDDEN.add(type_(t).a as usize);
+    if *h == 0 { *h = new_variable(ANY); }
+    return *h;
+}
+
 unsafe fn unify(first: u32, second: u32) -> bool {
     let a = known(first);
     let b = known(second);
@@ -117,6 +135,8 @@ unsafe fn unify(first: u32, second: u32) -> bool {
         let y = normal(b);
         if x != a || y != b { return unify(x, y); }
     }
+    if is_defining(a) { return unify(hidden_type(a), b); }
+    if is_defining(b) { return unify(hidden_type(b), a); }
     if type_(a).is == Is::Computation || type_(b).is == Is::Computation { return true; }
     if type_(a).is != type_(b).is || type_(a).a != type_(b).a || type_(a).b != type_(b).b || type_(a).count != type_(b).count { return false; }
     let mut i: u32 = 0;
@@ -176,9 +196,43 @@ unsafe fn add_impl_bounds(t: u32, item: u32) {
     }
 }
 
+// Parameters with the bound ?Sized, in the current item
+static mut UNSIZED: [u32; 64] = [0; 64];
+static mut UNSIZED_COUNT: usize = 0;
+static mut IS_ENTERING: bool = false;
+
+// ?Sized, or a trait that says less than Sized
+unsafe fn can_lack_size(b: u32) -> bool {
+    if tree(b).kind != Node::TraitBound { return false; }
+    let name = tree(tree(child(b, 1)).last).value;
+    return tree(b).flags & FLAG_MAYBE != 0 || name == K_POINTEESIZED || name == K_METASIZED;
+}
+
+unsafe fn is_sized(t: u32) -> bool {
+    if type_(t).b == K_SELF_TYPE {
+        let mut i = FACTS_START;
+        while i < FACTS_COUNT {
+            let f = (*FACTS.add(i as usize)).left;
+            if type_(f).is == Is::TraitUse && part(f, 0) == t && definition(type_(f).a).name == K_SIZED { return true; }
+            i += 1;
+        }
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < UNSIZED_COUNT {
+        if UNSIZED[i] == t { return false; }
+        i += 1;
+    }
+    return true;
+}
+
 unsafe fn add_bounds(t: u32, bounds: u32, item: u32) {
     let mut b = tree(bounds).first;
     while b != 0 {
+        if IS_ENTERING && can_lack_size(b) && UNSIZED_COUNT < 64 {
+            UNSIZED[UNSIZED_COUNT] = t;
+            UNSIZED_COUNT += 1;
+        }
         let path = bound_path(b);
         if path != 0 {
             let of = trait_use(path, t, item);
@@ -286,12 +340,15 @@ unsafe fn add_fact(left: u32, right: u32) {
 
 unsafe fn enter_item(item: u32) {
     FACTS_COUNT = 0;
+    UNSIZED_COUNT = 0;
     LAST_TURN += 1;
     FACTS_TURN = LAST_TURN;
     let mut owner = item;
     while owner != 0 {
         let first = CONDITIONS_COUNT;
+        IS_ENTERING = true;
         add_conditions(owner);
+        IS_ENTERING = false;
         if tree(owner).kind == Node::Trait {
             let start = STACK_COUNT;
             push_own_parameters(owner);
@@ -301,7 +358,8 @@ unsafe fn enter_item(item: u32) {
         let mut i = first;
         while i < end {
             let c = &*CONDITIONS.add(i as usize);
-            add_fact(c.left, c.right);
+            // where u8: Trait does not say more than the impls
+            if type_(c.left).has & HAS_PARAMETER != 0 { add_fact(c.left, c.right); }
             i += 1;
         }
         owner = outside_item(owner);
@@ -336,6 +394,8 @@ static mut IMPL_TREES_DONE: u32 = 0;
 
 unsafe fn init_traits() {
     VARIABLES = reserve() as *mut u32;
+    IS_NUMBER = reserve();
+    HIDDEN = reserve() as *mut u32;
     TRAIL = reserve() as *mut u32;
     CONDITIONS = reserve() as *mut Condition;
     TRAIT_LISTS = reserve() as *mut List;
@@ -351,6 +411,7 @@ unsafe fn collect_impls() {
         let t = *IMPL_TREES.add(IMPL_TREES_DONE as usize);
         IMPL_TREES_DONE += 1;
         let of = impl_trait(t);
+        if of == 0 { add_members(t, t); }
         // impl !Trait for T
         if of != 0 && tree(t).flags & FLAG_NOT == 0 {
             let d = type_(of).a;
@@ -405,16 +466,47 @@ const MAYBE: u32 = 2;
 static mut FOUND_IMPL: u32 = 0;
 static mut FOUND_ARGUMENTS: u32 = 0;
 static mut DEPTH: u32 = 0;
+// The questions that are open now
+static mut SOLVING: [u32; 64] = [0; 64];
 
 // If T: Trait is true. The variables get a value if there is only one answer
 unsafe fn solve(of: u32) -> u32 {
     FOUND_IMPL = 0;
     FOUND_ARGUMENTS = 0;
     if DEPTH > 60 { return MAYBE; }
+    let k = normal_parts(known_all(of));
+    let mut i: usize = 0;
+    while i < DEPTH as usize {
+        // It needs itself
+        if SOLVING[i] == k { return NO; }
+        i += 1;
+    }
+    SOLVING[DEPTH as usize] = k;
     DEPTH += 1;
-    let answer = solve_use(normal_parts(known_all(of)));
+    let answer = solve_use(k);
     DEPTH -= 1;
     return answer;
+}
+
+// If there are variables, all the bounds are read: two answers are too many
+static mut IS_MANY: bool = false;
+// The only answer until now, 0, or MANY
+static mut FOUND_USE: u32 = 0;
+// The last answer comes from a bound, not from an impl
+static mut FOUND_BOUND: bool = false;
+const MANY: u32 = 0xffffffff;
+
+// If a bound is the wanted use. With IS_MANY it is only noted
+unsafe fn is_same_use(bound: u32, wanted: u32) -> bool {
+    let before = TRAIL_COUNT;
+    let is_same = unify(bound, wanted);
+    if is_same && !IS_MANY { return true; }
+    if is_same {
+        let one = known_all(wanted);
+        FOUND_USE = if FOUND_USE == 0 || FOUND_USE == one { one } else { MANY };
+    }
+    go_back(before);
+    return false;
 }
 
 unsafe fn solve_use(of: u32) -> u32 {
@@ -424,18 +516,32 @@ unsafe fn solve_use(of: u32) -> u32 {
     let before = TRAIL_COUNT;
     let mut maybe = false;
     if type_(t).is != Is::Variable {
-        while i < FACTS_COUNT {
+        let old_many = IS_MANY;
+        let old_found = FOUND_USE;
+        IS_MANY = type_(of).has & HAS_VARIABLE != 0;
+        FOUND_USE = 0;
+        let mut is_found = false;
+        while i < FACTS_COUNT && !is_found {
             let f = (*FACTS.add(i as usize)).left;
-            if type_(f).is == Is::TraitUse && type_(f).a == d {
-                if unify(f, of) { return YES; }
-                go_back(before);
-            }
+            if type_(f).is == Is::TraitUse && type_(f).a == d { is_found = is_same_use(f, of); }
             i += 1;
         }
-        let answer = solve_own(of, t);
-        if answer == YES { return YES; }
-        go_back(before);
+        // The conditions of the item are stronger than the bounds of the names
+        if !is_found && FOUND_USE == 0 { is_found = solve_own(of, t) == YES; }
+        let found = FOUND_USE;
+        IS_MANY = old_many;
+        FOUND_USE = old_found;
+        FOUND_BOUND = is_found || found != 0;
+        if is_found { return YES; }
+        if found == MANY { return MAYBE; }
+        if found != 0 {
+            unify(of, found);
+            return YES;
+        }
     }
+    // Too many answers are possible
+    if type_(t).is == Is::Variable && type_(t).b == ANY { return MAYBE; }
+    FOUND_BOUND = false;
     let special = solve_special(of, t);
     if special != MAYBE { return special; }
     let mut best: u32 = 0;
@@ -446,19 +552,24 @@ unsafe fn solve_use(of: u32) -> u32 {
             let answer = try_impl(n, of);
             go_back(before);
             if answer != NO {
-                if best == 0 || is_more_special(n, best) {
+                let is_better = best == 0 || is_more_special(n, best) && (answer == YES || type_(of).has & HAS_VARIABLE == 0);
+                let is_worse = best != 0 && is_more_special(best, n) && (!maybe || type_(of).has & HAS_VARIABLE == 0);
+                if !is_better && !is_worse {
+                    FOUND_IMPL = 0;
+                    FOUND_BOUND = false;
+                    return MAYBE;
+                }
+                if is_better {
                     best = n;
                     maybe = answer == MAYBE;
-                } else if !is_more_special(best, n) {
-                    return MAYBE;
                 }
             }
         }
         n = x.next;
     }
-    if best == 0 { return if type_(t).is == Is::Variable { MAYBE } else { NO }; }
-    if type_(t).is == Is::Variable && type_(t).b == ANY { return MAYBE; }
+    if best == 0 { return NO; }
     try_impl(best, of);
+    FOUND_BOUND = false;
     return if maybe { MAYBE } else { YES };
 }
 
@@ -478,8 +589,10 @@ unsafe fn try_impl(n: u32, of: u32) -> u32 {
             let one = solve(replace(c.left, arguments));
             if one == NO { return NO; }
             if one == MAYBE { answer = MAYBE; }
-        } else if !unify(replace(c.left, arguments), replace(c.right, arguments)) {
-            return NO;
+        } else {
+            let left = known_all(normal(known_all(replace(c.left, arguments))));
+            // <_ as Trait>::Name can be any type
+            if type_(left).is == Is::Projection && type_(left).has & HAS_VARIABLE != 0 { answer = MAYBE; } else if !unify(left, replace(c.right, arguments)) { return NO; }
         }
         i += 1;
     }
@@ -577,13 +690,29 @@ unsafe fn solve_own(of: u32, t: u32) -> u32 {
     return NO;
 }
 
+// Type of a name from the equalities of a trait and of the ones that it needs, or 0
+unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
+    if depth > 20 { return 0; }
+    let l = trait_conditions(type_(own).a);
+    let first = l.first;
+    let count = l.count;
+    let mut i: u32 = 0;
+    while i < count {
+        let c = &*CONDITIONS.add((first + i) as usize);
+        if c.right != 0 {
+            if normal_parts(replace(c.left, own)) == wanted { return replace(c.right, own); }
+        } else if type_(part(c.left, 0)).is == Is::Parameter {
+            let found = equal_above(replace(c.left, own), wanted, depth + 1);
+            if found != 0 { return found; }
+        }
+        i += 1;
+    }
+    return 0;
+}
+
 // If the use of a trait is another one, or needs it
 unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
-    let before = TRAIL_COUNT;
-    if type_(own).a == type_(wanted).a {
-        if unify(own, wanted) { return true; }
-        go_back(before);
-    }
+    if type_(own).a == type_(wanted).a && is_same_use(own, wanted) { return true; }
     if depth > 20 { return false; }
     let l = trait_conditions(type_(own).a);
     let first = l.first;
@@ -660,6 +789,11 @@ unsafe fn function_signature(t: u32) -> u32 {
         push(part(t, x.count - 1));
         return new_type(Is::Tuple, 0, 0, start);
     }
+    if x.is == Is::Closure {
+        push(part(t, 0));
+        push(part(t, 1));
+        return new_type(Is::Tuple, 0, 0, start);
+    }
     if x.is == Is::FunctionItem {
         let mut result = UNKNOWN;
         if x.b == 1 {
@@ -719,7 +853,7 @@ unsafe fn normal(t: u32) -> u32 {
     if can_keep && old.turn == FACTS_TURN { return old.value; }
     let k = normal_parts(t);
     let answer = if type_(k).is == Is::Projection { search_projection(k) } else { k };
-    if can_keep && ACTIVE_COUNT == 0 {
+    if can_keep && ACTIVE_COUNT == 0 && DEPTH == 0 {
         old.turn = FACTS_TURN;
         old.value = answer;
     }
@@ -766,7 +900,7 @@ unsafe fn projection_value(t: u32) -> u32 {
     let answer = solve(of);
     let found = FOUND_IMPL;
     let arguments = FOUND_ARGUMENTS;
-    if answer == YES && found != 0 {
+    if answer != NO && found != 0 {
         let alias = impl_member(found, Node::TypeAlias, definition(name).name);
         let start = STACK_COUNT;
         if alias != 0 {
@@ -791,9 +925,14 @@ unsafe fn projection_value(t: u32) -> u32 {
         if tree(written).kind != Node::Nothing { return replace(type_from(written, definition(name).tree), k); }
         return 0;
     }
-    go_back(before);
-    if answer == YES || answer == MAYBE { return special_value(k, of); }
-    return 0;
+    if answer == NO {
+        go_back(before);
+        return 0;
+    }
+    // A bound can give the arguments of the trait
+    let now = known_all(k);
+    let special = special_value(now, known_all(of));
+    return if special == 0 { now } else { special };
 }
 
 unsafe fn impl_with_name(of: u32, name: u32) -> u32 {
@@ -872,7 +1011,11 @@ unsafe fn special_value(k: u32, of: u32) -> u32 {
         let mut i = first;
         while i < CONDITIONS_COUNT {
             let c = &*CONDITIONS.add(i as usize);
-            if c.right != 0 && replace(c.left, t) == k { return replace(c.right, t); }
+            if c.right != 0 && normal_parts(replace(c.left, t)) == k { return replace(c.right, t); }
+            if c.right == 0 {
+                let found = equal_above(replace(c.left, t), k, 0);
+                if found != 0 { return found; }
+            }
             i += 1;
         }
     }
@@ -892,10 +1035,7 @@ unsafe fn metadata(t: u32) -> u32 {
     let x = type_(t);
     if x.is == Is::Slice || x.is == Is::Primitive && x.a == K_STR { return primitive(K_USIZE); }
     if x.is == Is::Variable || x.is == Is::Projection || x.is == Is::Opaque { return 0; }
-    if x.is == Is::Parameter {
-        // T: ?Sized is not known
-        return 0;
-    }
+    if x.is == Is::Parameter { return if is_sized(t) { UNIT } else { 0 }; }
     if x.is == Is::Named && definition(x.a).kind == Def::Struct {
         let last = tree(child(definition(x.a).tree, 3)).last;
         if last != 0 { return metadata(normal(replace(type_from(child(last, 1), definition(x.a).tree), t))); }

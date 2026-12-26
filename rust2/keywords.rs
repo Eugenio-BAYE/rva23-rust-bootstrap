@@ -212,9 +212,11 @@ const K_LOCAL_INNER_MACROS: u32 = 198;
 const K_UNSAFE_BINDER: u32 = 199;
 const K_BUILTIN: u32 = 200;
 const K_TYPE_ASCRIBE: u32 = 201;
+const K_UNSTABLE: u32 = 202;
+const K_FEATURE: u32 = 203;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 201] = [
+    let words: [&[u8]; 203] = [
         b"_", b"as", b"break", b"const", b"continue", b"crate", b"else", b"enum",
         b"extern", b"false", b"fn", b"for", b"if", b"impl", b"in", b"let", b"loop",
         b"match", b"mod", b"move", b"mut", b"pub", b"ref", b"return", b"self", b"Self",
@@ -243,7 +245,8 @@ unsafe fn init_names() {
         b"DiscriminantKind", b"Tuple", b"FnOnce", b"FnMut", b"Fn", b"Output", b"out",
         b"lateout", b"inout", b"inlateout", b"sym", b"label", b"options", b"clobber_abi",
         b"field_of", b"format_args_nl", b"ConstParamTy", b"repr", b"packed",
-        b"local_inner_macros", b"unsafe_binder", b"builtin", b"type_ascribe",
+        b"local_inner_macros", b"unsafe_binder", b"builtin", b"type_ascribe", b"unstable",
+        b"feature",
     ];
     let mut i: usize = 0;
     while i < words.len() {

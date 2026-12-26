@@ -114,7 +114,7 @@ enum Node {
     ValuePath, // Path or QualifiedPath
     Binary, // left, right. The value is the operator
     Assign, // place, value
-    AssignOperator, // place, value. The value is the operator without =
+    AssignOperator, // place, value. The value is the operator with =
     Unary, // value. The value is the operator: - ! *
     Reference, // value. Flags MUT, RAW
     Cast, // value, type

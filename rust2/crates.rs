@@ -17,6 +17,8 @@ struct Crate {
     root: u32,
     // Module with the names that are visible everywhere, 0 if there is none
     prelude: u32,
+    // Its trees are after this one, and before the ones of the next crate
+    trees: u32,
 }
 
 struct Setting {
@@ -118,7 +120,7 @@ unsafe fn read_program(path: *mut u8) {
         let word = &text[starts[0]..ends[0]];
         if same_text(word, b"crate") && count == 4 {
             CRATES_COUNT += 1;
-            *crate_(CRATES_COUNT) = Crate { name: name_number(&text[starts[1]..ends[1]]), edition: year(&text[starts[2]..ends[2]]), path: copy_path(&text[starts[3]..ends[3]]), root: 0, prelude: 0 };
+            *crate_(CRATES_COUNT) = Crate { name: name_number(&text[starts[1]..ends[1]]), edition: year(&text[starts[2]..ends[2]]), path: copy_path(&text[starts[3]..ends[3]]), root: 0, prelude: 0, trees: 0 };
         } else if count != 2 {
             stop(b"wrong line in the description of the program");
         } else if same_text(word, b"option") {

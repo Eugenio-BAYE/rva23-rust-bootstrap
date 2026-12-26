@@ -232,6 +232,8 @@ impl Reader<'_> {
 
 struct Sources {
     starts: HashMap<String, (String, Vec<usize>)>,
+    // Places of the blocks
+    blocks: HashSet<String>,
 }
 
 impl Sources {
@@ -256,7 +258,10 @@ impl Sources {
             let start = *starts.get(line.wrapping_sub(1)).unwrap_or(&0);
             start + text[start..].chars().take(column - 1).map(char::len_utf8).sum::<usize>()
         };
-        format!("{} {} {}", short_file(name), at(line, column), at(last_line, last_column))
+        let first = at(line, column);
+        let place = format!("{} {first} {}", short_file(name), at(last_line, last_column));
+        if text[first..].starts_with('{') || text[first..].starts_with("unsafe {") { self.blocks.insert(place.clone()); }
+        place
     }
 }
 
@@ -271,7 +276,7 @@ fn short_file(name: &str) -> String {
 
 fn main() {
     let found = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
-    let mut sources = Sources { starts: HashMap::new() };
+    let mut sources = Sources { starts: HashMap::new(), blocks: HashSet::new() };
     let mut expected: HashMap<String, HashSet<String>> = HashMap::new();
     let mut known: HashMap<String, String> = HashMap::new();
     let mut input = std::io::BufReader::with_capacity(1 << 20, std::io::stdin().lock());
@@ -306,7 +311,12 @@ fn main() {
             None => elsewhere += 1,
             Some(all) if all.contains(name) => same += 1,
             // Constant that rust2 does not compute yet
-            Some(_) if name.contains("; ?]") => later += 1,
+            Some(_) if name.contains('?') => later += 1,
+            // rustc makes a..=b with a function
+            Some(all) if name.starts_with("RangeInclusive<") && all.iter().any(|t| t.starts_with("fn new<")) => same += 1,
+            // The type of a block that changes is at its last value
+            Some(all) if sources.blocks.contains(&place) && all.iter().any(|t| name.trim_start_matches("&").trim_start_matches("mut ") == t || name.split_once("; ").is_some_and(|(a, _)| format!("{a}]") == *t)) => same += 1,
+            Some(all) if all.iter().any(|t| t.contains('?')) => later += 1,
             Some(all) => { wrong += 1; println!("wrong {place} {name}, not {all:?}"); }
         }
     }
