@@ -741,9 +741,10 @@ unsafe fn can_lose_size(from: u32, to: u32) -> bool {
     if is_array_to_slice {
         return unify(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE));
     }
-    let is_to_dyn = to_info.is == Is::Dyn && from_info.is != Is::Variable;
+    let is_to_dyn = to_info.is == Is::Dyn && !is_unknown(from_type);
     if is_to_dyn {
         // The closure can learn its types from the trait
+        let mut of: u32 = 0;
         let mut i: u32 = 0;
         while i < to_info.count && from_info.is != Is::Dyn {
             let last_part = part(to_type, i);
@@ -751,8 +752,15 @@ unsafe fn can_lose_size(from: u32, to: u32) -> bool {
             if type_(last_part).is == Is::TraitUse {
                 push(from_type);
                 push_parts(last_part);
-                let of = new_type(Is::TraitUse, type_(last_part).subject, 0, start);
+                of = new_type(Is::TraitUse, type_(last_part).subject, 0, start);
                 wait(of, 0);
+            }
+            // Name = A in dyn Trait<Name = A>
+            let is_name = type_(last_part).is == Is::Equal && of != 0;
+            if is_name {
+                let name = type_(last_part).subject;
+                let value = part(last_part, EQUAL_TYPE);
+                wait(name_of_use(of, name), value);
             }
             i += 1;
         }

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+#![no_std]
+extern crate alloc;
+use alloc::{
+    alloc::{GlobalAlloc, Layout},
+    boxed::Box,
+};
+use core::fmt::Debug;
+
+struct Bump;
+static mut HEAP: [u64; 1000] = [0; 1000];
+static mut AT: usize = 0;
+unsafe impl GlobalAlloc for Bump {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let start = (AT + layout.align() - 1) & !(layout.align() - 1);
+        AT = start + layout.size();
+        (&raw mut HEAP as *mut u8).add(start)
+    }
+    unsafe fn dealloc(&self, _address: *mut u8, _layout: Layout) {}
+}
+#[global_allocator]
+static BUMP: Bump = Bump;
+#[repr(i8)]
+#[derive(Clone, Copy)]
+enum E8 {
+    A = -3,
+    B = 4,
+}
+#[repr(u64)]
+enum U {
+    A = 0xffff_ffff_ffff_fff0,
+}
+trait T {
+    fn n(&self) -> u64;
+}
+impl T for i32 {
+    fn n(&self) -> u64 {
+        *self as u64 + 40
+    }
+}
+pub fn test() -> u64 {
+    let wide = E8::A as i128 as u128;
+    let mut s = (wide >> 64) as u64 ^ (U::A as i128 >> 64) as u64 ^ E8::B as u64;
+    let f: Box<dyn Fn() -> i64> = Box::new(|| -1);
+    s = s * 31 + f() as u64;
+    let i: Box<dyn Iterator<Item = u8>> = Box::new([1, 2, 3].into_iter());
+    s = s * 31 + i.map(|x| x as u64).sum::<u64>();
+    let d: &dyn Debug = &5;
+    s = s * 31 + alloc::format!("{d:?}").len() as u64;
+    let t: Box<dyn T> = Box::new(4);
+    s = s * 31 + t.n();
+    s * 31 + (i64::MIN / 7) as u64 + (-9i8 / -1) as u64
+}
