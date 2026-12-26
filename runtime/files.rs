@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// Files. Most of the functions only call Linux with the same arguments.
+// Files. Linux only has the functions with a directory, such as openat, so the other ones
+// give it HERE.
 
+use crate::direct::{close, fcntl};
+use crate::memory::malloc;
 use crate::{linux, linux_result};
+use core::ptr::null_mut;
 
 const LINUX_GETCWD: u64 = 17;
-const LINUX_DUP: u64 = 23;
-const LINUX_FCNTL: u64 = 25;
+const LINUX_DUP3: u64 = 24;
+const LINUX_MKDIRAT: u64 = 34;
 const LINUX_UNLINKAT: u64 = 35;
+const LINUX_SYMLINKAT: u64 = 36;
+const LINUX_FCHMODAT: u64 = 53;
+const LINUX_FCHOWNAT: u64 = 54;
 const LINUX_OPENAT: u64 = 56;
-const LINUX_CLOSE: u64 = 57;
-const LINUX_LSEEK: u64 = 62;
-const LINUX_READ: u64 = 63;
-const LINUX_WRITE: u64 = 64;
-const LINUX_WRITEV: u64 = 66;
 const LINUX_PPOLL: u64 = 73;
-const LINUX_FSTAT: u64 = 80;
+const LINUX_READLINKAT: u64 = 78;
+const LINUX_FSTATAT: u64 = 79;
+const LINUX_UTIMENSAT: u64 = 88;
+const LINUX_RECVFROM: u64 = 207;
+const LINUX_RENAMEAT2: u64 = 276;
 
 // Paths start in the current directory
 const HERE: u64 = -100i64 as u64;
+
+// Flags of the functions with a directory
+const NOT_BEHIND_LINK: u64 = 0x100;
+const DIRECTORY: u64 = 0x200;
+
+const GET_FLAGS: i32 = 1;
+// Open a file only for its path, without a right to read it. 0x80000: not for the programs
+// that this one starts
+const ONLY_PATH: i32 = 0x200000 | 0x80000;
+const PATH_MAX: usize = 4096;
+const LINK_MAX: usize = 32;
 
 #[repr(C)]
 struct Time {
@@ -33,64 +50,145 @@ pub unsafe extern "C" fn open64(path: *const u8, flags: i32, mode: i64) -> i32 {
     unsafe { linux_result(linux(LINUX_OPENAT, arguments)) as i32 }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn close(file: i32) -> i32 {
-    unsafe { linux_result(linux(LINUX_CLOSE, [file as u64, 0, 0, 0, 0, 0])) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn dup(file: i32) -> i32 {
-    unsafe { linux_result(linux(LINUX_DUP, [file as u64, 0, 0, 0, 0, 0])) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn fcntl(file: i32, command: i32, argument: i64) -> i32 {
-    let arguments = [file as u64, command as u64, argument as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_FCNTL, arguments)) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn read(file: i32, to: *mut u8, size: usize) -> isize {
-    let arguments = [file as u64, to as u64, size as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_READ, arguments)) as isize }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn write(file: i32, from: *const u8, size: usize) -> isize {
-    let arguments = [file as u64, from as u64, size as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_WRITE, arguments)) as isize }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn writev(file: i32, parts: *const u8, count: i32) -> isize {
-    let arguments = [file as u64, parts as u64, count as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_WRITEV, arguments)) as isize }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn lseek64(file: i32, distance: i64, from: i32) -> i64 {
-    let arguments = [file as u64, distance as u64, from as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_LSEEK, arguments)) }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn fstat64(file: i32, to: *mut u8) -> i32 {
-    unsafe { linux_result(linux(LINUX_FSTAT, [file as u64, to as u64, 0, 0, 0, 0])) as i32 }
+// A Linux call with a path that starts in the current directory
+unsafe fn here(number: u64, path: *const u8, second: u64, third: u64) -> i64 {
+    unsafe { linux_result(linux(number, [HERE, path as u64, second, third, 0, 0])) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn unlink(path: *const u8) -> i32 {
-    unsafe { linux_result(linux(LINUX_UNLINKAT, [HERE, path as u64, 0, 0, 0, 0])) as i32 }
+    unsafe { here(LINUX_UNLINKAT, path, 0, 0) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rmdir(path: *const u8) -> i32 {
+    unsafe { here(LINUX_UNLINKAT, path, DIRECTORY, 0) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkdir(path: *const u8, rights: u32) -> i32 {
+    unsafe { here(LINUX_MKDIRAT, path, rights as u64, 0) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn chmod(path: *const u8, rights: u32) -> i32 {
+    unsafe { here(LINUX_FCHMODAT, path, rights as u64, 0) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn chown(path: *const u8, user: u32, group: u32) -> i32 {
+    unsafe { here(LINUX_FCHOWNAT, path, user as u64, group as u64) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lchown(path: *const u8, user: u32, group: u32) -> i32 {
+    let arguments = [
+        HERE,
+        path as u64,
+        user as u64,
+        group as u64,
+        NOT_BEHIND_LINK,
+        0,
+    ];
+    unsafe { linux_result(linux(LINUX_FCHOWNAT, arguments)) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn stat64(path: *const u8, to: *mut u8) -> i32 {
+    unsafe { here(LINUX_FSTATAT, path, to as u64, 0) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lstat64(path: *const u8, to: *mut u8) -> i32 {
+    unsafe { here(LINUX_FSTATAT, path, to as u64, NOT_BEHIND_LINK) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn readlink(path: *const u8, to: *mut u8, size: usize) -> isize {
+    unsafe { here(LINUX_READLINKAT, path, to as u64, size as u64) as isize }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn futimens(file: i32, times: *const u8) -> i32 {
+    let arguments = [file as u64, 0, times as u64, 0, 0, 0];
+    unsafe { linux_result(linux(LINUX_UTIMENSAT, arguments)) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rename(from: *const u8, to: *const u8) -> i32 {
+    unsafe { here(LINUX_RENAMEAT2, from, HERE, to as u64) as i32 }
+}
+
+// The first path is only a text, so it has no directory
+#[no_mangle]
+pub unsafe extern "C" fn symlink(text: *const u8, path: *const u8) -> i32 {
+    let arguments = [text as u64, HERE, path as u64, 0, 0, 0];
+    unsafe { linux_result(linux(LINUX_SYMLINKAT, arguments)) as i32 }
+}
+
+// Unlike dup2, dup3 refuses two equal numbers
+#[no_mangle]
+pub unsafe extern "C" fn dup2(file: i32, wanted: i32) -> i32 {
+    if file == wanted {
+        let is_open = unsafe { fcntl(file, GET_FLAGS, 0) } != -1;
+        return if is_open { wanted } else { -1 };
+    }
+    unsafe { linux_result(linux(LINUX_DUP3, [file as u64, wanted as u64, 0, 0, 0, 0])) as i32 }
+}
+
+// The path without links: Linux gives it for a file that is open
+#[no_mangle]
+pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
+    let file = unsafe { open64(path, ONLY_PATH, 0) };
+    if file == -1 {
+        return null_mut();
+    }
+    let mut link = [0; LINK_MAX];
+    let start = b"/proc/self/fd/";
+    link[..start.len()].copy_from_slice(start);
+    write_number(&mut link[start.len()..], file as u32);
+    // The caller frees the result
+    let result = if to.is_null() {
+        unsafe { malloc(PATH_MAX) }
+    } else {
+        to
+    };
+    if result.is_null() {
+        unsafe { close(file) };
+        return null_mut();
+    }
+    let size = unsafe { readlink(link.as_ptr(), result, PATH_MAX - 1) };
+    unsafe { close(file) };
+    if size == -1 {
+        return null_mut();
+    }
+    unsafe { *result.offset(size) = 0 }
+    result
+}
+
+// In decimal
+fn write_number(to: &mut [u8], number: u32) {
+    let mut digits_count = 1;
+    while number / 10u32.pow(digits_count) > 0 {
+        digits_count += 1;
+    }
+    let mut rest = number;
+    for place in (0..digits_count as usize).rev() {
+        to[place] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn recv(socket: i32, to: *mut u8, size: usize, flags: i32) -> isize {
+    let arguments = [socket as u64, to as u64, size as u64, flags as u64, 0, 0];
+    unsafe { linux_result(linux(LINUX_RECVFROM, arguments)) as isize }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getcwd(to: *mut u8, size: usize) -> *mut u8 {
     let result = unsafe { linux_result(linux(LINUX_GETCWD, [to as u64, size as u64, 0, 0, 0, 0])) };
-    if result == -1 {
-        core::ptr::null_mut()
-    } else {
-        to
-    }
+    if result == -1 { null_mut() } else { to }
 }
 
 // A time below 0 waits without an end

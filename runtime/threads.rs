@@ -15,8 +15,9 @@
 //
 // A key is a number that std asks for, and each thread has its own value for it.
 
+use crate::direct::munmap;
 use crate::lock::Lock;
-use crate::memory::{munmap, new_area, protect};
+use crate::memory::{new_area, protect};
 use crate::{linux, linux_result};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -24,7 +25,6 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 const LINUX_EXIT_THREAD: u64 = 93;
 const LINUX_FUTEX: u64 = 98;
 const LINUX_GET_PROCESSORS: u64 = 123;
-const LINUX_YIELD: u64 = 124;
 const LINUX_PRCTL: u64 = 167;
 
 const FUTEX_WAIT: u64 = 0;
@@ -302,11 +302,6 @@ pub unsafe extern "C" fn pthread_self() -> usize {
 pub unsafe extern "C" fn pthread_setname_np(_thread: usize, name: *const u8) -> i32 {
     let arguments = [PRCTL_SET_NAME, name as u64, 0, 0, 0, 0];
     unsafe { -linux(LINUX_PRCTL, arguments) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn sched_yield() -> i32 {
-    unsafe { linux_result(linux(LINUX_YIELD, [0; 6])) as i32 }
 }
 
 // The settings of a new thread: only the size of its stack

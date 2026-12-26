@@ -3,15 +3,14 @@
 
 // The process: its arguments, its end, its signals and the time.
 
+use crate::direct::{getpid, wait4};
 use crate::{linux, linux_result};
+use core::ffi::CStr;
 
 const LINUX_EXIT_GROUP: u64 = 94;
-const LINUX_CLOCK_GETTIME: u64 = 113;
 const LINUX_CLOCK_NANOSLEEP: u64 = 115;
 const LINUX_KILL: u64 = 129;
-const LINUX_SIGALTSTACK: u64 = 132;
 const LINUX_RT_SIGACTION: u64 = 134;
-const LINUX_GETPID: u64 = 172;
 const LINUX_PPOLL: u64 = 73;
 
 const SIGNAL_ABORT: u64 = 6;
@@ -99,11 +98,6 @@ pub unsafe extern "C" fn syscall(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn getpid() -> i32 {
-    unsafe { linux(LINUX_GETPID, [0; 6]) as i32 }
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn _exit(code: i32) -> ! {
     loop {
         unsafe { linux(LINUX_EXIT_GROUP, [code as u64, 0, 0, 0, 0, 0]) };
@@ -123,16 +117,87 @@ pub unsafe extern "C" fn abort() -> ! {
     }
 }
 
+const LINUX_CLONE: u64 = 220;
+const LINUX_EXECVE: u64 = 221;
+// Linux sends this signal to the first process when the new one ends
+const SIGNAL_CHILD: u64 = 17;
+
+// The new process has a copy of all the memory, with the stack: it continues here too, with
+// the result 0
+#[no_mangle]
+pub unsafe extern "C" fn fork() -> i32 {
+    unsafe { linux_result(linux(LINUX_CLONE, [SIGNAL_CHILD, 0, 0, 0, 0, 0])) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn waitpid(process: i32, status: *mut i32, flags: i32) -> i32 {
+    unsafe { wait4(process, status, flags, core::ptr::null_mut()) }
+}
+
+const DEFAULT_DIRECTORIES: &CStr = c"/bin:/usr/bin";
+const PATH_MAX: usize = 4096;
+const ERROR_NO_FILE: i64 = -2;
+const ERROR_NO_PERMISSION: i64 = -13;
+const ERROR_NOT_A_DIRECTORY: i64 = -20;
+
+// Become the program at this path. The result is an error, because there is no way back
+unsafe fn execute(path: *const u8, arguments: *const *const u8) -> i64 {
+    unsafe {
+        let all = [path as u64, arguments as u64, environ as u64, 0, 0, 0];
+        linux(LINUX_EXECVE, all)
+    }
+}
+
+// A name without / is searched in the directories of the variable PATH
+#[no_mangle]
+pub unsafe extern "C" fn execvp(name: *const u8, arguments: *const *const u8) -> i32 {
+    let text = unsafe { CStr::from_ptr(name) }.to_bytes();
+    if text.contains(&b'/') {
+        return unsafe { linux_result(execute(name, arguments)) as i32 };
+    }
+    let given = unsafe { getenv(c"PATH".as_ptr()) };
+    let directories = if given.is_null() {
+        DEFAULT_DIRECTORIES
+    } else {
+        unsafe { CStr::from_ptr(given) }
+    };
+    let mut error = ERROR_NO_FILE;
+    for directory in directories.to_bytes().split(|character| *character == b':') {
+        let mut path = [0; PATH_MAX];
+        let size = directory.len() + 1 + text.len();
+        // The path ends with a 0
+        if text.is_empty() || size >= PATH_MAX {
+            continue;
+        }
+        path[..directory.len()].copy_from_slice(directory);
+        path[directory.len()] = b'/';
+        path[directory.len() + 1..size].copy_from_slice(text);
+        // An empty name in PATH is the current directory
+        let start = if directory.is_empty() { 1 } else { 0 };
+        let this_error = unsafe { execute(&raw const path[start], arguments) };
+        let is_not_here = this_error == ERROR_NO_FILE || this_error == ERROR_NOT_A_DIRECTORY;
+        if is_not_here {
+            continue;
+        }
+        error = this_error;
+        if error != ERROR_NO_PERMISSION {
+            break;
+        }
+    }
+    unsafe { linux_result(error) as i32 }
+}
+
+// std uses posix_spawn if the GNU library is recent enough. With this answer, it uses fork
+// and execvp
+#[no_mangle]
+pub unsafe extern "C" fn gnu_get_libc_version() -> *const u8 {
+    c"0.0".as_ptr()
+}
+
 // Wait for a signal
 #[no_mangle]
 pub unsafe extern "C" fn pause() -> i32 {
     unsafe { linux_result(linux(LINUX_PPOLL, [0; 6])) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn clock_gettime(clock: i32, to: *mut u8) -> i32 {
-    let arguments = [clock as u64, to as u64, 0, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_CLOCK_GETTIME, arguments)) as i32 }
 }
 
 // Unlike the other functions, the result is the number of the error
@@ -210,12 +275,6 @@ pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
         return SIGNAL_ERROR;
     }
     old.handler
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn sigaltstack(stack: *const u8, old: *mut u8) -> i32 {
-    let arguments = [stack as u64, old as u64, 0, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_SIGALTSTACK, arguments)) as i32 }
 }
 
 // The names of functions for the text of a panic are not known: there is no function in the

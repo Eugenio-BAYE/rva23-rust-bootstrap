@@ -195,35 +195,3 @@ pub unsafe extern "C" fn free(address: *mut u8) {
     }
     HEAP_LOCK.unlock();
 }
-
-#[no_mangle]
-pub unsafe extern "C" fn mmap64(
-    address: *mut u8,
-    size: usize,
-    rights: i32,
-    flags: i32,
-    file: i32,
-    from: i64,
-) -> *mut u8 {
-    let arguments = [
-        address as u64,
-        size as u64,
-        rights as u64,
-        flags as u64,
-        file as u64,
-        from as u64,
-    ];
-    unsafe { linux_result(linux(LINUX_MMAP, arguments)) as *mut u8 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn munmap(address: *mut u8, size: usize) -> i32 {
-    let arguments = [address as u64, size as u64, 0, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_MUNMAP, arguments)) as i32 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn mprotect(address: *mut u8, size: usize, rights: i32) -> i32 {
-    let arguments = [address as u64, size as u64, rights as u64, 0, 0, 0];
-    unsafe { linux_result(linux(LINUX_MPROTECT, arguments)) as i32 }
-}
