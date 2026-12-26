@@ -8,3 +8,14 @@
 127 fn entry() -> u64 { let a: u8 = !0 >> 1; return a as u64; }
 63 fn entry() -> u64 { return -1 as i64 as u64 >> 58; }
 9 static mut A: u8 = 0; unsafe fn at(s: *mut u8) -> *mut u8 { return s; } unsafe fn entry() -> u64 { let p: *mut u8 = syscall(222, 0, 4096, 3, 34, -1 as i64 as u64, 0) as *mut u8; *p.add((*at(b"\0abcd".as_ptr() as *mut u8)) as usize) = *at(b"\tefghijklmn".as_ptr() as *mut u8) + *at(b"\0".as_ptr() as *mut u8); return *p as u64; }
+5 fn entry() -> u64 { loop { return 5; } }
+9 const A: u64 = B * 2 + 1; const B: u64 = 4; fn entry() -> u64 { return A; }
+200 fn entry() -> u64 { let mut a = 100; a += 100; let b: u8 = a; return b as u64; }
+1 fn entry() -> u64 { let a = 2147483647; if a + 1 < 0 { return 1; } return 2; }
+44 fn entry() -> u64 { let a: u16 = 300; return a as u8 as u64; }
+3 fn entry() -> u64 { /* a /* b */ c */ return 3u64; }
+7 fn f() -> u64 { return 6; } fn entry() -> u64 { let a = f(); let b = a; return b + 1; }
+255 fn entry() -> u64 { return (!0 >> 1) as u64 >> 56; }
+127 fn entry() -> u64 { return (!0) as u64 >> 1 >> 56; }
+1 fn entry() -> u64 { if 1 << 31 < 0 { return 1; } return 2; }
+4 fn entry() -> u64 { let mut v = 1; v <<= 2; let w: i64 = v; return (v << 40 | 5) as i64 as u64 >> 40; }

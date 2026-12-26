@@ -3,7 +3,8 @@
 
 // rust1 for RISC-V Linux. Usage: rust1 input output
 // Compiles a part of Rust to an executable. Written in the language of rust0.
-// The source is read three times: names and types, sizes, then the real code.
+// The source is read several times: names and types, the types of the numbers,
+// the sizes, then the real code.
 // Generated code: RV64IMC, the result is in a0, s0 is the frame. Overflow is
 // not detected, addresses and places in the frame use it.
 
@@ -138,12 +139,10 @@ static mut W_UNSAFE: u64 = 0;
 static mut W_STATIC: u64 = 0;
 static mut W_TRUE: u64 = 0;
 static mut W_FALSE: u64 = 0;
+static mut W_LOOP: u64 = 0;
+static mut W_CONST: u64 = 0;
 static mut LAST_KEYWORD: u64 = 0;
-static mut W_U64: u64 = 0;
-static mut W_I64: u64 = 0;
-static mut W_U8: u64 = 0;
-static mut W_BOOL: u64 = 0;
-static mut W_USIZE: u64 = 0;
+static mut FIRST_TYPE: u64 = 0;
 static mut W_ENTRY: u64 = 0;
 static mut W_SYSCALL: u64 = 0;
 static mut W_ADD: u64 = 0;
@@ -167,12 +166,21 @@ unsafe fn init_names() {
     W_STATIC = word(b"static\0".as_ptr() as *mut u8);
     W_TRUE = word(b"true\0".as_ptr() as *mut u8);
     W_FALSE = word(b"false\0".as_ptr() as *mut u8);
+    W_LOOP = word(b"loop\0".as_ptr() as *mut u8);
+    W_CONST = word(b"const\0".as_ptr() as *mut u8);
     LAST_KEYWORD = NAMES;
-    W_U64 = word(b"u64\0".as_ptr() as *mut u8);
-    W_I64 = word(b"i64\0".as_ptr() as *mut u8);
-    W_U8 = word(b"u8\0".as_ptr() as *mut u8);
-    W_BOOL = word(b"bool\0".as_ptr() as *mut u8);
-    W_USIZE = word(b"usize\0".as_ptr() as *mut u8);
+    // In the order of the types
+    FIRST_TYPE = word(b"u8\0".as_ptr() as *mut u8);
+    word(b"u16\0".as_ptr() as *mut u8);
+    word(b"u32\0".as_ptr() as *mut u8);
+    word(b"u64\0".as_ptr() as *mut u8);
+    word(b"usize\0".as_ptr() as *mut u8);
+    word(b"i8\0".as_ptr() as *mut u8);
+    word(b"i16\0".as_ptr() as *mut u8);
+    word(b"i32\0".as_ptr() as *mut u8);
+    word(b"i64\0".as_ptr() as *mut u8);
+    word(b"isize\0".as_ptr() as *mut u8);
+    word(b"bool\0".as_ptr() as *mut u8);
     W_ENTRY = word(b"entry\0".as_ptr() as *mut u8);
     W_SYSCALL = word(b"syscall\0".as_ptr() as *mut u8);
     W_ADD = word(b"add\0".as_ptr() as *mut u8);
@@ -180,7 +188,8 @@ unsafe fn init_names() {
 }
 
 // Tokens. VALUE is the number of a word, the value of a number or a character,
-// or the code of a symbol: first character + second character * 256.
+// or the code of a symbol: first character + second * 256 + third * 65536.
+// SUFFIX is the type written after a number, INTEGER if there is none.
 // For a string, the text is between TOKEN_START + 2 and POSITION - 1
 
 static mut END: u64 = 0;
@@ -191,6 +200,7 @@ static mut STRING: u64 = 4;
 static mut SYMBOL: u64 = 5;
 static mut KIND: u64 = 0;
 static mut VALUE: u64 = 0;
+static mut SUFFIX: u64 = 0;
 
 unsafe fn is_digit(c: u8) -> bool {
     return c >= b'0' && c <= b'9';
@@ -208,6 +218,24 @@ unsafe fn after() -> u8 {
     return *SOURCE.add(POSITION + 1);
 }
 
+// Comments with /* can be inside each other
+unsafe fn skip_comment() {
+    let mut depth: u64 = 0;
+    while true {
+        if current() == 0 { fail(b"comment without end\0".as_ptr() as *mut u8); }
+        if current() == b'/' && after() == b'*' {
+            depth = depth + 1;
+            POSITION = POSITION + 2;
+        } else if current() == b'*' && after() == b'/' {
+            depth = depth - 1;
+            POSITION = POSITION + 2;
+            if depth == 0 { return; }
+        } else {
+            POSITION = POSITION + 1;
+        }
+    }
+}
+
 unsafe fn skip_spaces() {
     while true {
         let c: u8 = current();
@@ -215,6 +243,8 @@ unsafe fn skip_spaces() {
             POSITION = POSITION + 1;
         } else if c == b'/' && after() == b'/' {
             while current() != b'\n' && current() != 0 { POSITION = POSITION + 1; }
+        } else if c == b'/' && after() == b'*' {
+            skip_comment();
         } else {
             return;
         }
@@ -232,9 +262,18 @@ unsafe fn hex_value(c: u8) -> u64 {
 unsafe fn read_number() {
     KIND = NUMBER;
     VALUE = 0;
+    SUFFIX = 0;
     let hex: bool = current() == b'0' && after() == b'x';
     if hex { POSITION = POSITION + 2; }
     while is_word(current()) {
+        if current() == b'u' || current() == b'i' {
+            let start: usize = POSITION;
+            while is_word(current()) { POSITION = POSITION + 1; }
+            let w: u64 = name_number(SOURCE.add(start), POSITION - start);
+            if w < FIRST_TYPE || w >= FIRST_TYPE + 10 { fail(b"wrong digit\0".as_ptr() as *mut u8); }
+            SUFFIX = w - FIRST_TYPE + 1;
+            return;
+        }
         if current() != b'_' {
             let digit: u64 = hex_value(current());
             let old: u64 = VALUE;
@@ -274,7 +313,9 @@ unsafe fn two(a: u8, b: u8) -> u64 {
 }
 
 unsafe fn is_pair(a: u8, b: u8) -> bool {
-    if b == b'=' { return a == b'=' || a == b'!' || a == b'<' || a == b'>'; }
+    if b == b'=' {
+        return a == b'=' || a == b'!' || a == b'<' || a == b'>' || a == b'+' || a == b'-' || a == b'*' || a == b'/' || a == b'%' || a == b'&' || a == b'|' || a == b'^';
+    }
     if a == b'-' && b == b'>' { return true; }
     return a == b && (a == b'&' || a == b'|' || a == b'<' || a == b'>');
 }
@@ -311,6 +352,10 @@ unsafe fn next() {
         if is_pair(c, current()) {
             VALUE = two(c, current());
             POSITION = POSITION + 1;
+            if (VALUE == two(b'<', b'<') || VALUE == two(b'>', b'>')) && current() == b'=' {
+                VALUE = VALUE | 0x3D0000; // '='
+                POSITION = POSITION + 1;
+            }
         }
     }
 }
@@ -361,16 +406,20 @@ unsafe fn new_name() -> u64 {
     return n;
 }
 
-// Types. INTEGER is a number that does not have its type yet
+// Types. INTEGER is a number that does not have its type yet. The order is the
+// one of init_names
 
 static mut INTEGER: u64 = 0;
-static mut U64: u64 = 1;
-static mut I64: u64 = 2;
-static mut U8: u64 = 3;
-static mut BOOL: u64 = 4;
+static mut U8: u64 = 1;
+static mut U64: u64 = 4;
 static mut USIZE: u64 = 5;
-static mut UNIT: u64 = 6;
-static mut TYPES: u64 = 7;
+static mut I8: u64 = 6;
+static mut I32: u64 = 8;
+static mut I64: u64 = 9;
+static mut ISIZE: u64 = 10;
+static mut BOOL: u64 = 11;
+static mut UNIT: u64 = 12;
+static mut TYPES: u64 = 13;
 // For a pointer, the type that it points to + 1. 0 for the other types
 static mut TYPE_TARGET: *mut u64 = 0 as *mut u64;
 
@@ -396,20 +445,30 @@ unsafe fn target(t: u64) -> u64 {
 }
 
 unsafe fn is_integer(t: u64) -> bool {
-    return t == INTEGER || t == U64 || t == I64 || t == U8 || t == USIZE;
+    return t <= ISIZE;
 }
 
 unsafe fn is_signed(t: u64) -> bool {
-    return t == INTEGER || t == I64;
+    return t == INTEGER || t >= I8 && t <= ISIZE;
 }
 
-unsafe fn is_byte(t: u64) -> bool {
-    return t == U8 || t == BOOL;
+// The size of a type is 1 << size_shift bytes
+unsafe fn size_shift(t: u64) -> u64 {
+    if t == BOOL { return 0; }
+    if t >= U8 && t < U8 + 3 { return t - U8; }
+    if t >= I8 && t < I8 + 3 { return t - I8; }
+    return 3;
+}
+
+unsafe fn bits(t: u64) -> u64 {
+    return 8 << size_shift(t);
 }
 
 // Make sure that a number is not too big for its type
 unsafe fn check_number(v: u64, t: u64) {
-    if t == U8 && v > 255 || t == I64 && v >> 63 != 0 { fail(b"number too big\0".as_ptr() as *mut u8); }
+    let mut max: u64 = !0 >> 64 - bits(t);
+    if is_signed(t) { max = max >> 1; }
+    if t != INTEGER && v > max { fail(b"number too big\0".as_ptr() as *mut u8); }
 }
 
 unsafe fn read_type() -> u64 {
@@ -417,13 +476,10 @@ unsafe fn read_type() -> u64 {
         if !accept_word(W_MUT) { fail(b"mut expected\0".as_ptr() as *mut u8); }
         return pointer_to(read_type());
     }
-    if accept_word(W_U64) { return U64; }
-    if accept_word(W_I64) { return I64; }
-    if accept_word(W_U8) { return U8; }
-    if accept_word(W_BOOL) { return BOOL; }
-    if accept_word(W_USIZE) { return USIZE; }
-    fail(b"type expected\0".as_ptr() as *mut u8);
-    return 0;
+    if KIND != WORD || VALUE < FIRST_TYPE || VALUE > FIRST_TYPE + 10 { fail(b"type expected\0".as_ptr() as *mut u8); }
+    let t: u64 = VALUE - FIRST_TYPE + 1;
+    next();
+    return t;
 }
 
 // Make sure that both types are the same, and return it
@@ -435,27 +491,34 @@ unsafe fn same_type(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// Symbols: functions and statics first, then the variables of the function
+// Symbols: functions, statics and constants first, then the variables of the function
 
 static mut LOCAL: u64 = 1;
 static mut FUNCTION: u64 = 2;
 static mut STATIC: u64 = 3;
+static mut CONSTANT: u64 = 4;
 static mut SYMBOLS: usize = 1;
 static mut GLOBALS: usize = 1;
 static mut SYMBOL_NAME: *mut u64 = 0 as *mut u64;
 static mut SYMBOL_KIND: *mut u64 = 0 as *mut u64;
 // Type of a variable, or of the result of a function
 static mut SYMBOL_TYPE: *mut u64 = 0 as *mut u64;
-// Place in the frame, address in the file or place in the statics
+// Place in the frame, address in the file, place in the statics or, for a
+// constant, the place of its value in the source
 static mut SYMBOL_VALUE: *mut u64 = 0 as *mut u64;
-// First parameter in PARAMETER_TYPE, and count
+// First parameter in PARAMETER_TYPE, and count. For a variable, number of its let
 static mut SYMBOL_PARAMETERS: *mut u64 = 0 as *mut u64;
 static mut SYMBOL_COUNT: *mut u64 = 0 as *mut u64;
 static mut PARAMETERS: u64 = 0;
 static mut PARAMETER_TYPE: *mut u64 = 0 as *mut u64;
-// Function or static of each name, 0 if there is none
+// Function, static or constant of each name, 0 if there is none
 static mut GLOBAL_OF_NAME: *mut u64 = 0 as *mut u64;
 static mut STATICS: usize = 0;
+// Type of each let without a type. INTEGER while it is not known: when the
+// variable is used as another type, CHANGED asks to compile again with it
+static mut LETS: usize = 0;
+static mut LET_TYPE: *mut u64 = 0 as *mut u64;
+static mut CHANGED: u64 = 0;
 static mut STATIC_VALUE: *mut u64 = 0 as *mut u64;
 
 unsafe fn init_tables() {
@@ -469,6 +532,7 @@ unsafe fn init_tables() {
     PARAMETER_TYPE = alloc_words(0x10000);
     GLOBAL_OF_NAME = alloc_words(0x10000);
     STATIC_VALUE = alloc_words(0x10000);
+    LET_TYPE = alloc_words(0x10000);
 }
 
 unsafe fn add_symbol(name: u64, kind: u64, t: u64, value: u64) -> usize {
@@ -504,6 +568,11 @@ unsafe fn find(name: u64) -> usize {
     let s: u64 = *GLOBAL_OF_NAME.add(name as usize);
     if s == 0 { fail(b"unknown name\0".as_ptr() as *mut u8); }
     return s as usize;
+}
+
+unsafe fn set_let_type(l: u64, t: u64) {
+    *LET_TYPE.add(l as usize) = t;
+    CHANGED = 1;
 }
 
 // Output. The code is loaded at 0x10000. The statics follow it in the file, and
@@ -637,18 +706,23 @@ unsafe fn emit_goto_if_true(l: usize) {
 
 static mut PLACE: u64 = 0;
 static mut PLACE_VALUE: u64 = 0;
+// Number of the let of the last variable without a type, 0 if there was none.
+// There is none when the source is read for the last time
+static mut UNKNOWN_LET: u64 = 0;
+// Count of the operators with two sides
+static mut OPERATORS: u64 = 0;
+static mut CONSTANT_DEPTH: u64 = 0;
+
+// Place of the type in the code of a load or a store
+unsafe fn load_code(t: u64) -> u64 {
+    let mut code: u64 = size_shift(t);
+    if code < 3 && !is_signed(t) { code = code + 4; }
+    return code << 12;
+}
 
 unsafe fn load(t: u64) {
-    if PLACE == 1 {
-        if is_byte(t) { emit4(0x54503); } else { emit2(0x6108); } // lbu, c.ld a0,0(a0)
-    }
-    if PLACE == 2 {
-        if is_byte(t) {
-            emit_frame(0x44503, 0x2C503, PLACE_VALUE); // lbu a0
-        } else {
-            emit_frame(0x43503, 0x2B503, PLACE_VALUE); // ld a0
-        }
-    }
+    if PLACE == 1 { emit4(0x50503 + load_code(t)); } // lb a0,0(a0)
+    if PLACE == 2 { emit_frame(0x40503 + load_code(t), 0x28503 + load_code(t), PLACE_VALUE); } // lb a0
     PLACE = 0;
 }
 
@@ -699,8 +773,41 @@ unsafe fn string() -> u64 {
     return pointer_to(U8);
 }
 
+unsafe fn number_type(v: u64, suffix: u64, want: u64) -> u64 {
+    let mut t: u64 = INTEGER;
+    if is_integer(want) { t = want; }
+    if suffix != INTEGER { t = suffix; }
+    check_number(v, t);
+    return t;
+}
+
+// The value of a constant is compiled each time that it is used
+unsafe fn constant(s: usize) -> u64 {
+    let t: u64 = *SYMBOL_TYPE.add(s);
+    let end: usize = TOKEN_START;
+    CONSTANT_DEPTH = CONSTANT_DEPTH + 1;
+    if CONSTANT_DEPTH > 100 { fail(b"constant that uses itself\0".as_ptr() as *mut u8); }
+    rewind(*SYMBOL_VALUE.add(s) as usize);
+    same_type(t, expression(0, t));
+    CONSTANT_DEPTH = CONSTANT_DEPTH - 1;
+    rewind(end);
+    return t;
+}
+
+unsafe fn variable(s: usize, want: u64) -> u64 {
+    let t: u64 = *SYMBOL_TYPE.add(s);
+    PLACE = 2;
+    PLACE_VALUE = *SYMBOL_VALUE.add(s);
+    if t != INTEGER { return t; }
+    UNKNOWN_LET = *SYMBOL_PARAMETERS.add(s);
+    if want == INTEGER || !is_integer(want) { return t; }
+    set_let_type(UNKNOWN_LET, want);
+    return want;
+}
+
 unsafe fn primary(want: u64) -> u64 {
     let v: u64 = VALUE;
+    let suffix: u64 = SUFFIX;
     PLACE = 0;
     if accept(b'(') {
         let t: u64 = expression(0, want);
@@ -710,9 +817,7 @@ unsafe fn primary(want: u64) -> u64 {
     if KIND == NUMBER {
         next();
         emit_number(v);
-        if !is_integer(want) { return INTEGER; }
-        check_number(v, want);
-        return want;
+        return number_type(v, suffix, want);
     }
     if KIND == CHARACTER {
         next();
@@ -734,11 +839,10 @@ unsafe fn primary(want: u64) -> u64 {
     if kind == STATIC {
         emit_address(STATICS_START as u64 + 0x1000 + *SYMBOL_VALUE.add(s));
         PLACE = 1;
-    } else {
-        PLACE = 2;
-        PLACE_VALUE = *SYMBOL_VALUE.add(s);
+        return *SYMBOL_TYPE.add(s);
     }
-    return *SYMBOL_TYPE.add(s);
+    if kind == CONSTANT { return constant(s); }
+    return variable(s, want);
 }
 
 unsafe fn postfix(want: u64) -> u64 {
@@ -751,7 +855,7 @@ unsafe fn postfix(want: u64) -> u64 {
         expect(b'(');
         same_type(USIZE, expression(0, USIZE));
         expect(b')');
-        if !is_byte(item) { emit2(0x50E); } // c.slli a0,3
+        if size_shift(item) > 0 { emit2(0x502 + (size_shift(item) << 2)); } // c.slli a0
         emit_pop(1);
         emit2(0x952E); // c.add a0,a1
     }
@@ -770,27 +874,30 @@ unsafe fn unary(want: u64) -> u64 {
         load(t);
         if t == BOOL {
             emit4(0x154513); // xori a0,a0,1
-        } else if t == U8 {
-            emit4(0xFF54513); // xori a0,a0,255
         } else {
             if !is_integer(t) { fail(b"wrong type for !\0".as_ptr() as *mut u8); }
             emit4(low(0xFFF) | 0x54513); // xori a0,a0,-1
+            keep_size(t);
         }
         return t;
     }
     if accept(b'-') {
-        if KIND == NUMBER && is_signed(want) {
+        if KIND == NUMBER {
             // The lowest number is one further than the highest
-            if VALUE > 0 { check_number(VALUE - 1, want); }
+            let mut v: u64 = VALUE;
+            if v > 0 { v = v - 1; }
+            let n: u64 = number_type(v, SUFFIX, want);
+            if !is_signed(n) { fail(b"wrong type for -\0".as_ptr() as *mut u8); }
             emit_number(0 - VALUE);
             next();
             PLACE = 0;
-            return want;
+            return n;
         }
         let t: u64 = unary(want);
         load(t);
         if !is_signed(t) { fail(b"wrong type for -\0".as_ptr() as *mut u8); }
         emit4(0x40A00533); // sub a0,x0,a0
+        keep_size(t);
         return t;
     }
     return postfix(want);
@@ -812,8 +919,18 @@ unsafe fn precedence() -> u64 {
     return 0;
 }
 
-unsafe fn keep_byte(t: u64) {
-    if t == U8 { emit4(0xFF57513); } // andi a0,a0,255
+// Cut a0 to the size of its type
+unsafe fn keep_size(t: u64) {
+    let size: u64 = bits(t);
+    if t == BOOL || size == 64 { return; }
+    if t == U8 {
+        emit4(0xFF57513); // andi a0,a0,255
+    } else if t == I32 {
+        emit2(0x2501); // c.addiw a0,0
+    } else {
+        emit4((64 - size) << 20 | 0x51513); // slli a0,a0
+        if is_signed(t) { emit4((64 - size) << 20 | 0x40055513); } else { emit4((64 - size) << 20 | 0x55513); } // srai, srli
+    }
 }
 
 // Compare a1 with a0
@@ -839,6 +956,8 @@ unsafe fn emit_compare(op: u64, t: u64) {
 
 // Code of a0 = a1 op a0
 unsafe fn emit_operator(op: u64, t: u64) {
+    let logic: bool = op == b'&' as u64 || op == b'|' as u64 || op == b'^' as u64;
+    if !is_integer(t) && (t != BOOL || !logic) { fail(b"wrong type\0".as_ptr() as *mut u8); }
     if op == b'+' as u64 { emit2(0x952E); } // c.add a0,a1
     if op == b'-' as u64 { emit4(0x40A58533); }
     if op == b'*' as u64 { emit4(0x2A58533); }
@@ -855,21 +974,28 @@ unsafe fn emit_operator(op: u64, t: u64) {
         if op == b'/' as u64 { emit4(0x2A5D533); }
         if op == b'%' as u64 { emit4(0x2A5F533); }
     }
-    keep_byte(t);
+    keep_size(t);
 }
 
 // Compile a value without operator. If it is made of numbers only, its type is
-// the type after "as" or want, and it is compiled again with it
+// the type after "as" or want, and it is compiled again with it. The type of a
+// variable does not come from "as", and numbers with an operator are i32
 unsafe fn operand(want: u64) -> u64 {
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
     let labels: usize = LABELS;
+    let operators: u64 = OPERATORS;
     let mut t: u64 = unary(INTEGER);
     load(t);
     if t != INTEGER { return t; }
     let end: usize = TOKEN_START;
     let mut u: u64 = want;
-    if accept_word(W_AS) { u = read_type(); }
+    if is_keyword(W_AS) {
+        next();
+        u = read_type();
+        if is_integer(u) && operators != OPERATORS { u = I32; }
+        if UNKNOWN_LET != 0 { u = INTEGER; }
+    }
     if u == INTEGER || !is_integer(u) {
         rewind(end);
         return t;
@@ -891,11 +1017,12 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
     while accept_word(W_AS) {
         if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
         t = read_type();
-        keep_byte(t);
+        keep_size(t);
     }
     while precedence() > min {
         let p: u64 = precedence();
         let op: u64 = VALUE;
+        OPERATORS = OPERATORS + 1;
         next();
         if p <= 2 {
             let l: usize = new_label();
@@ -915,6 +1042,12 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
                 rewind(start);
                 return expression(min, right);
             }
+            if p == 3 && t == INTEGER && right == INTEGER && UNKNOWN_LET == 0 {
+                SIZE = size;
+                LABELS = labels;
+                rewind(start);
+                return expression(min, I32);
+            }
             emit_pop(1);
             if p == 7 {
                 if !is_integer(right) { fail(b"wrong type\0".as_ptr() as *mut u8); }
@@ -926,7 +1059,6 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
                 emit_compare(op, t);
                 t = BOOL;
             } else {
-                if !is_integer(t) && (t != BOOL || p > 6) { fail(b"wrong type\0".as_ptr() as *mut u8); }
                 emit_operator(op, t);
             }
         }
@@ -943,6 +1075,8 @@ static mut RESULT: u64 = 0;
 // Labels of the current loop, 0 outside
 static mut LOOP_START: usize = 0;
 static mut LOOP_END: usize = 0;
+// 1 if the loop can stop
+static mut LOOP_BREAKS: u64 = 0;
 
 // Remove the variables after the place FRAME from the stack
 unsafe fn emit_drop() {
@@ -965,16 +1099,25 @@ unsafe fn new_variable(name: u64, t: u64) {
 unsafe fn let_statement() {
     accept_word(W_MUT);
     let name: u64 = new_name();
-    expect(b':');
-    let t: u64 = read_type();
+    LETS = LETS + 1;
+    if LETS >= 0x10000 { fail(b"too many let\0".as_ptr() as *mut u8); }
+    let l: usize = LETS;
+    let mut t: u64 = *LET_TYPE.add(l);
+    let typed: bool = accept(b':');
+    if typed { t = read_type(); }
     expect(b'=');
-    same_type(t, expression(0, t));
+    let found: u64 = expression(0, t);
+    if typed || t != INTEGER { same_type(t, found); }
+    if t == INTEGER { t = found; }
+    *LET_TYPE.add(l) = t;
+    if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
     emit_push();
     new_variable(name, t);
+    *SYMBOL_PARAMETERS.add(SYMBOLS - 1) = l as u64;
     expect(b';');
 }
 
-// place = value; or value;
+// place = value; place += value; or value;
 unsafe fn expression_statement() {
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
@@ -982,23 +1125,44 @@ unsafe fn expression_statement() {
     let t: u64 = unary(INTEGER);
     SIZE = size;
     LABELS = labels;
-    if !is_symbol(b'=') {
+    let place: u64 = PLACE;
+    let unknown: u64 = UNKNOWN_LET;
+    let symbol: u64 = VALUE;
+    let mut op: u64 = 0;
+    if KIND == SYMBOL && symbol >> 8 & 255 == b'=' as u64 && precedence() == 0 { op = symbol & 255; }
+    if KIND == SYMBOL && symbol >> 16 == b'=' as u64 { op = symbol & 0xFFFF; }
+    if !is_symbol(b'=') && op == 0 {
         rewind(start);
         expression(0, INTEGER);
         expect(b';');
         return;
     }
-    if PLACE == 0 { fail(b"place expected\0".as_ptr() as *mut u8); }
+    if place == 0 { fail(b"place expected\0".as_ptr() as *mut u8); }
     // Rust computes the value first, then the place
     next();
-    same_type(t, expression(0, t));
+    if op == two(b'<', b'<') || op == two(b'>', b'>') {
+        if !is_integer(expression(0, INTEGER)) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    } else {
+        let found: u64 = same_type(t, expression(0, t));
+        if t != found { set_let_type(unknown, found); }
+    }
     emit_push();
     let end: usize = TOKEN_START;
     rewind(start);
     unary(INTEGER);
     load_address();
     emit_pop(1);
-    if is_byte(t) { emit4(0xB50023); } else { emit2(0xE10C); } // sb, c.sd a1,0(a0)
+    if op == 0 {
+        emit4(0xB50023 + (size_shift(t) << 12)); // sb a1,0(a0)
+    } else {
+        emit2(0x862A); // c.mv a2,a0
+        emit2(0x86AE); // c.mv a3,a1
+        load(t);
+        emit2(0x85AA); // c.mv a1,a0
+        emit2(0x8536); // c.mv a0,a3
+        emit_operator(op, t);
+        emit4(0xA60023 + (size_shift(t) << 12)); // sb a0,0(a2)
+    }
     rewind(end);
     expect(b';');
 }
@@ -1021,21 +1185,29 @@ unsafe fn if_statement() -> bool {
     return first && leaves;
 }
 
-unsafe fn while_statement() {
+// The code after a loop without condition and without break is never used
+unsafe fn loop_statement(condition: bool) -> bool {
     let old_start: usize = LOOP_START;
     let old_end: usize = LOOP_END;
+    let old_breaks: u64 = LOOP_BREAKS;
     LOOP_START = new_label();
     LOOP_END = new_label();
+    LOOP_BREAKS = condition as u64;
     set_label(LOOP_START);
     emit_drop();
-    same_type(BOOL, expression(0, BOOL));
-    emit_goto_if_false(LOOP_END);
+    if condition {
+        same_type(BOOL, expression(0, BOOL));
+        emit_goto_if_false(LOOP_END);
+    }
     block();
     emit_goto(LOOP_START);
     set_label(LOOP_END);
     emit_drop();
+    let leaves: bool = LOOP_BREAKS == 0;
     LOOP_START = old_start;
     LOOP_END = old_end;
+    LOOP_BREAKS = old_breaks;
+    return leaves;
 }
 
 unsafe fn statement() -> bool {
@@ -1044,7 +1216,9 @@ unsafe fn statement() -> bool {
     } else if accept_word(W_IF) {
         return if_statement();
     } else if accept_word(W_WHILE) {
-        while_statement();
+        return loop_statement(true);
+    } else if accept_word(W_LOOP) {
+        return loop_statement(false);
     } else if accept_word(W_RETURN) {
         let mut t: u64 = UNIT;
         if !is_symbol(b';') { t = expression(0, RESULT); }
@@ -1054,6 +1228,7 @@ unsafe fn statement() -> bool {
         return true;
     } else if is_keyword(W_BREAK) || is_keyword(W_CONTINUE) {
         if LOOP_START == 0 { fail(b"not in a loop\0".as_ptr() as *mut u8); }
+        if is_keyword(W_BREAK) { LOOP_BREAKS = 1; }
         if is_keyword(W_BREAK) { emit_goto(LOOP_END); } else { emit_goto(LOOP_START); }
         next();
         expect(b';');
@@ -1149,6 +1324,7 @@ unsafe fn static_item(first_time: bool) {
     expect(b':');
     let t: u64 = read_type();
     expect(b'=');
+    let negative: bool = accept(b'-');
     let mut value: u64 = VALUE;
     let mut found: u64 = INTEGER;
     if KIND == CHARACTER {
@@ -1159,11 +1335,19 @@ unsafe fn static_item(first_time: bool) {
         if is_keyword(W_TRUE) { value = 1; }
     } else if KIND != NUMBER {
         fail(b"number expected\0".as_ptr() as *mut u8);
+    } else if SUFFIX != INTEGER {
+        found = SUFFIX;
     }
     next();
     if accept_word(W_AS) { found = read_type(); }
     same_type(t, found);
-    if found == INTEGER { check_number(value, t); }
+    if negative {
+        if !is_signed(t) { fail(b"wrong type for -\0".as_ptr() as *mut u8); }
+        check_number(value - 1, t);
+        value = 0 - value;
+    } else if is_integer(t) {
+        check_number(value, t);
+    }
     expect(b';');
     if first_time {
         add_global(name, STATIC, t, (STATICS as u64) << 3);
@@ -1172,12 +1356,32 @@ unsafe fn static_item(first_time: bool) {
     }
 }
 
+unsafe fn constant_item(first_time: bool) {
+    let name: u64 = new_name();
+    expect(b':');
+    let t: u64 = read_type();
+    expect(b'=');
+    if first_time {
+        add_global(name, CONSTANT, t, TOKEN_START as u64);
+        while !is_symbol(b';') && KIND != END { next(); }
+    } else {
+        // Only to find errors
+        let size: usize = SIZE;
+        same_type(t, expression(0, t));
+        SIZE = size;
+    }
+    expect(b';');
+}
+
 unsafe fn items(first_time: bool) {
     rewind(0);
     while KIND != END {
         if accept_word(W_STATIC) {
             SYMBOLS = GLOBALS;
             static_item(first_time);
+        } else if accept_word(W_CONST) {
+            SYMBOLS = GLOBALS;
+            constant_item(first_time);
         } else {
             accept_word(W_UNSAFE);
             if !accept_word(W_FN) { fail(b"fn or static expected\0".as_ptr() as *mut u8); }
@@ -1250,6 +1454,9 @@ unsafe fn compile() {
     LABEL_NEXT = places;
     SIZE = 0;
     LABELS = 0;
+    LETS = 0;
+    UNKNOWN_LET = 0;
+    CHANGED = 0;
     emit_header();
     emit_start();
     items(false);
@@ -1301,6 +1508,14 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     CODE = alloc(CODE_MAX);
     add_syscall();
     items(true);
+    compile();
+    while CHANGED != 0 { compile(); }
+    // A number that never needed another type is an i32
+    let mut l: usize = 1;
+    while l <= LETS {
+        if *LET_TYPE.add(l) == INTEGER { *LET_TYPE.add(l) = I32; }
+        l = l + 1;
+    }
     compile();
     STATICS_START = SIZE;
     compile();

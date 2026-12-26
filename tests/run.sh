@@ -39,7 +39,7 @@ for tool in hex0 hex1 hex2 catm M0 rust0; do
 done
 
 echo "== rust1"
-small ./rust0 "$root/rust1.rs" rust1.M1
+check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.M1
 small ./M0 rust1.M1 rust1.x
 small ./catm rust1.hex2 "$root/elf_riscv64c.hex2" rust1.x
 small ./hex2 rust1.hex2 rust1_a

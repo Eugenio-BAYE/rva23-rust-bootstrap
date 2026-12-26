@@ -23,3 +23,20 @@ fn entry() -> u64 { let a: u8 = -1; return 1; }
 fn entry() -> u64 { let a: i64 = 9223372036854775808; return 1; }
 fn entry() -> u64 { return 18446744073709551616; }
 static mut A: u8 = 256; fn entry() { }
+fn entry() -> u64 { let a: u16 = 65536; return 1; }
+fn entry() -> u64 { let a: i8 = 128; return 1; }
+fn entry() -> u64 { let a: i8 = -129; return 1; }
+fn entry() -> u64 { let a = 1u8; return a; }
+fn entry() -> u64 { let a = 1; let b: u8 = a; return a; }
+fn entry() -> u64 { return 300u8 as u64; }
+fn entry() -> u64 { return 1u9; }
+fn entry() -> u64 { return -1u8 as u64; }
+fn entry() -> u64 { let a: bool = true; a += true; return 1; }
+fn entry() -> u64 { 1 += 2; return 1; }
+fn entry() -> u64 { loop { break; } }
+const A: u8 = 256; fn entry() { }
+const A: u64 = A; fn entry() -> u64 { return A; }
+const A: u64 = 1; fn entry() { A = 2; }
+fn entry() -> u64 { /* /* */ return 1; }
+fn entry() -> u64 { return (3000000000 + 1) as u64; }
+fn entry() -> u64 { if 3000000000 > 5 { } return 1; }
