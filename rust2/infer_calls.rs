@@ -22,6 +22,19 @@ unsafe fn can_see_member(member: &Member, module: u32) -> bool {
     return !is_known || is_visible(visibility_module(member.tree, own_module), module);
 }
 
+// The constructor of a variant of an enum, 0 if there is none
+unsafe fn variant_named(t: u32, name: u32) -> u32 {
+    if !is_named(type_(t), Def::Enum) {
+        return 0;
+    }
+    let binding = find_binding(type_(t).subject, VALUES, name);
+    return if binding == 0 {
+        0
+    } else {
+        bound_definition(binding)
+    };
+}
+
 // A dyn Trait, or a struct that ends with one like RefCell<dyn Trait>, is only behind a
 // pointer
 unsafe fn can_be_argument(t: u32) -> bool {
@@ -380,12 +393,13 @@ impl Body {
             let fields = self.struct_path(path);
             // Self::Variant
             let t = STRUCT_TYPE;
-            let can_be_variant = fields != 0 && is_named(type_(t), Def::Enum);
-            if can_be_variant {
-                let binding = find_binding(type_(t).subject, VALUES, tree(segment).value);
-                if binding != 0 {
-                    return self.constructor_value(bound_definition(binding), t);
-                }
+            let variant = if fields != 0 {
+                variant_named(t, tree(segment).value)
+            } else {
+                0
+            };
+            if variant != 0 {
+                return self.constructor_value(variant, t);
             }
         }
         let mut step = node.first;
@@ -503,6 +517,10 @@ impl Body {
     // Type::name
     unsafe fn member_value(&mut self, t: u32, segment: u32, module: u32) -> u32 {
         let known_type = solid(t);
+        let variant = variant_named(known_type, tree(segment).value);
+        if variant != 0 {
+            return self.constructor_value(variant, known_type);
+        }
         // For <_>::name, only a trait can have the name
         let mut found = if is_unknown(known_type) {
             self.member_of_any_type(known_type, tree(segment).value, module)
