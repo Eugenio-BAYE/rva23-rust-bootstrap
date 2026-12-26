@@ -12,6 +12,10 @@ struct Derive {
     is_constant: bool,
 }
 
+// Files with the new impls, for resolve_crate
+static mut DERIVED: *mut Later = 0 as *mut Later;
+static mut DERIVED_COUNT: usize = 0;
+
 unsafe fn emit_many(first: &[u8], n: u32) {
     let start = write_source(first);
     let before = TOKENS_COUNT;
@@ -361,7 +365,10 @@ impl Derive {
         emit(b"}");
         finish_tokens(first);
         let mut p = new_parser(first, 2021);
-        collect_items(p.file(), self.module);
+        let f = p.file();
+        collect_items(f, self.module);
+        *DERIVED.add(DERIVED_COUNT) = Later { item: f, module: self.module, scope: 0 };
+        DERIVED_COUNT += 1;
     }
 }
 

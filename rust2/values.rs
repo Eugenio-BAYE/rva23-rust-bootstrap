@@ -648,7 +648,19 @@ impl Parser {
             tree(v).kind = Node::BuiltinValue;
             tree(v).value = self.token(0).value;
             self.next();
-            tree(v).other = self.skip_group();
+            tree(v).other = self.at as u32;
+            if tree(v).value == K_OFFSET_OF || tree(v).value == K_FIELD_OF {
+                self.next();
+                add_child(v, self.type_());
+                self.go(tree(v).other as usize);
+                self.skip_group();
+                return self.close(v);
+            }
+            // builtin # type_ascribe(value, type)
+            self.expect(b'(');
+            add_child(v, self.value());
+            if self.accept(b',') { add_child(v, self.type_()); }
+            self.expect(b')');
             return self.close(v);
         }
         if self.is_closure() { return self.closure(v); }

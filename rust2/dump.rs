@@ -253,3 +253,78 @@ unsafe fn put_text(text: &[u8]) {
         i += 1;
     }
 }
+
+static mut LAST_CRATE_TREE: u32 = 0;
+
+// What each path of the last crate means: place, names and meaning
+unsafe fn put_names() {
+    let mut i = LAST_CRATE_TREE;
+    while i < TREES_COUNT {
+        let x = tree(i);
+        if x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0 { put_name(i); }
+        i += 1;
+    }
+}
+
+unsafe fn put_name(path: u32) {
+    let x = tree(path);
+    if token(tree(x.first).token as usize).kind == Kind::Text {
+        put(b"text");
+    } else {
+        // $crate starts at $
+        let is_dollar = tree(x.first).value == K_DOLLAR_CRATE;
+        put_file_place(x.token, x.start - is_dollar as u32);
+    }
+    put(b"\t");
+    let mut count: u32 = 0;
+    let mut s = x.first;
+    while s != 0 {
+        count += 1;
+        s = tree(s).next;
+    }
+    s = x.first;
+    while count > x.rest {
+        if s != x.first { put(b"::"); }
+        if tree(s).value == K_DOLLAR_CRATE { put(b"$crate"); } else { put(name_text(tree(s).value)); }
+        s = tree(s).next;
+        count -= 1;
+    }
+    put(b"\t");
+    let other = tree(x.other);
+    if x.value == MEANS_DEFINITION {
+        let d = definition(x.other);
+        put(if d.kind == Def::Constructor { b"value " } else if d.kind == Def::Primitive { b"primitive " } else { b"item " });
+        put_definition(x.other);
+    } else if x.value == MEANS_SELF {
+        put(b"Self");
+    } else {
+        put(b"local ");
+        let start = if other.kind == Node::TypeParameter { token(other.token as usize).start } else { other.start };
+        // The place is the one of ref or mut, that can be in another file
+        let before = other.kind == Node::PatternName && other.flags & (FLAG_REF | FLAG_MUT) != 0;
+        put_file_place(other.token - before as u32, start);
+    }
+    put(b"\n");
+}
+
+unsafe fn put_file_place(t: u32, start: u32) {
+    let f = &*FILES.add(token(t as usize).file as usize);
+    put(bytes(f.path, length(f.path)));
+    put(b" ");
+    put_number(start as u64);
+}
+
+unsafe fn put_definition(d: u32) {
+    let x = definition(d);
+    if x.kind == Def::Constructor {
+        put_definition(x.parent);
+        return;
+    }
+    if x.parent == 0 {
+        put(if x.kind == Def::Primitive { name_text(x.name) } else { name_text(crate_(x.owner).name) });
+        return;
+    }
+    put_definition(x.parent);
+    put(b"::");
+    if x.kind == Def::Block { put(b"*"); } else { put(name_text(x.name)); }
+}

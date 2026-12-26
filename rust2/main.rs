@@ -102,12 +102,14 @@ unsafe fn put_tokens(with_hash: bool) {
     }
 }
 
-unsafe fn load_program(path: *mut u8) {
+unsafe fn load_program(path: *mut u8, with_names: bool) {
     init_expand();
     read_program(path);
     let mut c: u32 = 1;
     while c <= CRATES_COUNT {
+        LAST_CRATE_TREE = TREES_COUNT;
         load_crate(c);
+        if with_names { resolve_crate(c); }
         c += 1;
     }
 }
@@ -127,8 +129,18 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     let command = bytes(*argv.add(1), length(*argv.add(1)));
     let with_hash = same_text(command, b"hash");
     if same_text(command, b"expand") {
-        load_program(*argv.add(2));
+        load_program(*argv.add(2), false);
         put_shape(definition(crate_(CRATES_COUNT).root).tree, 0);
+        flush();
+        return 0;
+    }
+    if same_text(command, b"resolve") {
+        load_program(*argv.add(2), true);
+        return 0;
+    }
+    if same_text(command, b"names") {
+        load_program(*argv.add(2), true);
+        put_names();
         flush();
         return 0;
     }

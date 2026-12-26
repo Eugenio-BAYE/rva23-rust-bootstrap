@@ -498,7 +498,7 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
     let first = expand_call(d, tree(item).other as usize, tree(path).token, module);
     if first == 0 {
         // global_asm!
-        tree(item).kind = Node::Assembly;
+        read_assembly(item, tree(item).other as usize, module);
         return true;
     }
     let mut p = macro_parser(d, first);
@@ -520,7 +520,7 @@ unsafe fn replace_tree(t: u32, other: u32) {
 
 unsafe fn copy_tree(t: u32) -> Tree {
     let x = tree(t);
-    return Tree { kind: x.kind, token: x.token, token_end: x.token_end, start: x.start, end: x.end, value: x.value, other: x.other, flags: x.flags, first: x.first, last: x.last, next: x.next, attributes: x.attributes };
+    return Tree { kind: x.kind, token: x.token, token_end: x.token_end, start: x.start, end: x.end, value: x.value, other: x.other, flags: x.flags, first: x.first, last: x.last, next: x.next, attributes: x.attributes, rest: x.rest };
 }
 
 unsafe fn macro_or_fail(path: u32, module: u32) -> u32 {
@@ -559,6 +559,58 @@ unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
     expand_children(t, module);
 }
 
+// asm!("text {}", in(reg) a, x = out("t0") b, inout(reg) c => d, options(nostack))
+unsafe fn read_assembly(t: u32, open: usize, module: u32) {
+    tree(t).kind = Node::Assembly;
+    tree(t).first = 0;
+    tree(t).last = 0;
+    let mut p = new_parser(open + 1, (*FILES.add(token(open).file as usize)).edition);
+    while p.token(0).kind != Kind::Close {
+        // cfg can be on an operand
+        let attributes = p.attributes(false);
+        let operand = p.assembly_operand();
+        tree(operand).attributes = attributes;
+        add_child(t, operand);
+        if !p.accept(b',') { break; }
+    }
+    if p.token(0).kind != Kind::Close { p.fail(b", expected"); }
+    expand_children(t, module);
+}
+
+impl Parser {
+    unsafe fn assembly_operand(&mut self) -> u32 {
+        let o = self.open(Node::AssemblyOperand);
+        if self.operator_at(1) == op(b'=', 0, 0) && self.token(0).kind != Kind::Text {
+            tree(o).rest = self.token(0).value;
+            self.next();
+            self.next();
+        }
+        let word = if self.token(0).kind == Kind::Name { self.token(0).value } else { 0 };
+        match word {
+            K_IN | K_OUT | K_LATEOUT | K_INOUT | K_INLATEOUT => {
+                tree(o).value = word;
+                self.next();
+                tree(o).other = self.skip_group();
+                add_child(o, self.value());
+                if self.accept_operator(op(b'=', b'>', 0)) { add_child(o, self.value()); }
+            }
+            K_CONST | K_SYM | K_LABEL => {
+                tree(o).value = word;
+                self.next();
+                add_child(o, self.value());
+            }
+            K_OPTIONS | K_CLOBBER_ABI => {
+                tree(o).value = word;
+                self.next();
+                tree(o).other = self.skip_group();
+            }
+            // Text
+            _ => add_child(o, self.value()),
+        }
+        return self.close(o);
+    }
+}
+
 unsafe fn expand_value(t: u32, module: u32) {
     let path = tree(t).first;
     let call = tree(path).token;
@@ -567,7 +619,7 @@ unsafe fn expand_value(t: u32, module: u32) {
     let first = expand_call(d, open, call, module);
     if first == 0 {
         let builtin = (*MACROS_.add(definition(d).code as usize)).builtin;
-        if builtin == K_FORMAT_ARGS || builtin == K_FORMAT_ARGS_NL || builtin == K_CONST_FORMAT_ARGS { read_format(t, open, module, call); } else { tree(t).kind = Node::Assembly; }
+        if builtin == K_FORMAT_ARGS || builtin == K_FORMAT_ARGS_NL || builtin == K_CONST_FORMAT_ARGS { read_format(t, open, module, call); } else { read_assembly(t, open, module); }
         return;
     }
     let mut p = macro_parser(d, first);
@@ -833,6 +885,8 @@ unsafe fn init_expand() {
     CONTEXTS = reserve() as *mut Context;
     LATER = reserve() as *mut Later;
     BODIES = reserve() as *mut Later;
+    DERIVED = reserve() as *mut Later;
+    RIBS = reserve() as *mut Rib;
     IMPLS = reserve() as *mut Implementation;
     *FILES = File { path: b"code made by rust2\0".as_ptr() as *mut u8, text: reserve(), size: 0, edition: 2021 };
     FILES_COUNT = 1;

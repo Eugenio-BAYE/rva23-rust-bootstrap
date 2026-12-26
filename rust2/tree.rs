@@ -29,7 +29,10 @@ enum Node {
     MacroItem, // visibility, Path. other is the token that opens the arguments
     Macro, // visibility. macro name, other is the first token after the name
     Items, // items that a macro made
-    Assembly, // Path of asm! or global_asm!. other is the token that opens the text
+    Assembly, // AssemblyOperand...
+    // value... The value is the word at the start, or 0 for the text. other is the
+    // token that opens the register or the options, rest is the name
+    AssemblyOperand,
 
     Visibility, // Path or nothing for pub(crate), pub(in a::b). None for pub
     UseTree, // Path, UseTree... Flags STAR and LIST, other is the name after as
@@ -205,6 +208,8 @@ struct Tree {
     next: u32,
     // First Attribute
     attributes: u32,
+    // For a Path, see resolve.rs
+    rest: u32,
 }
 
 static mut TREES: *mut Tree = 0 as *mut Tree;
@@ -217,7 +222,7 @@ unsafe fn tree<'a>(t: u32) -> &'a mut Tree {
 unsafe fn new_tree(kind: Node, start: u32) -> u32 {
     if TREES_COUNT as u64 > TABLE_SIZE / 64 { stop(b"too many trees"); }
     TREES_COUNT += 1;
-    *TREES.add(TREES_COUNT as usize) = Tree { kind, token: 0, token_end: 0, start, end: start, value: 0, other: 0, flags: 0, first: 0, last: 0, next: 0, attributes: 0 };
+    *TREES.add(TREES_COUNT as usize) = Tree { kind, token: 0, token_end: 0, start, end: start, value: 0, other: 0, flags: 0, first: 0, last: 0, next: 0, attributes: 0, rest: 0 };
     return TREES_COUNT;
 }
 

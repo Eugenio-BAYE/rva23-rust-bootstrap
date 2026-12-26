@@ -11,3 +11,4 @@ hashbrown 2024 vendor/hashbrown-*/src/lib.rs rustc-dep-of-std,nightly,core,alloc
 rustc_demangle 2018 vendor/rustc-demangle-*/src/lib.rs rustc-dep-of-std,core core=rustc_std_workspace_core
 std_detect 2024 std_detect/src/lib.rs - core,alloc,libc
 std 2024 std/src/lib.rs @backtrace_in_libstd,backtrace-trace-only core,alloc,compiler_builtins,cfg_if,libc,unwind,panic_abort,hashbrown,rustc_demangle,std_detect
+rare_names 2024 ./tests/rare_names.rs - core
