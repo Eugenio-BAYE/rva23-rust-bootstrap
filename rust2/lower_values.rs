@@ -610,6 +610,8 @@ impl Builder {
         self.label(end);
     }
 
+    // a += b. The two values are not read in the same order for numbers and for the trait:
+    // this is a rule of Rust
     unsafe fn assign_operator(&mut self, v: u32) {
         let left = tree(v).first;
         let right = child(v, RIGHT_VALUE);

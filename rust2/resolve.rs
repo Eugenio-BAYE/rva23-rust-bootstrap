@@ -585,6 +585,8 @@ impl Resolver {
         }
     }
 
+    // Find the meaning of the paths in a tree. The names that a block adds are lost at its
+    // end
     unsafe fn walk(&mut self, t: u32) {
         let kind = tree(t).kind;
         if is_item(kind) {

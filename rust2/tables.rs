@@ -161,6 +161,8 @@ unsafe fn needed_trait(of: u32, number: u32) -> u32 {
     return 0;
 }
 
+// The table of a type for dyn Trait: its drop function, its size, its alignment, the
+// functions of the trait, then the tables of the other traits that it needs
 unsafe fn table(of: u32) -> u64 {
     let at = TABLES.add(of as usize);
     if *at != 0 {

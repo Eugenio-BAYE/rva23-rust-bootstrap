@@ -270,6 +270,7 @@ impl Format<'_> {
         self.read_type(start);
     }
 
+    // The word after : in {:?} or {:x} chooses the function that writes the value
     unsafe fn read_type(&mut self, start: usize) {
         let word = &self.text[start..self.at];
         if word.len() == 0 {
@@ -387,6 +388,8 @@ unsafe fn core_method(name: &[u8]) -> u32 {
 }
 
 impl Builder {
+    // format_args!("{} {:>4}", a, b): make the arguments (address and function of each
+    // value) and the template, the form in which core reads the text
     unsafe fn format_code(&mut self, v: u32, to: u32) {
         let values = tree(tree(v).first).next;
         let addresses = self.space(patterns_count(values) as u64 * 8, 8);
@@ -450,6 +453,8 @@ impl Builder {
         self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);
     }
 
+    // Write one { } in the template: a byte that says what follows, then the flags, the
+    // width, the precision and the number of the argument
     unsafe fn placeholder_code(&mut self, format: &Format, template: &mut Template) {
         template.end_piece();
         let has_flags = format.flags != NO_ALIGN || format.fill != b' ' as u32;

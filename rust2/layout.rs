@@ -824,6 +824,7 @@ unsafe fn is_unsigned_repr(repr: &Repr) -> bool {
     return repr.integer != 0 && name_text(repr.integer)[0] == b'u';
 }
 
+// What the layout of an enum needs to know about all its variants
 unsafe fn variants_summary(t: u32, repr: &Repr) -> VariantsSummary {
     let item = type_tree(t);
     // The signs are changed for an order without signs

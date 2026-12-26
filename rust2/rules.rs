@@ -112,6 +112,8 @@ unsafe fn is_named_part(t: usize) -> bool {
         && token(t + 3).kind == Kind::Name;
 }
 
+// Change the left side of a rule to a list of locations: a token, a part, the start or the
+// end of a repetition. match_rule moves through this list
 unsafe fn compile_pattern(from: usize, to: usize) {
     let mut t = from;
     while t < to {
@@ -830,6 +832,8 @@ impl Copier {
         return !0;
     }
 
+    // Write what a part like $a:expr found. Brackets that cannot be seen go around it, so
+    // that $a * 2 with 1 + 1 is (1 + 1) * 2
     unsafe fn copy_found(&self, location_number: u32) {
         let found_info = found(self.current(location_number));
         if found_info.is_list {
@@ -943,6 +947,7 @@ impl Copier {
         });
     }
 
+    // Write the right side of a rule, with what the parts found
     unsafe fn copy(&mut self, from: usize, to: usize) {
         let mut t = from;
         while t < to {
