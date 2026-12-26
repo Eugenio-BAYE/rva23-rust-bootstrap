@@ -15,7 +15,7 @@ Each tool is made by the tools above it.
 | M0 | `M0_riscv64c.hex2` | Adds names for the instructions. |
 | rust0 | `rust0_riscv64c.M1` | Compiles a very small part of Rust. |
 | rust1 | `rust1.rs` | Compiles a larger part of Rust, without generics or traits. |
-| rust2 | `rust2/` | Compiles full Rust, with `core` and `alloc` from the real sources. |
+| rust2 | `rust2/` | Compiles Rust with generics, traits, macros and closures, and the real sources of `core` and `alloc`. See Limits. |
 
 The binary files are only there to start the chain and to compare. The tests build each one again from its source.
 
@@ -37,13 +37,13 @@ The files of `rust2/` follow the path of a program:
 4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
 5. RISC-V program: `machine`, `riscv`, `elf`.
 
-`main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
+`memory`, `names`, `keywords`, `literal`, `crates`, `wide` and `float` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
 `rust2` has its own style, because `rust1` only accepts a small part of Rust:
 
 - There are no generics, traits, or `Option`. The number 0 often means "nothing".
 - Trees, types, and names are numbers. `tree(t)` gives the tree with the number `t`, and `type_(t)` gives the type with the number `t`.
-- Tables are global. Each one has its own area of memory, and it only grows.
+- Tables are global. Each one has its own area of memory, and most of them only grow.
 - `t` is a type or a tree, `v` is a value of the source, and `i` is a counter. All the other names are words.
 - A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
 
@@ -69,7 +69,7 @@ You need `qemu-riscv64`, and `rustc` with its sources (`rust-src`). The tests us
 tests/run.sh 40
 ```
 
-This command builds the chain from hex0. Then it compares `rust1` and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 random programs. At the end, `rust2` builds itself two times, and the two files must be the same.
+This command builds the chain from hex0. Then it compares `rust1` with `rustc` on small programs and 40 random ones, and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 other random ones. At the end, `rust2` builds itself two times, and the two files must be the same.
 
 ## Limits
 

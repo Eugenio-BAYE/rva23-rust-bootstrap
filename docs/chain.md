@@ -19,7 +19,7 @@ q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
 Three things are hidden in most RISC-V listings. This project shows them:
 
 - Pseudo-instructions. A disassembler writes `li a7,93`, but the real instruction is `addi a7,x0,93`. The register `x0` always contains 0.
-- Compression. An assembler can replace `addi sp,sp,-8` by the 2-byte `c.addi sp,-8` and say nothing. Here, `c.` is always written.
+- Compression. An assembler can replace `addi sp,sp,-8` by the 2-byte `c.addi sp,-8` and say nothing. In the source files, `c.` is always written.
 - Byte order. RISC-V stores the low byte first. The instruction `0x05D00893` is in the file as `93 08 D0 05`.
 
 ## Why there is no C
@@ -33,7 +33,7 @@ The result is one compiler in three sizes: `rust0`, `rust1` and `rust2`. Each on
 
 ## Step 1: hex0, bytes written by hand
 
-`hex0_riscv64c` is the only binary that you must trust. It has 220 bytes, and `hex0_riscv64c.hex0` lists all of them with their meaning. hex0 reads two hexadecimal digits, writes one byte, and skips the comments. So hex0 can build itself:
+`hex0_riscv64c` is the only binary that starts the chain. It has 220 bytes, and `hex0_riscv64c.hex0` lists all of them with their meaning. hex0 reads two hexadecimal digits, writes one byte, and skips the comments. So hex0 can build itself:
 
 ```
 q ./hex0_riscv64c hex0_riscv64c.hex0 hex0 && cmp hex0 hex0_riscv64c && echo same
@@ -89,7 +89,7 @@ The branch `E3 4E F5 FE` is the hard one. Read it from the last byte to the firs
 | 11 to 7 | `11101` | bits 4 to 1, then bit 11 of the distance |
 | 6 to 0 | `1100011` | a branch |
 
-The distance is -4, from the branch at `0x600084` to `0x600080`. Its bits are not in order, so that the registers stay at the same place in every type of instruction. This is good for the processor and bad for a person: if you add one instruction in the loop, you must compute the four bytes again. The next tools remove this work.
+The distance is -4, from the branch at `0x600084` to `0x600080`. The distance is cut in two so that the registers stay at the same place in every type of instruction. Its bits are out of order so that most of them, and the sign, are at the same place as in the other types. This is good for the processor and bad for a person: if you add one instruction in the loop, you must compute the four bytes again. The next tools remove this work.
 
 ## Step 2: hex1, labels of one character
 
@@ -119,9 +119,9 @@ hex2 does not store the names. It stores a number of 64 bits computed from each 
 
 ## Step 4: catm and M0, names for the instructions
 
-`catm` puts files together. It is necessary because the tools read only one file, and because the chain must not depend on the `cat` of your computer. Its first argument is the output. The output must not be one of the inputs: catm would read what it writes and never end.
+`catm` puts files together. It is necessary because the tools read only one file, and because the chain must not depend on the `cat` of your computer. Its first argument is the output. The output must not be one of the inputs: catm empties it first, and then it can read what it writes and never end.
 
-M0 replaces words by other words. All the knowledge of RISC-V is in `riscv64c_defs.M1`, not in M0:
+M0 replaces words by other words. The names and the bits of the instructions and of the registers are in `riscv64c_defs.M1`, not in M0. M0 only knows where three types of instructions keep their number:
 
 ```
 q ./hex2 catm_riscv64c.hex2 catm
@@ -143,6 +143,8 @@ q ./catm count3.hex2 elf_riscv64c.hex2 count.x
 q ./hex2 count3.hex2 count3 && cmp count0 count3 && echo same
 ```
 
+`!42` is the number of an instruction of type I, such as `addi`. `:ELF_end` marks the end of the program, and the header computes the size from it.
+
 The order of the words is unusual: the registers and the numbers come first, and the instruction comes last. The file `count.x` shows the reason. This is the branch:
 
 ```
@@ -152,7 +154,7 @@ The order of the words is unusual: the registers and the numbers come first, and
 63400000         blt, with 0 for the registers
 ```
 
-A `.` tells hex2 to keep these four bytes and to combine them with the next instruction by XOR. So a register is only a value with some bits, and an instruction is a value without registers. XOR puts them together, as it does for the distance. M0 stays small (542 bytes) because it knows no instruction.
+A `.` tells hex2 to keep these four bytes and to combine them with the next instruction by XOR. So a register is only a value with some bits, and an instruction is a value without registers. XOR puts them together, as it does for the distance. M0 stays small (542 bytes) because it knows only words, and three places for a number.
 
 ## Step 5: rust0, the first compiler
 
@@ -178,7 +180,11 @@ q ./catm count4.hex2 elf_riscv64c.hex2 count4.x
 q ./hex2 count4.hex2 count4; q ./count4; echo $?
 ```
 
-The result is `42` again, but the file now has 282 bytes, not 144. rust0 does not try to make good code. It uses one rule for all values: put the result in `a0`, and save it on the stack if another value must be computed. This is the code for `x < 42`, at the start of each loop turn:
+The result is `42` again, but the file now has 282 bytes, not 144. rust0 does not try to make good code. It uses one rule for all values: put the result in `a0`, and save it on the stack if another value must be computed. This is the code for `x < 42`, at the start of each loop turn. It comes from a disassembler, which hides `c.` and writes pseudo-instructions such as `bnez` and `j`:
+
+```
+riscv64-linux-gnu-objdump -D -b binary -m riscv:rv64 --adjust-vma=0x600000 --start-address=0x6000bc count4
+```
 
 ```
 6000bc:  ld     a0,-24(s0)       x, from its place in the frame
@@ -215,9 +221,9 @@ There are three files for one source:
 - `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 92,608 bytes, because rust1 and rust0 do not write the same code.
 - `rust1_c` is `rust1.rs` compiled by `rust1_b`. It is equal to `rust1_b`.
 
-This last comparison is the important one. `rust1_a` and `rust1_b` are the same program in different instructions. If both compile the same source to the same bytes, then the code of rust0 and the code of rust1 do the same thing, at least for the parts that a compiler uses.
+This last comparison is the important one. `rust1_a` and `rust1_b` are the same program in different instructions. If both compile the same source to the same bytes, then the code of rust0 and the code of rust1 do the same thing, at least for the parts that this run uses.
 
-rust1 writes an ELF file directly, so `M0` and `hex2` are not used after this step. From here, qemu runs without the limit on the extensions, because rust1 also uses the multiplication of the extension M.
+rust1 writes an ELF file directly, so `M0` and `hex2` are not used after this step. From here, qemu runs without the limit on the extensions, because rust1 can write the multiplication of the extension M in the programs that it makes.
 
 `rust1_a` needs about 50 seconds in qemu, and `rust1_b` does the same work in less than one second. The reason is not the instructions. rust0 puts the variables and the code in the same part of the file. qemu translates the code page by page, and it must translate a page again after each write in it. rust1 puts them in two parts, and the problem disappears.
 

@@ -33,11 +33,11 @@ In the tests, two steps use tools of your computer to save time. `cat` puts the 
 | Part of the output | What it does | What it proves | What it does not prove |
 | --- | --- | --- | --- |
 | Chain from hex0 | Builds hex1 to rust0 from hex0 | The binary files come from the sources | That the sources are correct |
-| rust1 compiles itself to the same file | rust1 made by `rustc` and rust1 made by rust1 give the same bytes | `rustc` and rust1 agree on all the code of rust1 | The parts of the language that rust1 does not use itself |
+| rust1 compiles itself to the same file | rust1 made by `rustc` and rust1 made by rust1 give the same bytes | `rustc` and rust1 agree on the code of rust1 that runs when it compiles itself | The parts of the language that rust1 does not use itself |
 | Wrong programs | 103 programs that rust1 must refuse | These errors are found | Other errors: the start of `rust1.rs` lists some |
 | Programs with a known result | 120 small programs | One result for each part of the language | Mixes of these parts |
-| Random programs | The same program with rust1 and `rustc` | Mixes that nobody thought about | Shapes that the generator does not write |
-| Same tokens, trees, macros, names, types | rust2 against `rustc` on the source of `core` and `alloc` | Each step is right on about 245,000 lines of real code, with their comments | Code in another style |
+| Random programs | The same program with rust1 and `rustc`, then other programs with rust2 and `rustc` | Mixes that nobody thought about | Shapes that the generators do not write |
+| Same tokens, trees, macros, names, types | rust2 against `rustc` on the source of `core` and `alloc` | No step gives another answer than `rustc` on about 245,000 lines of real code, with their comments | Code in another style |
 | Same results for the programs | `tests/programs/`, as RISC-V and in the interpreter | The result, and also the order of the drops | Speed, and memory use |
 | rust2 builds itself | See below | | |
 | Same file as the rust1 of the tests above | rust1 from rust0 gives the same rust1 | The chain without `rustc` gives the same compiler | |
@@ -48,7 +48,7 @@ In the tests, two steps use tools of your computer to save time. `cat` puts the 
 2. `first` compiles the same source again. The result is `third`.
 3. `second` and `third` must be the same file.
 
-rust2 made by rust1 and rust2 made by rust2 have different instructions, but they must do the same work. If they write the same file, then the code that rust2 makes is right for a program of 31,000 lines. An error that both have in the same way stays invisible: this is why the comparison with `rustc` is also necessary.
+rust2 made by rust1 and rust2 made by rust2 have different instructions, but they must do the same work. If they write the same file, then the code that rust2 made gave the right result in this one large run. The parts of rust2 that this run does not use are not tested by it. An error that both have in the same way stays invisible: this is why the comparison with `rustc` is also necessary.
 
 ### How to read the counts
 
@@ -65,18 +65,20 @@ core: 170686 the same, 0 wrong, 483 not computed, 15001 at another place
 
 ## Test one thing
 
+From the root of the repository:
+
 ```
-tests/library.sh programs rust2 drops patterns
-tests/library.sh random rust2 5000 100
-tests/library.sh values rust2 alloc
+tests/library.sh programs /tmp/chain/rust2 drops patterns
+tests/library.sh random /tmp/chain/rust2 5000 100
+tests/library.sh values /tmp/chain/rust2 alloc
 ```
 
-`rust2` is the compiler that you built with `rust2.md`. The start of `tests/library.sh` lists the other commands. If you find a program that gives another result than `rustc`, add it to `tests/programs/`: a file there has a function `test` that returns a number.
+`/tmp/chain/rust2` is the compiler that you built with `rust2.md`. The start of `tests/library.sh` lists the other commands. If you find a program that gives another result than `rustc`, add it to `tests/programs/`: a file there has a function `test` that returns a number.
 
 ## Known limits
 
 - Nothing ran on a real RISC-V processor, only in qemu.
-- The programs of the tests are correct Rust. Nothing checks what rust2 does with a wrong program.
-- The random programs only have the shapes that `tests/generate_rust.rs` writes. They never use threads, raw pointers, or input.
-- The number that hex2 and M0 compute for a name can be equal for two names, without a message. It did not happen: the comparison of the files would show it.
+- The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
+- The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
+- hex2, M0 and rust0 know a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of their sources, and no two are equal.
 - The limits of each compiler are at the start of `rust0_riscv64c.M1`, at the start of `rust1.rs`, and at the end of `rust2.md`.

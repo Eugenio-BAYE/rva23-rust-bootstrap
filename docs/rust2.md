@@ -91,7 +91,7 @@ n 26 29 753634              u64
 s 30 31                     ;
 ```
 
-Each line has the kind (`n` is a name, `s` a symbol), the first byte, the byte after the last one, and the text in hexadecimal. The words at the right are added here.
+Each line has the kind (`n` is a name, `s` a symbol), the first byte, the byte after the last one, and the text in hexadecimal. For a number, it is the value in 16 bytes, the low byte first. The words at the right are added here.
 
 ## Step 2: tokens to a tree
 
@@ -157,7 +157,7 @@ Two other jobs are done here:
 - `layout.rs` computes the size of each type and the place of its fields, with the same rules as `rustc`.
 - `drops.rs` decides where each value ends, and calls its `Drop` code there. The order has many rules. Most of the bugs that random programs found were in this file.
 
-The same intermediate code can run in an interpreter, with `rust2 run`. rust2 needs it to compute the constants of a program. The tests also use it to compare the two results.
+The same intermediate code can run in an interpreter, with `rust2 run`, for a program that has a function `test`. rust2 needs it to compute the constants of a program. The tests also use it to compare the two results.
 
 ## Step 6: RISC-V
 
@@ -194,9 +194,9 @@ dd if=area of=area.code bs=4096 skip=2 count=1
 riscv64-linux-gnu-objdump -D -b binary -m riscv:rv64 --adjust-vma=0x1010000000 area.code
 ```
 
-Some lines are `.insn`: this `objdump` command does not know the vector instructions. rust2 uses them to copy and compare memory. They are in RVA23, and this is why `area` needs `-cpu rva23s64`.
+Some lines are `.insn`: this `objdump` command does not know the vector instructions. rust2 uses them to copy and compare memory. They are in RVA23. This small program contains them but does not run them. Larger programs do, so the commands always use `-cpu rva23s64`.
 
-`elf.rs` writes the file. The addresses, such as `0x1000000000`, are a choice of the project. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
+`elf.rs` writes the file. The program starts at `0x1000000000` and its code at `0x1010000000`. These addresses are a choice of the project. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
 
 ## What rust2 does not do
 

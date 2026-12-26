@@ -4,7 +4,7 @@
 
 # catm for RISC-V Linux, RV64I + C. Usage: catm output input...
 # Writes all the inputs, one after the other. At least one input is required.
-# The output must not be one of the inputs, or catm never ends.
+# The output must not be one of the inputs: it is emptied, and catm can never end.
 
 # s0: input fd, s1: output fd
 
