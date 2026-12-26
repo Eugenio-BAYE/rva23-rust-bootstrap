@@ -45,6 +45,38 @@ static mut RIBS_COUNT: usize = 0;
 // First one that can be seen
 static mut RIBS_START: usize = 0;
 
+unsafe fn is_name_of_rib(rib: &Rib, name: u32, context: u32, space: u32) -> bool {
+    if rib.kind == RibKind::Item {
+        return false;
+    }
+    if rib.kind == RibKind::Block {
+        return find_binding(rib.tree, space, name) != 0;
+    }
+    let is_type = rib.kind == RibKind::TypeName;
+    return rib.name == name
+        && is_type == (space == TYPES)
+        && rib.context == hidden_context(rib.kind, context);
+}
+
+// use a::u8 can hide the type u8: choose the type if the module a::u8 does not have the
+// next name of the path
+unsafe fn module_or_primitive(module: u32, first: u32, rest: u32, space: u32) -> u32 {
+    let name = tree(first).value;
+    let is_primitive_name = name >= K_BOOL && name <= K_F128;
+    let is_also_primitive = is_primitive_name && definition(module).kind == Def::Module;
+    if !is_also_primitive {
+        return module;
+    }
+    let type_number = PRIMITIVES[(name - K_BOOL) as usize];
+    if rest == 0 {
+        return type_number;
+    }
+    let second = tree(tree(first).next).value;
+    let second_space = if rest == 1 { space } else { TYPES };
+    let has_second = find_binding(module, second_space, second) != 0;
+    return if has_second { module } else { type_number };
+}
+
 struct Resolver {
     module: u32,
     // Impl, Trait or type around, 0 if there is none
@@ -155,35 +187,33 @@ fn has_names(kind: Def) -> bool {
 impl Resolver {
     // Find a name in the function. The result is a rib + 1, or 0. A definition in a
     // block is given in BLOCK_FOUND
+    // The last name that is visible from this context, 0 if there is none
+    unsafe fn find_rib_in(&self, name: u32, context: u32, space: u32) -> usize {
+        let mut i = RIBS_COUNT;
+        let mut is_outside = false;
+        while i > RIBS_START {
+            let rib_info = &*RIBS.add(i - 1);
+            // An item does not see the variables and the parameters around it
+            let is_visible = rib_info.kind == RibKind::Block || !is_outside;
+            let is_found = is_visible && is_name_of_rib(rib_info, name, context, space);
+            if is_found {
+                return i;
+            }
+            if rib_info.kind == RibKind::Item {
+                is_outside = true;
+            }
+            i -= 1;
+        }
+        return 0;
+    }
+
     unsafe fn find_rib(&self, name: u32, t: u32, space: u32) -> usize {
         let mut context = token(t as usize).context;
         loop {
-            let mut i = RIBS_COUNT;
-            let mut is_outside = false;
-            while i > RIBS_START {
-                let rib_info = &*RIBS.add(i - 1);
-                match rib_info.kind {
-                    RibKind::Item => is_outside = true,
-                    RibKind::Block => {
-                        if find_binding(rib_info.tree, space, name) != 0 {
-                            return i;
-                        }
-                    }
-                    _ => {
-                        let is_type = rib_info.kind == RibKind::TypeName;
-                        let is_wanted = rib_info.name == name
-                            && !is_outside
-                            && is_type == (space == TYPES)
-                            && rib_info.context == hidden_context(rib_info.kind, context);
-                        if is_wanted {
-                            return i;
-                        }
-                    }
-                }
-                i -= 1;
-            }
-            if context == 0 {
-                return 0;
+            let found = self.find_rib_in(name, context, space);
+            let is_finished = found != 0 || context == 0;
+            if is_finished {
+                return found;
             }
             context = (*CONTEXTS.add(context as usize)).parent;
         }
@@ -216,17 +246,13 @@ impl Resolver {
             let rib = self.find_rib(name, tree(first).token, first_space);
             if rib != 0 {
                 let rib_info = &*RIBS.add(rib - 1);
+                let means = if rib_info.kind == RibKind::Variable {
+                    MEANS_VARIABLE
+                } else {
+                    MEANS_PARAMETER
+                };
                 if rib_info.kind != RibKind::Block {
-                    set_meaning(
-                        path,
-                        if rib_info.kind == RibKind::Variable {
-                            MEANS_VARIABLE
-                        } else {
-                            MEANS_PARAMETER
-                        },
-                        rib_info.tree,
-                        rest,
-                    );
+                    set_meaning(path, means, rib_info.tree, rest);
                     return true;
                 }
                 meaning = bound_definition(find_binding(rib_info.tree, first_space, name));
@@ -246,22 +272,8 @@ impl Resolver {
                 return false;
             }
         }
-        // use a::u8 can hide the type u8
-        let is_also_primitive = definition(meaning).kind == Def::Module
-            && name >= K_BOOL
-            && name <= K_F128
-            && !is_global;
-        if is_also_primitive {
-            let second = if rest == 0 {
-                0
-            } else {
-                tree(tree(first).next).value
-            };
-            let is_only_primitive = rest == 0
-                || find_binding(meaning, if rest == 1 { space } else { TYPES }, second) == 0;
-            if is_only_primitive {
-                meaning = PRIMITIVES[(name - K_BOOL) as usize];
-            }
+        if !is_global {
+            meaning = module_or_primitive(meaning, first, rest, space);
         }
         while rest > 0 {
             let next = tree(last).next;
@@ -272,10 +284,11 @@ impl Resolver {
                 meaning = real_module(parent);
             } else if has_names(kind) {
                 let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
+                let is_missing_in_module = binding == 0 && kind == Def::Module;
+                if is_missing_in_module {
+                    return false;
+                }
                 if binding == 0 {
-                    if kind == Def::Module {
-                        return false;
-                    }
                     break;
                 }
                 meaning = bound_definition(binding);

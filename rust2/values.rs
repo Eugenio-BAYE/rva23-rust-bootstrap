@@ -363,6 +363,18 @@ impl Parser {
         return self.close(block_tree);
     }
 
+    unsafe fn statement_macro(&mut self, statement: u32, group: u32, with_brace: bool) -> u32 {
+        tree(statement).kind = Node::StatementMacro;
+        tree(statement).other = group;
+        // The last value of the macro is not the one of the block
+        let has_semicolon = !with_brace && self.is(b';');
+        if has_semicolon {
+            tree(statement).flags = FLAG_SEMICOLON;
+        }
+        self.accept(b';');
+        return self.close(statement);
+    }
+
     unsafe fn statement(&mut self) -> u32 {
         let start = self.token(0).start;
         if self.accept(b';') {
@@ -400,17 +412,9 @@ impl Parser {
                 let is_value = self.operator() == op(b'.', 0, 0) || self.is(b'?');
                 let is_whole_statement = with_brace && !is_value || self.is(b';') || self.is_end();
                 if is_whole_statement {
-                    tree(statement_tree).kind = Node::StatementMacro;
                     tree(statement_tree).attributes = attributes;
-                    tree(statement_tree).other = group;
                     add_child(statement_tree, path);
-                    // The last value of the macro is not the one of the block
-                    let has_semicolon = !with_brace && self.is(b';');
-                    if has_semicolon {
-                        tree(statement_tree).flags = FLAG_SEMICOLON;
-                    }
-                    self.accept(b';');
-                    return self.close(statement_tree);
+                    return self.statement_macro(statement_tree, group, with_brace);
                 }
                 value = self.macro_value(path, group);
             } else {

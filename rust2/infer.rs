@@ -364,6 +364,47 @@ unsafe fn check_types(item: u32) {
 // Conditions of the items, by tree
 static mut ITEM_LISTS: *mut List = 0 as *mut List;
 
+// Without a change if the types are different
+unsafe fn try_unify(first: u32, second: u32) -> bool {
+    let before = TRAIL_COUNT;
+    if unify(first, second) {
+        return true;
+    }
+    go_back(before);
+    return false;
+}
+
+// The conditions of an item, with the arguments of a use
+unsafe fn add_waits_of_item(item: u32, arguments: u32) {
+    let list = &mut *ITEM_LISTS.add(item as usize);
+    if !list.is_ready {
+        list.is_ready = true;
+        list.first = CONDITIONS_COUNT;
+        add_conditions(item);
+        list.count = CONDITIONS_COUNT - list.first;
+    }
+    let first = list.first;
+    let count = list.count;
+    let mut i: u32 = 0;
+    while i < count {
+        let condition = &*CONDITIONS.add((first + i) as usize);
+        let left = replace(condition.left, arguments);
+        if condition.right == 0 {
+            wait(settle(left), 0);
+        } else {
+            let right = replace(condition.right, arguments);
+            unify(settle(left), settle(right));
+        }
+        i += 1;
+    }
+}
+
+struct FoundMember {
+    // 0 if there is none
+    number: u32,
+    answer: u32,
+}
+
 struct Body {
     item: u32,
     module: u32,
@@ -1392,6 +1433,17 @@ impl Body {
         return result;
     }
 
+    unsafe fn statement(&mut self, statement: u32) {
+        match tree(statement).kind {
+            Node::Let => self.let_statement(statement),
+            Node::StatementSemicolon => {
+                self.value(tree(statement).first, 0);
+            }
+            Node::StatementValue => self.value_as(tree(statement).first, UNIT),
+            _ => {}
+        }
+    }
+
     unsafe fn block(&mut self, block_tree: u32, want: u32) -> u32 {
         let module = self.module;
         if tree(block_tree).other != 0 {
@@ -1404,21 +1456,11 @@ impl Body {
         let mut statement = tree(block_tree).first;
         while statement != 0 {
             result = UNIT;
-            has_value = false;
-            match tree(statement).kind {
-                Node::Let => self.let_statement(statement),
-                Node::StatementSemicolon => {
-                    self.value(tree(statement).first, 0);
-                }
-                Node::StatementValue => {
-                    if self.is_last(statement) {
-                        result = self.last_value(tree(statement).first, want);
-                        has_value = true;
-                    } else {
-                        self.value_as(tree(statement).first, UNIT);
-                    }
-                }
-                _ => {}
+            has_value = tree(statement).kind == Node::StatementValue && self.is_last(statement);
+            if has_value {
+                result = self.last_value(tree(statement).first, want);
+            } else {
+                self.statement(statement);
             }
             statement = tree(statement).next;
         }
@@ -1765,16 +1807,11 @@ impl Body {
         while t != 0 && steps < 12 {
             let type_info = type_(t);
             let is_list = type_info.is == Is::Array || type_info.is == Is::Slice;
-            if is_list {
-                let is_position = is_numeric(i) || type_(i).is == Is::Variable;
-                if is_position {
-                    let before = TRAIL_COUNT;
-                    if unify(i, primitive(K_USIZE)) {
-                        *DEREFS.add(tree(v).first as usize) = steps as u8;
-                        return part(t, INSIDE_TYPE);
-                    }
-                    go_back(before);
-                }
+            let is_position = is_list && (is_numeric(i) || type_(i).is == Is::Variable);
+            let is_item = is_position && try_unify(i, primitive(K_USIZE));
+            if is_item {
+                *DEREFS.add(tree(v).first as usize) = steps as u8;
+                return part(t, INSIDE_TYPE);
             }
             let before = TRAIL_COUNT;
             let of = use_of(CORE[C_INDEX], t, i);
@@ -2124,15 +2161,16 @@ impl Body {
             let mut argument = first;
             while argument != 0 {
                 let is_closure = tree(argument).kind == Node::Closure;
-                if is_closure == (pass == 1) {
-                    if is_closure {
-                        work();
-                    }
-                    if number < type_(types).count {
-                        self.argument(argument, part(types, number), part(hopes, number));
-                    } else {
-                        self.value(argument, 0);
-                    }
+                let is_turn = is_closure == (pass == 1);
+                let starts_closure = is_turn && is_closure;
+                if starts_closure {
+                    work();
+                }
+                let has_parameter = number < type_(types).count;
+                if is_turn && has_parameter {
+                    self.argument(argument, part(types, number), part(hopes, number));
+                } else if is_turn {
+                    self.value(argument, 0);
                 }
                 number += 1;
                 argument = tree(argument).next;
@@ -2147,37 +2185,9 @@ impl Body {
         let mut owner = item;
         while owner != 0 {
             if tree(owner).kind == Node::Trait {
-                let start = STACK_COUNT;
-                let count = parameters_count(owner);
-                let mut i: u32 = 0;
-                while i < count {
-                    push(part(arguments, i));
-                    i += 1;
-                }
-                let of = new_type(Is::TraitUse, tree(owner).other, 0, start);
-                wait(of, 0);
+                wait(use_of_trait(owner, arguments), 0);
             } else {
-                let list = &mut *ITEM_LISTS.add(owner as usize);
-                if !list.is_ready {
-                    list.is_ready = true;
-                    list.first = CONDITIONS_COUNT;
-                    add_conditions(owner);
-                    list.count = CONDITIONS_COUNT - list.first;
-                }
-                let first = list.first;
-                let count = list.count;
-                let mut i: u32 = 0;
-                while i < count {
-                    let condition = &*CONDITIONS.add((first + i) as usize);
-                    let left = replace(condition.left, arguments);
-                    if condition.right == 0 {
-                        wait(settle(left), 0);
-                    } else {
-                        let right = replace(condition.right, arguments);
-                        unify(settle(left), settle(right));
-                    }
-                    i += 1;
-                }
+                add_waits_of_item(owner, arguments);
             }
             owner = outside_item(owner);
         }
@@ -2451,53 +2461,69 @@ impl Body {
         return self.member_type(found, MEMBER_ARGUMENTS, segment);
     }
 
+    // If a member can be used in this pass of find_member
+    unsafe fn is_in_pass(&self, member: &Member, pass: u32, t: u32, module: u32) -> bool {
+        let is_trait = tree(member.owner).kind == Node::Trait;
+        if pass == 0 {
+            return !is_trait || has_rigid(t);
+        }
+        return is_trait && self.is_in_scope(tree(member.owner).other, module);
+    }
+
+    unsafe fn best_member(
+        &self,
+        t: u32,
+        name: u32,
+        module: u32,
+        is_method: bool,
+        pass: u32,
+    ) -> FoundMember {
+        let before = TRAIL_COUNT;
+        let mut best = FoundMember {
+            number: 0,
+            answer: NO,
+        };
+        let mut number = *MEMBER_FIRST.add(name as usize);
+        while number != 0 {
+            let member = &*MEMBERS.add(number as usize);
+            let is_trait = tree(member.owner).kind == Node::Trait;
+            let has_self = tree(member.tree).kind == Node::Function
+                && tree(first_parameter(member.tree)).kind == Node::SelfParameter;
+            let can_use = !is_method || has_self;
+            let is_stable = ALLOWS_UNSTABLE || is_stable_for(member.tree, crate_of(module).root);
+            let is_tried_now = can_use && is_stable && self.is_in_pass(member, pass, t, module);
+            if is_tried_now {
+                let waits = WAITS_COUNT;
+                let answer = self.try_member(member.owner, member.tree, t, is_method);
+                WAITS_COUNT = waits;
+                let is_bound = is_trait && FOUND_BOUND && is_rigid(MEMBER_SELF);
+                go_back(before);
+                let is_possible = answer != NO && (pass > 0 || !is_trait || is_bound);
+                let is_better =
+                    is_possible && (best.number == 0 || best.answer == MAYBE && answer == YES);
+                if is_better {
+                    best.number = number;
+                    best.answer = answer;
+                }
+            }
+            number = member.next;
+        }
+        return best;
+    }
+
     // Function or constant that a type has. For a method, t is the type of self. The
     // arguments of the impl or of the trait are in MEMBER_ARGUMENTS
     unsafe fn find_member(&self, t: u32, name: u32, module: u32, is_method: bool) -> u32 {
         let before = TRAIL_COUNT;
         // First the impls without trait, and the traits in the conditions
-        let has_bounds = has_rigid(t);
         let mut pass: u32 = 0;
         while pass < 2 {
-            let mut number = *MEMBER_FIRST.add(name as usize);
-            let mut best: u32 = 0;
-            let mut best_answer = NO;
-            while number != 0 {
-                let member = &*MEMBERS.add(number as usize);
-                let is_trait = tree(member.owner).kind == Node::Trait;
-                let has_self = tree(member.tree).kind == Node::Function
-                    && tree(first_parameter(member.tree)).kind == Node::SelfParameter;
-                let can_use = !is_method || has_self;
-                let is_stable =
-                    ALLOWS_UNSTABLE || is_stable_for(member.tree, crate_of(module).root);
-                let is_tried_now = can_use
-                    && is_stable
-                    && if pass == 0 {
-                        !is_trait || has_bounds
-                    } else {
-                        is_trait && self.is_in_scope(tree(member.owner).other, module)
-                    };
-                if is_tried_now {
-                    let waits = WAITS_COUNT;
-                    let answer = self.try_member(member.owner, member.tree, t, is_method);
-                    WAITS_COUNT = waits;
-                    let is_bound = is_trait && FOUND_BOUND && is_rigid(MEMBER_SELF);
-                    go_back(before);
-                    let is_possible = answer != NO && (pass > 0 || !is_trait || is_bound);
-                    let is_better =
-                        is_possible && (best == 0 || best_answer == MAYBE && answer == YES);
-                    if is_better {
-                        best = number;
-                        best_answer = answer;
-                    }
-                }
-                number = member.next;
-            }
-            if best != 0 {
-                let member = &*MEMBERS.add(best as usize);
+            let best = self.best_member(t, name, module, is_method, pass);
+            if best.number != 0 {
+                let member = &*MEMBERS.add(best.number as usize);
                 self.try_member(member.owner, member.tree, t, is_method);
                 let is_only_type_sure =
-                    best_answer == MAYBE && tree(member.owner).kind == Node::Trait;
+                    best.answer == MAYBE && tree(member.owner).kind == Node::Trait;
                 if is_only_type_sure {
                     // Only the type is sure, not the arguments of the trait
                     go_back(before);
@@ -2731,6 +2757,17 @@ impl Body {
 
     // Patterns
 
+    // a..b, where a and b can be Nothing
+    unsafe fn range_pattern(&mut self, first: u32, t: u32) {
+        let mut current = first;
+        while current != 0 {
+            if tree(current).kind != Node::Nothing {
+                unify(self.value(current, t), t);
+            }
+            current = tree(current).next;
+        }
+    }
+
     // mode says if the variables take a reference, because a & was removed
     unsafe fn pattern(&mut self, pattern_tree: u32, given: u32, mode: u32) {
         let node = tree(pattern_tree);
@@ -2758,19 +2795,10 @@ impl Body {
             }
             Node::PatternValue => {
                 let found = self.value(node.first, t);
-                let before = TRAIL_COUNT;
-                if !unify(found, t) {
-                    go_back(before);
-                }
+                try_unify(found, t);
             }
             Node::PatternRange => {
-                let mut current = node.first;
-                while current != 0 {
-                    if tree(current).kind != Node::Nothing {
-                        unify(self.value(current, t), t);
-                    }
-                    current = tree(current).next;
-                }
+                self.range_pattern(node.first, t);
             }
             Node::PatternReference => self.reference_pattern(pattern_tree, t),
             Node::PatternTuple => self.pattern_tuple(pattern_tree, t, own_mode),
@@ -3070,6 +3098,19 @@ static mut MEMBER_SELF: u32 = 0;
 // A function that is not stable is only used if there is no other
 static mut ALLOWS_UNSTABLE: bool = false;
 
+// If a name is in #![feature(...)]
+unsafe fn has_feature(attribute: u32, name: &[u8]) -> bool {
+    let mut i = tree(attribute).other as usize + 2;
+    while token(i).kind == Kind::Name || is_symbol(i, b',') {
+        let text = token_text(token(i));
+        if same_text(text, name) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 unsafe fn is_stable_for(member: u32, root: u32) -> bool {
     let place = find_attribute(member, K_UNSTABLE);
     // The functions of the crate itself
@@ -3086,15 +3127,9 @@ unsafe fn is_stable_for(member: u32, root: u32) -> bool {
     let name = text_value(token(place + 3).kind, token_text(token(place + 3)));
     let mut attribute = tree(definition(root).tree).attributes;
     while attribute != 0 {
-        if meta_name(attribute) == K_FEATURE {
-            let mut i = tree(attribute).other as usize + 2;
-            while token(i).kind == Kind::Name || is_symbol(i, b',') {
-                let text = token_text(token(i));
-                if same_text(text, name) {
-                    return true;
-                }
-                i += 1;
-            }
+        let is_allowed = meta_name(attribute) == K_FEATURE && has_feature(attribute, name);
+        if is_allowed {
+            return true;
         }
         attribute = tree(attribute).next;
     }
@@ -3363,6 +3398,17 @@ unsafe fn infer_length(v: u32, item: u32) {
     check_types(v);
 }
 
+unsafe fn end_variable(v: u32, kind: u32, edition: u32) {
+    let t = simple_type(Is::Variable, v, kind);
+    if *IS_NUMBER.add(v as usize) == LOST {
+        let lost_type = if edition < 2024 { UNIT } else { NEVER };
+        set_variable(simple_type(Is::Variable, v, ANY), lost_type);
+    }
+    if *IS_NUMBER.add(v as usize) as u32 == kind {
+        set_variable(t, primitive(if kind == INTEGER { K_I32 } else { K_F64 }));
+    }
+}
+
 // Give a type to the variables that nothing decided
 unsafe fn end_variables(edition: u32) {
     work();
@@ -3373,16 +3419,7 @@ unsafe fn end_variables(edition: u32) {
         while v <= VARIABLES_COUNT {
             if *VARIABLES.add(v as usize) == 0 {
                 let kind = if turn == 0 { INTEGER } else { FLOAT };
-                let t = simple_type(Is::Variable, v, kind);
-                if *IS_NUMBER.add(v as usize) == LOST {
-                    set_variable(
-                        simple_type(Is::Variable, v, ANY),
-                        if edition < 2024 { UNIT } else { NEVER },
-                    );
-                }
-                if *IS_NUMBER.add(v as usize) as u32 == kind {
-                    set_variable(t, primitive(if kind == INTEGER { K_I32 } else { K_F64 }));
-                }
+                end_variable(v, kind, edition);
             }
             v += 1;
         }

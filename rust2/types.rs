@@ -593,26 +593,42 @@ unsafe fn is_after(left: u32, second: u32) -> bool {
         != 0;
 }
 
+// The trait, with the first ones of these arguments
+unsafe fn use_of_trait(trait_tree: u32, arguments: u32) -> u32 {
+    let start = STACK_COUNT;
+    let count = parameters_count(trait_tree);
+    let mut i: u32 = 0;
+    while i < count {
+        push(part(arguments, i));
+        i += 1;
+    }
+    return new_type(Is::TraitUse, tree(trait_tree).other, 0, start);
+}
+
+// Like Send, a trait that the compiler gives to a type when all its parts have it
+unsafe fn is_auto_trait(meaning: u32) -> bool {
+    let trait_tree = definition(meaning).tree;
+    return tree(trait_tree).flags & FLAG_AUTO != 0;
+}
+
+unsafe fn push_dyn_bounds(bounds: u32, item: u32, are_auto: bool) {
+    let mut bound = tree(bounds).first;
+    while bound != 0 {
+        let path = bound_path(bound);
+        let is_wanted = path != 0 && is_auto_trait(tree(path).other) == are_auto;
+        if is_wanted {
+            push(trait_use(path, 0, item));
+            push_equal(path, item);
+        }
+        bound = tree(bound).next;
+    }
+}
+
 unsafe fn dyn_type(bounds: u32, item: u32) -> u32 {
     let start = STACK_COUNT;
-    let mut pass: u32 = 0;
     // The traits like Send are at the end, sorted
-    while pass < 2 {
-        let mut bound = tree(bounds).first;
-        while bound != 0 {
-            let path = bound_path(bound);
-            if path != 0 {
-                let meaning = tree(path).other;
-                let is_auto = tree(definition(meaning).tree).flags & FLAG_AUTO != 0;
-                if is_auto == (pass == 1) {
-                    push(trait_use(path, 0, item));
-                    push_equal(path, item);
-                }
-            }
-            bound = tree(bound).next;
-        }
-        pass += 1;
-    }
+    push_dyn_bounds(bounds, item, false);
+    push_dyn_bounds(bounds, item, true);
     // Send + Sync and Sync + Send are the same type
     let mut i = start + 1;
     while i < STACK_COUNT {
@@ -1135,6 +1151,28 @@ unsafe fn number(low: u64) -> u32 {
     return simple_type(Is::Number, low as u32, (low >> 32) as u32);
 }
 
+// 0 if this operator is not done here
+unsafe fn computed_number(operator: u32, left: u64, right: u64) -> u32 {
+    if operator == op(b'+', 0, 0) {
+        return number(left + right);
+    }
+    if operator == op(b'-', 0, 0) {
+        return number(left - right);
+    }
+    if operator == op(b'*', 0, 0) {
+        return number(left * right);
+    }
+    let is_division = operator == op(b'/', 0, 0) && right != 0;
+    if is_division {
+        return number(left / right);
+    }
+    let is_shift_left = operator == op(b'<', b'<', 0) && right < 64;
+    if is_shift_left {
+        return number(left << right);
+    }
+    return 0;
+}
+
 unsafe fn constant_from(v: u32, item: u32) -> u32 {
     let node = tree(v);
     match node.kind {
@@ -1168,26 +1206,15 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
             let right_value = constant_from(child(v, RIGHT_VALUE), item);
             let are_numbers =
                 type_(left_value).is == Is::Number && type_(right_value).is == Is::Number;
-            if are_numbers {
+            let result = if are_numbers {
                 let left = number_value(left_value);
                 let right = number_value(right_value);
-                if node.value == op(b'+', 0, 0) {
-                    return number(left + right);
-                }
-                if node.value == op(b'-', 0, 0) {
-                    return number(left - right);
-                }
-                if node.value == op(b'*', 0, 0) {
-                    return number(left * right);
-                }
-                let is_division = node.value == op(b'/', 0, 0) && right != 0;
-                if is_division {
-                    return number(left / right);
-                }
-                let is_shift_left = node.value == op(b'<', b'<', 0) && right < 64;
-                if is_shift_left {
-                    return number(left << right);
-                }
+                computed_number(node.value, left, right)
+            } else {
+                0
+            };
+            if result != 0 {
+                return result;
             }
         }
         Node::ValuePath => {

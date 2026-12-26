@@ -16,12 +16,6 @@ const TABLE_FUNCTIONS: u32 = 3;
 // By TraitUse whose first part is the type
 static mut TABLES: *mut u64 = 0 as *mut u64;
 
-// Like Send, a trait without methods that has no table
-unsafe fn is_auto_trait(meaning: u32) -> bool {
-    let trait_tree = definition(meaning).tree;
-    return tree(trait_tree).flags & FLAG_AUTO != 0;
-}
-
 // Main trait of dyn Trait for a type. The definition is 0 if there is none
 unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
     let start = STACK_COUNT;
@@ -75,6 +69,19 @@ unsafe fn is_inside_items(t: u32, function: u32) -> bool {
     return false;
 }
 
+unsafe fn has_sized_bound(predicate: u32) -> bool {
+    let mut bound = tree(child(predicate, PREDICATE_BOUNDS)).first;
+    while bound != 0 {
+        let path = bound_path(bound);
+        let is_sized = path != 0 && definition(tree(path).other).name == K_SIZED;
+        if is_sized {
+            return true;
+        }
+        bound = tree(bound).next;
+    }
+    return false;
+}
+
 // A function that dyn Trait can have: with self, without types to choose, and without
 // where Self: Sized
 unsafe fn is_in_table(function: u32) -> bool {
@@ -85,17 +92,10 @@ unsafe fn is_in_table(function: u32) -> bool {
     }
     let mut predicate = tree(child(function, FUNCTION_WHERE)).first;
     while predicate != 0 {
-        let is_about_self = is_self_path(child(predicate, PREDICATE_TYPE));
-        if is_about_self {
-            let mut bound = tree(child(predicate, PREDICATE_BOUNDS)).first;
-            while bound != 0 {
-                let path = bound_path(bound);
-                let needs_size = path != 0 && definition(tree(path).other).name == K_SIZED;
-                if needs_size {
-                    return false;
-                }
-                bound = tree(bound).next;
-            }
+        let needs_size =
+            is_self_path(child(predicate, PREDICATE_TYPE)) && has_sized_bound(predicate);
+        if needs_size {
+            return false;
         }
         predicate = tree(predicate).next;
     }

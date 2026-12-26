@@ -112,6 +112,18 @@ static mut ALL_CODE_COUNT: usize = 0;
 // By value, 1 if a function uses the address of its value, that never changes
 static mut IS_PROMOTED: *mut u8 = 0 as *mut u8;
 
+unsafe fn are_fields_fixed(first: u32) -> bool {
+    let mut field = first;
+    while field != 0 {
+        let can_change = tree(field).kind != Node::StructField || !is_fixed(tree(field).first);
+        if can_change {
+            return false;
+        }
+        field = tree(field).next;
+    }
+    return true;
+}
+
 // If a value has only constants
 unsafe fn is_fixed(v: u32) -> bool {
     let node = tree(v);
@@ -151,16 +163,7 @@ unsafe fn is_fixed(v: u32) -> bool {
         }
         Node::Cast | Node::Repeat => return is_fixed(node.first),
         Node::StructValue => {
-            let mut field = tree(node.first).next;
-            while field != 0 {
-                let can_change =
-                    tree(field).kind != Node::StructField || !is_fixed(tree(field).first);
-                if can_change {
-                    return false;
-                }
-                field = tree(field).next;
-            }
-            return true;
+            return are_fields_fixed(tree(node.first).next);
         }
         Node::Call => {
             let t = type_(known_type_of(node.first));
@@ -170,9 +173,11 @@ unsafe fn is_fixed(v: u32) -> bool {
             }
         }
         Node::Range => {
-            return (tree(node.first).kind == Node::Nothing || is_fixed(node.first))
-                && (tree(child(v, RIGHT_VALUE)).kind == Node::Nothing
-                    || is_fixed(child(v, RIGHT_VALUE)));
+            let start = node.first;
+            let end = child(v, RIGHT_VALUE);
+            let is_start_fixed = tree(start).kind == Node::Nothing || is_fixed(start);
+            let is_end_fixed = tree(end).kind == Node::Nothing || is_fixed(end);
+            return is_start_fixed && is_end_fixed;
         }
         _ => return false,
     }
@@ -387,67 +392,89 @@ unsafe fn member_of_impl(found: u32, of: u32, function: u32) -> u32 {
     return impl_member((*TRAIT_IMPLS.add(other as usize)).tree, kind, name);
 }
 
+// Number of the places in a list, without ..
+unsafe fn places_count(first: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut current = first;
+    while current != 0 {
+        count += (tree(current).kind != Node::Range) as u32;
+        current = tree(current).next;
+    }
+    return count;
+}
+
+// The function of a trait: find it in the impl for this type
+unsafe fn choose_in_trait(t: u32, trait_tree: u32) {
+    let function = type_(t).subject;
+    let of = use_of_trait(trait_tree, t);
+    let answer = solve(of);
+    let found = FOUND_IMPL;
+    let member = if found != 0 {
+        member_of_impl(found, of, function)
+    } else {
+        0
+    };
+    if member != 0 {
+        if is_tracked(function) {
+            *TRACKED.add(member as usize) = 1;
+        }
+        let start = STACK_COUNT;
+        push_parts(FOUND_ARGUMENTS);
+        push_after(t, parameters_count(trait_tree));
+        let all = new_type(Is::Tuple, 0, 0, start);
+        RESOLVED_ARGUMENTS = finish(known_all(all));
+        RESOLVED_ITEM = member;
+    }
+    // The code is in the impl, or in the trait itself
+    if found != 0 {
+        return;
+    }
+    if answer == NO {
+        fail_type(b"no impl for ", of);
+    }
+    let is_in_dyn_table = type_(part(t, USE_SELF)).is == Is::Dyn && !has_own_code(function);
+    if is_in_dyn_table {
+        RESOLVED = METHOD_OF_TABLE;
+        return;
+    }
+    let used_trait = tree(trait_tree).other;
+    if !is_core_trait(used_trait) {
+        return;
+    }
+    if is_function_trait(used_trait) {
+        RESOLVED = FUNCTION_TRAIT;
+    }
+    let is_clone =
+        definition(used_trait).name == K_DERIVE_CLONE && same_text(tree_name(function), b"clone");
+    if is_clone {
+        RESOLVED = CLONE;
+    }
+}
+
 unsafe fn choose_function(t: u32) {
-    let type_info = type_(t);
-    let mut function = type_info.subject;
     let start = STACK_COUNT;
     push_parts(t);
-    let mut arguments = new_type(Is::Tuple, 0, 0, start);
+    let arguments = new_type(Is::Tuple, 0, 0, start);
     RESOLVED = FOUND;
-    let owner = outside_item(function);
+    RESOLVED_ITEM = type_(t).subject;
+    RESOLVED_ARGUMENTS = arguments;
+    let owner = outside_item(RESOLVED_ITEM);
     let is_in_trait = owner != 0 && tree(owner).kind == Node::Trait;
     if is_in_trait {
-        let count = parameters_count(owner);
-        let mut i: u32 = 0;
-        while i < count {
-            push(part(t, i));
-            i += 1;
-        }
-        let of = new_type(Is::TraitUse, tree(owner).other, 0, start);
-        let own = part(t, USE_SELF);
-        let used_trait = tree(owner).other;
-        let answer = solve(of);
-        let found = FOUND_IMPL;
-        if found != 0 {
-            let member = member_of_impl(found, of, function);
-            if member != 0 {
-                if is_tracked(function) {
-                    *TRACKED.add(member as usize) = 1;
-                }
-                push_parts(FOUND_ARGUMENTS);
-                push_after(t, count);
-                let all = new_type(Is::Tuple, 0, 0, start);
-                arguments = finish(known_all(all));
-                function = member;
-            }
-        } else if answer == NO {
-            fail_type(b"no impl for ", of);
-        } else if type_(own).is == Is::Dyn && !has_own_code(function) {
-            RESOLVED = METHOD_OF_TABLE;
-        } else if is_core_trait(used_trait) {
-            let name = definition(used_trait).name;
-            if is_function_trait(used_trait) {
-                RESOLVED = FUNCTION_TRAIT;
-            }
-            let is_clone = name == K_DERIVE_CLONE && same_text(tree_name(function), b"clone");
-            if is_clone {
-                RESOLVED = CLONE;
-            }
-        }
+        choose_in_trait(t, owner);
     }
+    let function = RESOLVED_ITEM;
     let is_plain_function = tree(function).kind == Node::Function && RESOLVED == FOUND;
-    if is_plain_function {
-        let is_made_here =
-            find_attribute(function, K_RUSTC_INTRINSIC) != 0 || is_drop_glue(function);
-        let has_body = tree(child(function, FUNCTION_BODY)).kind == Node::Block;
-        if is_made_here {
-            RESOLVED = INTRINSIC;
-        } else if !has_body {
-            RESOLVED = FOREIGN;
-        }
+    if !is_plain_function {
+        return;
     }
-    RESOLVED_ITEM = function;
-    RESOLVED_ARGUMENTS = arguments;
+    let is_made_here = find_attribute(function, K_RUSTC_INTRINSIC) != 0 || is_drop_glue(function);
+    let has_body = tree(child(function, FUNCTION_BODY)).kind == Node::Block;
+    if is_made_here {
+        RESOLVED = INTRINSIC;
+    } else if !has_body {
+        RESOLVED = FOREIGN;
+    }
 }
 
 // Functions and statics that the other languages see, by name
@@ -1510,6 +1537,22 @@ impl Builder {
         self.jump(end);
     }
 
+    // Give one field or one item of the value at from to the place v
+    unsafe fn assign_part(&mut self, v: u32, number: u32, from: u32, kind: u32) {
+        if tree(v).kind == Node::Nothing {
+            return;
+        }
+        if type_(kind).is == Is::Array {
+            let item = part(kind, INSIDE_TYPE);
+            let offset = number as u64 * layout(item).size;
+            self.assign(v, from + offset as u32, item);
+            return;
+        }
+        let field = field_kind(kind, 0, number);
+        let offset = field_offset(kind, 0, number);
+        self.assign(v, from + offset as u32, field);
+    }
+
     // place = the value in from. The place can be a tuple of places
     unsafe fn assign(&mut self, v: u32, from: u32, kind: u32) {
         let node = tree(v);
@@ -1547,40 +1590,22 @@ impl Builder {
         } else {
             shape_of(kind, 0).count
         };
-        let mut count: u32 = 0;
+        let count = places_count(first);
+        let mut index: u32 = 0;
         let mut current = first;
         while current != 0 {
-            count += (tree(current).kind != Node::Range) as u32;
-            current = tree(current).next;
-        }
-        let mut index: u32 = 0;
-        current = first;
-        while current != 0 {
-            if tree(current).kind == Node::Range {
+            let node = tree(current);
+            if node.kind == Node::Range {
                 index = total - (count - index);
+            } else if node.kind == Node::StructField {
+                let place = field_place_number(fields, node.value);
+                self.assign_part(node.first, place, from, kind);
+                index += 1;
             } else {
-                let mut place = index;
-                let mut to = current;
-                if tree(current).kind == Node::StructField {
-                    place = field_place_number(fields, tree(current).value);
-                    to = tree(current).first;
-                }
-                if tree(to).kind != Node::Nothing {
-                    let one = if is_array {
-                        part(kind, INSIDE_TYPE)
-                    } else {
-                        field_kind(kind, 0, place)
-                    };
-                    let offset = if is_array {
-                        place as u64 * layout(one).size
-                    } else {
-                        field_offset(kind, 0, place)
-                    };
-                    self.assign(to, from + offset as u32, one);
-                }
+                self.assign_part(current, index, from, kind);
                 index += 1;
             }
-            current = tree(current).next;
+            current = node.next;
         }
     }
 
@@ -2051,6 +2076,22 @@ impl Builder {
         }
     }
 
+    // ..v in a struct value. done has one bit for each field that is already written
+    unsafe fn load_other_fields(&mut self, v: u32, to: u32, kind: u32, variant: u32, done: u64) {
+        let base = self.changed_place(v, false);
+        let count = shape_of(kind, variant).count;
+        let mut number: u32 = 0;
+        while number < count {
+            let is_field_missing = number >= 64 || done >> number & 1 == 0;
+            if is_field_missing {
+                let one = self.field_place(&base, variant, number);
+                self.load(&one, to + field_offset(kind, variant, number) as u32);
+                self.move_out(&one);
+            }
+            number += 1;
+        }
+    }
+
     unsafe fn struct_value_code(&mut self, v: u32, to: u32) {
         let kind = self.kind(v);
         let fields = *CALLS.add(v as usize);
@@ -2068,18 +2109,7 @@ impl Builder {
                     done |= 1 << number;
                 }
             } else if tree(field).kind != Node::Nothing {
-                let base = self.changed_place(field, false);
-                let count = shape_of(kind, variant).count;
-                let mut number: u32 = 0;
-                while number < count {
-                    let is_field_missing = number >= 64 || done >> number & 1 == 0;
-                    if is_field_missing {
-                        let one = self.field_place(&base, variant, number);
-                        self.load(&one, to + field_offset(kind, variant, number) as u32);
-                        self.move_out(&one);
-                    }
-                    number += 1;
-                }
+                self.load_other_fields(field, to, kind, variant, done);
             }
             field = tree(field).next;
         }
@@ -2910,6 +2940,30 @@ impl Builder {
         return concrete(written_result(self.item), self.arguments);
     }
 
+    // (Type, a.b)
+    unsafe fn offset_of(&self, v: u32) -> u64 {
+        let node = tree(v);
+        let mut t = concrete(type_from(node.first, self.item), self.arguments);
+        let end = token(node.other as usize).value as usize;
+        let mut i = tree(node.first).token_end as usize;
+        let mut offset: u64 = 0;
+        while i < end {
+            let kind = token(i).kind;
+            let has_text = kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName;
+            if has_text {
+                let number_info = if kind == Kind::Integer {
+                    integer_value(token_text(token(i))).low as u32
+                } else {
+                    field_number(t, token(i).value)
+                };
+                offset += field_offset(t, 0, number_info);
+                t = field_kind(t, 0, number_info);
+            }
+            i += 1;
+        }
+        return offset;
+    }
+
     unsafe fn builtin(&mut self, v: u32, to: u32) {
         let node = tree(v);
         if node.value == K_TYPE_ASCRIBE {
@@ -2917,25 +2971,7 @@ impl Builder {
             return;
         }
         if node.value == K_OFFSET_OF {
-            // (Type, a.b)
-            let mut t = concrete(type_from(node.first, self.item), self.arguments);
-            let end = token(node.other as usize).value as usize;
-            let mut i = tree(node.first).token_end as usize;
-            let mut offset: u64 = 0;
-            while i < end {
-                let kind = token(i).kind;
-                let has_text = kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName;
-                if has_text {
-                    let number_info = if kind == Kind::Integer {
-                        integer_value(token_text(token(i))).low as u32
-                    } else {
-                        field_number(t, token(i).value)
-                    };
-                    offset += field_offset(t, 0, number_info);
-                    t = field_kind(t, 0, number_info);
-                }
-                i += 1;
-            }
+            let offset = self.offset_of(v);
             self.number(to, offset, 8);
             return;
         }

@@ -501,6 +501,60 @@ unsafe fn repeat_again(location_number: u32, event: u32, is_separator_here: bool
     }
 }
 
+// What the threads found at one token of the call
+struct Turn {
+    // Number of the parts, like $a:expr, that can start here, and the last one of them
+    waiting: usize,
+    part: u32,
+    part_event: u32,
+    // Last event of a rule that is complete, 0 if there is none
+    finished: u32,
+}
+
+impl Turn {
+    // Move one thread
+    unsafe fn follow(
+        &mut self,
+        location_number: u32,
+        event: u32,
+        t: usize,
+        to: usize,
+        edition: u32,
+    ) {
+        let location_info = location(location_number);
+        match location_info.place {
+            Place::Token => {
+                let is_same_as_call = t < to && same_token(location_info.token as usize, t);
+                if is_same_as_call {
+                    add_thread_next(location_number + 1, event);
+                }
+            }
+            Place::Part => {
+                if can_start(t, to, location_info.other, edition) {
+                    self.waiting += 1;
+                    self.part = location_number;
+                    self.part_event = event;
+                }
+            }
+            Place::Repeat => {
+                if location_info.operator != b'+' {
+                    add_thread(location_info.other, add_event(event, location_number, 0, 0));
+                }
+                add_thread(location_number + 1, add_event(event, location_number, 1, 0));
+            }
+            Place::Again => {
+                let is_separator_here = t < to && same_token(location_info.token as usize, t);
+                repeat_again(location_number, event, is_separator_here);
+            }
+            Place::Finish => {
+                if t == to {
+                    self.finished = event;
+                }
+            }
+        }
+    }
+}
+
 // Try one rule on the tokens of a call. The result is its last event, or 0
 unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     EVENTS_COUNT = 0;
@@ -511,62 +565,35 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     let mut t = from;
     loop {
         THREADS_NEXT_COUNT = 0;
-        let mut waiting: usize = 0;
-        let mut part: u32 = 0;
-        let mut part_event: u32 = 0;
-        let mut finished: u32 = 0;
+        let mut turn = Turn {
+            waiting: 0,
+            part: 0,
+            part_event: 0,
+            finished: 0,
+        };
         // The list grows during the loop
         let mut i: usize = 0;
         while i < THREADS_COUNT {
             let location_number = (*THREADS.add(i)).location;
             let event = (*THREADS.add(i)).event;
             i += 1;
-            let location_info = location(location_number);
-            match location_info.place {
-                Place::Token => {
-                    let is_same_as_call = t < to && same_token(location_info.token as usize, t);
-                    if is_same_as_call {
-                        add_thread_next(location_number + 1, event);
-                    }
-                }
-                Place::Part => {
-                    if can_start(t, to, location_info.other, edition) {
-                        waiting += 1;
-                        part = location_number;
-                        part_event = event;
-                    }
-                }
-                Place::Repeat => {
-                    if location_info.operator != b'+' {
-                        add_thread(location_info.other, add_event(event, location_number, 0, 0));
-                    }
-                    add_thread(location_number + 1, add_event(event, location_number, 1, 0));
-                }
-                Place::Again => {
-                    let is_separator_here = t < to && same_token(location_info.token as usize, t);
-                    repeat_again(location_number, event, is_separator_here);
-                }
-                Place::Finish => {
-                    if t == to {
-                        finished = event;
-                    }
-                }
-            }
+            turn.follow(location_number, event, t, to, edition);
         }
         if t == to {
-            return finished;
+            return turn.finished;
         }
-        let has_no_match = waiting == 0 && THREADS_NEXT_COUNT == 0;
+        let has_no_match = turn.waiting == 0 && THREADS_NEXT_COUNT == 0;
         if has_no_match {
             return 0;
         }
-        let is_only_one = waiting == 1 && THREADS_NEXT_COUNT == 0;
+        let is_only_one = turn.waiting == 1 && THREADS_NEXT_COUNT == 0;
         if is_only_one {
-            let end = part_end(t, location(part).other, edition);
+            let end = part_end(t, location(turn.part).other, edition);
             THREADS_COUNT = 0;
-            add_thread(part + 1, add_event(part_event, part, t as u32, end as u32));
+            let event = add_event(turn.part_event, turn.part, t as u32, end as u32);
+            add_thread(turn.part + 1, event);
             t = end;
-        } else if waiting == 0 {
+        } else if turn.waiting == 0 {
             t += token_size(t);
             let threads = THREADS;
             THREADS = THREADS_NEXT;
@@ -787,13 +814,15 @@ impl Copier {
             let is_part_name = token(t).kind == Kind::Name
                 && (is_symbol(t - 1, b'$')
                     || is_open(t - 1, b'(') && is_open(t - 3, b'{') && is_symbol(t - 4, b'$'));
-            if is_part_name {
-                let location_number = self.find(token(t).value);
-                if location_number != 0 {
-                    let found_number = self.current(location_number);
-                    if found(found_number).is_list {
-                        return self.count(found_number);
-                    }
+            let location_number = if is_part_name {
+                self.find(token(t).value)
+            } else {
+                0
+            };
+            if location_number != 0 {
+                let found_number = self.current(location_number);
+                if found(found_number).is_list {
+                    return self.count(found_number);
                 }
             }
             t += 1;
