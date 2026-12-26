@@ -6,7 +6,8 @@
 // The source is read several times: names, fields, functions and statics, the
 // types of the numbers, the sizes, then the real code.
 // Limits: overflow is not detected. When let has no type, the type of the items
-// of an array must be known at the let. The use of a moved struct is not refused.
+// of an array, or behind a reference, must be known at the let. The use of a moved struct is not refused.
+// Rules about mut and about how long a reference can be used are not checked.
 // Generated code: RV64IMC, the result is in a0, s0 is the frame. For a struct or
 // an array, a0 is the address of the value. Addresses and places in the frame
 // use overflow.
@@ -145,6 +146,9 @@ static mut W_FALSE: u64 = 0;
 static mut W_LOOP: u64 = 0;
 static mut W_CONST: u64 = 0;
 static mut W_STRUCT: u64 = 0;
+static mut W_IMPL: u64 = 0;
+static mut W_PUB: u64 = 0;
+static mut W_OWNER: u64 = 0;
 static mut LAST_KEYWORD: u64 = 0;
 static mut FIRST_TYPE: u64 = 0;
 static mut W_ENTRY: u64 = 0;
@@ -153,6 +157,7 @@ static mut W_ADD: u64 = 0;
 static mut W_AS_PTR: u64 = 0;
 static mut W_RAW: u64 = 0;
 static mut W_LEN: u64 = 0;
+static mut W_SELF: u64 = 0;
 
 unsafe fn init_names() {
     NAME_TEXT = alloc_words(0x10000) as *mut *mut u8;
@@ -175,9 +180,13 @@ unsafe fn init_names() {
     W_LOOP = word(b"loop\0".as_ptr() as *mut u8);
     W_CONST = word(b"const\0".as_ptr() as *mut u8);
     W_STRUCT = word(b"struct\0".as_ptr() as *mut u8);
+    W_IMPL = word(b"impl\0".as_ptr() as *mut u8);
+    W_PUB = word(b"pub\0".as_ptr() as *mut u8);
+    W_OWNER = word(b"Self\0".as_ptr() as *mut u8);
     LAST_KEYWORD = NAMES;
     W_RAW = word(b"raw\0".as_ptr() as *mut u8);
     W_LEN = word(b"len\0".as_ptr() as *mut u8);
+    W_SELF = word(b"self\0".as_ptr() as *mut u8);
     // In the order of the types
     FIRST_TYPE = word(b"u8\0".as_ptr() as *mut u8);
     word(b"u16\0".as_ptr() as *mut u8);
@@ -326,6 +335,7 @@ unsafe fn is_pair(a: u8, b: u8) -> bool {
         return a == b'=' || a == b'!' || a == b'<' || a == b'>' || a == b'+' || a == b'-' || a == b'*' || a == b'/' || a == b'%' || a == b'&' || a == b'|' || a == b'^';
     }
     if a == b'-' && b == b'>' { return true; }
+    if a == b':' && b == b':' { return true; }
     return a == b && (a == b'&' || a == b'|' || a == b'<' || a == b'>');
 }
 
@@ -395,6 +405,15 @@ unsafe fn accept_word(w: u64) -> bool {
     return true;
 }
 
+// The first & of &x or of &&x
+unsafe fn accept_and() -> bool {
+    if KIND == SYMBOL && VALUE == two(b'&', b'&') {
+        rewind(TOKEN_START + 1);
+        return true;
+    }
+    return accept(b'&');
+}
+
 unsafe fn expect(c: u8) {
     if accept(c) { return; }
     let text: *mut u8 = alloc(16);
@@ -419,6 +438,8 @@ unsafe fn new_name() -> u64 {
 // one of init_names
 
 static mut INTEGER: u64 = 0;
+// Type of the current impl, 0 outside
+static mut OWNER: u64 = 0;
 static mut U8: u64 = 1;
 static mut U64: u64 = 4;
 static mut USIZE: u64 = 5;
@@ -449,15 +470,31 @@ unsafe fn new_type() -> u64 {
     return TYPES - 1;
 }
 
-unsafe fn pointer_to(t: u64) -> u64 {
+// Kinds of pointers
+static mut RAW_MUT: u64 = 0;
+static mut RAW_CONST: u64 = 1;
+static mut REF_MUT: u64 = 2;
+static mut REF: u64 = 3;
+static mut TYPE_POINTER: *mut u64 = 0 as *mut u64;
+
+unsafe fn pointer_type(kind: u64, t: u64) -> u64 {
     let mut i: u64 = 0;
     while i < TYPES {
-        if *TYPE_TARGET.add(i as usize) == t + 1 { return i; }
+        if *TYPE_TARGET.add(i as usize) == t + 1 && *TYPE_POINTER.add(i as usize) == kind { return i; }
         i = i + 1;
     }
     i = new_type();
     *TYPE_TARGET.add(i as usize) = t + 1;
+    *TYPE_POINTER.add(i as usize) = kind;
     return i;
+}
+
+unsafe fn pointer_to(t: u64) -> u64 {
+    return pointer_type(RAW_MUT, t);
+}
+
+unsafe fn is_reference(t: u64) -> bool {
+    return is_pointer(t) && *TYPE_POINTER.add(t as usize) >= REF_MUT;
 }
 
 unsafe fn array_of(item: u64, count: u64) -> u64 {
@@ -484,9 +521,11 @@ unsafe fn is_large(t: u64) -> bool {
     return is_array(t) || is_struct(t);
 }
 
-// An array can have items without a type until the last time
+// The items of an array and the target of a pointer can be without a type until
+// the last time
 unsafe fn is_known(t: u64) -> bool {
     if is_array(t) { return is_known(item_type(t)); }
+    if is_pointer(t) { return is_known(target(t)); }
     return t != INTEGER;
 }
 
@@ -531,11 +570,25 @@ unsafe fn check_number(v: u64, t: u64) {
     if t != INTEGER && v > max { fail(b"number too big\0".as_ptr() as *mut u8); }
 }
 
+// Make sure that a value can be used as another type, and return this type. A
+// reference can become one that allows less, or a pointer
+unsafe fn convert(to: u64, from: u64) -> u64 {
+    if to == from || !is_pointer(to) || !is_pointer(from) { return same_type(to, from); }
+    let a: u64 = *TYPE_POINTER.add(to as usize);
+    let b: u64 = *TYPE_POINTER.add(from as usize);
+    let allowed: bool = a == b || b == REF_MUT || a == RAW_CONST;
+    if !allowed { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    return pointer_type(a, same_type(target(to), target(from)));
+}
+
 // Make sure that both types are the same, and return it
 unsafe fn same_type(a: u64, b: u64) -> u64 {
     if a == b { return a; }
     if a == INTEGER && is_integer(b) { return b; }
     if b == INTEGER && is_integer(a) { return a; }
+    if is_pointer(a) && is_pointer(b) && *TYPE_POINTER.add(a as usize) == *TYPE_POINTER.add(b as usize) {
+        return pointer_type(*TYPE_POINTER.add(a as usize), same_type(target(a), target(b)));
+    }
     if is_array(a) && is_array(b) && *TYPE_COUNT.add(a as usize) == *TYPE_COUNT.add(b as usize) {
         return array_of(same_type(item_type(a), item_type(b)), *TYPE_COUNT.add(a as usize));
     }
@@ -562,6 +615,9 @@ static mut SYMBOL_VALUE: *mut u64 = 0 as *mut u64;
 // First parameter in PARAMETER_TYPE, and count. For a variable, number of its let
 static mut SYMBOL_PARAMETERS: *mut u64 = 0 as *mut u64;
 static mut SYMBOL_COUNT: *mut u64 = 0 as *mut u64;
+// For a function of an impl, its type, and 1 if it starts with self
+static mut SYMBOL_OWNER: *mut u64 = 0 as *mut u64;
+static mut SYMBOL_SELF: *mut u64 = 0 as *mut u64;
 static mut PARAMETERS: u64 = 0;
 static mut PARAMETER_TYPE: *mut u64 = 0 as *mut u64;
 // Size of the frame of a function, found the last time
@@ -592,6 +648,9 @@ unsafe fn init_tables() {
     STATIC_BYTES = alloc(STATICS_MAX as usize);
     SYMBOL_FRAME = alloc_words(0x10000);
     TYPE_ITEM = alloc_words(0x1000);
+    TYPE_POINTER = alloc_words(0x1000);
+    SYMBOL_OWNER = alloc_words(0x10000);
+    SYMBOL_SELF = alloc_words(0x10000);
     TYPE_COUNT = alloc_words(0x1000);
     TYPE_FIELDS = alloc_words(0x1000);
     TYPE_SIZE = alloc_words(0x1000);
@@ -608,6 +667,7 @@ unsafe fn add_symbol(name: u64, kind: u64, t: u64, value: u64) -> usize {
     *SYMBOL_KIND.add(SYMBOLS) = kind;
     *SYMBOL_TYPE.add(SYMBOLS) = t;
     *SYMBOL_VALUE.add(SYMBOLS) = value;
+    *SYMBOL_OWNER.add(SYMBOLS) = 0;
     SYMBOLS = SYMBOLS + 1;
     return SYMBOLS - 1;
 }
@@ -616,6 +676,24 @@ unsafe fn add_global(name: u64, kind: u64, t: u64, value: u64) -> usize {
     if *GLOBAL_OF_NAME.add(name as usize) != 0 { fail(b"name used twice\0".as_ptr() as *mut u8); }
     let s: usize = add_symbol(name, kind, t, value);
     *GLOBAL_OF_NAME.add(name as usize) = s as u64;
+    GLOBALS = SYMBOLS;
+    return s;
+}
+
+// A function of an impl, 0 if there is none
+unsafe fn find_method(owner: u64, name: u64) -> usize {
+    let mut i: usize = GLOBALS;
+    while i > 1 {
+        i = i - 1;
+        if *SYMBOL_NAME.add(i) == name && *SYMBOL_OWNER.add(i) == owner { return i; }
+    }
+    return 0;
+}
+
+unsafe fn add_method_symbol(name: u64, t: u64) -> usize {
+    if find_method(OWNER, name) != 0 { fail(b"name used twice\0".as_ptr() as *mut u8); }
+    let s: usize = add_symbol(name, FUNCTION, t, 0);
+    *SYMBOL_OWNER.add(s) = OWNER;
     GLOBALS = SYMBOLS;
     return s;
 }
@@ -720,6 +798,20 @@ unsafe fn array_length() -> u64 {
     return v;
 }
 
+// Lifetimes change nothing here
+unsafe fn accept_lifetime() {
+    if accept(b'\'') { next(); }
+}
+
+unsafe fn accept_lifetimes() {
+    if !accept(b'<') { return; }
+    while is_symbol(b'\'') {
+        accept_lifetime();
+        if !accept(b',') { break; }
+    }
+    expect(b'>');
+}
+
 unsafe fn read_type() -> u64 {
     if accept(b'[') {
         let item: u64 = read_type();
@@ -732,12 +824,23 @@ unsafe fn read_type() -> u64 {
         let s: u64 = *GLOBAL_OF_NAME.add(VALUE as usize);
         if s != 0 && *SYMBOL_KIND.add(s as usize) == STRUCT {
             next();
+            accept_lifetimes();
             return *SYMBOL_TYPE.add(s as usize);
         }
     }
     if accept(b'*') {
+        if accept_word(W_CONST) { return pointer_type(RAW_CONST, read_type()); }
         if !accept_word(W_MUT) { fail(b"mut expected\0".as_ptr() as *mut u8); }
         return pointer_to(read_type());
+    }
+    if accept_and() {
+        accept_lifetime();
+        if accept_word(W_MUT) { return pointer_type(REF_MUT, read_type()); }
+        return pointer_type(REF, read_type());
+    }
+    if is_keyword(W_OWNER) && OWNER != 0 {
+        next();
+        return OWNER;
     }
     if KIND != WORD || VALUE < FIRST_TYPE || VALUE > FIRST_TYPE + 10 { fail(b"type expected\0".as_ptr() as *mut u8); }
     let t: u64 = VALUE - FIRST_TYPE + 1;
@@ -964,15 +1067,16 @@ unsafe fn emit_keep(t: u64) {
     emit_frame_address(place);
 }
 
-unsafe fn call(s: usize) -> u64 {
+// n arguments are already on the stack
+unsafe fn call(s: usize, already: u64) -> u64 {
     let first: u64 = *SYMBOL_PARAMETERS.add(s);
     let count: u64 = *SYMBOL_COUNT.add(s);
-    let mut n: u64 = 0;
+    let mut n: u64 = already;
     expect(b'(');
     while !is_symbol(b')') {
         if n >= count { fail(b"too many arguments\0".as_ptr() as *mut u8); }
         let t: u64 = *PARAMETER_TYPE.add((first + n) as usize);
-        same_type(t, expression(0, t));
+        convert(t, expression(0, t));
         emit_keep(t);
         emit_push();
         n = n + 1;
@@ -1040,6 +1144,17 @@ unsafe fn variable(s: usize, want: u64) -> u64 {
     return want;
 }
 
+// Type::name(values)
+unsafe fn path(t: u64) -> u64 {
+    let s: usize = find_method(t, new_name());
+    if s == 0 { fail(b"unknown function\0".as_ptr() as *mut u8); }
+    return call(s, 0);
+}
+
+unsafe fn is_path() -> bool {
+    return KIND == SYMBOL && VALUE == two(b':', b':');
+}
+
 // Name { field: value }, the fields can be in any order
 unsafe fn struct_value(t: u64) -> u64 {
     let place: u64 = reserve(size_of(t));
@@ -1057,7 +1172,7 @@ unsafe fn struct_value(t: u64) -> u64 {
         // A field alone is also the name of a variable
         if !accept(b':') { rewind(start); }
         let field: u64 = *FIELD_TYPE.add(i as usize);
-        same_type(field, expression(0, field));
+        convert(field, expression(0, field));
         emit_store_frame(field, place + *FIELD_PLACE.add(i as usize));
         if !accept(b',') { break; }
     }
@@ -1106,7 +1221,9 @@ unsafe fn array_value(want: u64) -> u64 {
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
     let labels: usize = LABELS;
+    let want_item: u64 = item;
     item = first_item(item);
+    if want_item != INTEGER { item = convert(want_item, item); }
     if item == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
     if accept(b';') {
         let count: u64 = array_length();
@@ -1128,7 +1245,7 @@ unsafe fn array_value(want: u64) -> u64 {
     let mut count: u64 = 1;
     while accept(b',') {
         if is_symbol(b']') { break; }
-        item = same_type(item, expression(0, item));
+        item = convert(item, expression(0, item));
         count = count + 1;
     }
     SIZE = size;
@@ -1138,7 +1255,7 @@ unsafe fn array_value(want: u64) -> u64 {
     let place: u64 = reserve(size_of(t));
     let mut i: u64 = 0;
     while i < count {
-        same_type(item, expression(0, item));
+        convert(item, expression(0, item));
         emit_store_frame(item, place + multiply(i, size_of(item)));
         accept(b',');
         i = i + 1;
@@ -1146,6 +1263,12 @@ unsafe fn array_value(want: u64) -> u64 {
     expect(b']');
     emit_frame_address(place);
     return t;
+}
+
+unsafe fn struct_or_path(t: u64) -> u64 {
+    if !is_path() { return struct_value(t); }
+    next();
+    return path(t);
 }
 
 unsafe fn primary(want: u64) -> u64 {
@@ -1181,16 +1304,17 @@ unsafe fn primary(want: u64) -> u64 {
         emit_number(0);
         return BOOL;
     }
+    if OWNER != 0 && accept_word(W_OWNER) { return struct_or_path(OWNER); }
     let s: usize = find(new_name());
     let kind: u64 = *SYMBOL_KIND.add(s);
-    if kind == FUNCTION { return call(s); }
+    if kind == FUNCTION { return call(s, 0); }
     if kind == STATIC {
         emit_address(STATICS_START as u64 + 0x1000 + *SYMBOL_VALUE.add(s));
         PLACE = 1;
         return *SYMBOL_TYPE.add(s);
     }
     if kind == CONSTANT { return constant(s); }
-    if kind == STRUCT { return struct_value(*SYMBOL_TYPE.add(s)); }
+    if kind == STRUCT { return struct_or_path(*SYMBOL_TYPE.add(s)); }
     return variable(s, want);
 }
 
@@ -1216,8 +1340,31 @@ unsafe fn add_method(t: u64) {
     emit2(0x952E); // c.add a0,a1
 }
 
+// Go through the references, to the place that they point to
+unsafe fn follow(t: u64) -> u64 {
+    let mut result: u64 = t;
+    while is_reference(result) {
+        load(result);
+        PLACE = 1;
+        result = target(result);
+    }
+    return result;
+}
+
+unsafe fn method(t: u64, name: u64) -> u64 {
+    let s: usize = find_method(t, name);
+    if s == 0 || *SYMBOL_SELF.add(s) == 0 { fail(b"unknown method\0".as_ptr() as *mut u8); }
+    // The address of a struct is also its value
+    load(t);
+    if *PARAMETER_TYPE.add(*SYMBOL_PARAMETERS.add(s) as usize) == t { emit_keep(t); }
+    emit_push();
+    return call(s, 1);
+}
+
 unsafe fn field(t: u64) -> u64 {
-    let i: u64 = find_field(t, new_name());
+    let name: u64 = new_name();
+    if is_symbol(b'(') { return method(t, name); }
+    let i: u64 = find_field(t, name);
     // For the place of the fields
     size_of(t);
     let place: u64 = *FIELD_PLACE.add(i as usize);
@@ -1256,35 +1403,70 @@ unsafe fn postfix(want: u64) -> u64 {
     let mut t: u64 = primary(want);
     while true {
         if accept(b'[') {
-            t = index(t);
+            t = index(follow(t));
         } else if !accept(b'.') {
             return t;
-        } else if is_pointer(t) {
+        } else if is_pointer(t) && !is_reference(t) {
             if !accept_word(W_ADD) { fail(b"unknown method\0".as_ptr() as *mut u8); }
             add_method(t);
-        } else if is_array(t) {
-            if !accept_word(W_LEN) { fail(b"unknown method\0".as_ptr() as *mut u8); }
-            expect(b'(');
-            expect(b')');
-            emit_number(*TYPE_COUNT.add(t as usize));
-            PLACE = 0;
-            t = USIZE;
         } else {
-            t = field(t);
+            t = follow(t);
+            if is_array(t) {
+                if !accept_word(W_LEN) { fail(b"unknown method\0".as_ptr() as *mut u8); }
+                expect(b'(');
+                expect(b')');
+                emit_number(*TYPE_COUNT.add(t as usize));
+                PLACE = 0;
+                t = USIZE;
+            } else {
+                t = field(t);
+            }
         }
     }
     return t;
 }
 
-// After &: raw mut place
-unsafe fn address_value() -> u64 {
-    if !accept_word(W_RAW) { fail(b"raw expected\0".as_ptr() as *mut u8); }
-    if !accept_word(W_MUT) { fail(b"mut expected\0".as_ptr() as *mut u8); }
-    let t: u64 = unary(INTEGER);
-    if t == INTEGER { fail(b"this variable needs a type\0".as_ptr() as *mut u8); }
-    load_address();
+// After &: raw mut place, raw const place, mut value or value
+unsafe fn address_value(want: u64) -> u64 {
+    let mut kind: u64 = REF;
+    let mut inside: u64 = INTEGER;
+    if is_pointer(want) { inside = target(want); }
+    if is_keyword(W_RAW) {
+        let start: usize = TOKEN_START;
+        next();
+        // raw can also be the name of a variable
+        if accept_word(W_MUT) {
+            kind = RAW_MUT;
+        } else if accept_word(W_CONST) {
+            kind = RAW_CONST;
+        } else {
+            rewind(start);
+        }
+    } else if accept_word(W_MUT) {
+        kind = REF_MUT;
+    }
+    let start: usize = TOKEN_START;
+    let size: usize = SIZE;
+    let labels: usize = LABELS;
+    let mut t: u64 = unary(inside);
+    if t == INTEGER && UNKNOWN_LET == 0 {
+        SIZE = size;
+        LABELS = labels;
+        rewind(start);
+        t = unary(I32);
+    }
+    if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    if PLACE == 0 && kind < REF_MUT { fail(b"place expected\0".as_ptr() as *mut u8); }
+    if PLACE == 0 && !is_large(t) {
+        // The value needs a place
+        let place: u64 = reserve(8);
+        emit_store_frame(t, place);
+        emit_frame_address(place);
+    } else if PLACE == 2 {
+        load_address();
+    }
     PLACE = 0;
-    return pointer_to(t);
+    return pointer_type(kind, t);
 }
 
 unsafe fn unary(want: u64) -> u64 {
@@ -1294,7 +1476,7 @@ unsafe fn unary(want: u64) -> u64 {
         PLACE = 1;
         return target(p);
     }
-    if accept(b'&') { return address_value(); }
+    if accept_and() { return address_value(want); }
     if accept(b'!') {
         let t: u64 = unary(want);
         load(t);
@@ -1412,7 +1594,7 @@ unsafe fn operand(want: u64) -> u64 {
     let labels: usize = LABELS;
     let operators: u64 = OPERATORS;
     let mut first_want: u64 = INTEGER;
-    if is_large(want) { first_want = want; }
+    if is_large(want) || is_pointer(want) { first_want = want; }
     let mut t: u64 = unary(first_want);
     load(t);
     if t != INTEGER { return t; }
@@ -1436,6 +1618,21 @@ unsafe fn operand(want: u64) -> u64 {
     return t;
 }
 
+unsafe fn check_cast(to: u64, from: u64) {
+    if to == UNIT || from == UNIT || is_large(to) || is_large(from) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    if is_reference(to) {
+        if to != from { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    } else if is_reference(from) {
+        // A reference to an array can become a pointer to its items
+        if !is_pointer(to) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+        if is_array(target(from)) && !is_array(target(to)) {
+            convert(to, pointer_type(*TYPE_POINTER.add(from as usize), item_type(target(from))));
+        } else {
+            convert(to, from);
+        }
+    }
+}
+
 // Compile a value, only with the operators of a precedence above min
 unsafe fn expression(min: u64, want: u64) -> u64 {
     let start: usize = TOKEN_START;
@@ -1443,9 +1640,9 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
     let labels: usize = LABELS;
     let mut t: u64 = operand(want);
     while accept_word(W_AS) {
-        if t == UNIT || is_large(t) { fail(b"wrong type\0".as_ptr() as *mut u8); }
-        t = read_type();
-        if is_large(t) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+        let to: u64 = read_type();
+        check_cast(to, t);
+        t = to;
         keep_size(t);
     }
     while precedence() > min {
@@ -1484,7 +1681,7 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
                 t = same_type(t, right);
             }
             if p == 3 {
-                if t == UNIT || is_large(t) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+                if t == UNIT || is_large(t) || is_reference(t) { fail(b"wrong type\0".as_ptr() as *mut u8); }
                 emit_compare(op, t);
                 t = BOOL;
             } else {
@@ -1526,12 +1723,12 @@ unsafe fn let_statement() {
     expect(b'=');
     let frame: u64 = FRAME;
     let found: u64 = expression(0, t);
-    if typed || t != INTEGER { same_type(t, found); }
+    if typed || t != INTEGER { convert(t, found); }
     if t == INTEGER { t = found; }
     if is_known(t) { *LET_TYPE.add(l) = t; }
     if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
     // The value can be in the frame after this place
-    if !is_large(t) { FRAME = frame; }
+    if !is_large(t) && !is_pointer(t) { FRAME = frame; }
     let place: u64 = reserve(size_of(t));
     emit_store_frame(t, place);
     add_symbol(name, LOCAL, t, place);
@@ -1565,8 +1762,8 @@ unsafe fn expression_statement() {
     if op == two(b'<', b'<') || op == two(b'>', b'>') {
         if !is_integer(expression(0, INTEGER)) { fail(b"wrong type\0".as_ptr() as *mut u8); }
     } else {
-        let found: u64 = same_type(t, expression(0, t));
-        if t != found { set_let_type(unknown, found); }
+        let found: u64 = convert(t, expression(0, t));
+        if t == INTEGER && t != found && place == 2 { set_let_type(unknown, found); }
     }
     emit_keep(t);
     emit_push();
@@ -1643,6 +1840,10 @@ unsafe fn statement() -> bool {
 }
 
 unsafe fn other_statement() -> bool {
+    if is_keyword(W_UNSAFE) || is_symbol(b'{') {
+        accept_word(W_UNSAFE);
+        return block();
+    }
     if accept_word(W_IF) {
         return if_statement();
     } else if accept_word(W_WHILE) {
@@ -1652,7 +1853,7 @@ unsafe fn other_statement() -> bool {
     } else if accept_word(W_RETURN) {
         let mut t: u64 = UNIT;
         if !is_symbol(b';') { t = expression(0, RESULT); }
-        same_type(RESULT, t);
+        convert(RESULT, t);
         emit_return();
         expect(b';');
         return true;
@@ -1733,7 +1934,9 @@ unsafe fn function(step: u64) {
     let name: u64 = new_name();
     let first: u64 = PARAMETERS;
     let mut n: u64 = 0;
-    let s: usize = *GLOBAL_OF_NAME.add(name as usize) as usize;
+    let mut s: usize = *GLOBAL_OF_NAME.add(name as usize) as usize;
+    let mut with_self: u64 = 0;
+    if OWNER != 0 { s = find_method(OWNER, name); }
     if step < 2 {
         skip_to(b'{');
         skip_block();
@@ -1749,12 +1952,24 @@ unsafe fn function(step: u64) {
         emit2(0x840A); // c.mv s0,sp
         emit_frame(0x40113, 0x28113, 0 - *SYMBOL_FRAME.add(s)); // addi sp
     }
+    accept_lifetimes();
     expect(b'(');
     while !is_symbol(b')') {
-        accept_word(W_MUT);
-        let parameter: u64 = new_name();
-        expect(b':');
-        let t: u64 = read_type();
+        let mut parameter: u64 = W_SELF;
+        let mut t: u64 = OWNER;
+        if n == 0 && OWNER != 0 && accept(b'&') {
+            accept_lifetime();
+            if accept_word(W_MUT) { t = pointer_type(REF_MUT, OWNER); } else { t = pointer_type(REF, OWNER); }
+            if !accept_word(W_SELF) { fail(b"self expected\0".as_ptr() as *mut u8); }
+        } else {
+            accept_word(W_MUT);
+            parameter = new_name();
+            if n > 0 || OWNER == 0 || parameter != W_SELF {
+                expect(b':');
+                t = read_type();
+            }
+        }
+        if parameter == W_SELF { with_self = 1; }
         if n == 8 { fail(b"too many parameters\0".as_ptr() as *mut u8); }
         if step == 2 {
             add_parameter(t);
@@ -1772,7 +1987,9 @@ unsafe fn function(step: u64) {
         RESULT = read_type();
     }
     if step == 2 {
-        let new: usize = add_global(name, FUNCTION, RESULT, 0);
+        let mut new: usize = 0;
+        if OWNER == 0 { new = add_global(name, FUNCTION, RESULT, 0); } else { new = add_method_symbol(name, RESULT); }
+        *SYMBOL_SELF.add(new) = with_self;
         *SYMBOL_PARAMETERS.add(new) = first;
         *SYMBOL_COUNT.add(new) = n;
         skip_block();
@@ -1785,8 +2002,30 @@ unsafe fn function(step: u64) {
     }
 }
 
+unsafe fn impl_item(step: u64) {
+    accept_lifetimes();
+    if step < 2 {
+        skip_to(b'{');
+        skip_block();
+        return;
+    }
+    let t: u64 = read_type();
+    if !is_struct(t) { fail(b"struct expected\0".as_ptr() as *mut u8); }
+    OWNER = t;
+    expect(b'{');
+    while !accept(b'}') {
+        SYMBOLS = GLOBALS;
+        accept_word(W_PUB);
+        accept_word(W_UNSAFE);
+        if !accept_word(W_FN) { fail(b"fn expected\0".as_ptr() as *mut u8); }
+        function(step);
+    }
+    OWNER = 0;
+}
+
 unsafe fn struct_item(step: u64) {
     let name: u64 = new_name();
+    accept_lifetimes();
     if step == 0 {
         let t: u64 = new_type();
         // Not 0: the type is a struct
@@ -1802,6 +2041,7 @@ unsafe fn struct_item(step: u64) {
     expect(b'{');
     while !is_symbol(b'}') {
         if FIELDS >= 0xFFF0 || FIELDS - first == 64 { fail(b"too many fields\0".as_ptr() as *mut u8); }
+        accept_word(W_PUB);
         let field_name: u64 = new_name();
         let mut i: u64 = first;
         while i < FIELDS {
@@ -1966,6 +2206,7 @@ unsafe fn items(step: u64) {
     while KIND != END {
         SYMBOLS = GLOBALS;
         FRAME = 0;
+        accept_word(W_PUB);
         if accept(b'#') {
             // #[derive(Clone, Copy)] changes nothing here
             expect(b'[');
@@ -1977,9 +2218,11 @@ unsafe fn items(step: u64) {
             constant_item(step);
         } else if accept_word(W_STRUCT) {
             struct_item(step);
+        } else if accept_word(W_IMPL) {
+            impl_item(step);
         } else {
             accept_word(W_UNSAFE);
-            if !accept_word(W_FN) { fail(b"fn, static, const or struct expected\0".as_ptr() as *mut u8); }
+            if !accept_word(W_FN) { fail(b"fn, static, const, struct or impl expected\0".as_ptr() as *mut u8); }
             function(step);
         }
     }

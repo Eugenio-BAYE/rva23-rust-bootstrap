@@ -42,3 +42,20 @@
 7 fn f() -> [u64; 4] { return [6, 7, 8, 9]; } fn g(a: u64, b: u64) -> usize { let c = [a, b, a, b]; return (c[0] + c[1]) as usize; } fn entry() -> u64 { return f()[g(1, 0)]; }
 1 static mut A: [u64; 2] = [1, 2]; static mut B: [u64; 2] = [3, 4]; unsafe fn h() -> *mut [u64; 2] { A[0] = 9; return &raw mut B; } unsafe fn entry() -> u64 { *h() = A; return B[0]; }
 0 struct P { a: u8, b: u64, c: u8, d: u32 } unsafe fn entry() -> u64 { let mut p = P { a: 1, b: 2, c: 3, d: 4 }; return (&raw mut p.b) as u64 % 8 + (&raw mut p.d) as u64 % 4; }
+6 struct P { x: u64 } impl P { fn new(x: u64) -> P { return P { x: x }; } fn get(&self) -> u64 { return self.x; } fn add(&mut self, n: u64) { self.x += n; } } fn entry() -> u64 { let mut p = P::new(4); p.add(2); return p.get(); }
+9 fn inc(n: &mut u64) { *n += 1; } fn entry() -> u64 { let mut n = 7; inc(&mut n); inc(&mut n); return n; }
+3 fn get(a: &[u8; 3], i: usize) -> u8 { return a[i]; } fn entry() -> u64 { let a: [u8; 3] = [1, 2, 3]; return get(&a, a.len() - 1) as u64; }
+5 fn f(n: &u8) -> u8 { return *n + 1; } fn entry() -> u64 { return f(&4) as u64; }
+12 fn entry() -> u64 { let r = &5; let s = &7; let a = 1; let b = a + 2; return (*r + *s + a + b - 4) as u64; }
+8 struct A { v: [u64; 3] } struct B { a: A } impl B { fn at(&mut self, i: usize) -> &mut u64 { return &mut self.a.v[i]; } } fn entry() -> u64 { let mut b = B { a: A { v: [1, 2, 3] } }; *b.at(1) = 5; *b.at(2) += b.a.v[0] - 1; return b.a.v[1] + b.a.v[2]; }
+4 pub struct P { pub x: u64 } impl P { pub fn twice(self) -> Self { return Self { x: self.x * 2 }; } pub fn one() -> Self { return Self::of(1); } fn of(x: u64) -> Self { return Self { x }; } } pub fn entry() -> u64 { return P::one().twice().twice().x; }
+2 struct W<'a> { p: &'a mut u64 } impl<'a> W<'a> { fn set(&mut self, v: u64) { *self.p = v; } } fn pick<'a>(a: &'a u64, _b: &'a u64) -> &'a u64 { return a; } fn entry() -> u64 { let mut n = 1; let mut w = W { p: &mut n }; w.set(2); let m = 3; return *pick(&n, &m); }
+7 fn f(p: *mut u64, q: *const u64) -> u64 { unsafe { } return p as u64 - q as u64; } fn entry() -> u64 { return 7; }
+33 fn entry() -> u64 { let a = [3u8; 4]; let p = &a as *const [u8; 4] as *const u8; let mut b = [9u8, 11]; let q = &mut b as *mut u8; unsafe { return (*p.add(1) * *q.add(1)) as u64; } }
+6 fn f(r: &&mut u64) -> u64 { return **r; } fn entry() -> u64 { let mut n = 6u64; let r = &mut n; return f(&r); }
+5 struct P { x: u64 } fn f(p: &mut P) { g(p); g(p); } fn g(p: &mut P) { p.x += 2; } fn entry() -> u64 { let mut p = P { x: 1 }; let r = &mut p; f(r); return r.x; }
+3 struct P { x: u64 } impl P { fn raw(&self) -> u64 { return 1; } fn len(&self) -> u64 { return self.x; } } fn entry() -> u64 { let raw = P { x: 2 }; let r = &raw; return r.raw() + raw.len(); }
+3 struct P { x: u64 } impl P { fn f(mut self, n: u64) -> u64 { self.x += n; return self.x; } } fn entry() -> u64 { let p = P { x: 1 }; let q = P { x: 1 }; return p.f(1) + q.x; }
+1 #[derive(Clone, Copy)] struct P { x: u64 } static mut S: P = P { x: 1 }; unsafe fn g() -> u64 { S.x = 40; return 0; } impl P { fn f(self, n: u64) -> u64 { return self.x + n; } } unsafe fn entry() -> u64 { return S.f(g()); }
+40 #[derive(Clone, Copy)] struct P { x: u64 } static mut S: P = P { x: 1 }; unsafe fn g() -> u64 { S.x = 40; return 0; } impl P { fn f(&self, n: u64) -> u64 { return self.x + n; } } unsafe fn entry() -> u64 { return S.f(g()); }
+6 struct P { x: u64, a: [u64; 2] } fn f(r: &&P) -> u64 { return r.x + r.a[1]; } fn entry() -> u64 { let p = P { x: 2, a: [3, 4] }; return f(&&p); }

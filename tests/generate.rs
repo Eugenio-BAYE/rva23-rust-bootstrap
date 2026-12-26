@@ -161,6 +161,17 @@ unsafe fn find_variable(t: u64) -> usize {
 unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
     let array = TYPES[t as usize].is_array;
     let mut i: u64 = 0;
+    if !array && !is_static && random(2) == 0 {
+        put_type(t);
+        put(b"::new(\0".as_ptr() as *mut u8);
+        while i < TYPES[t as usize].count {
+            expression(TYPES[t as usize].fields[i as usize], depth, 0);
+            put(b", \0".as_ptr() as *mut u8);
+            i += 1;
+        }
+        put(b")\0".as_ptr() as *mut u8);
+        return;
+    }
     if array {
         put(b"[\0".as_ptr() as *mut u8);
     } else {
@@ -193,19 +204,42 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
     if array { put(b"]\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
 }
 
-// Write the place of a number in a large variable or static, and return its type
-unsafe fn put_part(depth: u64) -> u64 {
+// Write the place of a number in a large variable or static, and return its
+// type. If it is only read, the result of a method is possible too
+unsafe fn put_part(most: u64, read: bool) -> u64 {
+    let mut depth = most;
     let mut t = 11 + random(LAST_TYPE - 11);
     let v = find_variable(t);
-    let pointer = random(4) == 0;
-    if pointer { put(b"(*(&raw mut \0".as_ptr() as *mut u8); }
-    if v == 0 { put_static(t); } else { put_variable(*VARIABLE_NAME.add(v - 1)); }
-    if pointer { put(b"))\0".as_ptr() as *mut u8); }
+    let form = random(8);
+    if form == 0 { put(b"(*(&raw mut \0".as_ptr() as *mut u8); }
+    if form == 1 || form == 2 {
+        put(b"point\0".as_ptr() as *mut u8);
+        put_number(t);
+        put(b"(&mut \0".as_ptr() as *mut u8);
+        // A variable cannot be used again during this time
+        depth = 0;
+    }
+    if form == 3 {
+        put(b"r\0".as_ptr() as *mut u8);
+        put_number(t);
+    } else if form == 4 {
+        put(b"(*r\0".as_ptr() as *mut u8);
+        put_number(t);
+        put(b")\0".as_ptr() as *mut u8);
+    } else if v == 0 {
+        put_static(t);
+    } else {
+        put_variable(*VARIABLE_NAME.add(v - 1));
+    }
+    if form == 0 { put(b"))\0".as_ptr() as *mut u8); }
+    if form == 1 || form == 2 { put(b")\0".as_ptr() as *mut u8); }
     while is_large(t) {
         let i = random(TYPES[t as usize].count);
         if !TYPES[t as usize].is_array {
-            put(b".f\0".as_ptr() as *mut u8);
+            let getter = read && random(3) == 0;
+            if getter { put(b".get\0".as_ptr() as *mut u8); } else { put(b".f\0".as_ptr() as *mut u8); }
             put_number(i);
+            if getter { put(b"()\0".as_ptr() as *mut u8); }
         } else if depth == 0 || random(2) == 0 {
             put(b"[\0".as_ptr() as *mut u8);
             put_number(i);
@@ -300,6 +334,29 @@ unsafe fn put_static(t: u64) {
     put_one(b"SU64  SI64  SU8   SUSIZESBOOL SU16  SU32  SI8   SI16  SI32  SISIZE".as_ptr() as *mut u8, 6, t);
 }
 
+// Call a method that changes a static. Not possible if the type is not a struct
+unsafe fn put_set(t: u64, depth: u64) -> bool {
+    let owner = 11 + random(LAST_TYPE - 11);
+    let i = random(TYPES[owner as usize].count);
+    let field = TYPES[owner as usize].fields[i as usize];
+    if TYPES[owner as usize].is_array || is_large(field) { return false; }
+    put(b"(\0".as_ptr() as *mut u8);
+    if random(2) == 0 { put_static(owner); } else {
+        put(b"r\0".as_ptr() as *mut u8);
+        put_number(owner);
+    }
+    put(b".set\0".as_ptr() as *mut u8);
+    put_number(i);
+    put(b"(\0".as_ptr() as *mut u8);
+    expression(field, depth, 0);
+    put(b")\0".as_ptr() as *mut u8);
+    if field == 4 { put(b" as u8\0".as_ptr() as *mut u8); }
+    put(b" as \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b")\0".as_ptr() as *mut u8);
+    return true;
+}
+
 unsafe fn put_simple(t: u64, depth: u64) {
     let form: u64 = random(10);
     if form < 4 {
@@ -335,6 +392,15 @@ unsafe fn put_simple(t: u64, depth: u64) {
         put_static(t);
         return;
     }
+    if depth > 0 && random(6) == 0 {
+        put(b"copy\0".as_ptr() as *mut u8);
+        put_number(t);
+        put(b"(&(\0".as_ptr() as *mut u8);
+        expression(t, depth - 1, 0);
+        put(b"))\0".as_ptr() as *mut u8);
+        return;
+    }
+    if depth > 0 && t != 4 && !is_large(t) && random(8) == 0 && put_set(t, depth - 1) { return; }
     if is_large(t) {
         put(b"(\0".as_ptr() as *mut u8);
         if depth > 1 { put_large(t, 1, false); } else { put_large(t, 0, false); }
@@ -343,7 +409,7 @@ unsafe fn put_simple(t: u64, depth: u64) {
     }
     if random(3) == 0 {
         put(b"(\0".as_ptr() as *mut u8);
-        put_part(depth);
+        put_part(depth, true);
         if t == 4 {
             put(b" as u64 & 1 == 1)\0".as_ptr() as *mut u8);
             return;
@@ -660,7 +726,7 @@ unsafe fn put_statement(depth: u64, in_loop: bool) {
         put_call(FUNCTION + 1 + random(FUNCTIONS - FUNCTION - 1), 2);
         put(b";\0".as_ptr() as *mut u8);
     } else if random(2) == 0 {
-        put_assignment(put_part(2));
+        put_assignment(put_part(2, false));
     } else {
         let t = random_type();
         if (t == 0 || t == 2) && random(2) == 0 { put_memory(t, 2); } else { put_static(t); }
@@ -669,6 +735,20 @@ unsafe fn put_statement(depth: u64, in_loop: bool) {
 }
 
 unsafe fn put_body() {
+    let mut t: u64 = 11;
+    while t < LAST_TYPE {
+        put_line(4);
+        put(b"let r\0".as_ptr() as *mut u8);
+        put_number(t);
+        if random(2) == 0 {
+            put(b": &mut \0".as_ptr() as *mut u8);
+            put_type(t);
+        }
+        put(b" = &mut L\0".as_ptr() as *mut u8);
+        put_number(t);
+        put(b";\0".as_ptr() as *mut u8);
+        t += 1;
+    }
     let mut n: u64 = 2 + random(6);
     while n > 0 {
         put_line(4);
@@ -707,10 +787,80 @@ unsafe fn put_function() {
     put(b";\n}\n\n\0".as_ptr() as *mut u8);
 }
 
+// Functions that use references, for each type
+unsafe fn put_helpers(t: u64) {
+    put(b"unsafe fn copy\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b"(r: &\0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b") -> \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b" { return *r; }\n\0".as_ptr() as *mut u8);
+    if !is_large(t) { return; }
+    put(b"unsafe fn point\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b"<'a>(r: &'a mut \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b") -> &'a mut \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b" { return r; }\n\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_methods(t: u64) {
+    let mut i: u64 = 0;
+    put(b"impl T\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b" {\n    fn new(\0".as_ptr() as *mut u8);
+    while i < TYPES[t as usize].count {
+        put(b"f\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b": \0".as_ptr() as *mut u8);
+        put_type(TYPES[t as usize].fields[i as usize]);
+        put(b", \0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b") -> Self { return Self { \0".as_ptr() as *mut u8);
+    i = 0;
+    while i < TYPES[t as usize].count {
+        put(b"f\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b", \0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b"}; }\n\0".as_ptr() as *mut u8);
+    i = 0;
+    while i < TYPES[t as usize].count {
+        put(b"    fn get\0".as_ptr() as *mut u8);
+        put_number(i);
+        if random(2) == 0 { put(b"(&self) -> \0".as_ptr() as *mut u8); } else { put(b"(self) -> \0".as_ptr() as *mut u8); }
+        put_type(TYPES[t as usize].fields[i as usize]);
+        put(b" { return self.f\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b"; }\n    fn set\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b"(&mut self, value: \0".as_ptr() as *mut u8);
+        put_type(TYPES[t as usize].fields[i as usize]);
+        put(b") -> \0".as_ptr() as *mut u8);
+        put_type(TYPES[t as usize].fields[i as usize]);
+        put(b" { let old = self.f\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b"; self.f\0".as_ptr() as *mut u8);
+        put_number(i);
+        put(b" = value; return old; }\n\0".as_ptr() as *mut u8);
+        i += 1;
+    }
+    put(b"}\n\0".as_ptr() as *mut u8);
+}
+
 unsafe fn put_types() {
-    let mut t: u64 = 11;
+    let mut t: u64 = 0;
+    while t < 11 {
+        put_helpers(t);
+        t += 1;
+    }
     while t < LAST_TYPE {
         let mut i: u64 = 0;
+        put_helpers(t);
         if !TYPES[t as usize].is_array {
             put(b"#[derive(Clone, Copy)]\nstruct T\0".as_ptr() as *mut u8);
             put_number(t);
@@ -724,6 +874,7 @@ unsafe fn put_types() {
                 i += 1;
             }
             put(b"}\n\0".as_ptr() as *mut u8);
+            put_methods(t);
         }
         put(b"static mut L\0".as_ptr() as *mut u8);
         put_number(t);
