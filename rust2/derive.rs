@@ -543,7 +543,7 @@ unsafe fn is_packed(item: u32) -> bool {
 
 // #[derive(a::First, Second)]
 unsafe fn expand_derive(item: u32, module: u32, attribute: u32, is_constant: bool) {
-    let open = tree(attribute).other as usize + 1;
+    let open = derive_place(attribute) + 1;
     let end = token(open).value as usize;
     let mut place = open + 1;
     while place < end {
@@ -578,10 +578,31 @@ unsafe fn add_derive(item: u32, module: u32, place: usize, is_constant: bool) {
     derive.add();
 }
 
+// The last name of the path in #[derive(Clone)] or #[::core::prelude::v1::derive(Clone)]
+unsafe fn derive_place(attribute: u32) -> usize {
+    let mut place = tree(attribute).other as usize;
+    loop {
+        let is_in_path = is_symbol(place, b':') || is_symbol(place + 1, b':');
+        if !is_in_path {
+            return place;
+        }
+        place += 1;
+    }
+}
+
+unsafe fn derive_name(attribute: u32) -> u32 {
+    let last = token(derive_place(attribute));
+    return if last.kind == Kind::Name {
+        last.value
+    } else {
+        0
+    };
+}
+
 unsafe fn expand_derives(item: u32, module: u32) {
     let mut attribute = tree(item).attributes;
     while attribute != 0 {
-        let word = meta_name(attribute);
+        let word = derive_name(attribute);
         let is_derive = word == K_DERIVE || word == K_DERIVE_CONST;
         if is_derive {
             expand_derive(item, module, attribute, word == K_DERIVE_CONST);

@@ -82,7 +82,16 @@ where
 }
 static TABLE: [&str; 3] = ["a", "bcd", "ef"];
 const NEST: &[&[u8]] = &[&[1, 2], &[], b"xyz"];
+// libc writes derive with its whole path
+#[::core::prelude::v1::derive(::core::clone::Clone, ::core::marker::Copy, PartialEq)]
+struct Whole(u64);
+fn with_path(first: Whole) -> u64 {
+    let second = first.clone();
+    let third = first;
+    (second == third) as u64 + third.0
+}
 pub fn test() -> u64 {
+    let of_path = with_path(Whole(40));
     let mut m = My([1u32, 2, 3]);
     m[1] = 9;
     m.reverse();
@@ -148,5 +157,5 @@ pub fn test() -> u64 {
         s = s.wrapping_mul(5) ^ x.iter().sum::<i32>() as u64;
     }
     s ^= a.binary_search_by(|p| 9.cmp(p)).unwrap() as u64;
-    s
+    s ^ of_path
 }
