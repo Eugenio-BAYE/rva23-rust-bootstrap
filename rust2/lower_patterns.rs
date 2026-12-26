@@ -44,7 +44,7 @@ impl Builder {
         let slot = self.changed_place(first, is_mut);
         // The place of the value stays until the end of the statement
         let top = self.top;
-        let end = self.new_label();
+        let mut end = self.new_label();
         arm = tree(first).next;
         while arm != 0 {
             let before = self.top;
@@ -56,15 +56,15 @@ impl Builder {
             if has_value {
                 self.value(child(arm, ARM_VALUE), to);
             }
-            self.end_scope(mark);
-            self.jump(end);
+            end = self.end_branch(mark, end);
             self.label(next);
-            self.top = before;
+            self.mark_as_absent(mark);
+            self.release(before);
             arm = tree(arm).next;
         }
         self.stop_here(b"no arm of match for this value");
         self.label(end);
-        self.top = top;
+        self.release(top);
     }
 
     // Patterns
@@ -174,7 +174,7 @@ impl Builder {
             self.move_matched(place);
             if variable == pattern {
                 let own = new_place(false, *self.variables.add(pattern as usize) - 1, place.kind);
-                self.own(pattern, &own, false);
+                self.own(pattern, &own, Role::Variable);
             }
             return;
         }
@@ -502,7 +502,7 @@ impl Builder {
         }
         let kind = self.concrete_type(*VARIABLE_TYPES.add(pattern as usize));
         let own = new_place(false, *self.variables.add(pattern as usize) - 1, kind);
-        self.own(pattern, &own, false);
+        self.own(pattern, &own, Role::Variable);
     }
 
     unsafe fn bind_array(&mut self, first: u32, place: &Slot, count: u32) {

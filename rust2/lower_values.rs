@@ -75,9 +75,12 @@ impl Builder {
                     self.changed_place(child(v, RIGHT_VALUE), false);
                     return;
                 }
-                let from = self.new_value(child(v, RIGHT_VALUE));
-                let right_kind = self.final_kind(child(v, RIGHT_VALUE));
-                self.assign(node.first, from, right_kind);
+                let right = child(v, RIGHT_VALUE);
+                let from = self.new_value(right);
+                let mark = self.owned_count;
+                self.own_part(right, from, node.first);
+                self.assign(node.first, from, self.final_kind(right));
+                self.forget_parts(mark);
             }
             Node::AssignOperator => self.assign_operator(v),
             Node::Reference => {
@@ -133,6 +136,7 @@ impl Builder {
         let kind = self.kind(v);
         let mut current = node.first;
         let mut index: u32 = 0;
+        let mark = self.owned_count;
         let step = if node.kind == Node::Array {
             layout(part(kind, INSIDE_TYPE)).size as u32
         } else {
@@ -146,8 +150,11 @@ impl Builder {
             };
             self.value(current, to + offset);
             index += 1;
-            current = tree(current).next;
+            let next = tree(current).next;
+            self.own_part(current, to + offset, next);
+            current = next;
         }
+        self.forget_parts(mark);
     }
 
     unsafe fn block_code(&mut self, v: u32, to: u32) {
@@ -156,32 +163,48 @@ impl Builder {
             self.keep_block(node.first, to);
             return;
         }
-        let end = self.new_label();
+        let mark = self.owned_count;
+        let mut end = self.new_label();
         self.open_exit(v, 0, end, to);
-        self.block_value(node.first, to);
+        self.keep_block(node.first, to);
         self.exits_count -= 1;
+        end = self.join_branches(mark, end);
         self.label(end);
     }
 
     unsafe fn if_code(&mut self, v: u32, to: u32) {
         let node = tree(v);
+        let condition = node.first;
         let other = self.new_label();
-        let end = self.new_label();
-        let top = self.top;
-        let mark = self.owned_count;
-        self.condition(node.first, other);
-        self.block_value(child(v, IF_BLOCK), to);
-        self.end_scope(mark);
-        self.jump(end);
+        let mut end = self.new_label();
+        // With the old editions, the value of if let lives until the end of the statement
+        let keeps_value = tree(condition).kind == Node::LetCondition && keeps_temporary(v);
+        let mut top = self.top;
+        let mut mark = self.owned_count;
+        if keeps_value {
+            let pattern = tree(condition).first;
+            let value = child(condition, LET_CONDITION_VALUE);
+            let slot = self.changed_place(value, pattern_changes(pattern));
+            top = self.top;
+            mark = self.owned_count;
+            self.pattern_code(pattern, &slot, other);
+            self.bind(pattern, &slot);
+        } else {
+            self.condition(condition, other);
+        }
+        self.keep_block(child(v, IF_BLOCK), to);
+        end = self.end_branch(mark, end);
         self.label(other);
-        self.top = top;
+        self.mark_as_absent(mark);
+        self.release(top);
+        let other_mark = self.owned_count;
         let has_else = tree(child(v, IF_ELSE)).kind != Node::Nothing;
         if has_else {
             self.value(child(v, IF_ELSE), to);
         }
-        self.end_scope(mark);
+        end = self.end_branch(other_mark, end);
         self.label(end);
-        self.top = top;
+        self.release(top);
     }
 
     unsafe fn while_code(&mut self, v: u32, to: u32) {
@@ -194,7 +217,7 @@ impl Builder {
         let mark = self.owned_count;
         self.condition(node.first, end);
         let nothing = self.space(0, 1);
-        self.block_value(child(v, WHILE_BLOCK), nothing);
+        self.keep_block(child(v, WHILE_BLOCK), nothing);
         self.end_scope(mark);
         self.exits_count -= 1;
         self.jump(next);
@@ -210,7 +233,9 @@ impl Builder {
         self.label(next);
         self.open_exit(v, next, end, to);
         let nothing = self.space(0, 1);
-        self.block_value(node.first, nothing);
+        let mark = self.owned_count;
+        self.keep_block(node.first, nothing);
+        self.end_scope(mark);
         self.exits_count -= 1;
         self.jump(next);
         self.label(end);
@@ -243,12 +268,10 @@ impl Builder {
         if type_(kind).is == Is::Array {
             let item = part(kind, INSIDE_TYPE);
             let offset = number as u64 * layout(item).size;
-            self.assign(v, from + offset as u32, item);
-            return;
+            return new_place(false, from + offset as u32, item);
         }
-        let field = field_kind(kind, 0, number);
         let offset = field_offset(kind, 0, number);
-        self.assign(v, from + offset as u32, field);
+        return new_place(false, from + offset as u32, field_kind(kind, 0, number));
     }
 
     // place = the value in from. The place can be a tuple of places
@@ -489,8 +512,11 @@ impl Builder {
             return;
         }
         if trait_name < C_PARTIAL_EQ {
+            let mark = self.owned_count;
             let left_slot = self.new_value(left);
+            self.own_part(left, left_slot, right);
             let right_slot = self.new_value(right);
+            self.forget_parts(mark);
             let start = begin_arguments();
             push_argument(left_slot, left_type);
             push_argument(right_slot, right_type);
@@ -781,12 +807,16 @@ impl Builder {
         let last = child(v, RANGE_LAST);
         let kind = self.kind(v);
         let has_first = tree(first).kind != Node::Nothing;
+        let mark = self.owned_count;
         if has_first {
-            self.value(first, to + field_offset(kind, 0, 0) as u32);
+            let at = to + field_offset(kind, 0, 0) as u32;
+            self.value(first, at);
+            self.own_part(first, at, last);
         }
         if tree(last).kind != Node::Nothing {
             self.value(last, to + field_offset(kind, 0, has_first as u32) as u32);
         }
+        self.forget_parts(mark);
         // RangeInclusive also says if it is finished
         if shape_of(kind, 0).count == 3 {
             self.number(to + field_offset(kind, 0, 2) as u32, 0, 1);
@@ -799,6 +829,8 @@ impl Builder {
         let count = constant_number(part(kind, ARRAY_COUNT));
         let size = layout(one).size;
         if count == 0 {
+            let unused = new_place(false, self.new_value(tree(v).first), one);
+            self.drop_place(&unused);
             return;
         }
         self.value(tree(v).first, to);
@@ -840,13 +872,13 @@ impl Builder {
         let variant = variant_number(kind, fields);
         let mut field = tree(tree(v).first).next;
         let mut done: u64 = 0;
+        let mark = self.owned_count;
         while field != 0 {
             if tree(field).kind == Node::StructField {
                 let number = field_place_number(fields, tree(field).value);
-                self.value(
-                    tree(field).first,
-                    to + field_offset(kind, variant, number) as u32,
-                );
+                let at = to + field_offset(kind, variant, number) as u32;
+                self.value(tree(field).first, at);
+                self.own_part(tree(field).first, at, tree(field).next);
                 if number < 64 {
                     done |= 1 << number;
                 }
@@ -855,6 +887,7 @@ impl Builder {
             }
             field = tree(field).next;
         }
+        self.forget_parts(mark);
         self.set_variant(to, kind, variant);
     }
 
@@ -955,7 +988,9 @@ impl Builder {
         while statement != 0 {
             let kind = tree(statement).kind;
             if kind == Node::Let {
+                let kept = self.kept_top;
                 self.let_code(statement);
+                self.kept_top = kept;
             }
             let has_value = kind == Node::StatementSemicolon || kind == Node::StatementValue;
             if has_value {
@@ -976,18 +1011,19 @@ impl Builder {
             }
             statement = tree(statement).next;
         }
-        let must_keep_last = keeps && last_mark != NO_MARK;
-        if must_keep_last {
-            let mut i = last_mark;
-            while i > mark {
-                i -= 1;
-                self.drop_owned(i);
-            }
-            self.forget_owned(mark, last_mark);
+        if last_mark == NO_MARK {
+            self.end_scope(mark);
+            self.release(top);
             return;
         }
-        self.end_scope(mark);
-        self.top = top;
+        if !keeps {
+            self.end_inside_let(last_mark);
+        }
+        self.drop_range(mark, last_mark);
+        self.forget_owned(mark, last_mark);
+        if !keeps {
+            self.release(top);
+        }
     }
 
     unsafe fn let_code(&mut self, statement: u32) {
@@ -1009,7 +1045,7 @@ impl Builder {
             self.value(v, at);
             self.set_variable_place(path, at);
             let place = new_place(false, at, kind);
-            self.own(path, &place, false);
+            self.own(path, &place, Role::Variable);
             self.end_temporary(mark);
             return;
         }
@@ -1025,13 +1061,8 @@ impl Builder {
             self.pattern_code(path, &place, wrong);
             self.jump(good);
             self.label(wrong);
-            let mut i = self.owned_count;
-            while i > mark {
-                i -= 1;
-                self.drop_owned(i);
-                let flag = (*self.paths.add((*self.owned.add(i)).path as usize)).flag;
-                self.number(flag, 1, 1);
-            }
+            self.drop_from(mark);
+            self.mark_as_absent(mark);
             let nothing = self.space(0, 1);
             self.block_value(other, nothing);
             self.label(good);
@@ -1052,7 +1083,7 @@ impl Builder {
             if needs_a_flag {
                 // Like a value that is moved
                 let place = new_place(false, at, kind);
-                let path = self.own(pattern, &place, false);
+                let path = self.own(pattern, &place, Role::Variable);
                 let flag = (*self.paths.add(path as usize)).flag;
                 self.number(flag, 1, 1);
             }
@@ -1111,7 +1142,7 @@ impl Builder {
             at,
             iterator,
         );
-        self.own(v, &whole, true);
+        self.own(v, &whole, Role::Temporary);
         let own = type_of(Is::Reference, 1, iterator);
         let address = self.temporary(own);
         self.emit(Op::Address, 8, 0, address, at, 0);
@@ -1135,10 +1166,10 @@ impl Builder {
         let nothing = self.space(0, 1);
         self.open_exit(v, next, end, nothing);
         let mark = self.owned_count;
-        inside.path = self.own(child(v, FOR_BLOCK), &inside, false);
+        inside.path = self.own(child(v, FOR_BLOCK), &inside, Role::Variable);
         self.pattern_code(tree(v).first, &inside, 0);
         self.bind(tree(v).first, &inside);
-        self.block_value(child(v, FOR_BLOCK), nothing);
+        self.keep_block(child(v, FOR_BLOCK), nothing);
         self.end_scope(mark);
         self.exits_count -= 1;
         self.jump(next);

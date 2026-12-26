@@ -342,8 +342,16 @@ impl Builder {
         let is_extended = *IS_EXTENDED.add(v as usize) != 0;
         // The value of a constant can keep a reference to it
         let is_dropped_here = !is_extended || !self.is_constant;
+        if is_extended {
+            self.kept_top = self.top;
+        }
         if is_dropped_here {
-            slot.path = self.own(v, &slot, !is_extended);
+            let role = if is_extended {
+                Role::Extended
+            } else {
+                Role::Temporary
+            };
+            slot.path = self.own(v, &slot, role);
         }
         return slot;
     }

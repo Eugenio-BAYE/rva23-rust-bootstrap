@@ -27,7 +27,7 @@ impl Body {
     // The types of the parameters come from the source, or from the type that the call
     // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
     unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
-        HAS_CLOSURE = true;
+        NEEDS_CAPTURES = true;
         *VALUE_ITEMS.add(v as usize) = self.item;
         let parameters = child(v, CLOSURE_PARAMETERS);
         let written = child(v, CLOSURE_RESULT);
@@ -144,6 +144,7 @@ impl Body {
                 let types = new_type(Is::Tuple, 0, 0, start);
                 let can_be_called = is_true(use_of(CORE[C_FN_ONCE], t, types));
                 if can_be_called {
+                    NEEDS_CAPTURES = true;
                     *DEREFS.add(callee_tree as usize) = steps as u8;
                     push(types);
                     push(name_type(C_FN_ONCE, b"Output", t, types));

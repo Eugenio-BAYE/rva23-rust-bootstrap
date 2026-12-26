@@ -1180,7 +1180,7 @@ unsafe fn infer_item(function: u32) {
         tree(function).other
     };
     enter_item(function);
-    HAS_CLOSURE = false;
+    NEEDS_CAPTURES = false;
     DEFINING = function;
     WAITS_START = WAITS_COUNT;
     LOOPS_COUNT = 0;
@@ -1250,7 +1250,7 @@ unsafe fn infer_length(v: u32, item: u32) {
         module = crate_(CRATES_COUNT).root;
     }
     enter_item(item);
-    HAS_CLOSURE = false;
+    NEEDS_CAPTURES = false;
     DEFINING = 0;
     WAITS_START = WAITS_COUNT;
     LOOPS_COUNT = 0;

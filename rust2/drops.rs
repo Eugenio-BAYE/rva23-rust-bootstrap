@@ -29,6 +29,20 @@ struct Path {
 
 const BOX_INSIDE: u32 = 0xffffffff;
 
+// When a value ends
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    // At the end of the block
+    Variable,
+    // At the end of the statement
+    Temporary,
+    // In let x = &value, with x: it can be made in a block or in a branch inside the let
+    Extended,
+    // Part of a value that is not finished, like a in (a, b?). The whole value drops it
+    // later, but a return in the middle must drop it now
+    Part,
+}
+
 // Value to drop at the end of its scope
 struct Owned {
     path: u32,
@@ -36,7 +50,7 @@ struct Owned {
     at: u32,
     offset: u32,
     kind: u32,
-    is_temporary: bool,
+    role: Role,
 }
 
 static mut DROP_TRAIT: u32 = 0;
@@ -44,11 +58,14 @@ static mut DROP_TRAIT: u32 = 0;
 static mut NEEDS: *mut u8 = 0 as *mut u8;
 // By value, 1 if its temporary place lives as long as the variable of the let
 static mut IS_EXTENDED: *mut u8 = 0 as *mut u8;
+// By tree: 0 not known, 1 no, 2 yes
+static mut CAN_LEAVE: *mut u8 = 0 as *mut u8;
 
 unsafe fn init_drops() {
     DROP_TRAIT = core_item(b"ops", b"Drop");
     NEEDS = reserve();
     IS_EXTENDED = reserve();
+    CAN_LEAVE = reserve();
 }
 
 unsafe fn has_drop(t: u32) -> bool {
@@ -187,6 +204,38 @@ unsafe fn extend_place(v: u32) {
     extend(v);
 }
 
+// If the code of a tree can go out of the value around it, with return, break, continue or ?
+unsafe fn can_leave(t: u32) -> bool {
+    let answer = CAN_LEAVE.add(t as usize);
+    if *answer == 0 {
+        *answer = 1;
+        if search_exit(t) {
+            *answer = 2;
+        }
+    }
+    return *answer == 2;
+}
+
+unsafe fn search_exit(t: u32) -> bool {
+    match tree(t).kind {
+        Node::Return | Node::Break | Node::Continue | Node::Try => return true,
+        // Their code is another function
+        Node::Closure | Node::ConstBlock | Node::StatementItem | Node::Items => return false,
+        _ => return one_can_leave(tree(t).first),
+    }
+}
+
+unsafe fn one_can_leave(first: u32) -> bool {
+    let mut current = first;
+    while current != 0 {
+        if can_leave(current) {
+            return true;
+        }
+        current = tree(current).next;
+    }
+    return false;
+}
+
 // If a pattern has a name with ref
 unsafe fn has_reference(pattern: u32) -> bool {
     let takes_reference =
@@ -309,16 +358,16 @@ impl Builder {
     // Scopes
 
     // From now, the value of a variable or of a temporary place is dropped with its scope
-    unsafe fn own(&mut self, t: u32, slot: &Slot, is_temporary: bool) -> u32 {
+    unsafe fn own(&mut self, t: u32, slot: &Slot, role: Role) -> u32 {
         if !needs_drop(slot.kind) {
             return 0;
         }
         let path = self.root_path(t);
-        self.own_path(path, slot, is_temporary);
+        self.own_path(path, slot, role);
         return path;
     }
 
-    unsafe fn own_path(&mut self, path: u32, slot: &Slot, is_temporary: bool) {
+    unsafe fn own_path(&mut self, path: u32, slot: &Slot, role: Role) {
         // A root always has a flag, so that the code is made again only for the parts
         if (*self.paths.add(path as usize)).flag == 0 {
             (*self.paths.add(path as usize)).flag = FLAG_START + self.flags_count;
@@ -331,7 +380,7 @@ impl Builder {
             at: slot.at,
             offset: slot.offset,
             kind: slot.kind,
-            is_temporary,
+            role,
         };
         self.owned_count += 1;
     }
@@ -350,13 +399,17 @@ impl Builder {
         self.drop_tracked(&slot);
     }
 
-    // Drop what is after mark, without the end of the scope
-    unsafe fn drop_from(&mut self, mark: usize) {
-        let mut i = self.owned_count;
-        while i > mark {
+    // Drop the values from start to end, without the end of their scope
+    unsafe fn drop_range(&mut self, start: usize, end: usize) {
+        let mut i = end;
+        while i > start {
             i -= 1;
             self.drop_owned(i);
         }
+    }
+
+    unsafe fn drop_from(&mut self, mark: usize) {
+        self.drop_range(mark, self.owned_count);
     }
 
     unsafe fn end_scope(&mut self, mark: usize) {
@@ -376,7 +429,7 @@ impl Builder {
                 at: operator.at,
                 offset: operator.offset,
                 kind: operator.kind,
-                is_temporary: operator.is_temporary,
+                role: operator.role,
             };
             i += 1;
             to += 1;
@@ -389,8 +442,83 @@ impl Builder {
         let mut i = self.owned_count;
         while i > mark {
             i -= 1;
-            if (*self.owned.add(i)).is_temporary {
+            if (*self.owned.add(i)).role == Role::Temporary {
                 self.drop_owned(i);
+                self.forget_owned(i, i + 1);
+            }
+        }
+    }
+
+    // Drop the values after mark, but not the ones that live as long as the let around
+    unsafe fn end_inside_let(&mut self, mark: usize) {
+        let mut i = self.owned_count;
+        while i > mark {
+            i -= 1;
+            if (*self.owned.add(i)).role != Role::Extended {
+                self.drop_owned(i);
+                self.forget_owned(i, i + 1);
+            }
+        }
+    }
+
+    // The code comes here without the values after mark: nothing to drop
+    unsafe fn mark_as_absent(&mut self, mark: usize) {
+        let mut i = mark;
+        while i < self.owned_count {
+            let path = (*self.owned.add(i)).path;
+            self.number((*self.paths.add(path as usize)).flag, 1, 1);
+            i += 1;
+        }
+    }
+
+    // The code of a branch, that ends here, and the ones that jump to the label end now go
+    // on together. If this branch has values after mark, the others must say that they do
+    // not have them. Returns the new label where all these branches meet
+    unsafe fn join_branches(&mut self, mark: usize, end: u32) -> u32 {
+        if self.owned_count == mark {
+            self.jump(end);
+            return end;
+        }
+        let new_end = self.new_label();
+        self.jump(new_end);
+        self.label(end);
+        self.mark_as_absent(mark);
+        self.jump(new_end);
+        return new_end;
+    }
+
+    // End of a branch of if or match: only the values of the let around live after it
+    unsafe fn end_branch(&mut self, mark: usize, end: u32) -> u32 {
+        self.end_inside_let(mark);
+        return self.join_branches(mark, end);
+    }
+
+    // Use again the places of the frame after top, but not the ones that live as long as
+    // the let around
+    unsafe fn release(&mut self, top: u32) {
+        self.top = if self.kept_top > top {
+            self.kept_top
+        } else {
+            top
+        };
+    }
+
+    // The part v of a value is ready at this place. The trees from next are computed after it
+    unsafe fn own_part(&mut self, v: u32, at: u32, next: u32) {
+        let kind = self.final_kind(v);
+        let must_own = needs_drop(kind) && one_can_leave(next);
+        if must_own {
+            let slot = new_place(false, at, kind);
+            self.own(v, &slot, Role::Part);
+        }
+    }
+
+    // The value around the parts after mark is finished, and is now their owner
+    unsafe fn forget_parts(&mut self, mark: usize) {
+        let mut i = self.owned_count;
+        while i > mark {
+            i -= 1;
+            if (*self.owned.add(i)).role == Role::Part {
                 self.forget_owned(i, i + 1);
             }
         }

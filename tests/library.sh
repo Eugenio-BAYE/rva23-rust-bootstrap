@@ -11,6 +11,7 @@
 # build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
+#        EDITION=2024 tests/library.sh programs rust2 [program...]
 #        tests/library.sh random rust2 first count
 #        tests/library.sh self rust2
 # tests/crates.txt has on each line: name edition file features crates. The
@@ -28,6 +29,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work" || exit 1
 ulimit -c 0
 export RUSTC_BOOTSTRAP=1 STD_ENV_ARCH=riscv64
+export EDITION=${EDITION:-2021} # of the programs
 target="--target riscv64a23-unknown-linux-gnu"
 [ $# -gt 0 ] || set -- $(cut -d' ' -f1 "$list")
 
@@ -99,7 +101,7 @@ compare_values() { compare_trees "$1" thir-tree; }
 # rustc only makes for debugging
 describe_program() {
     describe "$1" | grep -vE '^option (debug_assertions|ub_checks|overflow_checks)$'
-    echo "crate program 2021 $2"
+    echo "crate program $EDITION $2"
     echo "use core"
     echo "use compiler_builtins"
     [ "$1" != alloc ] || echo "use alloc"
@@ -108,7 +110,7 @@ describe_program() {
 # Result of the function test of a program with rustc
 expect_program() {
     { sed 's/^#!\[no_std\]//' "$root/tests/programs/$1.rs"; echo 'fn main() { println!("{}", test()); }'; } > "$1.rs"
-    rustc -A warnings --edition 2021 -C overflow-checks=off -o "$1.rustc" "$1.rs" && echo "$1 $("./$1.rustc")" > "$1.expected"
+    rustc -A warnings --edition "$EDITION" -C overflow-checks=off -o "$1.rustc" "$1.rs" && echo "$1 $("./$1.rustc")" > "$1.expected"
 }
 
 rva23="qemu-riscv64 -cpu rva23s64"

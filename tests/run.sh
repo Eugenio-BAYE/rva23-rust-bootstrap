@@ -169,6 +169,7 @@ if [ -d "$core" ]; then
     library() { "$root/tests/library.sh" "$1" rust2 "${@:2}" > "$1.log" 2>&1; }
     library programs & programs=$!
     library random "$first" "$count" & random=$!
+    EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
     library self & self=$!
     library macros core & macros=$!
     library names alloc rare_names & names=$!
@@ -179,9 +180,10 @@ if [ -d "$core" ]; then
     check "same types of functions as rustc in core and alloc" wait $types
     check "same types of values as rustc in core and alloc" wait $values
     check "same results as rustc for the programs" wait $programs
+    check "same results as rustc for the programs of the edition 2024" wait $new_edition
     check "same results as rustc for $count random programs" wait $random
     check "rust2 builds itself for RVA23, then again to the same file" wait $self
-    cat programs.log random.log self.log macros.log names.log types.log values.log
+    cat programs.log new_edition.log random.log self.log macros.log names.log types.log values.log
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi

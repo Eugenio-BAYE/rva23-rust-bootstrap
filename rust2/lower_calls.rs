@@ -315,8 +315,16 @@ impl Builder {
             callee = new_place(false, at, kind);
         }
         let start = begin_arguments();
+        let mark = self.owned_count;
         self.arguments_code(tree(callee_tree).next);
+        self.forget_parts(mark);
         self.call_place(&callee, start, to, self.kind(v));
+        let must_end_callee = *GIVES_FUNCTION.add(v as usize) != 0 && callee.path != 0;
+        if must_end_callee {
+            // Nothing happens if the call itself took the value
+            self.drop_tracked(&callee);
+            self.move_out(&callee);
+        }
     }
 
     // The arguments are computed first, because they can have calls too
@@ -340,15 +348,18 @@ impl Builder {
             return;
         }
         let at = self.new_value(v);
+        self.own_part(v, at, tree(v).next);
         push_argument(at, kind);
     }
 
     unsafe fn method_call(&mut self, v: u32, to: u32) {
         let first = tree(v).first;
         let start = begin_arguments();
+        let mark = self.owned_count;
         self.argument(first);
         let other_arguments = tree(tree(first).next).next;
         self.arguments_code(other_arguments);
+        self.forget_parts(mark);
         let called = self.concrete_type(*CALLS.add(v as usize));
         self.call_function(called, start, to, self.kind(v));
     }

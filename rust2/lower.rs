@@ -81,6 +81,8 @@ struct Builder {
     try_place: u32,
     try_type: u32,
     try_mark: usize,
+    // End in the frame of the values that live as long as the let around
+    kept_top: u32,
     // See drops.rs
     paths: *mut Path,
     paths_count: u32,
@@ -1079,6 +1081,7 @@ impl Builder {
         self.has_new_flag = false;
         self.count = 0;
         self.top = 0;
+        self.kept_top = 0;
         self.highest = 0;
         self.labels_count = 0;
         self.forget_variables();
@@ -1178,6 +1181,7 @@ unsafe fn make_code(number: u32) {
         try_place: 0,
         try_type: 0,
         try_mark: 0,
+        kept_top: 0,
         paths: work.add(PATHS_PLACE) as *mut Path,
         paths_count: 0,
         roots: work.add(ROOTS_PLACE) as *mut u32,
@@ -1252,23 +1256,29 @@ impl Builder {
         self.emit(Op::Return, 0, 0, 0, 0, 0);
     }
 
-    // The closure is called only once: it drops its own variables
+    // The closure is called only once: it drops its own variables, the first one first
     unsafe fn own_captures(&mut self) {
         if self.captured == NO_PLACE {
             return;
         }
-        let mut path: u32 = 1;
-        while path <= self.paths_count {
-            let is_capture = (*self.paths.add(path as usize)).capture != 0;
-            if is_capture {
-                let slot = self.captured_place(path, UNIT);
-                let one = self.captured_place(path, slot.kind);
-                if one.path != 0 {
-                    self.own_path(path, &one, false);
-                }
+        let mut number = shape_of(self.closure_type(), 0).count;
+        while number > 0 {
+            let path = self.capture_path(number);
+            let slot = self.captured_place(path, UNIT);
+            let one = self.captured_place(path, slot.kind);
+            if one.path != 0 {
+                self.own_path(path, &one, Role::Variable);
             }
-            path += 1;
+            number -= 1;
         }
+    }
+
+    unsafe fn capture_path(&self, number: u32) -> u32 {
+        let mut path = self.paths_count;
+        while path > 0 && (*self.paths.add(path as usize)).capture != number {
+            path -= 1;
+        }
+        return path;
     }
 
     // The start of the frame is the result, then the address of the captures for a
@@ -1320,10 +1330,10 @@ impl Builder {
             let place = new_place(false, ARGUMENTS[i], ARGUMENTS[i + 1]);
             if tree(parameter).kind == Node::SelfParameter {
                 self.set_variable_place(parameter, place.at);
-                self.own(parameter, &place, false);
+                self.own(parameter, &place, Role::Variable);
             } else {
                 let mut whole = new_place(false, place.at, place.kind);
-                whole.path = self.own(parameter, &place, false);
+                whole.path = self.own(parameter, &place, Role::Variable);
                 self.pattern_code(tree(parameter).first, &whole, 0);
                 self.bind(tree(parameter).first, &whole);
             }
@@ -1332,7 +1342,7 @@ impl Builder {
         }
         ARGUMENTS_COUNT = start;
         if self.closure == 0 {
-            self.block_value(body, self.result);
+            self.keep_block(body, self.result);
         } else {
             self.value(body, self.result);
         }

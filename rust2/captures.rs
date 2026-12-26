@@ -46,6 +46,8 @@ static mut CAPTURES_COUNT: u32 = 0;
 static mut CAPTURE_FIRST: *mut u32 = 0 as *mut u32;
 // 1 if the closure gives away one of its variables: it can be called only once
 static mut IS_ONCE: *mut u8 = 0 as *mut u8;
+// By call, 1 if f(x) gives f away because its type has only FnOnce
+static mut GIVES_FUNCTION: *mut u8 = 0 as *mut u8;
 // The closures that are read now, from the outside
 static mut OPEN_CLOSURES: [u32; 64] = [0; 64];
 static mut OPEN_CLOSURES_COUNT: usize = 0;
@@ -54,6 +56,7 @@ unsafe fn init_captures() {
     CAPTURES = reserve() as *mut Capture;
     CAPTURE_FIRST = reserve() as *mut u32;
     IS_ONCE = reserve();
+    GIVES_FUNCTION = reserve();
     STEPS_TO = reserve() as *mut u32;
 }
 
@@ -684,7 +687,9 @@ unsafe fn use_call(v: u32) {
     if is_plain_function {
         use_value(node.first);
     } else {
-        use_new(node.first, call_mode(t));
+        let mode = call_mode(t);
+        *GIVES_FUNCTION.add(v as usize) = (mode == BY_COPY) as u8;
+        use_new(node.first, mode);
     }
     let mut argument = tree(node.first).next;
     while argument != 0 {
@@ -747,15 +752,15 @@ static mut FN_TRAIT: u32 = 0;
 static mut FN_MUT_TRAIT: u32 = 0;
 
 unsafe fn find_captures(body: u32) {
-    if !HAS_CLOSURE {
+    if !NEEDS_CAPTURES {
         return;
     }
     note_variables(body, 0);
     use_value(body);
 }
 
-// If the item that is read has a closure
-static mut HAS_CLOSURE: bool = false;
+// If the item that is read has a closure, or calls a value that is not a function
+static mut NEEDS_CAPTURES: bool = false;
 
 // Left side of =
 unsafe fn use_assigned(v: u32) {
