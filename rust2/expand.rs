@@ -459,16 +459,15 @@ unsafe fn collect_item(item: u32, module: u32) {
             expand_derives(item, module);
         }
         Node::Trait => {
-            let meaning = define_type(Def::Trait, item, module, visibility);
-            expand_members(item, module);
-            define_members(item, meaning);
+            define_type(Def::Trait, item, module, visibility);
+            collect_members(item, module);
         }
         Node::TraitAlias => {
             define_type(Def::TraitAlias, item, module, visibility);
         }
         Node::Impl => {
             tree(item).other = module;
-            expand_members(item, module);
+            collect_members(item, module);
         }
         Node::Module => {
             collect_module(item, module);
@@ -592,8 +591,7 @@ unsafe fn use_macros(root: u32) {
 }
 
 unsafe fn collect_foreign(block: u32, module: u32) {
-    expand_members(block, module);
-    collect_foreign_items(block, module);
+    collect_members(block, module);
     add_body(block, module);
 }
 
@@ -723,10 +721,31 @@ unsafe fn define_members(t: u32, meaning: u32) {
     }
 }
 
-// Macros between the functions of a trait, of an impl or of an extern block
-unsafe fn expand_members(t: u32, module: u32) {
+// The inside of a trait, of an impl or of an extern block
+unsafe fn collect_members(t: u32, module: u32) {
+    if !finish_members(t, module) {
+        add_later(t, module);
+    }
+}
+
+// False if the name of a macro inside has no meaning yet
+unsafe fn finish_members(t: u32, module: u32) -> bool {
+    if !expand_members(t, module) {
+        return false;
+    }
+    match tree(t).kind {
+        Node::Trait => define_members(t, tree(t).other),
+        Node::ExternBlock => collect_foreign_items(t, module),
+        _ => {}
+    }
+    return true;
+}
+
+// Macros between the members. False if one is not found
+unsafe fn expand_members(t: u32, module: u32) -> bool {
     let mut item = tree(t).first;
     let mut last: u32 = 0;
+    let mut is_finished = true;
     while item != 0 {
         let next = tree(item).next;
         let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
@@ -739,18 +758,23 @@ unsafe fn expand_members(t: u32, module: u32) {
             item = next;
             continue;
         }
-        if tree(item).kind == Node::MacroItem {
-            if !expand_member(item, module) {
-                add_later(item, module);
-            }
+        if !expand_member(item, module) {
+            is_finished = false;
         }
         last = item;
         item = next;
     }
     tree(t).last = last;
+    return is_finished;
 }
 
 unsafe fn expand_member(item: u32, module: u32) -> bool {
+    if tree(item).kind == Node::Items {
+        return expand_members(item, module);
+    }
+    if tree(item).kind != Node::MacroItem {
+        return true;
+    }
     let path = child(item, MACRO_ITEM_PATH);
     let meaning = find_macro(path, module);
     if meaning == 0 {
@@ -762,12 +786,14 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
     tree(item).last = tree(file).last;
-    expand_members(item, module);
-    return true;
+    return expand_members(item, module);
 }
 
-// A macro that makes items
+// A macro that makes items. False if its name has no meaning yet
 unsafe fn expand_item(item: u32, module: u32) -> bool {
+    if tree(item).kind != Node::MacroItem {
+        return finish_members(item, module);
+    }
     let path = child(item, MACRO_ITEM_PATH);
     let meaning = find_macro(path, module);
     if meaning == 0 {
@@ -1171,6 +1197,34 @@ unsafe fn expand_later() -> bool {
     return kept < count;
 }
 
+// The first macro that is not found
+unsafe fn fail_later() {
+    let later = &*LATER;
+    SCOPE = later.scope;
+    check_macro(later.item, later.module);
+}
+
+// Stop if the macro of an item, or one inside, is not found
+unsafe fn check_macro(item: u32, module: u32) {
+    let kind = tree(item).kind;
+    if kind == Node::MacroItem {
+        macro_or_fail(child(item, MACRO_ITEM_PATH), module);
+        return;
+    }
+    let has_members = kind == Node::Trait
+        || kind == Node::Impl
+        || kind == Node::ExternBlock
+        || kind == Node::Items;
+    if !has_members {
+        return;
+    }
+    let mut member = tree(item).first;
+    while member != 0 {
+        check_macro(member, module);
+        member = tree(member).next;
+    }
+}
+
 // The names that are visible everywhere, like Option
 unsafe fn find_prelude(number: u32) {
     let crate_info = crate_(number);
@@ -1244,10 +1298,7 @@ unsafe fn load_crate(crate_number: u32) {
             break;
         }
         if !expand_later() {
-            let item = (*LATER).item;
-            SCOPE = (*LATER).scope;
-            let path = child(item, MACRO_ITEM_PATH);
-            macro_or_fail(path, (*LATER).module);
+            fail_later();
         }
     }
     let mut i: usize = 0;
@@ -1257,6 +1308,9 @@ unsafe fn load_crate(crate_number: u32) {
         IMPORTS_DONE = IMPORTS_COUNT;
         expand_children(body.item, body.module);
         i += 1;
+    }
+    if LATER_COUNT != 0 {
+        fail_later();
     }
     BODIES_COUNT = 0;
     IMPORTS_DONE = 0;
