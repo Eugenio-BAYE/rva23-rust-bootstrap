@@ -533,45 +533,8 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         }
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
         K_STRINGIFY => add_text_token(Kind::Text, tokens_text(open + 1, close)),
-        K_CONCAT => {
-            let mut p = new_parser(open + 1, call_edition(call));
-            let start = TEXTS_SIZE;
-            while p.token(0).kind != Kind::Close {
-                let v = p.value();
-                // The macros inside also use TEXTS
-                let before = TEXTS_SIZE;
-                expand_tree(v, module);
-                if TEXTS_SIZE != before {
-                    let text = TEXTS_SIZE;
-                    add_all_text(bytes(TEXTS.add(start), before - start));
-                    add_literal_text(v, call);
-                    let size = TEXTS_SIZE - text;
-                    copy_memory(TEXTS.add(start), TEXTS.add(text), size);
-                    TEXTS_SIZE = start + size;
-                } else {
-                    add_literal_text(v, call);
-                }
-                if !p.accept(b',') {
-                    break;
-                }
-            }
-            add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
-        }
-        K_LINE | K_COLUMN => {
-            let text = file_text(place.file);
-            let mut line: u64 = 1;
-            let mut column: u64 = 1;
-            let mut i: usize = 0;
-            while i < place.start as usize {
-                column += 1;
-                if text[i] == b'\n' {
-                    line += 1;
-                    column = 1;
-                }
-                i += 1;
-            }
-            add_number_token(if m.builtin == K_LINE { line } else { column }, call);
-        }
+        K_CONCAT => expand_concat(open, call, module),
+        K_LINE | K_COLUMN => expand_position(code, call),
         K_FILE => {
             let path = (*FILES.add(place.file as usize)).path;
             add_text_token(Kind::Text, bytes(path, length(path)));
@@ -581,45 +544,8 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
             add_module_path(module);
             add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
         }
-        K_INCLUDE_STR | K_INCLUDE_BYTES => {
-            let text = read_file(path_near(place.file, text_argument(open, module, call)));
-            add_text_token(
-                if m.builtin == K_INCLUDE_STR {
-                    Kind::Text
-                } else {
-                    Kind::ByteText
-                },
-                text,
-            );
-        }
-        K_ENV | K_OPTION_ENV => {
-            let s = find_setting(
-                Subject::Env,
-                definition(module).owner,
-                name_number(text_argument(open, module, call)),
-            );
-            let is_option = m.builtin == K_OPTION_ENV;
-            if is_option {
-                emit_crate(m.owner);
-                emit(if s == 0 {
-                    b"::option::Option::None::<&'static str>"
-                } else {
-                    b"::option::Option::Some"
-                });
-            }
-            if s == 0 && !is_option {
-                call_fail(call, b"unknown name in env!()");
-            }
-            if s != 0 {
-                if is_option {
-                    emit(b"(");
-                }
-                add_text_token(Kind::Text, name_text((*SETTINGS.add(s - 1)).value));
-                if is_option {
-                    emit(b")");
-                }
-            }
-        }
+        K_INCLUDE_STR | K_INCLUDE_BYTES => expand_included_text(code, open, call, module),
+        K_ENV | K_OPTION_ENV => expand_env(code, open, call, module),
         K_COMPILE_ERROR => call_fail(call, text_argument(open, module, call)),
         K_LOG_SYNTAX | K_TRACE_MACROS => {}
         K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM
@@ -630,6 +556,93 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         }
     }
     return true;
+}
+
+unsafe fn expand_concat(open: usize, call: u32, module: u32) {
+    let mut p = new_parser(open + 1, call_edition(call));
+    let start = TEXTS_SIZE;
+    while p.token(0).kind != Kind::Close {
+        let v = p.value();
+        // The macros inside also use TEXTS
+        let before = TEXTS_SIZE;
+        expand_tree(v, module);
+        if TEXTS_SIZE != before {
+            let text = TEXTS_SIZE;
+            add_all_text(bytes(TEXTS.add(start), before - start));
+            add_literal_text(v, call);
+            let size = TEXTS_SIZE - text;
+            copy_memory(TEXTS.add(start), TEXTS.add(text), size);
+            TEXTS_SIZE = start + size;
+        } else {
+            add_literal_text(v, call);
+        }
+        if !p.accept(b',') {
+            break;
+        }
+    }
+    add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+}
+
+unsafe fn expand_position(code: u32, call: u32) {
+    let m = &*MACROS_.add(code as usize);
+    let place = first_call(call);
+    let text = file_text(place.file);
+    let mut line: u64 = 1;
+    let mut column: u64 = 1;
+    let mut i: usize = 0;
+    while i < place.start as usize {
+        column += 1;
+        if text[i] == b'\n' {
+            line += 1;
+            column = 1;
+        }
+        i += 1;
+    }
+    add_number_token(if m.builtin == K_LINE { line } else { column }, call);
+}
+
+unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
+    let m = &*MACROS_.add(code as usize);
+    let place = first_call(call);
+    let text = read_file(path_near(place.file, text_argument(open, module, call)));
+    add_text_token(
+        if m.builtin == K_INCLUDE_STR {
+            Kind::Text
+        } else {
+            Kind::ByteText
+        },
+        text,
+    );
+}
+
+unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
+    let m = &*MACROS_.add(code as usize);
+    let s = find_setting(
+        Subject::Env,
+        definition(module).owner,
+        name_number(text_argument(open, module, call)),
+    );
+    let is_option = m.builtin == K_OPTION_ENV;
+    if is_option {
+        emit_crate(m.owner);
+        emit(if s == 0 {
+            b"::option::Option::None::<&'static str>"
+        } else {
+            b"::option::Option::Some"
+        });
+    }
+    if s == 0 && !is_option {
+        call_fail(call, b"unknown name in env!()");
+    }
+    if s != 0 {
+        if is_option {
+            emit(b"(");
+        }
+        add_text_token(Kind::Text, name_text((*SETTINGS.add(s - 1)).value));
+        if is_option {
+            emit(b")");
+        }
+    }
 }
 
 unsafe fn copy_memory(to: *mut u8, from: *mut u8, size: usize) {

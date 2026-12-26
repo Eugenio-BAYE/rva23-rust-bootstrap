@@ -555,16 +555,7 @@ unsafe fn step(r: &mut Running) {
             continue;
         }
         match c.op {
-            Op::Number => {
-                write_number(
-                    a,
-                    c.b as u64 | (c.c as u64) << 32,
-                    if size > 8 { 8 } else { size },
-                );
-                if size == 16 {
-                    write_number(a.add(8), 0, 8);
-                }
-            }
+            Op::Number => write_code_number(c, frame),
             Op::Copy => copy_bytes(a, b, c.c as u64),
             Op::Address => write_number(a, b as u64, 8),
             Op::Load => copy_bytes(a, read_number(b, 8) as *mut u8, c.c as u64),
@@ -587,34 +578,7 @@ unsafe fn step(r: &mut Running) {
             ),
             Op::SwapBytes => write_number(a, swap_bytes(read_number(b, size), size), size),
             Op::ReverseBits => write_number(a, reverse_bits(read_number(b, size), size * 8), size),
-            Op::Convert => {
-                if c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0 {
-                    float_convert(c, a, b);
-                    continue;
-                }
-                let n = if is_signed {
-                    with_sign(read_number(b, size), size)
-                } else {
-                    read_number(b, size)
-                };
-                let to = c.c as u64 & RESULT_SIZE as u64;
-                write_number(a, n, if to > 8 { 8 } else { to });
-                if to == 16 {
-                    write_number(
-                        a.add(8),
-                        if size == 16 {
-                            read_number(b.add(8), 8)
-                        } else {
-                            if is_signed && (n as i64) < 0 {
-                                !0
-                            } else {
-                                0
-                            }
-                        },
-                        8,
-                    );
-                }
-            }
+            Op::Convert => convert_step(c, frame),
             Op::Jump => r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize),
             Op::JumpIfZero => {
                 if *b == 0 {
@@ -636,51 +600,10 @@ unsafe fn step(r: &mut Running) {
                 read_number(b, 8) as *mut u8,
                 read_number(frame.add(c.c as usize), 8),
             ),
-            Op::SetMemory => {
-                let to = read_number(a, 8) as *mut u8;
-                let count = read_number(frame.add(c.c as usize), 8);
-                let mut i: usize = 0;
-                while i < count as usize {
-                    *to.add(i) = *b;
-                    i += 1;
-                }
-            }
-            Op::CompareMemory => {
-                let x = read_number(b, 8) as *mut u8;
-                let y = read_number(b.add(8), 8) as *mut u8;
-                let count = read_number(frame.add(c.c as usize), 8);
-                let mut i: usize = 0;
-                while i < count as usize && *x.add(i) == *y.add(i) {
-                    i += 1;
-                }
-                let answer: i32 = if i == count as usize {
-                    0
-                } else {
-                    if *x.add(i) < *y.add(i) {
-                        -1
-                    } else {
-                        1
-                    }
-                };
-                write_number(a, answer as u64, 4);
-            }
+            Op::SetMemory => set_memory_step(c, frame),
+            Op::CompareMemory => compare_memory_step(c, frame),
             Op::IsConstant => *a = (IN_CONSTANT != 0) as u8,
-            Op::LinuxCall => {
-                let n = b as *mut u64;
-                write_number(
-                    a,
-                    syscall(
-                        *n,
-                        *n.add(1),
-                        *n.add(2),
-                        *n.add(3),
-                        *n.add(4),
-                        *n.add(5),
-                        *n.add(6),
-                    ) as u64,
-                    8,
-                );
-            }
+            Op::LinuxCall => linux_step(c, frame),
             Op::Return => {
                 RUNNING_COUNT -= 1;
                 copy_bytes(r.result, frame, r.result_size);
@@ -694,54 +617,169 @@ unsafe fn step(r: &mut Running) {
                     c.a as usize,
                 ));
             }
-            Op::Atomic => {
-                let p = read_number(b, 8) as *mut u8;
-                let old = read_number(p, size);
-                write_number(
-                    p,
-                    change_number(
-                        c.flag,
-                        old,
-                        read_number(frame.add(c.c as usize), size),
-                        size,
-                    ),
-                    size,
-                );
-                write_number(a, old, size);
-            }
-            Op::CompareExchange => {
-                let p = read_number(b, 8) as *mut u8;
-                let old = read_number(p, size);
-                let both = frame.add(c.c as usize);
-                if old == read_number(both, size) {
-                    copy_bytes(p, both.add(size as usize), size);
-                }
-                write_number(a, old, size);
-            }
+            Op::Atomic => atomic_step(c, frame),
+            Op::CompareExchange => compare_exchange_step(c, frame),
             Op::Fence => {}
-            _ => {
-                if c.flag & WITH_FLOAT != 0 {
-                    float_step(c, frame);
-                    continue;
-                }
-                if size > 8 {
-                    wide_step(c, frame);
-                    continue;
-                }
-                let mut x = read_number(b, size);
-                let mut y = read_number(frame.add(c.c as usize), size);
-                if is_signed {
-                    x = with_sign(x, size);
-                    y = with_sign(y, size);
-                }
-                write_number(
-                    a,
-                    compute(c.op, x, y, size, is_signed),
-                    if is_test(c.op) { 1 } else { size },
-                );
-            }
+            _ => compute_step(c, frame),
         }
     }
+}
+
+unsafe fn write_code_number(c: &Code, frame: *mut u8) {
+    let size = c.size as u64;
+    let a = frame.add(c.a as usize);
+    write_number(
+        a,
+        c.b as u64 | (c.c as u64) << 32,
+        if size > 8 { 8 } else { size },
+    );
+    if size == 16 {
+        write_number(a.add(8), 0, 8);
+    }
+}
+
+unsafe fn convert_step(c: &Code, frame: *mut u8) {
+    let size = c.size as u64;
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let is_signed = c.flag & WITH_SIGN != 0;
+    if c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0 {
+        float_convert(c, a, b);
+        return;
+    }
+    let n = if is_signed {
+        with_sign(read_number(b, size), size)
+    } else {
+        read_number(b, size)
+    };
+    let to = c.c as u64 & RESULT_SIZE as u64;
+    write_number(a, n, if to > 8 { 8 } else { to });
+    if to == 16 {
+        write_number(
+            a.add(8),
+            if size == 16 {
+                read_number(b.add(8), 8)
+            } else {
+                if is_signed && (n as i64) < 0 {
+                    !0
+                } else {
+                    0
+                }
+            },
+            8,
+        );
+    }
+}
+
+unsafe fn compare_memory_step(c: &Code, frame: *mut u8) {
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let x = read_number(b, 8) as *mut u8;
+    let y = read_number(b.add(8), 8) as *mut u8;
+    let count = read_number(frame.add(c.c as usize), 8);
+    let mut i: usize = 0;
+    while i < count as usize && *x.add(i) == *y.add(i) {
+        i += 1;
+    }
+    let answer: i32 = if i == count as usize {
+        0
+    } else {
+        if *x.add(i) < *y.add(i) {
+            -1
+        } else {
+            1
+        }
+    };
+    write_number(a, answer as u64, 4);
+}
+
+unsafe fn linux_step(c: &Code, frame: *mut u8) {
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let n = b as *mut u64;
+    write_number(
+        a,
+        syscall(
+            *n,
+            *n.add(1),
+            *n.add(2),
+            *n.add(3),
+            *n.add(4),
+            *n.add(5),
+            *n.add(6),
+        ) as u64,
+        8,
+    );
+}
+
+unsafe fn atomic_step(c: &Code, frame: *mut u8) {
+    let size = c.size as u64;
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let p = read_number(b, 8) as *mut u8;
+    let old = read_number(p, size);
+    write_number(
+        p,
+        change_number(
+            c.flag,
+            old,
+            read_number(frame.add(c.c as usize), size),
+            size,
+        ),
+        size,
+    );
+    write_number(a, old, size);
+}
+
+unsafe fn compare_exchange_step(c: &Code, frame: *mut u8) {
+    let size = c.size as u64;
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let p = read_number(b, 8) as *mut u8;
+    let old = read_number(p, size);
+    let both = frame.add(c.c as usize);
+    if old == read_number(both, size) {
+        copy_bytes(p, both.add(size as usize), size);
+    }
+    write_number(a, old, size);
+}
+
+unsafe fn set_memory_step(c: &Code, frame: *mut u8) {
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let to = read_number(a, 8) as *mut u8;
+    let count = read_number(frame.add(c.c as usize), 8);
+    let mut i: usize = 0;
+    while i < count as usize {
+        *to.add(i) = *b;
+        i += 1;
+    }
+}
+
+unsafe fn compute_step(c: &Code, frame: *mut u8) {
+    let size = c.size as u64;
+    let a = frame.add(c.a as usize);
+    let b = frame.add(c.b as usize);
+    let is_signed = c.flag & WITH_SIGN != 0;
+    if c.flag & WITH_FLOAT != 0 {
+        float_step(c, frame);
+        return;
+    }
+    if size > 8 {
+        wide_step(c, frame);
+        return;
+    }
+    let mut x = read_number(b, size);
+    let mut y = read_number(frame.add(c.c as usize), size);
+    if is_signed {
+        x = with_sign(x, size);
+        y = with_sign(y, size);
+    }
+    write_number(
+        a,
+        compute(c.op, x, y, size, is_signed),
+        if is_test(c.op) { 1 } else { size },
+    );
 }
 
 fn change_number(how: u8, old: u64, n: u64, size: u64) -> u64 {

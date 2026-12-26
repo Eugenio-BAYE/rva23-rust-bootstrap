@@ -275,18 +275,7 @@ impl Machine {
         let size = c.size as u64;
         let is_signed = c.flag & WITH_SIGN != 0;
         match c.op {
-            Op::Number => {
-                let n = c.b as u64 | (c.c as u64) << 32;
-                let mut from = ZERO;
-                if n != 0 {
-                    from = A0;
-                    load_number(A0, if size >= 8 { n } else { with_sign(n, size) });
-                }
-                self.write(from, c.a, size);
-                if size == 16 {
-                    self.write(ZERO, c.a + 8, 8);
-                }
-            }
+            Op::Number => self.number_code(c),
             Op::Copy => self.copy_any(SP, self.at(c.a), SP, self.at(c.b), c.c as u64),
             Op::Address => {
                 self.address_register(A0, self.at(c.b));
@@ -344,28 +333,10 @@ impl Machine {
             }
             // Only the interpreter computes constants
             Op::IsConstant => self.write(ZERO, c.a, 1),
-            Op::LinuxCall => {
-                self.read(A7, c.b, 8, false);
-                let mut i: u32 = 0;
-                while i < 6 {
-                    self.read(A0 + i, c.b + 8 + i * 8, 8, false);
-                    i += 1;
-                }
-                word(ECALL);
-                self.write(A0, c.a, 8);
-            }
+            Op::LinuxCall => self.linux_code(c),
             Op::Atomic | Op::CompareExchange => self.atomic_code(c),
             Op::Fence => word(FENCE),
-            Op::Return => {
-                self.read_with(LD, RA, self.frame as i64 - 8);
-                if is_near(self.frame as i64) {
-                    put_i(ADDI, SP, SP, self.frame as i64);
-                } else {
-                    load_number(T6, self.frame);
-                    put_r(ADD, SP, SP, T6);
-                }
-                put_i(JALR, ZERO, RA, 0);
-            }
+            Op::Return => self.return_code(),
             Op::Stop => self.stop_with((c.b as u64 | (c.c as u64) << 32) as *mut u8, c.a as usize),
             Op::Not
             | Op::Negate
@@ -382,21 +353,61 @@ impl Machine {
                     self.unary_code(c.op, c.a, c.b, size);
                 }
             }
-            _ => {
-                if c.flag & WITH_FLOAT != 0 {
-                    self.float_code(c);
-                    return;
-                }
-                if size == 16 {
-                    self.wide_code(c);
-                    return;
-                }
-                self.read(A0, c.b, size, is_signed);
-                self.read(A1, c.c, size, is_signed);
-                self.binary_code(c.op, size, is_signed);
-                self.write(A2, c.a, if is_test(c.op) { 1 } else { size });
-            }
+            _ => self.compute_code(c),
         }
+    }
+
+    unsafe fn number_code(&mut self, c: &Code) {
+        let size = c.size as u64;
+        let n = c.b as u64 | (c.c as u64) << 32;
+        let mut from = ZERO;
+        if n != 0 {
+            from = A0;
+            load_number(A0, if size >= 8 { n } else { with_sign(n, size) });
+        }
+        self.write(from, c.a, size);
+        if size == 16 {
+            self.write(ZERO, c.a + 8, 8);
+        }
+    }
+
+    unsafe fn linux_code(&mut self, c: &Code) {
+        self.read(A7, c.b, 8, false);
+        let mut i: u32 = 0;
+        while i < 6 {
+            self.read(A0 + i, c.b + 8 + i * 8, 8, false);
+            i += 1;
+        }
+        word(ECALL);
+        self.write(A0, c.a, 8);
+    }
+
+    unsafe fn return_code(&mut self) {
+        self.read_with(LD, RA, self.frame as i64 - 8);
+        if is_near(self.frame as i64) {
+            put_i(ADDI, SP, SP, self.frame as i64);
+        } else {
+            load_number(T6, self.frame);
+            put_r(ADD, SP, SP, T6);
+        }
+        put_i(JALR, ZERO, RA, 0);
+    }
+
+    unsafe fn compute_code(&mut self, c: &Code) {
+        let size = c.size as u64;
+        let is_signed = c.flag & WITH_SIGN != 0;
+        if c.flag & WITH_FLOAT != 0 {
+            self.float_code(c);
+            return;
+        }
+        if size == 16 {
+            self.wide_code(c);
+            return;
+        }
+        self.read(A0, c.b, size, is_signed);
+        self.read(A1, c.c, size, is_signed);
+        self.binary_code(c.op, size, is_signed);
+        self.write(A2, c.a, if is_test(c.op) { 1 } else { size });
     }
 
     // a2 = a0 op a1

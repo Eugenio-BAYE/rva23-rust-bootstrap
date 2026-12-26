@@ -425,33 +425,7 @@ unsafe fn collect_item(item: u32, module: u32) {
             expand_members(item, module);
         }
         Node::Module => {
-            let scope = SCOPE;
-            let d = define(Def::Module, name, module, item);
-            if tree(item).flags & FLAG_OUTSIDE != 0 {
-                read_module(item, d, module);
-                if !is_enabled(item, definition(module).owner) {
-                    // The file starts with a cfg that is false
-                    tree(item).kind = Node::Items;
-                    tree(item).first = 0;
-                    return;
-                }
-            } else {
-                let start = TEXTS_SIZE;
-                add_all_text(name_text(definition(real_module(module)).folder));
-                let given = path_attribute(item);
-                add_all_text(if given.len() > 0 {
-                    given
-                } else {
-                    name_text(name)
-                });
-                add_text(b'/');
-                definition(d).folder = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
-            }
-            bind(module, TYPES, name, d, visibility, 0, false);
-            collect_items(item, d);
-            if find_attribute(item, K_MACRO_USE) == 0 {
-                SCOPE = scope;
-            }
+            collect_module(item, module);
             return;
         }
         Node::ExternBlock => {
@@ -459,40 +433,7 @@ unsafe fn collect_item(item: u32, module: u32) {
             return;
         }
         Node::ExternCrate => {
-            let owner = definition(module).owner;
-            let root = if name == K_SELF {
-                crate_(owner).root
-            } else {
-                extern_crate(owner, name)
-            };
-            if root == 0 {
-                fail_at(
-                    token(tree(item).token as usize).file,
-                    tree(item).start as usize,
-                    b"unknown crate",
-                );
-            }
-            let new_name = if tree(item).other != 0 {
-                tree(item).other
-            } else {
-                name
-            };
-            if new_name != K__ {
-                bind(module, TYPES, new_name, root, visibility, 0, false);
-                if definition(module).parent == 0 {
-                    // Then all the modules can also name it
-                    *SETTINGS.add(SETTINGS_COUNT) = Setting {
-                        kind: Subject::Use,
-                        owner,
-                        name: new_name,
-                        value: crate_(definition(root).owner).name,
-                    };
-                    SETTINGS_COUNT += 1;
-                }
-            }
-            if find_attribute(item, K_MACRO_USE) != 0 {
-                use_macros(root);
-            }
+            collect_extern_crate(item, module);
             return;
         }
         Node::Use => {
@@ -516,6 +457,78 @@ unsafe fn collect_item(item: u32, module: u32) {
         _ => return,
     }
     add_body(item, module);
+}
+
+unsafe fn collect_module(item: u32, module: u32) {
+    let visibility = visibility_module(item, module);
+    let name = tree(item).value;
+    let scope = SCOPE;
+    let d = define(Def::Module, name, module, item);
+    if tree(item).flags & FLAG_OUTSIDE != 0 {
+        read_module(item, d, module);
+        if !is_enabled(item, definition(module).owner) {
+            // The file starts with a cfg that is false
+            tree(item).kind = Node::Items;
+            tree(item).first = 0;
+            return;
+        }
+    } else {
+        let start = TEXTS_SIZE;
+        add_all_text(name_text(definition(real_module(module)).folder));
+        let given = path_attribute(item);
+        add_all_text(if given.len() > 0 {
+            given
+        } else {
+            name_text(name)
+        });
+        add_text(b'/');
+        definition(d).folder = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    }
+    bind(module, TYPES, name, d, visibility, 0, false);
+    collect_items(item, d);
+    if find_attribute(item, K_MACRO_USE) == 0 {
+        SCOPE = scope;
+    }
+}
+
+unsafe fn collect_extern_crate(item: u32, module: u32) {
+    let visibility = visibility_module(item, module);
+    let kind = tree(item).kind;
+    let name = tree(item).value;
+    let owner = definition(module).owner;
+    let root = if name == K_SELF {
+        crate_(owner).root
+    } else {
+        extern_crate(owner, name)
+    };
+    if root == 0 {
+        fail_at(
+            token(tree(item).token as usize).file,
+            tree(item).start as usize,
+            b"unknown crate",
+        );
+    }
+    let new_name = if tree(item).other != 0 {
+        tree(item).other
+    } else {
+        name
+    };
+    if new_name != K__ {
+        bind(module, TYPES, new_name, root, visibility, 0, false);
+        if definition(module).parent == 0 {
+            // Then all the modules can also name it
+            *SETTINGS.add(SETTINGS_COUNT) = Setting {
+                kind: Subject::Use,
+                owner,
+                name: new_name,
+                value: crate_(definition(root).owner).name,
+            };
+            SETTINGS_COUNT += 1;
+        }
+    }
+    if find_attribute(item, K_MACRO_USE) != 0 {
+        use_macros(root);
+    }
 }
 
 // #[macro_use] extern crate

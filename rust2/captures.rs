@@ -596,18 +596,7 @@ unsafe fn use_plain_value(v: u32) {
             }
         }
         Node::Match => {
-            let mut arm = tree(x.first).next;
-            if !is_place(x.first) {
-                use_value(x.first);
-            }
-            while arm != 0 {
-                if is_place(x.first) {
-                    use_pattern(x.first, tree(arm).first);
-                }
-                use_value(child(arm, 1));
-                use_value(child(arm, 2));
-                arm = tree(arm).next;
-            }
+            use_match(v);
             return;
         }
         Node::LetCondition => {
@@ -623,19 +612,7 @@ unsafe fn use_plain_value(v: u32) {
             return;
         }
         Node::Call => {
-            // The trait of the call is not known here: a closure can change its variables
-            let t = known(*TREE_TYPES.add(x.first as usize));
-            let is = type_(t).is;
-            if is == Is::FunctionItem || is == Is::FunctionPointer {
-                use_value(x.first);
-            } else {
-                use_new(x.first, call_mode(t));
-            }
-            let mut a = tree(x.first).next;
-            while a != 0 {
-                use_value(a);
-                a = tree(a).next;
-            }
+            use_call(v);
             return;
         }
         Node::FormatArguments => {
@@ -647,13 +624,7 @@ unsafe fn use_plain_value(v: u32) {
             return;
         }
         Node::Closure => {
-            if OPEN_CLOSURES_COUNT == 64 {
-                stop(b"too many closures inside each other");
-            }
-            OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = v;
-            OPEN_CLOSURES_COUNT += 1;
-            use_value(child(v, 3));
-            OPEN_CLOSURES_COUNT -= 1;
+            use_closure(v);
             return;
         }
         _ => {}
@@ -665,6 +636,49 @@ unsafe fn use_plain_value(v: u32) {
         }
         c = tree(c).next;
     }
+}
+
+unsafe fn use_match(v: u32) {
+    let x = tree(v);
+    let mut arm = tree(x.first).next;
+    if !is_place(x.first) {
+        use_value(x.first);
+    }
+    while arm != 0 {
+        if is_place(x.first) {
+            use_pattern(x.first, tree(arm).first);
+        }
+        use_value(child(arm, 1));
+        use_value(child(arm, 2));
+        arm = tree(arm).next;
+    }
+}
+
+unsafe fn use_call(v: u32) {
+    let x = tree(v);
+    // The trait of the call is not known here: a closure can change its variables
+    let t = known(*TREE_TYPES.add(x.first as usize));
+    let is = type_(t).is;
+    if is == Is::FunctionItem || is == Is::FunctionPointer {
+        use_value(x.first);
+    } else {
+        use_new(x.first, call_mode(t));
+    }
+    let mut a = tree(x.first).next;
+    while a != 0 {
+        use_value(a);
+        a = tree(a).next;
+    }
+}
+
+unsafe fn use_closure(v: u32) {
+    if OPEN_CLOSURES_COUNT == 64 {
+        stop(b"too many closures inside each other");
+    }
+    OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = v;
+    OPEN_CLOSURES_COUNT += 1;
+    use_value(child(v, 3));
+    OPEN_CLOSURES_COUNT -= 1;
 }
 
 // How f is used in f(x)

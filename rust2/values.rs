@@ -909,34 +909,8 @@ impl Parser {
         self.next();
         match word {
             K__ => tree(v).kind = Node::AnyPlace,
-            K_TRY => {
-                tree(v).kind = Node::TryBlock;
-                let mut result: u32 = 0;
-                if self.is_word(K_AS) || self.is_word(K_DO) {
-                    self.next();
-                }
-                if !self.is(b'{') {
-                    result = self.type_();
-                }
-                add_child(v, self.block());
-                add_child(v, if result == 0 { self.nothing() } else { result });
-            }
-            K_IF => {
-                tree(v).kind = Node::If;
-                add_child(v, self.limited_value(NO_STRUCT));
-                add_child(v, self.block());
-                if !self.accept_word(K_ELSE) {
-                    self.add_nothing(v);
-                } else {
-                    let attributes = self.attributes(false);
-                    if !self.is_word(K_IF) && !self.is(b'{') {
-                        self.fail(b"\"{\" expected");
-                    }
-                    let other = self.primary();
-                    tree(other).attributes = attributes;
-                    add_child(v, other);
-                }
-            }
+            K_TRY => self.try_value(v),
+            K_IF => self.if_value(v),
             K_LET => {
                 tree(v).kind = Node::LetCondition;
                 add_child(v, self.pattern());
@@ -947,44 +921,8 @@ impl Parser {
                 self.limits = limits;
             }
             K_WHILE | K_FOR | K_LOOP => self.any_loop(v, word),
-            K_MATCH => {
-                tree(v).kind = Node::Match;
-                add_child(v, self.limited_value(NO_STRUCT));
-                self.expect(b'{');
-                self.add_inner_attributes(v);
-                while !self.is(b'}') {
-                    add_child(v, self.arm());
-                }
-                self.next();
-            }
-            K_RETURN | K_YIELD | K_BECOME | K_DO | K_BREAK => {
-                tree(v).kind = match word {
-                    K_RETURN => Node::Return,
-                    K_YIELD => Node::Yield,
-                    K_BECOME => Node::Become,
-                    K_DO => Node::Yeet,
-                    _ => Node::Break,
-                };
-                if word == K_DO {
-                    self.expect_word(K_YEET);
-                }
-                if word == K_BREAK
-                    && self.token(0).kind == Kind::Lifetime
-                    && self.operator_at(1) != op(b':', 0, 0)
-                {
-                    tree(v).value = self.token(0).value;
-                    self.next();
-                }
-                let is_block = self.is(b'{') && self.limits & NO_STRUCT != 0;
-                add_child(
-                    v,
-                    if self.starts_value() && !is_block {
-                        self.limited_value(self.limits & NO_STRUCT)
-                    } else {
-                        self.nothing()
-                    },
-                );
-            }
+            K_MATCH => self.match_value(v),
+            K_RETURN | K_YIELD | K_BECOME | K_DO | K_BREAK => self.exit_value(v, word),
             K_CONTINUE => {
                 tree(v).kind = Node::Continue;
                 if self.token(0).kind == Kind::Lifetime {
@@ -997,6 +935,76 @@ impl Parser {
             }
         }
         return self.close(v);
+    }
+
+    unsafe fn try_value(&mut self, v: u32) {
+        tree(v).kind = Node::TryBlock;
+        let mut result: u32 = 0;
+        if self.is_word(K_AS) || self.is_word(K_DO) {
+            self.next();
+        }
+        if !self.is(b'{') {
+            result = self.type_();
+        }
+        add_child(v, self.block());
+        add_child(v, if result == 0 { self.nothing() } else { result });
+    }
+
+    unsafe fn if_value(&mut self, v: u32) {
+        tree(v).kind = Node::If;
+        add_child(v, self.limited_value(NO_STRUCT));
+        add_child(v, self.block());
+        if !self.accept_word(K_ELSE) {
+            self.add_nothing(v);
+        } else {
+            let attributes = self.attributes(false);
+            if !self.is_word(K_IF) && !self.is(b'{') {
+                self.fail(b"\"{\" expected");
+            }
+            let other = self.primary();
+            tree(other).attributes = attributes;
+            add_child(v, other);
+        }
+    }
+
+    unsafe fn match_value(&mut self, v: u32) {
+        tree(v).kind = Node::Match;
+        add_child(v, self.limited_value(NO_STRUCT));
+        self.expect(b'{');
+        self.add_inner_attributes(v);
+        while !self.is(b'}') {
+            add_child(v, self.arm());
+        }
+        self.next();
+    }
+
+    unsafe fn exit_value(&mut self, v: u32, word: u32) {
+        tree(v).kind = match word {
+            K_RETURN => Node::Return,
+            K_YIELD => Node::Yield,
+            K_BECOME => Node::Become,
+            K_DO => Node::Yeet,
+            _ => Node::Break,
+        };
+        if word == K_DO {
+            self.expect_word(K_YEET);
+        }
+        if word == K_BREAK
+            && self.token(0).kind == Kind::Lifetime
+            && self.operator_at(1) != op(b':', 0, 0)
+        {
+            tree(v).value = self.token(0).value;
+            self.next();
+        }
+        let is_block = self.is(b'{') && self.limits & NO_STRUCT != 0;
+        add_child(
+            v,
+            if self.starts_value() && !is_block {
+                self.limited_value(self.limits & NO_STRUCT)
+            } else {
+                self.nothing()
+            },
+        );
     }
 
     unsafe fn any_loop(&mut self, v: u32, word: u32) {

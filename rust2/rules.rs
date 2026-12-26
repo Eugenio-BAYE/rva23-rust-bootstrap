@@ -289,98 +289,118 @@ unsafe fn can_start(t: usize, to: usize, part: u32, edition: u32) -> bool {
                 x.symbol == b'{'
             }
         }
-        K_PATH => {
-            if is_group {
-                x.start == K_PATH || x.start == K_TY
-            } else {
-                x.kind == Kind::Name
-                    || x.kind == Kind::RawName
-                    || p.operator() == op(b':', b':', 0)
-                    || x.symbol == b'<'
-            }
-        }
-        K_TY => {
-            if is_group {
-                x.start == K_TY || x.start == K_PATH
-            } else {
-                match x.kind {
-                    Kind::Name => {
-                        p.starts_path()
-                            || x.value == K__
-                            || x.value == K_FOR
-                            || x.value == K_IMPL
-                            || x.value == K_FN
-                            || x.value == K_UNSAFE
-                            || x.value == K_EXTERN
-                            || x.value == K_DYN
-                    }
-                    Kind::RawName | Kind::Lifetime => true,
-                    Kind::Open => x.symbol == b'(' || x.symbol == b'[',
-                    Kind::Symbol => {
-                        p.starts_path()
-                            || x.symbol == b'!'
-                            || x.symbol == b'*'
-                            || x.symbol == b'&'
-                            || x.symbol == b'?'
-                    }
-                    _ => false,
-                }
-            }
-        }
-        K_PAT | K_PAT_PARAM => {
-            if is_group {
-                x.start != K_ITEM && x.start != K_STMT && x.start != K_META && x.start != K_VIS
-            } else {
-                match x.kind {
-                    Kind::Name => {
-                        !p.is_reserved(x.value)
-                            || p.starts_path()
-                            || p.is_literal()
-                            || x.value == K__
-                            || x.value == K_REF
-                            || x.value == K_MUT
-                            || x.value == K_BOX
-                            || x.value == K_CONST
-                    }
-                    Kind::RawName => true,
-                    Kind::Open => x.symbol != b'{',
-                    Kind::Symbol => {
-                        p.starts_path()
-                            || p.is_range()
-                            || x.symbol == b'&'
-                            || x.symbol == b'-'
-                            || x.symbol == b'!'
-                            || x.symbol == b'|' && part == K_PAT
-                    }
-                    Kind::Lifetime => false,
-                    _ => true,
-                }
-            }
-        }
-        K_EXPR | K_EXPR_2021 => {
-            if is_group {
-                x.start != K_ITEM
-                    && x.start != K_STMT
-                    && x.start != K_META
-                    && x.start != K_VIS
-                    && x.start != K_PAT
-            } else {
-                if x.kind == Kind::Name && x.value == K_LET {
-                    return false;
-                }
-                let is_new = x.kind == Kind::Name
-                    && (x.value == K__ || x.value == K_CONST && is_open(t + 1, b'{'));
-                if is_new && (part == K_EXPR_2021 || edition < 2024) {
-                    return false;
-                }
-                p.starts_value()
-            }
-        }
+        K_PATH => can_start_path(t, edition),
+        K_TY => can_start_type(t, edition),
+        K_PAT | K_PAT_PARAM => can_start_pattern(t, part, edition),
+        K_EXPR | K_EXPR_2021 => can_start_value(t, part, edition),
         _ => {
             p.fail(b"unknown kind of part in a macro");
             false
         }
     };
+}
+
+unsafe fn can_start_path(t: usize, edition: u32) -> bool {
+    let x = token(t);
+    let is_group = x.kind == Kind::Open && x.symbol == 0;
+    let p = new_parser(t, edition);
+    if is_group {
+        x.start == K_PATH || x.start == K_TY
+    } else {
+        x.kind == Kind::Name
+            || x.kind == Kind::RawName
+            || p.operator() == op(b':', b':', 0)
+            || x.symbol == b'<'
+    }
+}
+
+unsafe fn can_start_type(t: usize, edition: u32) -> bool {
+    let x = token(t);
+    let is_group = x.kind == Kind::Open && x.symbol == 0;
+    let p = new_parser(t, edition);
+    if is_group {
+        x.start == K_TY || x.start == K_PATH
+    } else {
+        match x.kind {
+            Kind::Name => {
+                p.starts_path()
+                    || x.value == K__
+                    || x.value == K_FOR
+                    || x.value == K_IMPL
+                    || x.value == K_FN
+                    || x.value == K_UNSAFE
+                    || x.value == K_EXTERN
+                    || x.value == K_DYN
+            }
+            Kind::RawName | Kind::Lifetime => true,
+            Kind::Open => x.symbol == b'(' || x.symbol == b'[',
+            Kind::Symbol => {
+                p.starts_path()
+                    || x.symbol == b'!'
+                    || x.symbol == b'*'
+                    || x.symbol == b'&'
+                    || x.symbol == b'?'
+            }
+            _ => false,
+        }
+    }
+}
+
+unsafe fn can_start_pattern(t: usize, part: u32, edition: u32) -> bool {
+    let x = token(t);
+    let is_group = x.kind == Kind::Open && x.symbol == 0;
+    let p = new_parser(t, edition);
+    if is_group {
+        x.start != K_ITEM && x.start != K_STMT && x.start != K_META && x.start != K_VIS
+    } else {
+        match x.kind {
+            Kind::Name => {
+                !p.is_reserved(x.value)
+                    || p.starts_path()
+                    || p.is_literal()
+                    || x.value == K__
+                    || x.value == K_REF
+                    || x.value == K_MUT
+                    || x.value == K_BOX
+                    || x.value == K_CONST
+            }
+            Kind::RawName => true,
+            Kind::Open => x.symbol != b'{',
+            Kind::Symbol => {
+                p.starts_path()
+                    || p.is_range()
+                    || x.symbol == b'&'
+                    || x.symbol == b'-'
+                    || x.symbol == b'!'
+                    || x.symbol == b'|' && part == K_PAT
+            }
+            Kind::Lifetime => false,
+            _ => true,
+        }
+    }
+}
+
+unsafe fn can_start_value(t: usize, part: u32, edition: u32) -> bool {
+    let x = token(t);
+    let is_group = x.kind == Kind::Open && x.symbol == 0;
+    let p = new_parser(t, edition);
+    if is_group {
+        x.start != K_ITEM
+            && x.start != K_STMT
+            && x.start != K_META
+            && x.start != K_VIS
+            && x.start != K_PAT
+    } else {
+        if x.kind == Kind::Name && x.value == K_LET {
+            return false;
+        }
+        let is_new =
+            x.kind == Kind::Name && (x.value == K__ || x.value == K_CONST && is_open(t + 1, b'{'));
+        if is_new && (part == K_EXPR_2021 || edition < 2024) {
+            return false;
+        }
+        p.starts_value()
+    }
 }
 
 // Token after a part that starts here

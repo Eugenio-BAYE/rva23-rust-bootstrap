@@ -184,64 +184,10 @@ impl Parser {
         self.next();
         match word {
             K_CONST => self.constant(i),
-            K_STATIC => {
-                tree(i).kind = Node::Static;
-                if self.accept_word(K_MUT) {
-                    tree(i).flags |= FLAG_MUT;
-                }
-                tree(i).value = self.name();
-                self.expect(b':');
-                add_child(i, self.type_());
-                add_child(
-                    i,
-                    if self.accept(b'=') {
-                        self.value()
-                    } else {
-                        self.nothing()
-                    },
-                );
-                self.expect(b';');
-            }
-            K_TYPE => {
-                tree(i).kind = Node::TypeAlias;
-                tree(i).value = self.name();
-                add_child(i, self.generics());
-                add_child(
-                    i,
-                    if self.accept(b':') {
-                        self.bounds()
-                    } else {
-                        self.nothing()
-                    },
-                );
-                let before = self.where_clause();
-                add_child(
-                    i,
-                    if self.accept(b'=') {
-                        self.type_()
-                    } else {
-                        self.nothing()
-                    },
-                );
-                add_child(i, before);
-                add_child(i, self.where_clause());
-                self.expect(b';');
-            }
+            K_STATIC => self.static_item(i),
+            K_TYPE => self.type_alias(i),
             K_STRUCT | K_UNION => self.structure(i, word),
-            K_ENUM => {
-                tree(i).kind = Node::Enum;
-                tree(i).value = self.name();
-                add_child(i, self.generics());
-                add_child(i, self.where_clause());
-                self.expect(b'{');
-                while !self.is(b'}') {
-                    add_child(i, self.variant());
-                    if !self.accept(b',') {
-                        break;
-                    }
-                }
-                self.expect(b'}');
-            }
+            K_ENUM => self.enum_item(i),
             K_AUTO => {
                 self.next();
                 tree(i).flags |= FLAG_AUTO;
@@ -249,62 +195,131 @@ impl Parser {
             }
             K_TRAIT => self.trait_(i),
             K_IMPL => self.impl_(i),
-            K_MOD => {
-                tree(i).kind = Node::Module;
-                tree(i).value = self.name();
-                if self.accept(b';') {
-                    tree(i).flags |= FLAG_OUTSIDE;
-                } else {
-                    self.add_items(i, false);
-                }
-            }
-            K_EXTERN => {
-                if self.accept_word(K_CRATE) {
-                    tree(i).kind = Node::ExternCrate;
-                    tree(i).value = self.token(0).value;
-                    if !self.accept_word(K_SELF) {
-                        self.name();
-                    }
-                    if self.accept_word(K_AS) {
-                        tree(i).other = self.name_or_any();
-                    }
-                    self.expect(b';');
-                } else {
-                    tree(i).kind = Node::ExternBlock;
-                    if self.token(0).kind == Kind::Text {
-                        tree(i).other = self.at as u32;
-                        self.next();
-                    }
-                    self.add_items(i, false);
-                }
-            }
+            K_MOD => self.module_item(i),
+            K_EXTERN => self.extern_item(i),
             K_USE => {
                 tree(i).kind = Node::Use;
                 add_child(i, self.use_tree());
                 self.expect(b';');
             }
-            K_MACRO_RULES => {
-                self.next();
-                tree(i).kind = Node::MacroRules;
-                tree(i).value = self.name();
-                let with_brace = self.is(b'{');
-                tree(i).other = self.skip_group();
-                if !with_brace {
-                    self.expect(b';');
-                }
-            }
-            K_MACRO => {
-                tree(i).kind = Node::Macro;
-                tree(i).value = self.name();
-                tree(i).other = self.at as u32;
-                if self.is(b'(') {
-                    self.skip_group();
-                }
-                self.skip_group();
-            }
+            K_MACRO_RULES => self.macro_rules_item(i),
+            K_MACRO => self.macro_item(i),
             _ => self.fail(b"item expected"),
         }
         return self.close(i);
+    }
+
+    unsafe fn static_item(&mut self, i: u32) {
+        tree(i).kind = Node::Static;
+        if self.accept_word(K_MUT) {
+            tree(i).flags |= FLAG_MUT;
+        }
+        tree(i).value = self.name();
+        self.expect(b':');
+        add_child(i, self.type_());
+        add_child(
+            i,
+            if self.accept(b'=') {
+                self.value()
+            } else {
+                self.nothing()
+            },
+        );
+        self.expect(b';');
+    }
+
+    unsafe fn type_alias(&mut self, i: u32) {
+        tree(i).kind = Node::TypeAlias;
+        tree(i).value = self.name();
+        add_child(i, self.generics());
+        add_child(
+            i,
+            if self.accept(b':') {
+                self.bounds()
+            } else {
+                self.nothing()
+            },
+        );
+        let before = self.where_clause();
+        add_child(
+            i,
+            if self.accept(b'=') {
+                self.type_()
+            } else {
+                self.nothing()
+            },
+        );
+        add_child(i, before);
+        add_child(i, self.where_clause());
+        self.expect(b';');
+    }
+
+    unsafe fn enum_item(&mut self, i: u32) {
+        tree(i).kind = Node::Enum;
+        tree(i).value = self.name();
+        add_child(i, self.generics());
+        add_child(i, self.where_clause());
+        self.expect(b'{');
+        while !self.is(b'}') {
+            add_child(i, self.variant());
+            if !self.accept(b',') {
+                break;
+            }
+        }
+        self.expect(b'}');
+    }
+
+    unsafe fn module_item(&mut self, i: u32) {
+        tree(i).kind = Node::Module;
+        tree(i).value = self.name();
+        if self.accept(b';') {
+            tree(i).flags |= FLAG_OUTSIDE;
+        } else {
+            self.add_items(i, false);
+        }
+    }
+
+    unsafe fn extern_item(&mut self, i: u32) {
+        if self.accept_word(K_CRATE) {
+            tree(i).kind = Node::ExternCrate;
+            tree(i).value = self.token(0).value;
+            if !self.accept_word(K_SELF) {
+                self.name();
+            }
+            if self.accept_word(K_AS) {
+                tree(i).other = self.name_or_any();
+            }
+            self.expect(b';');
+        } else {
+            tree(i).kind = Node::ExternBlock;
+            if self.token(0).kind == Kind::Text {
+                tree(i).other = self.at as u32;
+                self.next();
+            }
+            self.add_items(i, false);
+        }
+    }
+
+    unsafe fn macro_rules_item(&mut self, i: u32) {
+        let with_brace = self.is(b'{');
+        self.next();
+        tree(i).kind = Node::MacroRules;
+        tree(i).value = self.name();
+        let with_brace = self.is(b'{');
+        tree(i).other = self.skip_group();
+        if !with_brace {
+            self.expect(b';');
+        }
+    }
+
+    unsafe fn macro_item(&mut self, i: u32) {
+        tree(i).kind = Node::Macro;
+        tree(i).value = self.name();
+        tree(i).other = self.at as u32;
+        if self.is(b'(') {
+            self.skip_group();
+        }
+        self.skip_group();
     }
 
     unsafe fn name_or_any(&mut self) -> u32 {

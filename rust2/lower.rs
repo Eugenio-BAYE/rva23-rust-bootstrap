@@ -1330,90 +1330,17 @@ impl Builder {
             Node::Range => self.range(v, to),
             Node::Call => self.call(v, to),
             Node::MethodCall => self.method_call(v, to),
-            Node::Tuple | Node::Array => {
-                let kind = self.kind(v);
-                let mut c = x.first;
-                let mut n: u32 = 0;
-                let step = if x.kind == Node::Array {
-                    layout(part(kind, 0)).size as u32
-                } else {
-                    0
-                };
-                while c != 0 {
-                    let offset = if x.kind == Node::Array {
-                        n * step
-                    } else {
-                        field_offset(kind, 0, n) as u32
-                    };
-                    self.value(c, to + offset);
-                    n += 1;
-                    c = tree(c).next;
-                }
-            }
+            Node::Tuple | Node::Array => self.list_value(v, to),
             Node::Repeat => self.repeat(v, to),
             Node::StructValue => self.struct_value_code(v, to),
-            Node::BlockValue => {
-                if x.value == 0 {
-                    self.keep_block(x.first, to);
-                    return;
-                }
-                let end = self.new_label();
-                self.open_exit(v, 0, end, to);
-                self.block_value(x.first, to);
-                self.exits_count -= 1;
-                self.label(end);
-            }
+            Node::BlockValue => self.block_code(v, to),
             Node::ConstBlock => self.block_value(x.first, to),
-            Node::If => {
-                let other = self.new_label();
-                let end = self.new_label();
-                let top = self.top;
-                let mark = self.owned_count;
-                self.condition(x.first, other);
-                self.block_value(child(v, 1), to);
-                self.end_scope(mark);
-                self.jump(end);
-                self.label(other);
-                self.top = top;
-                if tree(child(v, 2)).kind != Node::Nothing {
-                    self.value(child(v, 2), to);
-                }
-                self.end_scope(mark);
-                self.label(end);
-                self.top = top;
-            }
+            Node::If => self.if_code(v, to),
             Node::LetCondition => {
                 self.condition_value(v, to);
             }
-            Node::While => {
-                let next = self.new_label();
-                let end = self.new_label();
-                let top = self.top;
-                self.label(next);
-                self.open_exit(v, next, end, to);
-                let mark = self.owned_count;
-                self.condition(x.first, end);
-                let nothing = self.space(0, 1);
-                self.block_value(child(v, 1), nothing);
-                self.end_scope(mark);
-                self.exits_count -= 1;
-                self.jump(next);
-                self.label(end);
-                self.top = top;
-            }
-            Node::Loop => {
-                let next = self.new_label();
-                let end = self.new_label();
-                let top = self.top;
-                self.label(next);
-                self.open_exit(v, next, end, to);
-                let nothing = self.space(0, 1);
-                self.block_value(x.first, nothing);
-                self.exits_count -= 1;
-                self.jump(next);
-                self.label(end);
-                self.top = top;
-            }
+            Node::While => self.while_code(v, to),
+            Node::Loop => self.loop_code(v, to),
             Node::For => self.for_loop(v),
             Node::Match => self.match_code(v, to),
             Node::Closure => self.closure_value(v, to),
@@ -1424,16 +1351,7 @@ impl Builder {
                 self.drop_from(0);
                 self.emit(Op::Return, 0, 0, 0, 0, 0);
             }
-            Node::Break => {
-                let e = self.find_exit(x.value);
-                let place = (*self.exits.add(e)).to;
-                let end = (*self.exits.add(e)).end;
-                if tree(x.first).kind != Node::Nothing {
-                    self.value(x.first, place);
-                }
-                self.drop_from((*self.exits.add(e)).mark);
-                self.jump(end);
-            }
+            Node::Break => self.break_code(v),
             Node::Continue => {
                 let e = self.find_exit(x.value);
                 self.drop_from((*self.exits.add(e)).mark);
@@ -1447,6 +1365,106 @@ impl Builder {
             Node::AnyPlace => {}
             _ => self.fail(v, b"this value is not done"),
         }
+    }
+
+    unsafe fn list_value(&mut self, v: u32, to: u32) {
+        let x = tree(v);
+        let kind = self.kind(v);
+        let mut c = x.first;
+        let mut n: u32 = 0;
+        let step = if x.kind == Node::Array {
+            layout(part(kind, 0)).size as u32
+        } else {
+            0
+        };
+        while c != 0 {
+            let offset = if x.kind == Node::Array {
+                n * step
+            } else {
+                field_offset(kind, 0, n) as u32
+            };
+            self.value(c, to + offset);
+            n += 1;
+            c = tree(c).next;
+        }
+    }
+
+    unsafe fn block_code(&mut self, v: u32, to: u32) {
+        let x = tree(v);
+        if x.value == 0 {
+            self.keep_block(x.first, to);
+            return;
+        }
+        let end = self.new_label();
+        self.open_exit(v, 0, end, to);
+        self.block_value(x.first, to);
+        self.exits_count -= 1;
+        self.label(end);
+    }
+
+    unsafe fn if_code(&mut self, v: u32, to: u32) {
+        let x = tree(v);
+        let other = self.new_label();
+        let end = self.new_label();
+        let top = self.top;
+        let mark = self.owned_count;
+        self.condition(x.first, other);
+        self.block_value(child(v, 1), to);
+        self.end_scope(mark);
+        self.jump(end);
+        self.label(other);
+        self.top = top;
+        if tree(child(v, 2)).kind != Node::Nothing {
+            self.value(child(v, 2), to);
+        }
+        self.end_scope(mark);
+        self.label(end);
+        self.top = top;
+    }
+
+    unsafe fn while_code(&mut self, v: u32, to: u32) {
+        let x = tree(v);
+        let next = self.new_label();
+        let end = self.new_label();
+        let top = self.top;
+        self.label(next);
+        self.open_exit(v, next, end, to);
+        let mark = self.owned_count;
+        self.condition(x.first, end);
+        let nothing = self.space(0, 1);
+        self.block_value(child(v, 1), nothing);
+        self.end_scope(mark);
+        self.exits_count -= 1;
+        self.jump(next);
+        self.label(end);
+        self.top = top;
+    }
+
+    unsafe fn loop_code(&mut self, v: u32, to: u32) {
+        let x = tree(v);
+        let next = self.new_label();
+        let end = self.new_label();
+        let top = self.top;
+        self.label(next);
+        self.open_exit(v, next, end, to);
+        let nothing = self.space(0, 1);
+        self.block_value(x.first, nothing);
+        self.exits_count -= 1;
+        self.jump(next);
+        self.label(end);
+        self.top = top;
+    }
+
+    unsafe fn break_code(&mut self, v: u32) {
+        let x = tree(v);
+        let e = self.find_exit(x.value);
+        let place = (*self.exits.add(e)).to;
+        let end = (*self.exits.add(e)).end;
+        if tree(x.first).kind != Node::Nothing {
+            self.value(x.first, place);
+        }
+        self.drop_from((*self.exits.add(e)).mark);
+        self.jump(end);
     }
 
     // place = the value in from. The place can be a tuple of places
@@ -2398,145 +2416,161 @@ impl Builder {
             n -= 1;
         }
         match x.kind {
-            Node::PatternName => {
-                let borrow = *BORROW.add(p as usize);
-                let variable = x.other;
-                if self.is_binding {
-                    if tree(x.first).kind != Node::Nothing {
-                        self.pattern_code(x.first, &place, 0);
-                    }
-                    if borrow != 0 {
-                        return;
-                    }
-                    self.move_out(&place);
-                    if variable == p {
-                        let own = new_place(false, *self.variables.add(p as usize) - 1, place.kind);
-                        self.own(p, &own, false);
-                    }
-                    return;
-                }
-                let mut at = *self.variables.add(variable as usize);
-                if at == 0 || variable == p {
-                    let kind = self.concrete_type(*VARIABLE_TYPES.add(variable as usize));
-                    at = self.temporary(kind) + 1;
-                    self.set_variable_place(variable, at - 1);
-                }
-                if tree(x.first).kind != Node::Nothing {
-                    self.pattern_code(x.first, &place, other);
-                }
-                if borrow != 0 {
-                    self.address(&place, at - 1);
-                } else {
-                    self.load(&place, at - 1);
-                }
-            }
+            Node::PatternName => self.name_pattern_code(p, other, &place),
             Node::PatternParen => self.pattern_code(x.first, &place, other),
             Node::PatternAny | Node::PatternRest | Node::PatternNever => {}
             Node::PatternOr if self.is_binding => self.bind_all(x.first, &place),
             Node::PatternPath | Node::PatternValue | Node::PatternRange if self.is_binding => {}
-            Node::PatternOr => {
-                self.make_variables(x.first, false);
-                let done = self.new_label();
-                let mut c = x.first;
-                while c != 0 {
-                    if tree(c).next == 0 {
-                        self.pattern_code(c, &place, other);
-                    } else {
-                        let next = self.new_label();
-                        self.pattern_code(c, &place, next);
-                        self.jump(done);
-                        self.label(next);
-                    }
-                    c = tree(c).next;
-                }
-                self.label(done);
-            }
+            Node::PatternOr => self.or_pattern_code(p, other, &place),
             Node::PatternReference | Node::PatternBox => {
                 let inside = self.behind(&place, false);
                 self.pattern_code(x.first, &inside, other);
             }
             Node::PatternTuple => self.pattern_list(p, &place, 0, x.first, other),
             Node::PatternTupleStruct | Node::PatternStruct => {
-                let fields = *CALLS.add(p as usize);
-                let variant = variant_number(place.kind, fields);
-                self.test_variant(&place, variant, other);
-                if x.kind == Node::PatternTupleStruct {
-                    self.pattern_list(p, &place, variant, tree(x.first).next, other);
-                    return;
-                }
-                let mut c = tree(x.first).next;
-                while c != 0 {
-                    if tree(c).kind == Node::PatternField {
-                        let inside = self.field_place(
-                            &place,
-                            variant,
-                            field_place_number(fields, tree(c).value),
-                        );
-                        self.pattern_code(tree(c).first, &inside, other);
-                    }
-                    c = tree(c).next;
-                }
+                self.variant_pattern_code(p, other, &place)
             }
-            Node::PatternPath => {
-                let used = self.concrete_type(*CALLS.add(p as usize));
-                if type_(used).b == 1 {
-                    self.test_variant(
-                        &place,
-                        variant_number(place.kind, variant_fields(definition(type_(used).a).tree)),
-                        other,
-                    );
-                    return;
-                }
-                let at = self.temporary(place.kind);
-                self.use_item(used, at, place.kind);
-                self.test_equal(&place, at, other);
-            }
-            Node::PatternValue => {
-                let kind = self.final_kind(x.first);
-                let at = self.new_value(x.first);
-                if type_(kind).is == Is::Reference
-                    && type_(place.kind).is == Is::Reference
-                    && part(kind, 0) != part(place.kind, 0)
-                {
-                    // b"text" for a slice
-                    let own = self.temporary(place.kind);
-                    self.change(at, kind, own, place.kind);
-                    self.test_equal(&place, own, other);
-                } else {
-                    self.test_equal(&place, at, other);
-                }
-            }
-            Node::PatternRange => {
-                let value = self.temporary(place.kind);
-                self.load(&place, value);
-                let is_right = self.space(1, 1);
-                let size = layout(place.kind).size;
-                let flag = flag_of(place.kind);
-                if tree(x.first).kind != Node::Nothing {
-                    let at = self.new_value(x.first);
-                    self.emit(Op::LessEqual, size, flag, is_right, at, value);
-                    self.jump_if_zero(is_right, other);
-                }
-                let last = child(p, 1);
-                if tree(last).kind != Node::Nothing {
-                    let at = self.new_value(last);
-                    self.emit(
-                        if x.value == TWO_DOTS {
-                            Op::Less
-                        } else {
-                            Op::LessEqual
-                        },
-                        size,
-                        flag,
-                        is_right,
-                        value,
-                        at,
-                    );
-                    self.jump_if_zero(is_right, other);
-                }
-            }
+            Node::PatternPath => self.path_pattern_code(p, other, &place),
+            Node::PatternValue => self.value_pattern_code(p, other, &place),
+            Node::PatternRange => self.range_pattern_code(p, other, &place),
             Node::PatternSlice => self.pattern_slice(p, &place, other),
             _ => self.fail(p, b"this pattern is not done"),
+        }
+    }
+
+    unsafe fn name_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let x = tree(p);
+        let borrow = *BORROW.add(p as usize);
+        let variable = x.other;
+        if self.is_binding {
+            if tree(x.first).kind != Node::Nothing {
+                self.pattern_code(x.first, place, 0);
+            }
+            if borrow != 0 {
+                return;
+            }
+            self.move_out(place);
+            if variable == p {
+                let own = new_place(false, *self.variables.add(p as usize) - 1, place.kind);
+                self.own(p, &own, false);
+            }
+            return;
+        }
+        let mut at = *self.variables.add(variable as usize);
+        if at == 0 || variable == p {
+            let kind = self.concrete_type(*VARIABLE_TYPES.add(variable as usize));
+            at = self.temporary(kind) + 1;
+            self.set_variable_place(variable, at - 1);
+        }
+        if tree(x.first).kind != Node::Nothing {
+            self.pattern_code(x.first, place, other);
+        }
+        if borrow != 0 {
+            self.address(place, at - 1);
+        } else {
+            self.load(place, at - 1);
+        }
+    }
+
+    unsafe fn or_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let x = tree(p);
+        self.make_variables(x.first, false);
+        let done = self.new_label();
+        let mut c = x.first;
+        while c != 0 {
+            if tree(c).next == 0 {
+                self.pattern_code(c, place, other);
+            } else {
+                let next = self.new_label();
+                self.pattern_code(c, place, next);
+                self.jump(done);
+                self.label(next);
+            }
+            c = tree(c).next;
+        }
+        self.label(done);
+    }
+
+    unsafe fn variant_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let x = tree(p);
+        let fields = *CALLS.add(p as usize);
+        let variant = variant_number(place.kind, fields);
+        self.test_variant(place, variant, other);
+        if x.kind == Node::PatternTupleStruct {
+            self.pattern_list(p, place, variant, tree(x.first).next, other);
+            return;
+        }
+        let mut c = tree(x.first).next;
+        while c != 0 {
+            if tree(c).kind == Node::PatternField {
+                let inside =
+                    self.field_place(place, variant, field_place_number(fields, tree(c).value));
+                self.pattern_code(tree(c).first, &inside, other);
+            }
+            c = tree(c).next;
+        }
+    }
+
+    unsafe fn path_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let used = self.concrete_type(*CALLS.add(p as usize));
+        if type_(used).b == 1 {
+            self.test_variant(
+                place,
+                variant_number(place.kind, variant_fields(definition(type_(used).a).tree)),
+                other,
+            );
+            return;
+        }
+        let at = self.temporary(place.kind);
+        self.use_item(used, at, place.kind);
+        self.test_equal(place, at, other);
+    }
+
+    unsafe fn value_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let x = tree(p);
+        let kind = self.final_kind(x.first);
+        let at = self.new_value(x.first);
+        if type_(kind).is == Is::Reference
+            && type_(place.kind).is == Is::Reference
+            && part(kind, 0) != part(place.kind, 0)
+        {
+            // b"text" for a slice
+            let own = self.temporary(place.kind);
+            self.change(at, kind, own, place.kind);
+            self.test_equal(place, own, other);
+        } else {
+            self.test_equal(place, at, other);
+        }
+    }
+
+    unsafe fn range_pattern_code(&mut self, p: u32, other: u32, place: &Slot) {
+        let x = tree(p);
+        let value = self.temporary(place.kind);
+        self.load(place, value);
+        let is_right = self.space(1, 1);
+        let size = layout(place.kind).size;
+        let flag = flag_of(place.kind);
+        if tree(x.first).kind != Node::Nothing {
+            let at = self.new_value(x.first);
+            self.emit(Op::LessEqual, size, flag, is_right, at, value);
+            self.jump_if_zero(is_right, other);
+        }
+        let last = child(p, 1);
+        if tree(last).kind != Node::Nothing {
+            let at = self.new_value(last);
+            self.emit(
+                if x.value == TWO_DOTS {
+                    Op::Less
+                } else {
+                    Op::LessEqual
+                },
+                size,
+                flag,
+                is_right,
+                value,
+                at,
+            );
+            self.jump_if_zero(is_right, other);
         }
     }
 
