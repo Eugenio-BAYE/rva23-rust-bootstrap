@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// Commands. For now, only the ones for the tests:
-//   rust2 tokens file...   write each token: kind, start, end, and its value
-//   rust2 hash file...     write one number for each file, made from its tokens
-//   rust2 tree edition file...   write each part of the tree, with the names of rustc
-//   rust2 shape edition file     write the tree without places
-//   rust2 expand program         write the tree of the last crate after its macros
+// Commands. A program is a text file that crates.rs explains
+//   rust2 build program output   write the RISC-V program
 //   rust2 run program            write the result of the function test of the last crate
+// The other ones are for the tests:
+//   rust2 tokens file...         write each token: kind, start, end, and its value
+//   rust2 hash file...           write one number for each file, made from its tokens
+//   rust2 tree edition file...   write each part of the tree, with the names of rustc
+//   rust2 shape edition file...  write the tree without places
+//   rust2 expand program         write the tree of the last crate after its macros
+//   rust2 resolve program        only read the program and find the names and the types
+//   rust2 names program          write what each path means
+//   rust2 types program          write the types of the functions
+//   rust2 values program         write the type of each value
+//   rust2 sizes program          write the size of each type
 
 fn kind_letter(kind: Kind) -> u8 {
     match kind {
@@ -196,7 +203,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if argc < 3 {
         write(
             2,
-            b"usage: rust2 tokens|hash file... or rust2 tree edition file...\n",
+            b"usage: rust2 build program.txt output, or a command of main.rs\n",
         );
         return 2;
     }
