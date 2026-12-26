@@ -502,6 +502,14 @@ unsafe fn is_symbol(character: u8) -> bool {
     return KIND == SYMBOL && VALUE == character as u64;
 }
 
+unsafe fn is_opening() -> bool {
+    return is_symbol(b'(') || is_symbol(b'[') || is_symbol(b'{');
+}
+
+unsafe fn is_closing() -> bool {
+    return is_symbol(b')') || is_symbol(b']') || is_symbol(b'}');
+}
+
 unsafe fn is_keyword(word: u64) -> bool {
     return KIND == WORD && VALUE == word;
 }
@@ -794,19 +802,16 @@ unsafe fn same_type(first: u64, second: u64) -> u64 {
         && is_pointer(second)
         && *TYPE_POINTER.add(first as usize) == *TYPE_POINTER.add(second as usize);
     if are_same_pointers {
-        return pointer_type(
-            *TYPE_POINTER.add(first as usize),
-            same_type(target(first), target(second)),
-        );
+        let kind: u64 = *TYPE_POINTER.add(first as usize);
+        let inside: u64 = same_type(target(first), target(second));
+        return pointer_type(kind, inside);
     }
     let are_same_arrays: bool = is_array(first)
         && is_array(second)
         && *TYPE_COUNT.add(first as usize) == *TYPE_COUNT.add(second as usize);
     if are_same_arrays {
-        return array_of(
-            same_type(item_type(first), item_type(second)),
-            *TYPE_COUNT.add(first as usize),
-        );
+        let item: u64 = same_type(item_type(first), item_type(second));
+        return array_of(item, *TYPE_COUNT.add(first as usize));
     }
     fail(b"wrong type\0".as_ptr() as *mut u8);
     return 0;
@@ -1462,10 +1467,12 @@ unsafe fn convert(to: u64, reference: u64) -> u64 {
         fail(b"wrong type\0".as_ptr() as *mut u8);
     }
     if !to_slice {
-        return pointer_type(to_pointer, same_type(target(to), target(from)));
+        let behind: u64 = same_type(target(to), target(from));
+        return pointer_type(to_pointer, behind);
     }
     if is_slice(from) {
-        return slice_type(to_pointer, same_type(item_type(to), item_type(from)));
+        let item: u64 = same_type(item_type(to), item_type(from));
+        return slice_type(to_pointer, item);
     }
     let array: u64 = target(from);
     same_type(item_type(to), item_type(array));
@@ -1771,7 +1778,8 @@ unsafe fn array_value(want: u64) -> u64 {
             emit_frame_address(place);
             emit2(0x85AA); // c.mv a1,a0
             emit_frame_address(place + size_of(item));
-            emit_copy(multiply(size_of(item), count - 1), align_shift(item));
+            let copied_size: u64 = multiply(size_of(item), count - 1);
+            emit_copy(copied_size, align_shift(item));
         }
         emit_frame_address(place);
         return t;
@@ -1794,7 +1802,8 @@ unsafe fn array_value(want: u64) -> u64 {
     let mut i: u64 = 0;
     while i < count {
         convert(item, expression(ANY_LEVEL, item));
-        emit_store_frame(item, place + multiply(i, size_of(item)));
+        let offset: u64 = multiply(i, size_of(item));
+        emit_store_frame(item, place + offset);
         accept(b',');
         i = i + 1;
     }
@@ -2404,10 +2413,9 @@ unsafe fn check_cast(to: u64, from: u64) {
         }
         let is_array_cast: bool = is_array(target(from)) && !is_array(target(to));
         if is_array_cast {
-            convert(
-                to,
-                pointer_type(*TYPE_POINTER.add(from as usize), item_type(target(from))),
-            );
+            let kind: u64 = *TYPE_POINTER.add(from as usize);
+            let item: u64 = item_type(target(from));
+            convert(to, pointer_type(kind, item));
         } else {
             convert(to, from);
         }
@@ -2684,7 +2692,9 @@ unsafe fn block_value(want: u64) -> u64 {
 
 unsafe fn return_value() -> u64 {
     let mut t: u64 = UNIT;
-    if !is_symbol(b';') && !is_symbol(b',') && !is_symbol(b'}') && !is_symbol(b')') {
+    let has_value: bool =
+        !is_symbol(b';') && !is_symbol(b',') && !is_symbol(b'}') && !is_symbol(b')');
+    if has_value {
         t = expression(ANY_LEVEL, RESULT);
     }
     convert(RESULT, t);
@@ -3014,13 +3024,14 @@ unsafe fn skip_pattern() {
         if is_end_of_pattern {
             return;
         }
-        if depth == 0 && (is_keyword(W_IF) || is_symbol(b')') || is_symbol(b'}')) {
+        let is_condition_or_end: bool = depth == 0 && (is_keyword(W_IF) || is_closing());
+        if is_condition_or_end {
             return;
         }
-        if is_symbol(b'(') || is_symbol(b'{') {
+        if is_opening() {
             depth = depth + 1;
         }
-        if is_symbol(b')') || is_symbol(b'}') {
+        if is_closing() {
             depth = depth - 1;
         }
         next();
@@ -3261,10 +3272,10 @@ unsafe fn skip_to(character: u8) {
         if KIND == END {
             fail(b"unexpected end\0".as_ptr() as *mut u8);
         }
-        if is_symbol(b'(') || is_symbol(b'[') || is_symbol(b'{') {
+        if is_opening() {
             depth = depth + 1;
         }
-        if is_symbol(b')') || is_symbol(b']') || is_symbol(b'}') {
+        if is_closing() {
             depth = depth - 1;
         }
         next();
@@ -3494,7 +3505,8 @@ unsafe fn enum_item(step: u64) {
             fail(b"name used twice\0".as_ptr() as *mut u8);
         }
         *VARIANT_NAME.add(v) = variant;
-        if is_symbol(b'(') || is_symbol(b'{') {
+        let has_fields: bool = is_symbol(b'(') || is_symbol(b'{');
+        if has_fields {
             let inside: u64 = new_type();
             *VARIANT_TYPE.add(v) = inside;
             *TYPE_INSIDE.add(inside as usize) = 1;
@@ -3610,12 +3622,14 @@ unsafe fn static_array(t: u64, place: u64) {
     let start: usize = TOKEN_START;
     let mut done: u64 = 0;
     while !is_symbol(b']') {
-        if done == count && !is_symbol(b';') {
+        let has_too_many: bool = done == count && !is_symbol(b';');
+        if has_too_many {
             fail(b"too many values\0".as_ptr() as *mut u8);
         }
         static_value(item, place + multiply(done, size));
         done = done + 1;
-        if done == 1 && accept(b';') {
+        let is_repeated: bool = done == 1 && accept(b';');
+        if is_repeated {
             if array_length() != count {
                 fail(b"wrong type\0".as_ptr() as *mut u8);
             }
