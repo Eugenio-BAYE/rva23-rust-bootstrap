@@ -95,6 +95,8 @@ struct Builder {
     flags_count: u32,
     has_new_flag: bool,
     is_binding: bool,
+    // If the variables of the pattern already have their places
+    has_variables: bool,
     // Slot that is 1 if the side of A | B that is bound now matched, NO_PLACE outside of one
     matched: u32,
     is_constant: bool,
@@ -233,6 +235,7 @@ unsafe fn init_lower() {
     init_code();
     init_layout();
     init_drops();
+    SIDES = reserve() as *mut u32;
     TABLES = reserve() as *mut u64;
     ALL_CODE = reserve_large() as *mut Code;
     IS_INFERRED = reserve();
@@ -1242,6 +1245,7 @@ unsafe fn make_code(number: u32) {
         flags_count: 0,
         has_new_flag: false,
         is_binding: false,
+        has_variables: false,
         matched: NO_PLACE,
         is_constant: i.kind == VALUE,
         arguments_end: 0,

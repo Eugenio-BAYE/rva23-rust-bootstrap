@@ -51,6 +51,36 @@ fn nested(second: bool) -> u64 {
         (_, Ok::<Loud, Loud>(a) | Err(a)) => a.0,
     }
 }
+// The condition is tested for each choice of sides
+fn sum_is_seven(p: (u64, u64), q: (u64, u64)) -> u64 {
+    match (p, q) {
+        ((x, _) | (_, x), (y, _) | (_, y)) if x + y == 7 => x * 10 + y,
+        _ => 1,
+    }
+}
+fn inside(value: Option<Result<(u64, u64), (u64, u64)>>) -> u64 {
+    match value {
+        Some(Ok((a, _) | (_, a)) | Err((_, a) | (a, _))) if a % 2 == 0 => a,
+        Some(Ok(p) | Err(p)) if p.0 == p.1 => 50,
+        Some(_) => 60,
+        None => 70,
+    }
+}
+enum Parts {
+    First(Loud, u64),
+    Second(u64, Loud),
+    Both(Loud, Loud),
+}
+fn large_part(parts: Parts, n: u64) -> u64 {
+    match (parts, n) {
+        (
+            Parts::First(d, _) | Parts::Second(_, d) | Parts::Both(d, _) | Parts::Both(_, d),
+            1 | 2,
+        ) if d.0 > 2 => d.0,
+        (Parts::Both(_, d), 2) => d.0 + 10,
+        _ => 20,
+    }
+}
 pub fn test() -> u64 {
     let mut s = larger((Some(3), Some(5)), 4);
     s = s * 31 + larger((Some(9), Some(5)), 4);
@@ -70,5 +100,14 @@ pub fn test() -> u64 {
     }
     s = s * 31 + one_side();
     s = s * 31 + nested(false) + nested(true) * 3;
+    s = s * 31 + sum_is_seven((1, 2), (3, 5)) + sum_is_seven((1, 2), (6, 5)) * 3;
+    s = s * 31 + inside(Some(Ok((1, 2)))) + inside(Some(Err((4, 3)))) * 3;
+    s = s * 31 + inside(Some(Err((3, 3)))) + inside(Some(Ok((3, 5)))) * 3 + inside(None);
+    for n in 1..4 {
+        s = s * 31 + large_part(Parts::First(Loud(3), 1), n);
+        s = s * 31 + large_part(Parts::Second(1, Loud(1)), n);
+        s = s * 31 + large_part(Parts::Both(Loud(1), Loud(4)), n);
+        s = s * 31 + large_part(Parts::Both(Loud(1), Loud(2)), n);
+    }
     s * 31 + unsafe { DROPS }
 }

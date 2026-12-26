@@ -12,6 +12,79 @@ unsafe fn has_side_to_drop(place: &Slot) -> bool {
     return place.path != 0 && needs_drop(place.kind);
 }
 
+// By A | B pattern: the number of the only side to test now, from 1, or ALL_SIDES
+static mut SIDES: *mut u32 = 0 as *mut u32;
+const ALL_SIDES: u32 = 0;
+
+unsafe fn has_name(pattern: u32) -> bool {
+    if tree(pattern).kind == Node::PatternName {
+        return true;
+    }
+    let mut current = tree(pattern).first;
+    while current != 0 {
+        let has_name_inside = is_pattern(tree(current).kind) && has_name(current);
+        if has_name_inside {
+            return true;
+        }
+        current = tree(current).next;
+    }
+    return false;
+}
+
+// If the variables of a pattern can have different values with the sides of A | B
+unsafe fn has_choice(pattern: u32) -> bool {
+    if tree(pattern).kind == Node::PatternOr {
+        return has_name(pattern);
+    }
+    let mut current = tree(pattern).first;
+    while current != 0 {
+        let has_choice_inside = is_pattern(tree(current).kind) && has_choice(current);
+        if has_choice_inside {
+            return true;
+        }
+        current = tree(current).next;
+    }
+    return false;
+}
+
+unsafe fn start_choices(pattern: u32, side: u32) {
+    if tree(pattern).kind == Node::PatternOr && has_name(pattern) {
+        *SIDES.add(pattern as usize) = side;
+    }
+    let mut current = tree(pattern).first;
+    while current != 0 {
+        if is_pattern(tree(current).kind) {
+            start_choices(current, side);
+        }
+        current = tree(current).next;
+    }
+}
+
+// Go to the next choice of sides, like a counter where each A | B is a digit and the last
+// one changes first. False after the last choice
+unsafe fn next_choice(pattern: u32) -> bool {
+    if next_choice_in(tree(pattern).first) {
+        return true;
+    }
+    let side = SIDES.add(pattern as usize);
+    if *side == ALL_SIDES {
+        return false;
+    }
+    if *side < children_count(pattern) {
+        *side += 1;
+        return true;
+    }
+    *side = 1;
+    return false;
+}
+
+unsafe fn next_choice_in(first: u32) -> bool {
+    if first == 0 {
+        return false;
+    }
+    return next_choice_in(tree(first).next) || is_pattern(tree(first).kind) && next_choice(first);
+}
+
 impl Builder {
     // Go to next if the value is not for this arm. In A | B if c, the condition is tested
     // again with B if it is false with A
@@ -19,7 +92,7 @@ impl Builder {
         let pattern = tree(arm).first;
         let guard = child(arm, ARM_CONDITION);
         let has_guard = tree(guard).kind != Node::Nothing;
-        let is_simple = !has_guard || tree(pattern).kind != Node::PatternOr;
+        let is_simple = !has_guard || !has_choice(pattern);
         if is_simple {
             self.pattern_code(pattern, slot, next);
             if has_guard {
@@ -27,7 +100,25 @@ impl Builder {
             }
             return;
         }
-        self.or_pattern_code(pattern, next, slot, guard);
+        // The variables have the same place for all the choices
+        self.make_variables(pattern, false);
+        let good = self.new_label();
+        start_choices(pattern, 1);
+        loop {
+            let wrong = self.new_label();
+            self.has_variables = true;
+            self.pattern_code(pattern, slot, wrong);
+            self.has_variables = false;
+            self.condition(guard, wrong);
+            self.jump(good);
+            self.label(wrong);
+            if !next_choice(pattern) {
+                break;
+            }
+        }
+        start_choices(pattern, ALL_SIDES);
+        self.jump(next);
+        self.label(good);
     }
 
     unsafe fn match_code(&mut self, v: u32, to: u32) {
@@ -142,7 +233,7 @@ impl Builder {
             Node::PatternAny | Node::PatternRest | Node::PatternNever => {}
             Node::PatternOr if self.is_binding => self.bind_sides(pattern, &place),
             Node::PatternPath | Node::PatternValue | Node::PatternRange if self.is_binding => {}
-            Node::PatternOr => self.or_pattern_code(pattern, other, &place, 0),
+            Node::PatternOr => self.or_pattern_code(pattern, other, &place),
             Node::PatternReference | Node::PatternBox => {
                 let inside = self.behind(&place, false);
                 self.pattern_code(node.first, &inside, other);
@@ -179,7 +270,7 @@ impl Builder {
             return;
         }
         let mut at = *self.variables.add(variable as usize);
-        let is_own_variable = at == 0 || variable == pattern;
+        let is_own_variable = at == 0 || variable == pattern && !self.has_variables;
         if is_own_variable {
             let kind = self.concrete_type(*VARIABLE_TYPES.add(variable as usize));
             at = self.temporary(kind) + 1;
@@ -195,34 +286,38 @@ impl Builder {
         }
     }
 
-    // Try each side of A | B. If there is a guard, it is a part of the test of each side
-    unsafe fn or_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot, guard: u32) {
-        let node = tree(pattern);
-        self.make_variables(node.first, false);
-        let has_guard = guard != 0;
-        let mut side = 0;
-        if has_side_to_drop(place) {
-            side = self.space(1, 1);
-            self.set_variable_place(pattern, side);
+    // Try each side of A | B, or only the chosen one
+    unsafe fn or_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+        let first = tree(pattern).first;
+        if !self.has_variables {
+            self.make_variables(first, false);
         }
+        let must_note_side = has_side_to_drop(place);
+        let mut side_place = *self.variables.add(pattern as usize);
+        let needs_place = must_note_side && (side_place == 0 || !self.has_variables);
+        if needs_place {
+            side_place = self.space(4, 4) + 1;
+            self.set_variable_place(pattern, side_place - 1);
+        }
+        let chosen = *SIDES.add(pattern as usize);
         let done = self.new_label();
-        let mut number: u64 = 0;
-        let mut current = node.first;
+        let mut number: u32 = 0;
+        let mut current = first;
         while current != 0 {
-            let is_last = tree(current).next == 0;
-            let next = if is_last { other } else { self.new_label() };
-            self.pattern_code(current, place, next);
-            if has_guard {
-                self.condition(guard, next);
-            }
-            if has_side_to_drop(place) {
-                self.number(side, number, 1);
-            }
-            if !is_last {
-                self.jump(done);
-                self.label(next);
-            }
             number += 1;
+            let is_chosen = chosen == ALL_SIDES || chosen == number;
+            let is_last = chosen != ALL_SIDES || tree(current).next == 0;
+            if is_chosen {
+                let next = if is_last { other } else { self.new_label() };
+                self.pattern_code(current, place, next);
+                if must_note_side {
+                    self.number(side_place - 1, number as u64, 4);
+                }
+                if !is_last {
+                    self.jump(done);
+                    self.label(next);
+                }
+            }
             current = tree(current).next;
         }
         self.label(done);
@@ -237,18 +332,18 @@ impl Builder {
         }
         let outside = self.matched;
         let side = *self.variables.add(pattern as usize) - 1;
-        let mut number: u64 = 0;
+        let mut number: u64 = 1;
         let mut current = first;
         while current != 0 {
-            let this_side = self.space(1, 1);
+            let this_side = self.space(4, 4);
             let is_matched = self.space(1, 1);
             let end = self.new_label();
             self.number(is_matched, 0, 1);
             if outside != NO_PLACE {
                 self.jump_if_zero(outside, end);
             }
-            self.number(this_side, number, 1);
-            self.emit(Op::Equal, 1, 0, is_matched, side, this_side);
+            self.number(this_side, number, 4);
+            self.emit(Op::Equal, 4, 0, is_matched, side, this_side);
             self.label(end);
             self.matched = is_matched;
             self.pattern_code(current, place, 0);
