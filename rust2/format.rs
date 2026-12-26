@@ -21,6 +21,8 @@ const ALIGN_CENTER: u32 = 0x40000000;
 const PRECISION_BIT: u32 = 0x10000000;
 const NO_ALIGN: u32 = 0x60000000;
 const NO_COUNT: u32 = 0xffffffff;
+// Not a byte of the text, where even \0 is possible
+const PLACEHOLDER: u32 = 0x100;
 
 // The text, and what is between the last { and }
 struct Format<'a> {
@@ -113,18 +115,22 @@ impl Format<'_> {
         return true;
     }
 
-    // The next character, 0 if a placeholder starts after a {, and 0 at the end
-    fn character(&mut self) -> u8 {
+    fn is_end(&self) -> bool {
+        return self.at >= self.text.len();
+    }
+
+    // The next byte, PLACEHOLDER after a { that starts one
+    fn character(&mut self) -> u32 {
         let found_character = self.now();
         self.at += 1;
         let starts_placeholder = found_character == b'{' && !self.accept(b'{');
         if starts_placeholder {
-            return 0;
+            return PLACEHOLDER;
         }
         if found_character == b'}' {
             self.at += 1;
         }
-        return found_character;
+        return found_character as u32;
     }
 
     fn number(&mut self) -> u32 {
@@ -217,7 +223,7 @@ impl Format<'_> {
 
     // [[fill]align][+|-][#][0][width][.precision][type]
     unsafe fn options(&mut self) {
-        if self.now() == 0 {
+        if self.is_end() {
             return;
         }
         let character = plain_character(self.text, self.at);
@@ -308,7 +314,7 @@ impl Format<'_> {
         self.at = 0;
         self.next = 0;
         while self.at < self.text.len() {
-            if self.character() == 0 {
+            if self.character() == PLACEHOLDER {
                 self.placeholder();
                 let is_used = self.is_width_value && self.width == number
                     || self.is_precision_value && self.precision == number;
@@ -429,8 +435,8 @@ impl Builder {
         };
         while format.at < format.text.len() {
             let letter = format.character();
-            if letter != 0 {
-                template.put(letter as u32, 1);
+            if letter != PLACEHOLDER {
+                template.put(letter, 1);
             } else {
                 format.placeholder();
                 self.placeholder_code(&format, &mut template);
