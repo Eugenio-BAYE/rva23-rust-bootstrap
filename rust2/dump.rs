@@ -461,6 +461,10 @@ unsafe fn put_signatures() {
     }
 }
 
+fn is_pattern(kind: Node) -> bool {
+    return kind as u32 >= Node::PatternAny as u32 && kind as u32 <= Node::PatternMacro as u32;
+}
+
 // Types of the values and of the patterns inside a tree
 unsafe fn put_value_types(t: u32) {
     // The function that a method call uses is at its name
@@ -479,7 +483,21 @@ unsafe fn put_value_types(t: u32) {
     let kind = tree(t).kind;
     if is_item(kind) || kind == Node::Nothing { return; }
     let found = *TREE_TYPES.add(t as usize);
-    if found != 0 && kind != Node::Paren && kind != Node::PatternParen { put_typed(t, known_all(normal(known_all(found)))); }
+    if found != 0 && kind != Node::Paren && kind != Node::PatternParen {
+        put_typed(t, known_all(normal(known_all(found))));
+        // After each change
+        if *DEREFS.add(t as usize) != 0 && !is_pattern(kind) {
+            let mut inside = known_all(normal(known_all(found)));
+            let mut i = *DEREFS.add(t as usize);
+            while i > 0 {
+                inside = known_all(normal(deref(inside)));
+                put_typed(t, inside);
+                i -= 1;
+            }
+        }
+        if *BORROW.add(t as usize) != 0 && !is_pattern(kind) { put_typed(t, known_all(normal(known_all(*BORROW.add(t as usize))))); }
+        if *CHANGE.add(t as usize) != 0 { put_typed(t, known_all(normal(known_all(*CHANGE.add(t as usize))))); }
+    }
     let mut c = tree(t).first;
     while c != 0 {
         put_value_types(c);

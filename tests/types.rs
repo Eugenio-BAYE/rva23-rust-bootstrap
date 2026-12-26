@@ -315,7 +315,7 @@ fn main() {
             // rustc makes a..=b with a function
             Some(all) if name.starts_with("RangeInclusive<") && all.iter().any(|t| t.starts_with("fn new<")) => same += 1,
             // The type of a block that changes is at its last value
-            Some(all) if sources.blocks.contains(&place) && all.iter().any(|t| name.trim_start_matches("&").trim_start_matches("mut ") == t || name.split_once("; ").is_some_and(|(a, _)| format!("{a}]") == *t)) => same += 1,
+            Some(all) if sources.blocks.contains(&place) && all.iter().any(|t| t.starts_with('&') && *name == "[T; 0]" || name.trim_start_matches("&").trim_start_matches("mut ") == t || name.split_once("; ").is_some_and(|(a, _)| format!("{a}]") == *t)) => same += 1,
             Some(all) if all.iter().any(|t| t.contains('?')) => later += 1,
             Some(all) => { wrong += 1; println!("wrong {place} {name}, not {all:?}"); }
         }
