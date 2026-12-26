@@ -3,6 +3,11 @@
 
 // Intermediate code. Each function has a frame of bytes for its variables, and the
 // instructions read and write places of this frame
+//
+// This code is between Rust and RISC-V. It does not depend on the processor, and it runs
+// in two ways: step() runs one instruction at a time, for the constants of a program and
+// for the tests, and machine.rs changes the same code to RISC-V instructions. The tests
+// compare both. a, b and c are places in the frame if the comment does not say more
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {

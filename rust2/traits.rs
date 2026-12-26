@@ -2,6 +2,21 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // Which impl gives a trait to a type, and what is <T as Trait>::Name
+//
+// A trait is a list of functions that a type promises to have, and an impl is the code
+// that gives them for one type or for many. In "impl<T: Clone> Clone for Vec<T>", the
+// part T: Clone is a condition. The question "is Vec<u8>: Clone true?" is a TraitUse, and
+// solve answers it: it finds the impl whose type can be Vec<u8>, so T is u8, then it asks
+// the same question for the condition u8: Clone.
+//
+// Inside a function, some types are not known at first. After "let a = Vec::new()", a is
+// a Vec of something. The something is a variable: a type that gets its value later.
+// unify(a, b) makes two types equal: it gives values to their variables, or it returns
+// false if the types can never be the same. With variables, solve can also answer MAYBE:
+// more than one impl is possible, and the question must be asked again later.
+//
+// To try an impl can give values to variables. If the try fails, go_back removes them:
+// TRAIL is the list of the variables in the order in which they got a value
 
 // Variables: types that are not known yet
 

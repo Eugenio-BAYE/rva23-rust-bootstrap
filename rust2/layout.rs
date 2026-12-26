@@ -2,6 +2,15 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // Size of the types without parameters, and place of their fields
+//
+// The rules are the ones of rustc, so that the sizes are the same. An address must be a
+// multiple of the alignment of its type: a u32 is at 0, 4, 8... So the order of the fields
+// matters: u8, u32, u8 takes 12 bytes, but u32, u8, u8 only takes 8. Without repr(C), the
+// fields are placed in the order that loses less space.
+//
+// An enum needs a number that says which variant it is: the tag. Sometimes there is no
+// need for one: a reference is never 0, so Option<&u8> uses 0 for None and has the size of
+// a reference. These values that a field never has are its free values
 
 struct Layout {
     // 0 not known, 1 now in progress, 2 known

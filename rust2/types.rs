@@ -3,6 +3,14 @@
 
 // Types. The same type always has the same number, so == compares two types.
 // Lifetimes are not kept: rust2 only reads programs that rustc accepts
+//
+// A type is a kind, two numbers a and b, and a list of parts that are also types. The
+// comments of Is give their meaning for each kind. Example: &mut [u8] is a Reference
+// with a = 1 (mut). Its only part is a Slice, and the only part of the Slice is the
+// Primitive whose a is the name u8.
+//
+// To make a type: push its parts on STACK, then call new_type with the place where they
+// start. If the same type exists, new_type gives its number again
 
 #[derive(Clone, Copy, PartialEq)]
 enum Is {

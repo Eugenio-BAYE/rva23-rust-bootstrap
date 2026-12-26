@@ -2,6 +2,22 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // Type of each value and pattern in the functions
+//
+// The source gives few types: in "let a = 1; let b: u8 = a;" the type of a is only known
+// after the second let. So each value is read once, from top to bottom, and a type that
+// is not known is a variable (see traits.rs). Here 1 is a number of any size, and the
+// second let makes it a u8. A number that never needs another type is an i32, or an f64.
+//
+// value(v, want) reads the value v and gives its type. want is the type that the code
+// around hopes for, or 0. It is only a help: the type of the result can be another one.
+// value_as(v, t) is for a value that must become a t. Rust can change some values without
+// a cast, like &[u8; 4] to &[u8], or &Box<T> to &T: can_become says if it is possible.
+//
+// Some questions have no answer yet, like T: Add when T is a variable. They wait in WAITS,
+// and work() asks them again until nothing changes.
+//
+// The results for lower.rs are in tables by tree, like TREE_TYPES (type of each value)
+// and DEREFS (count of * that the source does not write)
 
 // Items of core that the language uses
 

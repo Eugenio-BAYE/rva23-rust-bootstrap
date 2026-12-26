@@ -2,6 +2,12 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // Variables of the function around that each closure uses
+//
+// A closure is a function written inside another one, like |x| x + a. The closure keeps
+// what it needs from outside, here a, in a value that is like a struct. This file finds
+// the list of these captures, and how each one is kept: a reference if the closure only
+// reads it, a mut reference if it changes it, or the value itself if it takes it. If the
+// closure only uses a.b, only this field is captured
 
 const BY_COPY: u32 = 3;
 

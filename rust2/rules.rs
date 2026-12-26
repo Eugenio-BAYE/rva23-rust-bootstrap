@@ -2,6 +2,10 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // macro_rules and macro: find the rule of a call, and copy its body
+//
+// A macro writes source code. With "macro_rules! add { ($a:expr) => { $a + 1 } }", the call
+// add!(2) is replaced by 2 + 1. The part before => is the pattern: it is compared with the
+// tokens of the call, and $a keeps what it found. The part after => is the body
 
 struct Macro {
     // MacroRules or Macro, 0 for the macros of rust2

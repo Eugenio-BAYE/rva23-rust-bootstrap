@@ -2,6 +2,15 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // End of the values: which ones need a drop, and what is already moved
+//
+// A value like a Box or a Vec owns memory. At the end of the block of its variable, its
+// drop gives the memory back. But if the value moved to another place, like in
+// "let b = a;", the new owner drops it, and a must not be dropped a second time.
+//
+// The move can be in only one branch of an if. Then only the program that runs knows if
+// it happened: a flag of one byte in the frame is 1 if the value is moved, and the drop
+// reads it. A part of a variable can also move alone, like a.b: each part that moves has
+// its Path, and its own flag
 
 // Numbers of places in the frame from here are flags: 1 if a value is moved
 const FLAG_START: u32 = 0x80000000;

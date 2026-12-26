@@ -3,6 +3,18 @@
 
 // Intermediate code of a function, from its tree and the types of its values. Each
 // instance has its own code, so all the types are known here
+//
+// The tree of a function has values inside values. The intermediate code is a flat list
+// of small instructions (see code.rs). For "x = a + b * 2", the code is: write 2 in a new
+// place, multiply b by this place, add a to the result, and copy the result to x.
+//
+// An instance is a function with real types. Vec<T>::push for T = u8 and for T = String
+// are two instances, with two codes. An instance is made when something uses it.
+//
+// value(v, to) writes the code that computes the value v at the place "to" of the frame.
+// The frame is the part of the stack for one call of the function: a place is a number of
+// bytes from its start. place(v) does not read the value: it says where the value is, in a
+// Slot, for example to write it or to take its address
 
 const NO_PLACE: u32 = 0xffffffff;
 

@@ -4,6 +4,10 @@
 // dyn Trait. The table of a type for a trait has the function that drops it (or 0), its
 // size, its alignment, the functions of the trait, and the tables of the traits that it
 // needs
+//
+// With &dyn Trait, the real type of the value is not known when the program is compiled. So
+// the reference has two addresses: the value, and the table of its type. A call reads the
+// address of the function in the table
 
 const TABLE_SIZE_WORD: u32 = 1;
 const TABLE_ALIGN_WORD: u32 = 2;

@@ -4,6 +4,11 @@
 // Find what each path means. The result is in the tree of the Path: value is a
 // Meaning, other is its number, and rest is the count of names at the end that
 // depend on a type, like new in Vec::new
+//
+// The same name can mean many things: in "let a = 1; { let a = 2; f(a) }", the a of the
+// call is the second one. The names that can be seen at a place of a function are in a
+// list, RIBS, and the search starts from the last one. A name that is not there is
+// searched in the module, then in the crates
 
 // They are not an enum because they are in the value of a tree
 const MEANS_NOTHING: u32 = 0;

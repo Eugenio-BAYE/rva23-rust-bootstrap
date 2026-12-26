@@ -4,6 +4,11 @@
 // The tree of a program. All the nodes have the same shape: a kind, a value,
 // flags, and a list of children. The comments give the children in order. A child
 // that is missing is a node Nothing, and "..." is a list at the end
+//
+// Example: a + 2 is one node Binary with the operator + as its value, and with two
+// children: a ValuePath for a, and a Literal for 2. A tree is always used by its number,
+// so tree(t).first is the number of the first child of t, and tree(t).next is the number
+// of the child after t in the same list. The number 0 is no tree
 
 #[derive(Clone, Copy, PartialEq)]
 enum Node {

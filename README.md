@@ -31,7 +31,28 @@ The files of `rust2/` follow the path of a program:
 4. Intermediate code: `lower`, `drops`, `tables`, `format`, `intrinsics`, `code`.
 5. RISC-V program: `machine`, `riscv`, `elf`.
 
-`main.rs` has the list of the commands.
+`main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
+
+`rust2` has its own style, because `rust1` only accepts a small part of Rust:
+
+- There are no generics, traits, or `Option`. The number 0 often means "nothing".
+- Trees, types, and names are numbers. `tree(t)` gives the tree with the number `t`, and `type_(t)` gives the type with the number `t`.
+- Tables are global. Each one has its own area of memory, and it only grows.
+- In long functions, `t` is a type or a tree, `v` is a value of the source, and `i` is a counter. All the other names are words.
+
+These words are frequent in the source:
+
+| Word | Meaning |
+| --- | --- |
+| token | One word, number, or symbol of the source. |
+| tree | The source after the parser: each part contains its smaller parts. |
+| definition | Something that has a name, such as a function, a type, or a module. |
+| impl | The code that gives the functions of a trait to a type. |
+| instance | One function with real types in place of its parameters. |
+| frame | The memory on the stack for one call of a function. |
+| slot | The place of a value: in the frame, or at an address. |
+| layout | The size of a type and the place of its fields. |
+| drop | The end of a value, when it gives its memory back. |
 
 ## How to test it
 

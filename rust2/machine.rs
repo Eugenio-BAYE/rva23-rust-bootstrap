@@ -7,6 +7,10 @@
 // Frame of a function, from sp: result and arguments of the calls that it makes, its
 // places, ra. Then its own result and arguments, in the frame of the function that
 // called it.
+//
+// Example: a = b + c is two loads in the registers a0 and a1, one addition in a2, and one
+// store. A better compiler keeps the values in registers. This
+// one does not, so that each Code can be checked alone.
 
 // Bytes that a jump can go forward or back
 const LONGEST_JUMP: i64 = 0x100000;
