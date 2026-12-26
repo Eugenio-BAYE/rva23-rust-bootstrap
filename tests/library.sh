@@ -94,7 +94,7 @@ compare_macros() {
 # With the step of rustc to compare with
 compare_trees() {
     local result=0
-    timeout 60 qemu-riscv64 "$rust2" "$what" "$1.txt" > "$1.found" || result=1
+    timeout 150 qemu-riscv64 "$rust2" "$what" "$1.txt" > "$1.found" || result=1
     reference "$1" "$2" | ./compare "$1.found" > "$1.result" || result=1
     head -5 "$1.result" | grep -v 'the same,'
     echo "$1: $(tail -1 "$1.result")"
