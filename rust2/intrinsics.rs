@@ -73,6 +73,9 @@ unsafe fn atomic_of(name: &[u8]) -> u8 {
     return FETCH_NAND;
 }
 
+// Address of the path of each file in the memory of the program, 0 if it is not there
+static mut FILE_NAMES: *mut u64 = 0 as *mut u64;
+
 unsafe fn new_text(text: &[u8]) -> u64 {
     let m = new_memory(text.len() as u64 + 1, 1);
     copy_bytes(m, text.as_ptr() as *mut u8, text.len() as u64);
@@ -449,11 +452,13 @@ impl Builder {
             // Slot of the function that asks
             let kind = part(result, 0);
             let m = new_memory(layout(kind).size, 8);
-            let file = (*FILES.add(token(tree(self.item).token as usize).file as usize)).path;
-            let size = length(file);
+            let file = token(tree(self.item).token as usize).file as usize;
+            let path = (*FILES.add(file)).path;
+            let text = FILE_NAMES.add(file);
+            if *text == 0 { *text = new_text(bytes(path, length(path))); }
             let name_at = m.add(field_offset(kind, 0, field_number(kind, name_number(b"filename"))) as usize);
-            write_number(name_at, file as u64, 8);
-            write_number(name_at.add(8), size as u64, 8);
+            write_number(name_at, *text, 8);
+            write_number(name_at.add(8), length(path) as u64, 8);
             self.memory_address(to, m as u64);
             return true;
         }

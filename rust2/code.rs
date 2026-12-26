@@ -132,7 +132,10 @@ struct Instance {
     next: u32,
     // 0 if the code is not made yet
     code: *mut Code,
+    code_count: u32,
     frame: u32,
+    // End of the result and of the arguments in the frame
+    arguments_end: u32,
 }
 
 static mut INSTANCES: *mut Instance = 0 as *mut Instance;
@@ -148,7 +151,7 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
         n = i.next;
     }
     INSTANCES_COUNT += 1;
-    *INSTANCES.add(INSTANCES_COUNT as usize) = Instance { kind, item, arguments, next: *list, code: 0 as *mut Code, frame: 0 };
+    *INSTANCES.add(INSTANCES_COUNT as usize) = Instance { kind, item, arguments, next: *list, code: 0 as *mut Code, code_count: 0, frame: 0, arguments_end: 0 };
     *list = INSTANCES_COUNT;
     return INSTANCES_COUNT;
 }
@@ -157,6 +160,31 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
 
 static mut MEMORY: *mut u8 = 0 as *mut u8;
 static mut MEMORY_SIZE: u64 = 0;
+
+// The addresses of the texts and of the constants are the same in the program that is
+// made, so it cannot be at the place of rust2 itself
+const FIRST_PROGRAM: u64 = 0x1000000000;
+const SECOND_PROGRAM: u64 = 0x1800000000;
+// Places in the program: functions that have an address, all the functions, memory, and
+// frames of the interpreter
+const TEXT_PLACE: u64 = 0x10000000;
+const MEMORY_PLACE: u64 = 0x100000000;
+const FRAMES_PLACE: u64 = 0x200000000;
+static mut PROGRAM_START: u64 = 0;
+
+// Before the other areas, that Linux could put there. The frames of the interpreter are
+// after, to have the same addresses each time
+unsafe fn init_program_memory(is_second: bool) {
+    let own = &raw mut MEMORY_SIZE as u64;
+    let is_mine = own >= FIRST_PROGRAM && own < SECOND_PROGRAM;
+    PROGRAM_START = if is_mine || is_second { SECOND_PROGRAM } else { FIRST_PROGRAM };
+    // At this address only, and like in reserve
+    let wanted = PROGRAM_START + MEMORY_PLACE;
+    let address = syscall(222, wanted, FRAMES_PLACE - MEMORY_PLACE + TABLE_SIZE, 3, 0x104022, -1 as i64 as u64, 0) as u64;
+    if address != wanted { stop(b"the memory of the program is not free"); }
+    MEMORY = address as *mut u8;
+    FRAMES = (PROGRAM_START + FRAMES_PLACE) as *mut u8;
+}
 
 unsafe fn new_memory(size: u64, align: u64) -> *mut u8 {
     MEMORY_SIZE = round_up(MEMORY_SIZE, align);
@@ -186,10 +214,11 @@ static mut IN_CONSTANT: u32 = 0;
 
 unsafe fn init_code() {
     PASSED = reserve() as *mut Passed;
+    FILE_NAMES = reserve() as *mut u64;
     INSTANCES = reserve() as *mut Instance;
     INSTANCE_FIRST = reserve() as *mut u32;
-    MEMORY = reserve();
-    FRAMES = reserve();
+    FUNCTION_STUBS = reserve() as *mut u32;
+    STUBS = reserve() as *mut u32;
     RUNNING = reserve() as *mut Running;
 }
 
@@ -381,7 +410,7 @@ unsafe fn step(r: &mut Running) {
         let a = frame.add(c.a as usize);
         let b = frame.add(c.b as usize);
         let is_signed = c.flag & WITH_SIGN != 0;
-        if size == 16 && c.op as u32 >= Op::Not as u32 && c.op as u32 <= Op::ReverseBits as u32 {
+        if size == 16 && c.flag & WITH_FLOAT == 0 && c.op as u32 >= Op::Not as u32 && c.op as u32 <= Op::ReverseBits as u32 {
             wide_step(c, frame);
             continue;
         }
@@ -519,17 +548,28 @@ unsafe fn put_calls() {
     }
 }
 
-// Addresses of the functions, that are not in the memory of the program
-const FUNCTIONS_START: u64 = 0x100000000000;
+// Addresses of the functions, that are not in the memory of the program. In the program
+// that is made, there is a jump at each one
+
+// Instance of each address, and address number + 1 of each instance
+static mut STUBS: *mut u32 = 0 as *mut u32;
+static mut STUBS_COUNT: u32 = 0;
+static mut FUNCTION_STUBS: *mut u32 = 0 as *mut u32;
 
 unsafe fn address_of(n: u32) -> u64 {
-    return FUNCTIONS_START + n as u64 * 16;
+    let stub = FUNCTION_STUBS.add(n as usize);
+    if *stub == 0 {
+        *STUBS.add(STUBS_COUNT as usize) = n;
+        STUBS_COUNT += 1;
+        *stub = STUBS_COUNT;
+    }
+    return PROGRAM_START + (*stub as u64 - 1) * 16;
 }
 
 unsafe fn function_at(address: u64) -> u32 {
-    let n = (address - FUNCTIONS_START) / 16;
-    if address < FUNCTIONS_START || n > INSTANCES_COUNT as u64 || address & 15 != 0 { stop(b"call of an address that is not a function"); }
-    return n as u32;
+    let n = (address - PROGRAM_START) / 16;
+    if address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0 { stop(b"call of an address that is not a function"); }
+    return *STUBS.add(n as usize);
 }
 
 unsafe fn instance_name<'a>(n: u32) -> &'a [u8] {

@@ -120,11 +120,13 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         write(2, b"usage: rust2 tokens|hash file... or rust2 tree edition file...\n");
         return 2;
     }
-    TEXTS = reserve();
+    // rust2 build program.txt output second: at the other place
+    init_program_memory(argc > 4 && same_text(bytes(*argv.add(4), length(*argv.add(4))), b"second"));
+    TEXTS = reserve_large();
     NAMES = reserve() as *mut Name;
     NAME_FIRST = reserve() as *mut u32;
-    TOKENS = reserve() as *mut Token;
-    TREES = reserve() as *mut Tree;
+    TOKENS = reserve_large() as *mut Token;
+    TREES = reserve_large() as *mut Tree;
     FILES = reserve() as *mut File;
     init_names();
     let command = bytes(*argv.add(1), length(*argv.add(1)));
@@ -155,6 +157,12 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         load_program(*argv.add(2), true);
         put_run();
         flush();
+        return 0;
+    }
+    if same_text(command, b"build") {
+        if argc < 4 { stop(b"usage: rust2 build program.txt output"); }
+        load_program(*argv.add(2), true);
+        build(*argv.add(3));
         return 0;
     }
     if same_text(command, b"values") {

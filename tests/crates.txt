@@ -1,5 +1,5 @@
 core 2024 core/src/lib.rs - -
-compiler_builtins 2024 compiler-builtins/compiler-builtins/src/lib.rs compiler-builtins,unmangled-names,arch,mem core
+compiler_builtins 2024 compiler-builtins/compiler-builtins/src/lib.rs compiler-builtins,unmangled-names,arch,mem,@f16_enabled,@f128_enabled core
 alloc 2024 alloc/src/lib.rs - core,compiler_builtins
 rustc_std_workspace_core 2024 rustc-std-workspace-core/lib.rs - core
 rustc_std_workspace_alloc 2024 rustc-std-workspace-alloc/lib.rs - core,alloc

@@ -7,14 +7,25 @@
 // Linux calls and memory
 
 // Each table has its own large area of addresses. Linux only gives the memory
-// that is really used, so a table can grow without a copy
+// that is really used, so a table can grow without a copy. All the areas together must
+// fit in the 256 GiB of Sv39
 const TABLE_SIZE: u64 = 0x100000000;
+const SMALL_TABLE_SIZE: u64 = 0x40000000;
 
-unsafe fn reserve() -> *mut u8 {
+unsafe fn reserve_size(size: u64) -> *mut u8 {
     // Read and write, private, without a file, not counted in advance
-    let address = syscall(222, 0, TABLE_SIZE, 3, 0x4022, -1 as i64 as u64, 0);
+    let address = syscall(222, 0, size, 3, 0x4022, -1 as i64 as u64, 0);
     if address < 0 && address > -4096 { stop(b"not enough memory"); }
     return address as *mut u8;
+}
+
+unsafe fn reserve() -> *mut u8 {
+    return reserve_size(SMALL_TABLE_SIZE);
+}
+
+// For the tokens, the trees and the code
+unsafe fn reserve_large() -> *mut u8 {
+    return reserve_size(TABLE_SIZE);
 }
 
 unsafe fn exit(code: u64) {

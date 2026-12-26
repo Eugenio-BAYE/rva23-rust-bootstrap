@@ -100,7 +100,7 @@ static mut CONSTANTS_COUNT: u32 = 0;
 static mut VALUE_ITEMS: *mut u32 = 0 as *mut u32;
 
 unsafe fn init_types() {
-    KNOWN_TYPES = reserve() as *mut Type;
+    KNOWN_TYPES = reserve_large() as *mut Type;
     TYPE_FIRST = reserve() as *mut u32;
     PARTS = reserve() as *mut u32;
     STACK = reserve() as *mut u32;

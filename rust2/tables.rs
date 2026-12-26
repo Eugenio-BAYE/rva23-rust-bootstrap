@@ -235,6 +235,7 @@ impl Builder {
             push_argument(if i == 0 && is_pointer { self.space(8, 8) } else { self.temporary(one) }, one);
             i += 1;
         }
+        self.arguments_end = self.top;
         if is_pointer {
             let p = new_place(true, ARGUMENTS[start], ARGUMENTS[start + 1]);
             let own = self.temporary(p.kind);

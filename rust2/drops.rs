@@ -424,6 +424,7 @@ impl Builder {
     // Code of the instance that drops a type
     unsafe fn drop_code(&mut self, t: u32) {
         let at = self.temporary(type_of(Is::Pointer, 1, t));
+        self.arguments_end = self.top;
         let p = Slot { is_address: true, at, offset: 0, extra: if extra_of(t) != THIN { at + 8 } else { NO_PLACE }, kind: t, path: 0, is_virtual: false };
         let x = type_(t);
         if x.is == Is::Array || x.is == Is::Slice {

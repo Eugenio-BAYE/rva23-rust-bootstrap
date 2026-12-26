@@ -163,18 +163,24 @@ impl Parser {
     }
 }
 
+// unsafe(no_mangle) is no_mangle
+unsafe fn meta_place(a: u32) -> usize {
+    let t = tree(a).other as usize;
+    return if token(t).kind == Kind::Name && token(t).value == K_UNSAFE && token(t + 1).kind == Kind::Open { t + 2 } else { t };
+}
+
 unsafe fn meta_name(a: u32) -> u32 {
     let t = tree(a).other as usize;
     // rustc_diagnostic::x has no meaning here
     if is_symbol(t + 1, b':') && is_symbol(t + 2, b':') { return 0; }
-    return token(t).value;
+    return token(meta_place(a)).value;
 }
 
 // The token after the name of an attribute, 0 if the tree does not have it
 unsafe fn find_attribute(t: u32, name: u32) -> usize {
     let mut a = tree(t).attributes;
     while a != 0 {
-        if meta_name(a) == name { return tree(a).other as usize + 1; }
+        if meta_name(a) == name { return meta_place(a) + 1; }
         a = tree(a).next;
     }
     return 0;

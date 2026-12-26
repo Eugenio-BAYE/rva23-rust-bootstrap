@@ -1,0 +1,1145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// From the code of code.rs to RISC-V. All the values stay in the frame: each
+// instruction reads its places, computes in registers, and writes the result.
+//
+// Frame of a function, from sp: result and arguments of the calls that it makes, its
+// places, ra. Then its own result and arguments, in the frame of the function that
+// called it.
+
+struct Machine {
+    // Size of the frame, and of its first part
+    frame: u64,
+    out: u64,
+    // The places before are in the frame above
+    arguments_end: u32,
+    // Place in the text of each Code
+    places: *mut u32,
+    jumps_count: usize,
+}
+
+// Jump to a Code whose place is not known, and call of a function that is not made
+struct Later32 {
+    at: u32,
+    to: u32,
+}
+
+static mut JUMPS: *mut Later32 = 0 as *mut Later32;
+static mut CALLS_LATER: *mut Later32 = 0 as *mut Later32;
+static mut CALLS_LATER_COUNT: usize = 0;
+// Place in the text of each instance, and the ones to make
+static mut MADE_AT: *mut u32 = 0 as *mut u32;
+static mut IS_NEEDED: *mut u8 = 0 as *mut u8;
+static mut NEEDED: *mut u32 = 0 as *mut u32;
+static mut NEEDED_COUNT: usize = 0;
+
+// Functions that are written by hand
+static mut COPY_AT: usize = 0;
+static mut SET_AT: usize = 0;
+static mut COMPARE_AT: usize = 0;
+static mut STOP_AT: usize = 0;
+
+unsafe fn need(n: u32) {
+    if *IS_NEEDED.add(n as usize) != 0 { return; }
+    *IS_NEEDED.add(n as usize) = 1;
+    *NEEDED.add(NEEDED_COUNT) = n;
+    NEEDED_COUNT += 1;
+}
+
+unsafe fn call_place(at: usize) {
+    let n = at as i64 - TEXT_SIZE as i64;
+    let low = (n << 52) >> 52;
+    word(AUIPC | RA << 7 | (n - low) as u32 & 0xfffff000);
+    put_i(JALR, RA, RA, low);
+}
+
+fn load_of(size: u64, is_signed: bool) -> u32 {
+    return match size {
+        1 => if is_signed { LB } else { LBU },
+        2 => if is_signed { LH } else { LHU },
+        4 => if is_signed { LW } else { LWU },
+        _ => LD,
+    };
+}
+
+fn store_of(size: u64) -> u32 {
+    return match size { 1 => SB, 2 => SH, 4 => SW, _ => SD };
+}
+
+fn size_bits(size: u64) -> u32 {
+    return match size { 1 => 0, 2 => 1, 4 => 2, _ => 3 };
+}
+
+// Copy up to 64 bytes between two addresses in registers
+unsafe fn copy_near(to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
+    let mut done: u64 = 0;
+    while done < size {
+        let left = size - done;
+        let one = if left >= 8 { 8 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 };
+        put_i(load_of(one, false), A0, from, from_at + done as i64);
+        put_s(store_of(one), A0, to, to_at + done as i64);
+        done += one;
+    }
+}
+
+impl Machine {
+    // Distance of a place from sp
+    fn at(&self, place: u32) -> i64 {
+        if place < self.arguments_end { return (self.frame + place as u64) as i64; }
+        return (self.out + place as u64 - (self.arguments_end & 0xfffffff0) as u64) as i64;
+    }
+
+    unsafe fn address_register(&self, to: u32, at: i64) {
+        if is_near(at) {
+            put_i(ADDI, to, SP, at);
+            return;
+        }
+        load_number(to, at as u64);
+        put_r(ADD, to, to, SP);
+    }
+
+    unsafe fn read_with(&self, code: u32, to: u32, at: i64) {
+        if is_near(at) {
+            put_i(code, to, SP, at);
+            return;
+        }
+        self.address_register(T6, at);
+        put_i(code, to, T6, 0);
+    }
+
+    unsafe fn write_with(&self, code: u32, from: u32, at: i64) {
+        if is_near(at) {
+            put_s(code, from, SP, at);
+            return;
+        }
+        self.address_register(T6, at);
+        put_s(code, from, T6, 0);
+    }
+
+    unsafe fn read(&self, to: u32, place: u32, size: u64, is_signed: bool) {
+        self.read_with(load_of(size, is_signed), to, self.at(place));
+    }
+
+    unsafe fn write(&self, from: u32, place: u32, size: u64) {
+        self.write_with(store_of(size), from, self.at(place));
+    }
+
+    // Copy between two addresses: register + distance
+    unsafe fn copy_any(&self, to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
+        if size == 0 { return; }
+        if size > 64 {
+            // The registers of the bases are SP, A3 or A4
+            self.add_far(A0, to, to_at);
+            self.add_far(A1, from, from_at);
+            load_number(A2, size);
+            call_place(COPY_AT);
+            return;
+        }
+        let mut a = to;
+        let mut b = from;
+        let mut x = to_at;
+        let mut y = from_at;
+        if !is_near(x + 64) {
+            self.add_far(T5, to, x);
+            a = T5;
+            x = 0;
+        }
+        if !is_near(y + 64) {
+            self.add_far(T6, from, y);
+            b = T6;
+            y = 0;
+        }
+        copy_near(a, x, b, y, size);
+    }
+
+    unsafe fn add_far(&self, to: u32, base: u32, n: i64) {
+        if is_near(n) {
+            put_i(ADDI, to, base, n);
+            return;
+        }
+        load_number(to, n as u64);
+        put_r(ADD, to, to, base);
+    }
+
+    unsafe fn call(&self, n: u32) {
+        need(n);
+        *CALLS_LATER.add(CALLS_LATER_COUNT) = Later32 { at: TEXT_SIZE as u32, to: n };
+        CALLS_LATER_COUNT += 1;
+        word(AUIPC | RA << 7);
+        put_i(JALR, RA, RA, 0);
+    }
+
+    unsafe fn call_with(&self, c: &Code) {
+        let result = &*PASSED.add(c.b as usize);
+        let mut at = result.size as u64;
+        let mut p = c.b as usize + 1;
+        while (*PASSED.add(p)).align != 0 {
+            let one = &*PASSED.add(p);
+            at = round_up(at, one.align as u64);
+            self.copy_any(SP, at as i64, SP, self.at(one.place), one.size as u64);
+            at += one.size as u64;
+            p += 1;
+        }
+        if c.op == Op::Call { self.call(c.a); } else {
+            self.read(T6, c.a, 8, false);
+            put_i(JALR, RA, T6, 0);
+        }
+        self.copy_any(SP, self.at(result.place), SP, 0, result.size as u64);
+    }
+
+    unsafe fn jump_code(&mut self, to: u32) {
+        *JUMPS.add(self.jumps_count) = Later32 { at: TEXT_SIZE as u32, to };
+        self.jumps_count += 1;
+        word(JAL);
+    }
+
+    // The function of compiler_builtins with this name
+    unsafe fn call_symbol(&mut self, name: &[u8]) {
+        let found = *SYMBOLS.add(name_number(name) as usize);
+        if found != 0 {
+            self.call(instance(PLAIN, found, UNIT));
+            return;
+        }
+        self.stop_with(name.as_ptr() as *mut u8, name.len());
+    }
+
+    unsafe fn stop_with(&self, text: *mut u8, size: usize) {
+        let m = new_memory(size as u64 + 1, 1);
+        copy_bytes(m, text, size as u64);
+        *m.add(size) = b'\n';
+        load_number(A1, m as u64);
+        load_number(A2, size as u64 + 1);
+        call_place(STOP_AT);
+    }
+
+    unsafe fn code(&mut self, c: &Code) {
+        let size = c.size as u64;
+        let is_signed = c.flag & WITH_SIGN != 0;
+        match c.op {
+            Op::Number => {
+                let n = c.b as u64 | (c.c as u64) << 32;
+                let mut from = ZERO;
+                if n != 0 {
+                    from = A0;
+                    load_number(A0, if size >= 8 { n } else { with_sign(n, size) });
+                }
+                self.write(from, c.a, size);
+                if size == 16 { self.write(ZERO, c.a + 8, 8); }
+            }
+            Op::Copy => self.copy_any(SP, self.at(c.a), SP, self.at(c.b), c.c as u64),
+            Op::Address => {
+                self.address_register(A0, self.at(c.b));
+                self.write(A0, c.a, 8);
+            }
+            Op::Load => {
+                self.read(A3, c.b, 8, false);
+                self.copy_any(SP, self.at(c.a), A3, 0, c.c as u64);
+            }
+            Op::Store => {
+                self.read(A3, c.a, 8, false);
+                self.copy_any(A3, 0, SP, self.at(c.b), c.c as u64);
+            }
+            Op::Move => {
+                self.read(A0, c.b, 8, false);
+                self.add_far(A1, A0, c.c as i64);
+                self.write(A1, c.a, 8);
+            }
+            Op::Convert => self.convert(c),
+            Op::Root | Op::Round | Op::MulAdd => self.float_code(c),
+            Op::Jump => self.jump_code(c.a),
+            Op::JumpIfZero => {
+                self.read(A0, c.b, 1, false);
+                let over = branch(BNE, A0, ZERO, 0);
+                self.jump_code(c.a);
+                end_branch(over);
+            }
+            Op::Call | Op::CallPointer => self.call_with(c),
+            Op::Function => {
+                load_number(A0, address_of(c.b));
+                self.write(A0, c.a, 8);
+            }
+            Op::Memory => {
+                load_number(A0, c.b as u64 | (c.c as u64) << 32);
+                self.write(A0, c.a, 8);
+            }
+            Op::CopyMemory => {
+                self.read(A0, c.a, 8, false);
+                self.read(A1, c.b, 8, false);
+                self.read(A2, c.c, 8, false);
+                call_place(COPY_AT);
+            }
+            Op::SetMemory => {
+                self.read(A0, c.a, 8, false);
+                self.read(A1, c.b, 1, false);
+                self.read(A2, c.c, 8, false);
+                call_place(SET_AT);
+            }
+            Op::CompareMemory => {
+                self.read(A0, c.b, 8, false);
+                self.read(A1, c.b + 8, 8, false);
+                self.read(A2, c.c, 8, false);
+                call_place(COMPARE_AT);
+                self.write(A0, c.a, 4);
+            }
+            // Only the interpreter computes constants
+            Op::IsConstant => self.write(ZERO, c.a, 1),
+            Op::LinuxCall => {
+                self.read(A7, c.b, 8, false);
+                let mut i: u32 = 0;
+                while i < 6 {
+                    self.read(A0 + i, c.b + 8 + i * 8, 8, false);
+                    i += 1;
+                }
+                word(ECALL);
+                self.write(A0, c.a, 8);
+            }
+            Op::Atomic | Op::CompareExchange => self.atomic_code(c),
+            Op::Fence => word(FENCE),
+            Op::Return => {
+                self.read_with(LD, RA, self.frame as i64 - 8);
+                if is_near(self.frame as i64) { put_i(ADDI, SP, SP, self.frame as i64); } else {
+                    load_number(T6, self.frame);
+                    put_r(ADD, SP, SP, T6);
+                }
+                put_i(JALR, ZERO, RA, 0);
+            }
+            Op::Stop => self.stop_with((c.b as u64 | (c.c as u64) << 32) as *mut u8, c.a as usize),
+            Op::Not | Op::Negate | Op::CountOnes | Op::LeadingZeros | Op::TrailingZeros | Op::SwapBytes | Op::ReverseBits => {
+                if c.flag & WITH_FLOAT != 0 { self.float_code(c); } else if size == 16 { self.wide_unary(c); } else { self.unary_code(c.op, c.a, c.b, size); }
+            }
+            _ => {
+                if c.flag & WITH_FLOAT != 0 {
+                    self.float_code(c);
+                    return;
+                }
+                if size == 16 {
+                    self.wide_code(c);
+                    return;
+                }
+                self.read(A0, c.b, size, is_signed);
+                self.read(A1, c.c, size, is_signed);
+                self.binary_code(c.op, size, is_signed);
+                self.write(A2, c.a, if is_test(c.op) { 1 } else { size });
+            }
+        }
+    }
+
+    // a2 = a0 op a1
+    unsafe fn binary_code(&self, op: Op, size: u64, is_signed: bool) {
+        let less = if is_signed { SLT } else { SLTU };
+        match op {
+            Op::Add => put_r(ADD, A2, A0, A1),
+            Op::Sub => put_r(SUB, A2, A0, A1),
+            Op::Mul => put_r(MUL, A2, A0, A1),
+            Op::Div => put_r(if is_signed { DIV } else { DIVU }, A2, A0, A1),
+            Op::Rem => put_r(if is_signed { REM } else { REMU }, A2, A0, A1),
+            Op::And => put_r(AND, A2, A0, A1),
+            Op::Or => put_r(OR, A2, A0, A1),
+            Op::Xor => put_r(XOR, A2, A0, A1),
+            Op::ShiftLeft | Op::ShiftRight => {
+                if size < 8 { put_i(ANDI, A1, A1, size as i64 * 8 - 1); }
+                put_r(if op == Op::ShiftLeft { SLL } else if is_signed { SRA } else { SRL }, A2, A0, A1);
+            }
+            Op::Equal => {
+                put_r(XOR, A2, A0, A1);
+                put_i(SLTIU, A2, A2, 1);
+            }
+            Op::NotEqual => {
+                put_r(XOR, A2, A0, A1);
+                put_r(SLTU, A2, ZERO, A2);
+            }
+            Op::Less => put_r(less, A2, A0, A1),
+            Op::LessEqual => {
+                put_r(less, A2, A1, A0);
+                put_i(XORI, A2, A2, 1);
+            }
+            _ => self.overflow_code(op, size, is_signed),
+        }
+    }
+
+    // a2 = 1 if a0 op a1 does not fit
+    unsafe fn overflow_code(&self, op: Op, size: u64, is_signed: bool) {
+        let code = if op == Op::AddOverflow { ADD } else if op == Op::SubOverflow { SUB } else { MUL };
+        put_r(code, A2, A0, A1);
+        if size < 8 {
+            // The whole result is there. Is it the same after a cut?
+            let shift = 64 - size as i64 * 8;
+            put_i(SLLI, A3, A2, shift);
+            put_i(if is_signed { SRAI } else { SRLI }, A3, A3, shift);
+            put_r(XOR, A2, A2, A3);
+            put_r(SLTU, A2, ZERO, A2);
+            return;
+        }
+        if op == Op::MulOverflow {
+            put_r(if is_signed { MULH } else { MULHU }, A3, A0, A1);
+            if is_signed {
+                put_i(SRAI, A2, A2, 63);
+                put_r(XOR, A3, A3, A2);
+            }
+            put_r(SLTU, A2, ZERO, A3);
+            return;
+        }
+        if !is_signed {
+            if op == Op::AddOverflow { put_r(SLTU, A2, A2, A0); } else { put_r(SLTU, A2, A0, A1); }
+            return;
+        }
+        if op == Op::AddOverflow { put_r(SLT, A3, A2, A0); } else { put_r(SLT, A3, A0, A2); }
+        put_r(SLT, A4, A1, ZERO);
+        put_r(XOR, A2, A3, A4);
+    }
+
+    unsafe fn unary_code(&self, op: Op, to: u32, from: u32, size: u64) {
+        let bits = size as i64 * 8;
+        self.read(A0, from, size, false);
+        match op {
+            Op::Not => put_i(XORI, A0, A0, -1),
+            Op::Negate => put_r(SUB, A0, ZERO, A0),
+            Op::CountOnes => word(CPOP | A0 << 7 | A0 << 15),
+            Op::LeadingZeros => {
+                word(CLZ | A0 << 7 | A0 << 15);
+                put_i(ADDI, A0, A0, bits - 64);
+            }
+            Op::TrailingZeros => self.trailing_zeros(bits),
+            Op::SwapBytes => {
+                word(REV8 | A0 << 7 | A0 << 15);
+                put_i(SRLI, A0, A0, 64 - bits);
+            }
+            _ => {
+                self.reverse_register(A0);
+                put_i(SRLI, A0, A0, 64 - bits);
+            }
+        }
+        let is_count = op == Op::CountOnes || op == Op::LeadingZeros || op == Op::TrailingZeros;
+        self.write(A0, to, if is_count { 4 } else { size });
+    }
+
+    // A bit after the number stops the count
+    unsafe fn trailing_zeros(&self, bits: i64) {
+        if bits < 64 {
+            put_i(ADDI, A1, ZERO, 1);
+            put_i(SLLI, A1, A1, bits);
+            put_r(OR, A0, A0, A1);
+        }
+        word(CTZ | A0 << 7 | A0 << 15);
+    }
+
+    // Uses a4 to a6
+    unsafe fn reverse_register(&self, r: u32) {
+        word(REV8 | r << 7 | r << 15);
+        self.swap_halves(r, 0x0f0f0f0f0f0f0f0f, 4);
+        self.swap_halves(r, 0x3333333333333333, 2);
+        self.swap_halves(r, 0x5555555555555555, 1);
+    }
+
+    unsafe fn swap_halves(&self, r: u32, mask: u64, n: i64) {
+        load_number(A4, mask);
+        put_i(SRLI, A5, r, n);
+        put_r(AND, A5, A5, A4);
+        put_r(AND, A6, r, A4);
+        put_i(SLLI, A6, A6, n);
+        put_r(OR, r, A5, A6);
+    }
+
+    // 128 bits: a0 a1 = a0 a1 op a2 a3
+
+    unsafe fn read_pair(&self, low: u32, place: u32) {
+        self.read(low, place, 8, false);
+        self.read(low + 1, place + 8, 8, false);
+    }
+
+    unsafe fn write_pair(&self, low: u32, place: u32) {
+        self.write(low, place, 8);
+        self.write(low + 1, place + 8, 8);
+    }
+
+    unsafe fn wide_unary(&self, c: &Code) {
+        self.read_pair(A0, c.b);
+        match c.op {
+            Op::Not => {
+                put_i(XORI, A0, A0, -1);
+                put_i(XORI, A1, A1, -1);
+            }
+            Op::Negate => {
+                put_r(SLTU, A2, ZERO, A0);
+                put_r(SUB, A0, ZERO, A0);
+                put_r(SUB, A1, ZERO, A1);
+                put_r(SUB, A1, A1, A2);
+            }
+            Op::SwapBytes | Op::ReverseBits => {
+                if c.op == Op::ReverseBits {
+                    self.reverse_register(A0);
+                    self.reverse_register(A1);
+                } else {
+                    word(REV8 | A0 << 7 | A0 << 15);
+                    word(REV8 | A1 << 7 | A1 << 15);
+                }
+                self.write(A1, c.a, 8);
+                self.write(A0, c.a + 8, 8);
+                return;
+            }
+            Op::CountOnes => {
+                word(CPOP | A0 << 7 | A0 << 15);
+                word(CPOP | A1 << 7 | A1 << 15);
+                put_r(ADD, A0, A0, A1);
+                self.write(A0, c.a, 4);
+                return;
+            }
+            _ => {
+                // The half that is looked at first
+                let is_leading = c.op == Op::LeadingZeros;
+                let code = if is_leading { CLZ } else { CTZ };
+                let first = if is_leading { A1 } else { A0 };
+                let second = if is_leading { A0 } else { A1 };
+                word(code | A2 << 7 | first << 15);
+                let end = branch(BNE, first, ZERO, 0);
+                word(code | A2 << 7 | second << 15);
+                put_i(ADDI, A2, A2, 64);
+                end_branch(end);
+                self.write(A2, c.a, 4);
+                return;
+            }
+        }
+        self.write_pair(A0, c.a);
+    }
+
+    unsafe fn wide_code(&mut self, c: &Code) {
+        let is_signed = c.flag & WITH_SIGN != 0;
+        match c.op {
+            Op::Div => return self.wide_call(if is_signed { b"__divti3" } else { b"__udivti3" }, c),
+            Op::Rem => return self.wide_call(if is_signed { b"__modti3" } else { b"__umodti3" }, c),
+            Op::MulOverflow => return self.wide_call(if is_signed { b"__rust_i128_mulo" } else { b"__rust_u128_mulo" }, c),
+            _ => { }
+        }
+        self.read_pair(A0, c.b);
+        self.read_pair(A2, c.c);
+        match c.op {
+            Op::Add => {
+                put_r(ADD, A0, A0, A2);
+                put_r(SLTU, A4, A0, A2);
+                put_r(ADD, A1, A1, A3);
+                put_r(ADD, A1, A1, A4);
+            }
+            Op::Sub => self.wide_subtract(),
+            Op::Mul => {
+                put_r(MULHU, A4, A0, A2);
+                put_r(MUL, A5, A0, A3);
+                put_r(MUL, A1, A1, A2);
+                put_r(ADD, A1, A1, A4);
+                put_r(ADD, A1, A1, A5);
+                put_r(MUL, A0, A0, A2);
+            }
+            Op::And | Op::Or | Op::Xor => {
+                let code = if c.op == Op::And { AND } else if c.op == Op::Or { OR } else { XOR };
+                put_r(code, A0, A0, A2);
+                put_r(code, A1, A1, A3);
+            }
+            Op::ShiftLeft => self.wide_shift(A0, A1, SLL, SRL, false),
+            Op::ShiftRight => self.wide_shift(A1, A0, if is_signed { SRA } else { SRL }, SLL, is_signed),
+            _ => {
+                self.wide_test(c.op, is_signed);
+                self.write(A0, c.a, 1);
+                return;
+            }
+        }
+        self.write_pair(A0, c.a);
+    }
+
+    unsafe fn wide_subtract(&self) {
+        put_r(SLTU, A4, A0, A2);
+        put_r(SUB, A0, A0, A2);
+        put_r(SUB, A1, A1, A3);
+        put_r(SUB, A1, A1, A4);
+    }
+
+    // The bits go from the register from to the register to. The count is in a2
+    unsafe fn wide_shift(&self, from: u32, to: u32, code: u32, back: u32, is_signed: bool) {
+        put_i(ANDI, A4, A2, 64);
+        let small = branch(BEQ, A4, ZERO, 0);
+        put_r(code, to, from, A2);
+        if is_signed { put_i(SRAI, from, from, 63); } else { put_i(ADDI, from, ZERO, 0); }
+        let end = jump_to(0);
+        end_branch(small);
+        // The bits that change of register: 1, then 63 - count
+        put_i(if back == SRL { SRLI } else { SLLI }, A5, from, 1);
+        put_i(XORI, A6, A2, -1);
+        put_r(back, A5, A5, A6);
+        put_r(if back == SRL { SLL } else { SRL }, to, to, A2);
+        put_r(OR, to, to, A5);
+        put_r(code, from, from, A2);
+        end_jump(end);
+    }
+
+    // a0 = a0 a1 < a2 a3
+    unsafe fn wide_less_code(&self, is_signed: bool) {
+        put_r(SLTU, A4, A0, A2);
+        put_r(XOR, A5, A1, A3);
+        put_r(if is_signed { SLT } else { SLTU }, A0, A1, A3);
+        let end = branch(BNE, A5, ZERO, 0);
+        move_register(A0, A4);
+        end_branch(end);
+    }
+
+    unsafe fn wide_test(&self, op: Op, is_signed: bool) {
+        if op == Op::Equal || op == Op::NotEqual {
+            put_r(XOR, A0, A0, A2);
+            put_r(XOR, A1, A1, A3);
+            put_r(OR, A0, A0, A1);
+            if op == Op::Equal { put_i(SLTIU, A0, A0, 1); } else { put_r(SLTU, A0, ZERO, A0); }
+        } else if op == Op::Less || op == Op::SubOverflow && !is_signed {
+            self.wide_less_code(is_signed);
+        } else if op == Op::LessEqual {
+            // Not less in the other order
+            move_register(A6, A0);
+            move_register(A7, A1);
+            move_register(A0, A2);
+            move_register(A1, A3);
+            move_register(A2, A6);
+            move_register(A3, A7);
+            self.wide_less_code(is_signed);
+            put_i(XORI, A0, A0, 1);
+        } else if op == Op::AddOverflow {
+            move_register(A7, A1);
+            put_r(ADD, A0, A0, A2);
+            put_r(SLTU, A4, A0, A2);
+            put_r(ADD, A1, A1, A3);
+            if !is_signed { put_r(SLTU, A5, A1, A3); }
+            put_r(ADD, A1, A1, A4);
+            if is_signed {
+                // The sign is not the one of the two numbers
+                put_r(XOR, A6, A1, A7);
+                put_r(XOR, A7, A1, A3);
+                put_r(AND, A0, A6, A7);
+                put_i(SRLI, A0, A0, 63);
+            } else {
+                put_r(SLTU, A6, A1, A4);
+                put_r(OR, A0, A5, A6);
+            }
+        } else {
+            move_register(A7, A1);
+            self.wide_subtract();
+            put_r(XOR, A6, A7, A3);
+            put_r(XOR, A7, A7, A1);
+            put_r(AND, A0, A6, A7);
+            put_i(SRLI, A0, A0, 63);
+        }
+    }
+
+    // The two numbers go after the result, like for any call
+    unsafe fn wide_call(&mut self, name: &[u8], c: &Code) {
+        self.copy_any(SP, 16, SP, self.at(c.b), 16);
+        self.copy_any(SP, 32, SP, self.at(c.c), 16);
+        if c.op == Op::MulOverflow {
+            put_i(ADDI, A0, SP, 64);
+            put_s(SD, A0, SP, 48);
+            self.call_symbol(name);
+            put_i(LWU, A0, SP, 64);
+            put_r(SLTU, A0, ZERO, A0);
+            self.write(A0, c.a, 1);
+            return;
+        }
+        self.call_symbol(name);
+        self.copy_any(SP, self.at(c.a), SP, 0, 16);
+    }
+
+    // Floats. The registers have the numbers of the integer ones, and f16 is computed
+    // with f32
+
+    unsafe fn read_float(&self, to: u32, place: u32, size: u64) {
+        self.read_with(FLOAT_LOAD | size_bits(size) << 12, to, self.at(place));
+        if size == 2 { put_r(FLOAT_TO_FLOAT, to, to, 2); }
+    }
+
+    unsafe fn write_float(&self, from: u32, place: u32, size: u64) {
+        if size == 2 { put_r(FLOAT_TO_FLOAT | DOUBLE * 2, from, from, 0); }
+        self.write_with(FLOAT_STORE | size_bits(size) << 12, from, self.at(place));
+    }
+
+    unsafe fn float_code(&mut self, c: &Code) {
+        let size = c.size as u64;
+        if c.op == Op::Negate {
+            if size == 16 { self.copy_any(SP, self.at(c.a), SP, self.at(c.b), 8); }
+            let last = size as u32 - if size == 16 { 8 } else { size as u32 };
+            let bytes = if size == 16 { 8 } else { size };
+            self.read(A0, c.b + last, bytes, false);
+            put_i(ADDI, A1, ZERO, 1);
+            put_i(SLLI, A1, A1, bytes as i64 * 8 - 1);
+            put_r(XOR, A0, A0, A1);
+            self.write(A0, c.a + last, bytes);
+            return;
+        }
+        if size == 16 { return self.long_float(c); }
+        let kind = if size == 8 { DOUBLE } else { 0 };
+        if c.op == Op::Rem { return self.float_rest(c); }
+        self.read_float(A0, c.b, size);
+        match c.op {
+            Op::Root => put_r(FSQRT | kind, A2, A0, 0),
+            Op::Round => {
+                let how = match c.c { TO_FLOOR => 2, TO_CEILING => 3, TO_ZERO => 1, TO_EVEN => 0, _ => 4 };
+                put_r(FROUND | kind | how << 12, A2, A0, 4);
+            }
+            Op::MulAdd => {
+                self.read_float(A1, c.b + size as u32, size);
+                self.read_float(A3, c.b + size as u32 * 2, size);
+                put_r(FMADD | kind | A3 << 27, A2, A0, A1);
+            }
+            _ => self.read_float(A1, c.c, size),
+        }
+        if is_test(c.op) {
+            let code = if c.op == Op::Less { FLT } else if c.op == Op::LessEqual { FLE } else { FEQ };
+            put_r(code | kind, A2, A0, A1);
+            if c.op == Op::NotEqual { put_i(XORI, A2, A2, 1); }
+            self.write(A2, c.a, 1);
+            return;
+        }
+        match c.op {
+            Op::Add => put_r(FADD | kind, A2, A0, A1),
+            Op::Sub => put_r(FSUB | kind, A2, A0, A1),
+            Op::Mul => put_r(FMUL | kind, A2, A0, A1),
+            Op::Div => put_r(FDIV | kind, A2, A0, A1),
+            _ => { }
+        }
+        self.write_float(A2, c.a, size);
+    }
+
+    unsafe fn float_rest(&mut self, c: &Code) {
+        let size = c.size as u64;
+        // f16 is given as f32
+        let given = if size == 2 { 4 } else { size };
+        let store = FLOAT_STORE | size_bits(given) << 12;
+        self.read_float(A0, c.b, size);
+        self.read_float(A1, c.c, size);
+        put_s(store, A0, SP, given as i64);
+        put_s(store, A1, SP, given as i64 * 2);
+        self.call_symbol(if size == 8 { b"fmod" } else { b"fmodf" });
+        put_i(FLOAT_LOAD | size_bits(given) << 12, A2, SP, 0);
+        self.write_float(A2, c.a, size);
+    }
+
+    unsafe fn long_float(&mut self, c: &Code) {
+        let is_order = is_test(c.op);
+        let name: &[u8] = match c.op {
+            Op::Add => b"__addtf3",
+            Op::Sub => b"__subtf3",
+            Op::Mul => b"__multf3",
+            Op::Div => b"__divtf3",
+            Op::Rem => b"fmodf128",
+            Op::Equal => b"__eqtf2",
+            Op::NotEqual => b"__netf2",
+            Op::Less => b"__lttf2",
+            Op::LessEqual => b"__letf2",
+            Op::Root => b"sqrtf128",
+            Op::MulAdd => b"fmaf128",
+            _ => b"rounding of f128",
+        };
+        // The result of a comparison is a number that is compared with 0
+        let first: i64 = 16;
+        let count: i64 = if c.op == Op::MulAdd { 3 } else if c.op == Op::Root { 1 } else { 2 };
+        self.copy_any(SP, first, SP, self.at(c.b), 16);
+        if count > 1 { self.copy_any(SP, first + 16, SP, self.at(if c.op == Op::MulAdd { c.b + 16 } else { c.c }), 16); }
+        if count > 2 { self.copy_any(SP, first + 32, SP, self.at(c.b + 32), 16); }
+        self.call_symbol(name);
+        if !is_order {
+            self.copy_any(SP, self.at(c.a), SP, 0, 16);
+            return;
+        }
+        put_i(LW, A0, SP, 0);
+        match c.op {
+            Op::Equal => put_i(SLTIU, A0, A0, 1),
+            Op::NotEqual => put_r(SLTU, A0, ZERO, A0),
+            Op::Less => put_r(SLT, A0, A0, ZERO),
+            _ => {
+                put_r(SLT, A0, ZERO, A0);
+                put_i(XORI, A0, A0, 1);
+            }
+        }
+        self.write(A0, c.a, 1);
+    }
+
+    unsafe fn convert(&mut self, c: &Code) {
+        let size = c.size as u64;
+        let to = c.c as u64 & 255;
+        let from_float = c.flag & WITH_FLOAT != 0;
+        let to_float = c.c & TO_FLOAT != 0;
+        let is_signed = c.flag & WITH_SIGN != 0;
+        if (from_float || to_float) && (size == 16 || to == 16) {
+            self.convert_with_call(c, size, to);
+            return;
+        }
+        if from_float && to_float {
+            self.read_float(A0, c.b, size);
+            // From and to f32, except for f64
+            if size == 8 && to != 8 { put_r(FLOAT_TO_FLOAT | if to == 2 { DOUBLE * 2 } else { 0 }, A0, A0, 1); }
+            if size != 8 && to == 8 { put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0, A0, 0); }
+            if size == 8 && to == 2 { self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a)); } else { self.write_float(A0, c.a, to); }
+            return;
+        }
+        if from_float {
+            self.float_to_integer(c, size, to);
+            return;
+        }
+        self.read(A0, c.b, if size == 16 { 8 } else { size }, is_signed);
+        if to_float {
+            let kind = if to == 8 { DOUBLE } else { 0 };
+            put_r(INTEGER_TO_FLOAT | kind, A0, A0, if is_signed { 2 } else { 3 });
+            self.write_float(A0, c.a, to);
+            return;
+        }
+        self.write(A0, c.a, if to == 16 { 8 } else { to });
+        if to == 16 {
+            if size == 16 { self.read(A0, c.b + 8, 8, false); } else if is_signed { put_i(SRAI, A0, A0, 63); } else { put_i(ADDI, A0, ZERO, 0); }
+            self.write(A0, c.a + 8, 8);
+        }
+    }
+
+    // The nearest number that fits, and 0 for NaN
+    unsafe fn float_to_integer(&self, c: &Code, size: u64, to: u64) {
+        let is_signed = c.c & TO_SIGNED != 0;
+        let kind = if size == 8 { DOUBLE } else { 0 };
+        self.read_float(A0, c.b, size);
+        put_r(FLOAT_TO_INTEGER | kind, A0, A0, if is_signed { 2 } else { 3 });
+        if to < 8 {
+            let bits = to * 8 - is_signed as u64;
+            load_number(A1, (1 << bits) - 1);
+            put_r(if is_signed { MIN } else { MINU }, A0, A0, A1);
+            if is_signed {
+                put_i(XORI, A1, A1, -1);
+                put_r(MAX, A0, A0, A1);
+            }
+        }
+        // -1 for a number, 0 for NaN
+        put_r(FEQ | kind, A1, A0, A0);
+        put_r(SUB, A1, ZERO, A1);
+        put_r(AND, A0, A0, A1);
+        self.write(A0, c.a, to);
+    }
+
+    // With 128 bits: functions of compiler_builtins, like __fixdfti
+    unsafe fn convert_with_call(&mut self, c: &Code, size: u64, to: u64) {
+        let from_float = c.flag & WITH_FLOAT != 0;
+        let to_float = c.c & TO_FLOAT != 0;
+        let is_signed = if from_float { c.c & TO_SIGNED != 0 } else { c.flag & WITH_SIGN != 0 };
+        let mut name: [u8; 16] = [0; 16];
+        let mut n: usize = 0;
+        let start: &[u8] = if !to_float { b"__fix" } else if !from_float { b"__float" } else if size < to { b"__extend" } else { b"__trunc" };
+        while n < start.len() {
+            name[n] = start[n];
+            n += 1;
+        }
+        let unsigned: &[u8] = b"uns";
+        let unsigned_float: &[u8] = b"un";
+        if !is_signed && !(from_float && to_float) {
+            let more = if from_float { unsigned } else { unsigned_float };
+            let mut k: usize = 0;
+            while k < more.len() {
+                name[n] = more[k];
+                n += 1;
+                k += 1;
+            }
+        }
+        // An integer that is small becomes 64 bits
+        let given = if !from_float && size < 8 { 8 } else { size };
+        let result = if !to_float && to < 8 { 8 } else { to };
+        name[n] = size_letter(given, from_float);
+        name[n + 1] = if from_float { b'f' } else { b'i' };
+        name[n + 2] = size_letter(result, to_float);
+        name[n + 3] = if to_float { b'f' } else { b'i' };
+        n += 4;
+        if from_float && to_float {
+            name[n] = b'2';
+            n += 1;
+        }
+        let at = round_up(result, given) as i64;
+        if given != size {
+            self.read(A0, c.b, size, is_signed);
+            put_s(SD, A0, SP, at);
+        } else {
+            self.copy_any(SP, at, SP, self.at(c.b), size);
+        }
+        self.call_symbol(&name[..n]);
+        if !to_float && to < 8 { self.limit_code(to, is_signed); }
+        self.copy_any(SP, self.at(c.a), SP, 0, to);
+    }
+
+    // The 64 bits at sp become the nearest number of a smaller size
+    unsafe fn limit_code(&self, to: u64, is_signed: bool) {
+        put_i(LD, A0, SP, 0);
+        load_number(A1, (1 << to * 8 - is_signed as u64) - 1);
+        put_r(if is_signed { MIN } else { MINU }, A0, A0, A1);
+        if is_signed {
+            put_i(XORI, A1, A1, -1);
+            put_r(MAX, A0, A0, A1);
+        }
+        put_s(SD, A0, SP, 0);
+    }
+
+    // a0 is the address, a1 the wanted value, a2 the new one, a6 the old one
+    unsafe fn atomic_code(&self, c: &Code) {
+        let size = c.size as u64;
+        let is_exchange = c.op == Op::CompareExchange;
+        let is_signed = size == 4 || !is_exchange && (c.flag == FETCH_MAX || c.flag == FETCH_MIN);
+        let is_small = size < 4;
+        let wide = if size == 8 { 0x1000 } else { 0 };
+        let shift = 64 - size as i64 * 8;
+        self.read(A0, c.b, 8, false);
+        if is_exchange { self.read(A1, c.c, size, is_signed); }
+        self.read(A2, if is_exchange { c.c + size as u32 } else { c.c }, size, is_signed);
+        if is_small {
+            // The 4 bytes around, and where the value starts in them
+            put_i(ANDI, A4, A0, 3);
+            put_i(SLLI, A4, A4, 3);
+            put_i(ANDI, A0, A0, -4);
+        }
+        let again = TEXT_SIZE;
+        put_r(LR | wide, A5, A0, 0);
+        if is_small {
+            put_r(SRL, A6, A5, A4);
+            put_i(SLLI, A6, A6, shift);
+            put_i(if is_signed { SRAI } else { SRLI }, A6, A6, shift);
+        } else {
+            move_register(A6, A5);
+        }
+        let mut stop: usize = 0;
+        if is_exchange {
+            stop = branch(BNE, A6, A1, 0);
+            move_register(A7, A2);
+        } else {
+            match c.flag {
+                FETCH_ADD => put_r(ADD, A7, A6, A2),
+                FETCH_AND => put_r(AND, A7, A6, A2),
+                FETCH_OR => put_r(OR, A7, A6, A2),
+                FETCH_XOR => put_r(XOR, A7, A6, A2),
+                FETCH_NAND => {
+                    put_r(AND, A7, A6, A2);
+                    put_i(XORI, A7, A7, -1);
+                }
+                FETCH_MAX => put_r(MAX, A7, A6, A2),
+                FETCH_MIN => put_r(MIN, A7, A6, A2),
+                FETCH_UMAX => put_r(MAXU, A7, A6, A2),
+                FETCH_UMIN => put_r(MINU, A7, A6, A2),
+                _ => move_register(A7, A2),
+            }
+        }
+        if is_small {
+            // Only change the bits of the value
+            put_r(XOR, A7, A7, A6);
+            put_i(SLLI, A7, A7, shift);
+            put_i(SRLI, A7, A7, shift);
+            put_r(SLL, A7, A7, A4);
+            put_r(XOR, A7, A7, A5);
+        }
+        put_r(SC | wide, A7, A0, A7);
+        branch(BNE, A7, ZERO, again);
+        if is_exchange { end_branch(stop); }
+        self.write(A6, c.a, size);
+    }
+}
+
+fn size_letter(size: u64, is_float: bool) -> u8 {
+    if is_float { return match size { 2 => b'h', 4 => b's', 8 => b'd', _ => b't' }; }
+    return if size == 16 { b't' } else { b'd' };
+}
+
+// Bytes for the results and the arguments of the calls
+unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
+    // For the functions of compiler_builtins
+    let mut most: u64 = 0;
+    let mut i: usize = 0;
+    while i < count {
+        let c = &*first.add(i);
+        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & 255 == 16 { 80 } else if c.flag & WITH_FLOAT != 0 { 32 } else { 0 };
+        if c.op == Op::Call || c.op == Op::CallPointer {
+            let mut p = c.b as usize;
+            one = (*PASSED.add(p)).size as u64;
+            p += 1;
+            while (*PASSED.add(p)).align != 0 {
+                let x = &*PASSED.add(p);
+                one = round_up(one, x.align as u64) + x.size as u64;
+                p += 1;
+            }
+        }
+        if one > most { most = one; }
+        i += 1;
+    }
+    return round_up(most, 16);
+}
+
+unsafe fn make_machine_code(n: u32, places: *mut u32) {
+    if (*INSTANCES.add(n as usize)).code as u64 == 0 { make_code(n); }
+    let i = &*INSTANCES.add(n as usize);
+    let count = i.code_count as usize;
+    let out = out_size(i.code, count);
+    let own = i.frame as u64 - (i.arguments_end & 0xfffffff0) as u64;
+    let mut m = Machine { frame: round_up(out + own + 8, 16), out, arguments_end: i.arguments_end, places, jumps_count: 0 };
+    *MADE_AT.add(n as usize) = TEXT_SIZE as u32;
+    let frame = m.frame as i64;
+    if is_near(0 - frame) { put_i(ADDI, SP, SP, 0 - frame); } else {
+        load_number(T6, m.frame);
+        put_r(SUB, SP, SP, T6);
+    }
+    m.write_with(SD, RA, frame - 8);
+    let mut k: usize = 0;
+    while k < count {
+        *places.add(k) = TEXT_SIZE as u32;
+        m.code(&*i.code.add(k));
+        k += 1;
+    }
+    k = 0;
+    while k < m.jumps_count {
+        let j = &*JUMPS.add(k);
+        let distance = *places.add(j.to as usize) as i64 - j.at as i64;
+        if distance >= 0x100000 || distance < -0x100000 { stop(b"a function is too long"); }
+        *text_word(j.at as usize) |= jump_bits(distance);
+        k += 1;
+    }
+}
+
+// memmove(a0, a1, a2), without other registers than t5, t6 and v8 to v15
+unsafe fn make_copy() {
+    COPY_AT = TEXT_SIZE;
+    put_r(SUB, T5, A0, A1);
+    // The end is overwritten if to - from < size: then start with it
+    let backward = branch(BLTU, T5, A2, 0);
+    let next = TEXT_SIZE;
+    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    word(VLE8 | 8 << 7 | A1 << 15);
+    word(VSE8 | 8 << 7 | A0 << 15);
+    put_r(ADD, A0, A0, T6);
+    put_r(ADD, A1, A1, T6);
+    put_r(SUB, A2, A2, T6);
+    branch(BNE, A2, ZERO, next);
+    put_i(JALR, ZERO, RA, 0);
+    end_branch(backward);
+    put_r(ADD, A0, A0, A2);
+    put_r(ADD, A1, A1, A2);
+    let again = TEXT_SIZE;
+    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    put_r(SUB, A0, A0, T6);
+    put_r(SUB, A1, A1, T6);
+    word(VLE8 | 8 << 7 | A1 << 15);
+    word(VSE8 | 8 << 7 | A0 << 15);
+    put_r(SUB, A2, A2, T6);
+    branch(BNE, A2, ZERO, again);
+    put_i(JALR, ZERO, RA, 0);
+}
+
+// Write a2 times the byte a1 at a0
+unsafe fn make_set() {
+    SET_AT = TEXT_SIZE;
+    let next = TEXT_SIZE;
+    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    word(VMV | 8 << 7 | A1 << 15);
+    word(VSE8 | 8 << 7 | A0 << 15);
+    put_r(ADD, A0, A0, T6);
+    put_r(SUB, A2, A2, T6);
+    branch(BNE, A2, ZERO, next);
+    put_i(JALR, ZERO, RA, 0);
+}
+
+// a0 = -1, 0 or 1 for the a2 bytes at a0 and a1
+unsafe fn make_compare() {
+    COMPARE_AT = TEXT_SIZE;
+    let next = TEXT_SIZE;
+    let end = branch(BEQ, A2, ZERO, 0);
+    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    word(VLE8 | 8 << 7 | A0 << 15);
+    word(VLE8 | 16 << 7 | A1 << 15);
+    word(VMSNE | 16 << 15 | 8 << 20);
+    word(VFIRST | T5 << 7);
+    // -1 if there is no difference
+    put_i(SLTIU, A3, T5, -1);
+    let found = branch(BNE, A3, ZERO, 0);
+    put_r(ADD, A0, A0, T6);
+    put_r(ADD, A1, A1, T6);
+    put_r(SUB, A2, A2, T6);
+    let back = jump_to(next);
+    end_branch(found);
+    put_r(ADD, A0, A0, T5);
+    put_r(ADD, A1, A1, T5);
+    put_i(LBU, A0, A0, 0);
+    put_i(LBU, A1, A1, 0);
+    put_r(SLTU, A2, A0, A1);
+    put_r(SLTU, A3, A1, A0);
+    put_r(SUB, A0, A3, A2);
+    put_i(JALR, ZERO, RA, 0);
+    end_branch(end);
+    put_i(ADDI, A0, ZERO, 0);
+    put_i(JALR, ZERO, RA, 0);
+}
+
+// Print the a2 bytes at a1, and stop the program
+unsafe fn make_stop() {
+    STOP_AT = TEXT_SIZE;
+    put_i(ADDI, A0, ZERO, 2);
+    put_i(ADDI, A7, ZERO, 64);
+    word(ECALL);
+    put_i(ADDI, A0, ZERO, 101);
+    put_i(ADDI, A7, ZERO, 94);
+    word(ECALL);
+}
+
+// Linux gives the arguments at sp. The functions have their own stack of 1 GiB
+unsafe fn make_start(entry: u32) {
+    move_register(S0, SP);
+    put_i(ADDI, A0, ZERO, 0);
+    load_number(A1, 0x40000000);
+    put_i(ADDI, A2, ZERO, 3);
+    // Private, without a file, not counted in advance
+    load_number(A3, 0x4022);
+    put_i(ADDI, A4, ZERO, -1);
+    put_i(ADDI, A5, ZERO, 0);
+    put_i(ADDI, A7, ZERO, 222);
+    word(ECALL);
+    load_number(A1, 0x3ffffff0);
+    put_r(ADD, SP, A0, A1);
+    put_i(ADDI, SP, SP, -32);
+    // Result, number of arguments, their addresses
+    put_i(LD, A0, S0, 0);
+    put_s(SD, A0, SP, 8);
+    put_i(ADDI, A0, S0, 8);
+    put_s(SD, A0, SP, 16);
+    let m = Machine { frame: 0, out: 0, arguments_end: 0, places: 0 as *mut u32, jumps_count: 0 };
+    m.call(entry);
+    put_i(LD, A0, SP, 0);
+    put_i(ADDI, A7, ZERO, 94);
+    word(ECALL);
+}
+
+unsafe fn init_machine() {
+    TEXT = reserve_large();
+    JUMPS = reserve() as *mut Later32;
+    CALLS_LATER = reserve() as *mut Later32;
+    MADE_AT = reserve() as *mut u32;
+    IS_NEEDED = reserve();
+    NEEDED = reserve() as *mut u32;
+}
+
+unsafe fn make_program(entry: u32) {
+    let places = reserve() as *mut u32;
+    make_start(entry);
+    make_copy();
+    make_set();
+    make_compare();
+    make_stop();
+    let mut i: usize = 0;
+    let mut stubs: u32 = 0;
+    // The code of a function can need others, also by their address
+    while i < NEEDED_COUNT || stubs < STUBS_COUNT {
+        if i < NEEDED_COUNT {
+            make_machine_code(*NEEDED.add(i), places);
+            i += 1;
+        } else {
+            need(*STUBS.add(stubs as usize));
+            stubs += 1;
+        }
+    }
+    i = 0;
+    while i < CALLS_LATER_COUNT {
+        let c = &*CALLS_LATER.add(i);
+        let distance = *MADE_AT.add(c.to as usize) as i64 - c.at as i64;
+        let low = (distance << 52) >> 52;
+        *text_word(c.at as usize) |= (distance - low) as u32 & 0xfffff000;
+        *text_word(c.at as usize + 4) |= (low as u32) << 20;
+        i += 1;
+    }
+}

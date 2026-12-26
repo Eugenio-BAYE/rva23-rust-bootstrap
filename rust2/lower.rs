@@ -35,6 +35,8 @@ struct Exit {
 }
 
 struct Builder {
+    // End of the result and of the arguments in the frame
+    arguments_end: u32,
     instance: u32,
     // Function, constant or static of the source: the function around for a closure
     item: u32,
@@ -145,7 +147,7 @@ unsafe fn init_lower() {
     init_layout();
     init_drops();
     TABLES = reserve() as *mut u64;
-    ALL_CODE = reserve() as *mut Code;
+    ALL_CODE = reserve_large() as *mut Code;
     IS_INFERRED = reserve();
     IS_PROMOTED = reserve();
     FINISHED = reserve() as *mut u32;
@@ -210,12 +212,23 @@ unsafe fn finish(t: u32) -> u32 {
     return answer;
 }
 
+// Instance whose code is being made
+static mut MAKING: u32 = 0;
+
 unsafe fn fail_type(message: &[u8], t: u32) {
     flush();
     put(message);
     put_type(t);
+    if MAKING != 0 {
+        put(b" in ");
+        put(instance_name(MAKING));
+    }
     put(b"\n");
     flush();
+    if MAKING != 0 && (*INSTANCES.add(MAKING as usize)).kind == PLAIN {
+        let first = tree((*INSTANCES.add(MAKING as usize)).item);
+        fail_at(token(first.token as usize).file, first.start as usize, b"this function");
+    }
     exit(1);
 }
 
@@ -2294,6 +2307,18 @@ impl Builder {
             self.call_instance(instance(PLAIN, found, UNIT), start, to, result);
             return;
         }
+        if same_text(name_text(tree(f).value), b"linux_call") {
+            // The number of the call, then 6 arguments
+            let numbers = self.space(56, 8);
+            let mut i: usize = 0;
+            while i < 7 {
+                self.copy(numbers + i as u32 * 8, ARGUMENTS[start + i * 2], 8);
+                i += 1;
+            }
+            ARGUMENTS_COUNT = start;
+            self.emit(Op::LinuxCall, 8, 0, to, numbers, 0);
+            return;
+        }
         ARGUMENTS_COUNT = start;
         if !same_text(name_text(tree(f).value), b"__rust_no_alloc_shim_is_unstable_v2") { self.stop_here(name_text(tree(f).value)); }
     }
@@ -2374,9 +2399,52 @@ impl Builder {
             self.call_dyn(&p, start, to, result);
             return;
         }
+        self.call_own_impl(callee, start, to, result);
+    }
+
+    // Call a value whose type has its own impl of FnMut or of FnOnce
+    unsafe fn call_own_impl(&mut self, callee: &Slot, start: usize, to: u32, result: u32) {
+        let first = STACK_COUNT;
+        let mut i = start;
+        while i < ARGUMENTS_COUNT {
+            push(ARGUMENTS[i + 1]);
+            i += 2;
+        }
+        let tuple = new_type(Is::Tuple, 0, 0, first);
+        let all = self.temporary(tuple);
+        let mut n: u32 = 0;
+        while (n as usize) < (ARGUMENTS_COUNT - start) / 2 {
+            let from = start + n as usize * 2;
+            self.copy(all + field_offset(tuple, 0, n) as u32, ARGUMENTS[from], layout(ARGUMENTS[from + 1]).size);
+            n += 1;
+        }
         ARGUMENTS_COUNT = start;
-        // A type that has Fn: its own impl
-        fail_type(b"call that is not done: ", p.kind);
+        let mut p = Slot { is_address: callee.is_address, at: callee.at, offset: callee.offset, extra: callee.extra, kind: callee.kind, path: callee.path, is_virtual: callee.is_virtual };
+        loop {
+            let of = trait_use_of(core_item(b"ops", b"FnMut"), p.kind, tuple);
+            if solve(of) == YES {
+                let own = type_of(Is::Reference, 1, p.kind);
+                let at = self.temporary(own);
+                self.address(&p, at);
+                push_argument(at, own);
+                push_argument(all, tuple);
+                self.call_method(of, b"call_mut", start, to, result);
+                return;
+            }
+            let once = trait_use_of(core_item(b"ops", b"FnOnce"), p.kind, tuple);
+            if solve(once) == YES {
+                let at = self.temporary(p.kind);
+                self.load(&p, at);
+                self.move_out(&p);
+                push_argument(at, p.kind);
+                push_argument(all, tuple);
+                self.call_method(once, b"call_once", start, to, result);
+                return;
+            }
+            let is = type_(p.kind).is;
+            if is != Is::Reference && !(is == Is::Named && is_box_type(type_(p.kind).a)) { fail_type(b"this type cannot be called: ", p.kind); }
+            p = self.behind(&p, false);
+        }
     }
 
     unsafe fn call(&mut self, v: u32, to: u32) {
@@ -2553,9 +2621,11 @@ unsafe fn pattern_changes(p: u32) -> bool {
 unsafe fn make_code(n: u32) {
     let i = &mut *INSTANCES.add(n as usize);
     if LEVEL == 32 { stop(b"too many constants inside each other"); }
-    if WORKPLACES[LEVEL] as u64 == 0 { WORKPLACES[LEVEL] = reserve(); }
+    if WORKPLACES[LEVEL] as u64 == 0 { WORKPLACES[LEVEL] = reserve_large(); }
     let work = WORKPLACES[LEVEL];
     LEVEL += 1;
+    let making = MAKING;
+    MAKING = n;
     let is_closure = i.kind == CLOSURE || i.kind == CLOSURE_POINTER;
     let mut item = i.item;
     let is_item = i.kind == PLAIN || i.kind == VALUE || is_closure;
@@ -2593,6 +2663,7 @@ unsafe fn make_code(n: u32) {
         has_new_flag: false,
         is_binding: false,
         is_constant: i.kind == VALUE,
+        arguments_end: 0,
         condition_mark: 0,
     };
     b.instance_code(i.kind, i.item);
@@ -2628,7 +2699,10 @@ unsafe fn make_code(n: u32) {
         *b.roots.add(*b.used_roots.add(b.used_roots_count) as usize) = 0;
     }
     i.code = code;
+    i.code_count = b.count as u32;
     i.frame = b.highest;
+    i.arguments_end = b.arguments_end;
+    MAKING = making;
     LEVEL -= 1;
 }
 
@@ -2689,11 +2763,14 @@ impl Builder {
         }
         let start = begin_arguments();
         let mut p = first;
+        let mut number: u32 = 0;
         while p != 0 {
-            let t = if self.closure == 0 { concrete(parameter_type(p, self.item), self.arguments) } else { self.kind(tree(p).first) };
+            let t = if self.closure == 0 { concrete(parameter_type(p, self.item), self.arguments) } else { part(part(self.closure_type(), 0), number) };
             push_argument(self.temporary(t), t);
+            number += 1;
             p = tree(p).next;
         }
+        self.arguments_end = self.top;
         let mut i = start;
         p = first;
         while p != 0 {
