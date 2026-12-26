@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Write a random program for rust1. Usage: generate number > program.rs
+// The same number always gives the same program. The program mixes its results
+// in one number of 64 bits, and writes it.
+
+static mut RANDOM: u64 = 0;
+static mut OUTPUT: *mut u8 = 0 as *mut u8;
+static mut SIZE: usize = 0;
+
+unsafe fn random(n: u64) -> u64 {
+    RANDOM = RANDOM ^ RANDOM << 13;
+    RANDOM = RANDOM ^ RANDOM >> 7;
+    RANDOM = RANDOM ^ RANDOM << 17;
+    return (RANDOM >> 20) % n;
+}
+
+unsafe fn put(text: *mut u8) {
+    let mut i: usize = 0;
+    while *text.add(i) != 0 {
+        *OUTPUT.add(SIZE) = *text.add(i);
+        SIZE = SIZE + 1;
+        i = i + 1;
+    }
+}
+
+unsafe fn put_number(n: u64) {
+    if n > 9 { put_number(n / 10); }
+    *OUTPUT.add(SIZE) = b'0' + (n % 10) as u8;
+    SIZE = SIZE + 1;
+}
+
+// One of the words of the text, that are all of the same size
+unsafe fn put_one(text: *mut u8, size: usize, n: u64) {
+    let mut i: usize = 0;
+    while i < size {
+        let c: u8 = *text.add(n as usize * size + i);
+        if c != b' ' {
+            *OUTPUT.add(SIZE) = c;
+            SIZE = SIZE + 1;
+        }
+        i = i + 1;
+    }
+}
+
+// Types: 0 u64, 1 i64, 2 u8, 3 usize, 4 bool
+
+unsafe fn put_type(t: u64) {
+    put_one(b"u64  i64  u8   usizebool ".as_ptr() as *mut u8, 5, t);
+}
+
+// Variables that can be used here. Names from 100 are parameters
+
+static mut VARIABLES: usize = 0;
+static mut VARIABLE_NAME: *mut u64 = 0 as *mut u64;
+static mut VARIABLE_TYPE: *mut u64 = 0 as *mut u64;
+
+unsafe fn put_variable(name: u64) {
+    if name >= 100 {
+        put(b"a\0".as_ptr() as *mut u8);
+        put_number(name - 100);
+    } else {
+        put(b"v\0".as_ptr() as *mut u8);
+        put_number(name);
+    }
+}
+
+unsafe fn add_variable(name: u64, t: u64) {
+    *VARIABLE_NAME.add(VARIABLES) = name;
+    *VARIABLE_TYPE.add(VARIABLES) = t;
+    VARIABLES = VARIABLES + 1;
+}
+
+// A variable of this type, or of any type for 9. The result is its place + 1,
+// 0 if there is none
+unsafe fn find_variable(t: u64) -> usize {
+    let mut tries: u64 = 0;
+    while tries < 8 && VARIABLES > 0 {
+        let i: usize = random(VARIABLES as u64) as usize;
+        let mut last: usize = VARIABLES - 1;
+        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) { last = last - 1; }
+        if last == i && (t == 9 || *VARIABLE_TYPE.add(i) == t) { return i + 1; }
+        tries = tries + 1;
+    }
+    return 0;
+}
+
+// Functions. Each one only calls the ones with a higher number
+
+static mut FUNCTIONS: u64 = 4;
+static mut FUNCTION: u64 = 0;
+static mut FUNCTION_TYPE: *mut u64 = 0 as *mut u64;
+static mut FUNCTION_COUNT: *mut u64 = 0 as *mut u64;
+static mut PARAMETER_TYPE: *mut u64 = 0 as *mut u64;
+
+unsafe fn put_call(f: u64, depth: u64) {
+    let mut i: u64 = 0;
+    put(b"f\0".as_ptr() as *mut u8);
+    put_number(f);
+    put(b"(p, q\0".as_ptr() as *mut u8);
+    while i < *FUNCTION_COUNT.add(f as usize) {
+        put(b", \0".as_ptr() as *mut u8);
+        expression(*PARAMETER_TYPE.add((f * 8 + i) as usize), depth, 0);
+        i = i + 1;
+    }
+    put(b")\0".as_ptr() as *mut u8);
+}
+
+// Expressions
+
+unsafe fn put_literal(t: u64) {
+    let form: u64 = random(4);
+    if t == 4 {
+        put_one(b"false true  ".as_ptr() as *mut u8, 6, random(2));
+    } else if t == 2 {
+        if form == 0 {
+            put_one(b"b'x' b'\\n'b'\\''b'\\\\'b'\"' b',' b'\\0'".as_ptr() as *mut u8, 5, random(7));
+        } else {
+            put_number(random(256));
+        }
+    } else if form == 0 {
+        put_number(random(100));
+    } else if form == 1 {
+        put_number(random(0x7FFFFFFFFF) >> random(39));
+    } else if form == 2 {
+        put_number((1 << random(63)) - random(2));
+    } else {
+        put_number(random(8) * 2048 + 2046 + random(4));
+    }
+}
+
+// A number without its type, sometimes with ! or -
+unsafe fn put_free_literal(t: u64) {
+    let form: u64 = random(6);
+    if form == 0 { put(b"!\0".as_ptr() as *mut u8); }
+    if form == 1 && t == 1 { put(b"-\0".as_ptr() as *mut u8); }
+    put_literal(t);
+}
+
+unsafe fn put_memory(t: u64, depth: u64) {
+    if t == 0 {
+        put(b"*p.add((\0".as_ptr() as *mut u8);
+    } else if random(2) == 0 {
+        put(b"*q.add((\0".as_ptr() as *mut u8);
+    } else {
+        put(b"*(p as *mut u8).add((\0".as_ptr() as *mut u8);
+    }
+    expression(3, depth, 0);
+    put(b") & 7)\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_static(t: u64) {
+    put_one(b"SU64  SI64  SU8   SUSIZESBOOL ".as_ptr() as *mut u8, 6, t);
+}
+
+unsafe fn put_simple(t: u64, depth: u64) {
+    let form: u64 = random(10);
+    if form < 4 {
+        let v: usize = find_variable(t);
+        if v != 0 {
+            put_variable(*VARIABLE_NAME.add(v - 1));
+            return;
+        }
+    }
+    if form < 6 && depth > 0 && FUNCTION + 1 < FUNCTIONS {
+        let f: u64 = FUNCTION + 1 + random(FUNCTIONS - FUNCTION - 1);
+        if *FUNCTION_TYPE.add(f as usize) == t {
+            put_call(f, depth - 1);
+            return;
+        }
+    }
+    if form < 7 {
+        put_static(t);
+        return;
+    }
+    if form == 7 && depth > 0 && (t == 0 || t == 2) {
+        put_memory(t, depth - 1);
+        return;
+    }
+    if form == 8 && t == 2 {
+        put(b"*(b\"a\\0b\\\\\\\"c/;\\n#\".as_ptr() as *mut u8).add(\0".as_ptr() as *mut u8);
+        put_number(random(8));
+        put(b")\0".as_ptr() as *mut u8);
+        return;
+    }
+    if t == 4 {
+        put_literal(t);
+        return;
+    }
+    put(b"(\0".as_ptr() as *mut u8);
+    put_literal(t);
+    put(b" as \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b")\0".as_ptr() as *mut u8);
+}
+
+unsafe fn operands(t: u64, depth: u64, left: u64, right: u64, operator: *mut u8) {
+    if t != 4 && random(8) == 0 {
+        put_free_literal(t);
+        put(operator);
+        put_simple(t, depth);
+        return;
+    }
+    expression(t, depth, left);
+    put(operator);
+    if t != 4 && random(4) == 0 {
+        put_free_literal(t);
+    } else {
+        expression(t, depth, right);
+    }
+}
+
+unsafe fn put_operation(t: u64, depth: u64, p: u64) {
+    if p == 1 { operands(4, depth, 0, 1, b" || \0".as_ptr() as *mut u8); }
+    if p == 2 { operands(4, depth, 1, 2, b" && \0".as_ptr() as *mut u8); }
+    if p == 3 {
+        let form: u64 = random(6);
+        let mut operator: *mut u8 = b" == \0".as_ptr() as *mut u8;
+        if form == 1 { operator = b" != \0".as_ptr() as *mut u8; }
+        if form == 2 { operator = b" < \0".as_ptr() as *mut u8; }
+        if form == 3 { operator = b" > \0".as_ptr() as *mut u8; }
+        if form == 4 { operator = b" <= \0".as_ptr() as *mut u8; }
+        if form == 5 { operator = b" >= \0".as_ptr() as *mut u8; }
+        operands(random(5), depth, 3, 3, operator);
+    }
+    if p == 4 { operands(t, depth, 3, 4, b" | \0".as_ptr() as *mut u8); }
+    if p == 5 { operands(t, depth, 4, 5, b" ^ \0".as_ptr() as *mut u8); }
+    if p == 6 { operands(t, depth, 5, 6, b" & \0".as_ptr() as *mut u8); }
+    if p == 7 {
+        expression(t, depth, 6);
+        if random(2) == 0 { put(b" << \0".as_ptr() as *mut u8); } else { put(b" >> \0".as_ptr() as *mut u8); }
+        if t == 2 { put_number(random(8)); } else { put_number(random(64)); }
+    }
+    if p == 8 {
+        if random(2) == 0 {
+            operands(t, depth, 7, 8, b" + \0".as_ptr() as *mut u8);
+        } else {
+            operands(t, depth, 7, 8, b" - \0".as_ptr() as *mut u8);
+        }
+    }
+    if p == 9 {
+        let form: u64 = random(3);
+        if form == 0 {
+            operands(t, depth, 8, 9, b" * \0".as_ptr() as *mut u8);
+            return;
+        }
+        // Never divide by 0 or by -1
+        expression(t, depth, 8);
+        if form == 1 { put(b" / ((\0".as_ptr() as *mut u8); } else { put(b" % ((\0".as_ptr() as *mut u8); }
+        expression(t, depth, 0);
+        put(b") & 63 | 1)\0".as_ptr() as *mut u8);
+    }
+}
+
+// Write a value of type t. Parentheses are needed if its operator has a
+// precedence of min or less, and there are sometimes useless ones
+unsafe fn expression(t: u64, depth: u64, min: u64) {
+    let form: u64 = random(10);
+    if depth == 0 || form < 2 {
+        put_simple(t, depth);
+        return;
+    }
+    if form == 2 {
+        put(b"!\0".as_ptr() as *mut u8);
+        expression(t, depth - 1, 9);
+        return;
+    }
+    if form == 3 && t != 4 {
+        put(b"(\0".as_ptr() as *mut u8);
+        expression(random(5), depth - 1, 9);
+        put(b" as \0".as_ptr() as *mut u8);
+        put_type(t);
+        put(b")\0".as_ptr() as *mut u8);
+        return;
+    }
+    if form == 4 && t == 1 {
+        put(b"-\0".as_ptr() as *mut u8);
+        expression(t, depth - 1, 9);
+        return;
+    }
+    let mut p: u64 = 4 + random(6);
+    if t == 4 { p = 1 + random(6); }
+    let parentheses: bool = p <= min || random(10) == 0;
+    if parentheses { put(b"(\0".as_ptr() as *mut u8); }
+    put_operation(t, depth - 1, p);
+    if parentheses { put(b")\0".as_ptr() as *mut u8); }
+}
+
+// Statements
+
+static mut COUNTERS: u64 = 0;
+
+unsafe fn put_line(depth: u64) {
+    let mut i: u64 = 0;
+    put(b"\n\0".as_ptr() as *mut u8);
+    while i < 5 - depth {
+        put(b"    \0".as_ptr() as *mut u8);
+        i = i + 1;
+    }
+}
+
+unsafe fn put_let() {
+    let t: u64 = random(5);
+    let name: u64 = random(12);
+    put(b"let mut \0".as_ptr() as *mut u8);
+    put_variable(name);
+    put(b": \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b" = \0".as_ptr() as *mut u8);
+    if random(6) == 0 { put_free_literal(t); } else { expression(t, 3, 0); }
+    put(b";\0".as_ptr() as *mut u8);
+    add_variable(name, t);
+}
+
+unsafe fn put_block(depth: u64, in_loop: bool) {
+    let variables: usize = VARIABLES;
+    let mut n: u64 = 1 + random(4);
+    put(b" {\0".as_ptr() as *mut u8);
+    while n > 0 {
+        put_line(depth);
+        put_statement(depth, in_loop);
+        n = n - 1;
+    }
+    put_line(depth + 1);
+    put(b"}\0".as_ptr() as *mut u8);
+    VARIABLES = variables;
+}
+
+unsafe fn put_if(depth: u64, in_loop: bool) {
+    put(b"if \0".as_ptr() as *mut u8);
+    expression(4, 3, 0);
+    put_block(depth - 1, in_loop);
+    if random(3) == 0 {
+        put(b" else \0".as_ptr() as *mut u8);
+        put_if(depth, in_loop);
+    } else if random(2) == 0 {
+        put(b" else\0".as_ptr() as *mut u8);
+        put_block(depth - 1, in_loop);
+    }
+}
+
+unsafe fn put_while(depth: u64) {
+    let counter: u64 = COUNTERS;
+    COUNTERS = COUNTERS + 1;
+    put(b"let mut n\0".as_ptr() as *mut u8);
+    put_number(counter);
+    put(b": u64 = 0;\0".as_ptr() as *mut u8);
+    put_line(depth);
+    put(b"while n\0".as_ptr() as *mut u8);
+    put_number(counter);
+    put(b" < \0".as_ptr() as *mut u8);
+    put_number(1 + random(4));
+    if random(3) == 0 {
+        put(b" && \0".as_ptr() as *mut u8);
+        expression(4, 2, 2);
+    }
+    put(b" {\0".as_ptr() as *mut u8);
+    put_line(depth - 1);
+    put(b"n\0".as_ptr() as *mut u8);
+    put_number(counter);
+    put(b" = n\0".as_ptr() as *mut u8);
+    put_number(counter);
+    put(b" + 1;\0".as_ptr() as *mut u8);
+    put_line(depth - 1);
+    put(b"if true\0".as_ptr() as *mut u8);
+    put_block(depth - 2, true);
+    put_line(depth);
+    put(b"}\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_statement(depth: u64, in_loop: bool) {
+    let form: u64 = random(14);
+    if form < 3 {
+        let v: usize = find_variable(9);
+        if v != 0 {
+            put_variable(*VARIABLE_NAME.add(v - 1));
+            put(b" = \0".as_ptr() as *mut u8);
+            expression(*VARIABLE_TYPE.add(v - 1), 3, 0);
+            put(b";\0".as_ptr() as *mut u8);
+            return;
+        }
+    }
+    if form < 5 {
+        put_let();
+    } else if form < 8 && depth > 0 {
+        put_if(depth, in_loop);
+    } else if form < 10 && depth > 1 {
+        put_while(depth);
+    } else if form == 10 && in_loop {
+        put(b"if \0".as_ptr() as *mut u8);
+        expression(4, 2, 0);
+        if random(2) == 0 { put(b" { break; }\0".as_ptr() as *mut u8); } else { put(b" { continue; }\0".as_ptr() as *mut u8); }
+    } else if form == 11 && FUNCTION < FUNCTIONS {
+        put(b"if \0".as_ptr() as *mut u8);
+        expression(4, 2, 0);
+        put(b" { return \0".as_ptr() as *mut u8);
+        expression(*FUNCTION_TYPE.add(FUNCTION as usize), 2, 0);
+        put(b"; }\0".as_ptr() as *mut u8);
+    } else if form == 12 && FUNCTION + 1 < FUNCTIONS {
+        put_call(FUNCTION + 1 + random(FUNCTIONS - FUNCTION - 1), 2);
+        put(b";\0".as_ptr() as *mut u8);
+    } else {
+        let t: u64 = random(5);
+        if (t == 0 || t == 2) && random(2) == 0 { put_memory(t, 2); } else { put_static(t); }
+        put(b" = \0".as_ptr() as *mut u8);
+        expression(t, 3, 0);
+        put(b";\0".as_ptr() as *mut u8);
+    }
+}
+
+unsafe fn put_body() {
+    let mut n: u64 = 2 + random(6);
+    while n > 0 {
+        put_line(4);
+        put_let();
+        n = n - 1;
+    }
+    n = 1 + random(5);
+    while n > 0 {
+        put_line(4);
+        put_statement(4, false);
+        n = n - 1;
+    }
+}
+
+unsafe fn put_function() {
+    let mut i: u64 = 0;
+    VARIABLES = 0;
+    put(b"unsafe fn f\0".as_ptr() as *mut u8);
+    put_number(FUNCTION);
+    put(b"(p: *mut u64, q: *mut u8\0".as_ptr() as *mut u8);
+    while i < *FUNCTION_COUNT.add(FUNCTION as usize) {
+        let t: u64 = *PARAMETER_TYPE.add((FUNCTION * 8 + i) as usize);
+        put(b", mut \0".as_ptr() as *mut u8);
+        put_variable(100 + i);
+        put(b": \0".as_ptr() as *mut u8);
+        put_type(t);
+        add_variable(100 + i, t);
+        i = i + 1;
+    }
+    put(b") -> \0".as_ptr() as *mut u8);
+    put_type(*FUNCTION_TYPE.add(FUNCTION as usize));
+    put(b" {\0".as_ptr() as *mut u8);
+    put_body();
+    put(b"\n    return \0".as_ptr() as *mut u8);
+    expression(*FUNCTION_TYPE.add(FUNCTION as usize), 4, 0);
+    put(b";\n}\n\n\0".as_ptr() as *mut u8);
+}
+
+unsafe fn put_entry() {
+    let mut i: usize = 0;
+    VARIABLES = 0;
+    FUNCTION = 0;
+    put(b"unsafe fn entry() -> u64 {\n    let p: *mut u64 = syscall(222, 0, 4096, 3, 0x4022, -1 as i64 as u64, 0) as *mut u64;\n    let q: *mut u8 = p as *mut u8;\0".as_ptr() as *mut u8);
+    // No call and no return here, function 0 is called below
+    FUNCTIONS = 0;
+    put_body();
+    FUNCTIONS = 4;
+    put(b"\n    let mut k: usize = 0;\n    let mut h: u64 = \0".as_ptr() as *mut u8);
+    put_call(0, 2);
+    put(b" as u64 ^ SU64 ^ SI64 as u64 ^ SUSIZE as u64;\n    h = h ^ (SU8 as u64) << 9 ^ (SBOOL as u64) << 20;\0".as_ptr() as *mut u8);
+    while i < VARIABLES {
+        put(b"\n    h = (h ^ h << 7 ^ h >> 9) + \0".as_ptr() as *mut u8);
+        let mut last: usize = VARIABLES - 1;
+        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) { last = last - 1; }
+        put_variable(*VARIABLE_NAME.add(last));
+        put(b" as u64;\0".as_ptr() as *mut u8);
+        i = i + 1;
+    }
+    put(b"\n    while k < 8 {\n        h = (h ^ h << 5 ^ h >> 11) + *p.add(k);\n        k = k + 1;\n    }\n    *p = h;\n    syscall(64, 1, p as u64, 8, 0, 0, 0);\n    return 0;\n}\n\0".as_ptr() as *mut u8);
+}
+
+unsafe fn alloc(size: u64) -> *mut u8 {
+    // mmap, private and without a file
+    return syscall(222, 0, size, 3, 0x4022, -1 as i64 as u64, 0) as *mut u8;
+}
+
+unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
+    if argc != 2 { return 2; }
+    let text: *mut u8 = *argv.add(1);
+    let mut i: usize = 0;
+    let mut seed: u64 = 0;
+    while *text.add(i) != 0 {
+        seed = seed * 10 + (*text.add(i) - b'0') as u64;
+        i = i + 1;
+    }
+    RANDOM = (seed + 1) * 0x9E3779B97F4A7C15;
+    OUTPUT = alloc(0x4000000);
+    VARIABLE_NAME = alloc(0x10000) as *mut u64;
+    VARIABLE_TYPE = alloc(0x10000) as *mut u64;
+    FUNCTION_TYPE = alloc(4096) as *mut u64;
+    FUNCTION_COUNT = FUNCTION_TYPE.add(16);
+    PARAMETER_TYPE = FUNCTION_TYPE.add(32);
+    i = 0;
+    while i < 32 {
+        *PARAMETER_TYPE.add(i) = random(5);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 {
+        *FUNCTION_TYPE.add(i) = random(5);
+        *FUNCTION_COUNT.add(i) = random(7);
+        i = i + 1;
+    }
+    put(b"static mut SU64: u64 = 0xFEDCBA9876543210;\nstatic mut SI64: i64 = 7;\nstatic mut SU8: u8 = 200;\nstatic mut SUSIZE: usize = 3;\nstatic mut SBOOL: bool = true;\n\n\0".as_ptr() as *mut u8);
+    while FUNCTION < FUNCTIONS {
+        put_function();
+        FUNCTION = FUNCTION + 1;
+    }
+    put_entry();
+    if syscall(64, 1, OUTPUT as u64, SIZE as u64, 0, 0, 0) != SIZE as i64 { return 1; }
+    return 0;
+}

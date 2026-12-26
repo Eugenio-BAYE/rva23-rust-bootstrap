@@ -1,0 +1,25 @@
+fn entry() -> u64 { return true; }
+fn entry() -> u64 { let a: u8 = 1; return a; }
+fn entry() -> u64 { let u: u64 = 1; let p: *mut u64 = u; return 1; }
+fn entry() -> u64 { return x; }
+fn entry() -> u64 { f(1); return 1; }
+fn f(a: u64) { } fn entry() -> u64 { f(); return 1; }
+fn f(a: u64) { } fn entry() -> u64 { f(1, 2); return 1; }
+fn f() { } fn f() { } fn entry() { }
+fn entry() -> u64 { 1 = 2; return 1; }
+fn entry() -> u64 { break; }
+fn entry() -> u64 { if 1 { } return 1; }
+fn entry() -> u64 { return 12ab; }
+fn entry() -> u64 { return 1 +; }
+fn entry() -> u64 { return 1 }
+fn entry() -> u64 { let let: u8 = 1; return 1; }
+fn entry() -> u64 { return 1;
+fn entry() -> u64 { }
+fn entry() -> u64 { if 1 == 1 { return 1; } }
+fn entry() -> u64 { while true { return 1; } }
+fn entry() -> u64 { let a: u8 = 300; return 1; }
+fn entry() -> u64 { let a: u8 = 1; if a == 256 { } return 1; }
+fn entry() -> u64 { let a: u8 = -1; return 1; }
+fn entry() -> u64 { let a: i64 = 9223372036854775808; return 1; }
+fn entry() -> u64 { return 18446744073709551616; }
+static mut A: u8 = 256; fn entry() { }

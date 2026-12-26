@@ -1,0 +1,102 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# Test the whole chain. Usage: tests/run.sh [number of random programs] [first]
+# Needs qemu-riscv64, and rustc as a reference.
+
+count=${1:-200}
+first=${2:-1}
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work" || exit 1
+ulimit -f 100000 # no file above 100 MB
+ulimit -c 0
+failures=0
+
+small() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; } # only RV64I + C
+run() { timeout 10 qemu-riscv64 "$@"; }
+
+check() { # check "text" command...
+    local text=$1
+    shift
+    if "$@"; then echo "ok    $text"; else echo "WRONG $text"; failures=$((failures + 1)); fi
+}
+
+echo "== Chain from hex0"
+small "$root/hex0_riscv64c" "$root/hex0_riscv64c.hex0" hex0
+small ./hex0 "$root/hex1_riscv64c.hex0" hex1
+small ./hex1 "$root/hex2_riscv64c.hex1" hex2
+small ./hex2 "$root/catm_riscv64c.hex2" catm
+small ./hex2 "$root/M0_riscv64c.hex2" M0
+small ./catm rust0.M1 "$root/riscv64c_defs.M1" "$root/rust0_riscv64c.M1"
+small ./M0 rust0.M1 rust0.x
+small ./catm rust0.hex2 "$root/elf_riscv64c.hex2" rust0.x
+small ./hex2 rust0.hex2 rust0
+for tool in hex0 hex1 hex2 catm M0 rust0; do
+    check "$tool is the file of the repository" cmp -s $tool "$root/${tool}_riscv64c"
+done
+
+echo "== rust1"
+small ./rust0 "$root/rust1.rs" rust1.M1
+small ./M0 rust1.M1 rust1.x
+small ./catm rust1.hex2 "$root/elf_riscv64c.hex2" rust1.x
+small ./hex2 rust1.hex2 rust1_a
+timeout 60 qemu-riscv64 ./rust1_a "$root/rust1.rs" rust1
+run ./rust1 "$root/rust1.rs" rust1_c
+check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
+
+# reference source output: compile a program for rust1 with rustc
+reference() {
+    { echo '#![allow(warnings, arithmetic_overflow)]'; cat "$1" "$root/tests/host.rs"; echo "$3"; } > "$2.host.rs"
+    rustc --crate-name reference --edition 2021 -C overflow-checks=off -C debuginfo=0 -o "$2" "$2.host.rs"
+}
+arguments='fn main() {
+    let mut a: Vec<*mut u8> = std::env::args().map(|x| (x + "\0").leak().as_mut_ptr()).collect();
+    let n = a.len() as u64;
+    a.push(std::ptr::null_mut());
+    std::process::exit(unsafe { entry(n, a.as_mut_ptr()) } as i32)
+}'
+reference "$root/rust1.rs" rust1_host "$arguments"
+./rust1_host "$root/rust1.rs" rust1_d
+check "rust1 made by rustc gives the same file" cmp -s rust1 rust1_d
+
+echo "== Wrong programs"
+while IFS= read -r line; do
+    printf '%s' "$line" > wrong.rs
+    run ./rust1 wrong.rs wrong 2> /dev/null
+    [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
+done < "$root/tests/errors.txt"
+echo "$(wc -l < "$root/tests/errors.txt") programs"
+
+echo "== Programs with a known result"
+while read -r want line; do
+    printf '%s' "$line" > right.rs
+    rm -f right
+    run ./rust1 right.rs right && run ./right
+    got=$?
+    [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
+done < "$root/tests/results.txt"
+echo "$(wc -l < "$root/tests/results.txt") programs"
+
+echo "== $count random programs"
+run ./rust1 "$root/tests/generate.rs" generate
+one() {
+    run ./generate "$1" > "$1.rs" || { echo "WRONG $1: generate"; return; }
+    run ./rust1 "$1.rs" "$1.out" 2> "$1.err" || { echo "WRONG $1: rust1: $(cat "$1.err")"; return; }
+    reference "$1.rs" "$1.ref" 'fn main() { unsafe { entry(); } }' 2> "$1.err" || { echo "WRONG $1: rustc: $(grep -m1 -A6 ^error "$1.err")"; return; }
+    run "./$1.out" > "$1.a"
+    "./$1.ref" > "$1.b"
+    if [ "$(stat -c %s "$1.b")" = 8 ] && cmp -s "$1.a" "$1.b"; then echo "ok $1"; else echo "WRONG $1: different result"; fi
+    rm -f "$1".*
+}
+export -f one run reference
+export root
+seq "$first" $((first + count - 1)) | xargs -P "$(nproc)" -I{} bash -c 'one {}' > results
+grep WRONG results | head -20
+good=$(grep -c '^ok' results)
+echo "$good of $count give the same result as rustc"
+failures=$((failures + count - good))
+
+if [ $failures = 0 ]; then echo "ALL OK"; else echo "$failures WRONG"; exit 1; fi

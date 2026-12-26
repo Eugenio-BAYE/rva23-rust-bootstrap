@@ -1,0 +1,10 @@
+7 fn entry() -> u64 { return ((((((((7)))))))); }
+6 static mut A: u64 = 5; unsafe fn entry() -> u64 { A = A + 1; return A; }
+204 fn f(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 { return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8; } fn entry() -> u64 { return f(1, 2, 3, 4, 5, 6, 7, 8); }
+1 fn entry() -> u64 { if 1 == 1 { return 1; } else { return 2; } }
+15 fn entry() -> u64 { return 18446744073709551615 >> 60; }
+3 fn entry() -> u64 { let a: i64 = -9223372036854775808; if a < 0 { return 3; } return 4; }
+3 fn entry() -> u64 { let a: u8 = 255; if a == !0 && !0 == a { return 3; } return 4; }
+127 fn entry() -> u64 { let a: u8 = !0 >> 1; return a as u64; }
+63 fn entry() -> u64 { return -1 as i64 as u64 >> 58; }
+9 static mut A: u8 = 0; unsafe fn at(s: *mut u8) -> *mut u8 { return s; } unsafe fn entry() -> u64 { let p: *mut u8 = syscall(222, 0, 4096, 3, 34, -1 as i64 as u64, 0) as *mut u8; *p.add((*at(b"\0abcd".as_ptr() as *mut u8)) as usize) = *at(b"\tefghijklmn".as_ptr() as *mut u8) + *at(b"\0".as_ptr() as *mut u8); return *p as u64; }
