@@ -13,14 +13,13 @@
 #   values: numbers below 2^31 (capital letters in 0x), true, false, name,
 #   name(value, ...), (value), !value, *pointer, pointer.add(value),
 #   value as type, b'c', b"text".as_ptr(), with \n \t \r \0 \\ \' \",
-#   + - << >> & ^ | == != < > <= >=
-#   && ||
+#   + - << >> & ^ | == != < > <= >= && ||
 #   syscall(number, 6 values) -> i64 calls Linux
 # The program starts with entry(argc: u64, argv: *mut *mut u8), its value is
-# the exit code. Types are used
-# to choose signed or unsigned code, a wrong one is not reported. Overflow is
-# not detected. In *pointer = value, the pointer is computed before the value. Keywords and type names cannot be used as names. The input is
-# read twice.
+# the exit code. The input is read twice.
+# Limits: types only choose signed or unsigned code, a wrong one is not
+# reported. Overflow is not detected. In *pointer = value, the pointer is
+# computed before the value. Keywords and type names cannot be used as names.
 
 # Generated code: the result is in a0, s0 is the frame. A variable is pushed on
 # the stack at its let, and removed at the end of its block. Labels are numbers.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// Compile with rust0, M0 and hex2. Usage: sha256 file: print the SHA-256 of a file, like sha256sum
+// sha256 for rust0. Usage: sha256 file
+
 static mut K: *mut u64 = 0 as *mut u64;
 static mut H: *mut u64 = 0 as *mut u64;
 static mut W: *mut u64 = 0 as *mut u64;
