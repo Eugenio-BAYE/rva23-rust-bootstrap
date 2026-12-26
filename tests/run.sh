@@ -100,6 +100,37 @@ good=$(grep -c '^ok' results)
 echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
+echo "== rust2"
+cat "$root"/rust2/{memory,names,lexer,main}.rs > rust2.rs
+check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
+reference rust2.rs rust2_host "$arguments"
+check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
+while IFS= read -r line; do
+    printf '%s' "$line" > wrong.rs
+    run ./rust2 tokens wrong.rs > /dev/null 2>&1
+    [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
+done <<'END'
+fn f() { (1, 2 }
+fn f() { 1
+}
+"abc
+"abc\
+'\n
+b'a
+r#"abc"
+br##"abc"#
+/* a /* b */
+'1
+fn \ f
+`a`
+END
+core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
+if [ -d "$core" ]; then
+    check "same tokens as rustc in the sources of core" "$root/tests/lexer.sh" rust2 "$core" "$root/tests/rare_tokens.rs"
+else
+    echo "      no sources of core here, rust2 is not compared with rustc"
+fi
+
 echo "== rust1 made by rust0"
 wait $slow
 check "same file as the rust1 of the tests above" cmp -s rust1 rust1_b

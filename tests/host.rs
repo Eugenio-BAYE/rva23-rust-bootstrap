@@ -7,6 +7,8 @@
 unsafe extern "C" {
     #[link_name = "openat"]
     fn host_open(directory: i32, path: *const u8, flags: i32, mode: u32) -> i32;
+    #[link_name = "close"]
+    fn host_close(fd: i32) -> i32;
     #[link_name = "read"]
     fn host_read(fd: i32, to: *mut u8, size: usize) -> isize;
     #[link_name = "write"]
@@ -19,6 +21,7 @@ unsafe fn syscall(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64
     unsafe {
         match n {
             56 => host_open(a as i32, b as *const u8, c as i32, d as u32) as i64,
+            57 => host_close(a as i32) as i64,
             63 => host_read(a as i32, b as *mut u8, c as usize) as i64,
             64 => host_write(a as i32, b as *const u8, c as usize) as i64,
             93 => std::process::exit(a as i32),

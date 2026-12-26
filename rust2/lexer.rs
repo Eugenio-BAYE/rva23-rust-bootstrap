@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Cut a source file in tokens. Comments and spaces are removed. A symbol is
+// always one character: for "<<=", the parser looks if the tokens touch.
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Name,
+    // r#name
+    RawName,
+    // 'name
+    Lifetime,
+    Integer,
+    Float,
+    // 'c' and b'c'
+    Character,
+    Byte,
+    // "text", b"text" and c"text", also with r
+    Text,
+    ByteText,
+    CText,
+    Symbol,
+    // ( [ { and ) ] }
+    Open,
+    Close,
+    End,
+}
+
+struct Token {
+    kind: Kind,
+    // Place in the file
+    start: u32,
+    end: u32,
+    // Number of a name or of a lifetime without ', the character of a symbol, or
+    // for Open and Close, the place of the other one in the tokens
+    value: u32,
+}
+
+static mut TOKENS: *mut Token = 0 as *mut Token;
+static mut TOKENS_COUNT: usize = 0;
+
+struct Lexer<'a> {
+    path: *mut u8,
+    text: &'a [u8],
+    at: usize,
+    // Last Open token without its Close, + 1. 0 if there is none
+    open: usize,
+}
+
+fn is_digit(c: u8) -> bool {
+    return c >= b'0' && c <= b'9';
+}
+
+// Letters outside ASCII are accepted without a check
+fn starts_name(c: u8) -> bool {
+    return match c { b'a'..=b'z' | b'A'..=b'Z' | b'_' | 128..=255 => true, _ => false };
+}
+
+fn is_in_name(c: u8) -> bool {
+    return starts_name(c) || is_digit(c);
+}
+
+impl<'a> Lexer<'a> {
+    // A character further in the file, 0 after the end
+    fn peek(&self, n: usize) -> u8 {
+        if self.at + n < self.text.len() { self.text[self.at + n] } else { 0 }
+    }
+
+    unsafe fn fail(&self, message: &[u8]) {
+        let mut line: u64 = 1;
+        let mut i: usize = 0;
+        while i < self.at && i < self.text.len() {
+            if self.text[i] == b'\n' { line += 1; }
+            i += 1;
+        }
+        flush();
+        put(bytes(self.path, length(self.path)));
+        put(b":");
+        put_number(line);
+        put(b": ");
+        put(message);
+        put(b"\n");
+        write(2, &OUTPUT[..OUTPUT_SIZE]);
+        exit(1);
+    }
+
+    // Size of the space at this place, 0 if there is none
+    fn space_size(&self) -> usize {
+        match self.peek(0) {
+            b' ' | 9..=13 => 1,
+            // U+0085
+            0xC2 => if self.peek(1) == 0x85 { 2 } else { 0 },
+            // U+200E, U+200F, U+2028 and U+2029
+            0xE2 => {
+                let c = self.peek(2);
+                if self.peek(1) == 0x80 && (c == 0x8E || c == 0x8F || c == 0xA8 || c == 0xA9) { 3 } else { 0 }
+            }
+            _ => 0,
+        }
+    }
+
+    // Comments with /* can be inside each other
+    unsafe fn skip_comment(&mut self) {
+        let mut depth: u64 = 0;
+        loop {
+            if self.at >= self.text.len() { self.fail(b"comment without end"); }
+            if self.peek(0) == b'/' && self.peek(1) == b'*' {
+                depth += 1;
+                self.at += 2;
+            } else if self.peek(0) == b'*' && self.peek(1) == b'/' {
+                depth -= 1;
+                self.at += 2;
+                if depth == 0 { return; }
+            } else {
+                self.at += 1;
+            }
+        }
+    }
+
+    unsafe fn skip_spaces(&mut self) {
+        loop {
+            let space = self.space_size();
+            if space > 0 {
+                self.at += space;
+            } else if self.peek(0) == b'/' && self.peek(1) == b'/' {
+                while self.at < self.text.len() && self.peek(0) != b'\n' { self.at += 1; }
+            } else if self.peek(0) == b'/' && self.peek(1) == b'*' {
+                self.skip_comment();
+            } else {
+                return;
+            }
+        }
+    }
+
+    // The first line can be #!, for a script
+    unsafe fn skip_first_line(&mut self) {
+        if self.peek(0) == 0xEF && self.peek(1) == 0xBB && self.peek(2) == 0xBF { self.at = 3; }
+        if self.peek(0) != b'#' || self.peek(1) != b'!' { return; }
+        let start = self.at;
+        self.at += 2;
+        self.skip_spaces();
+        if self.peek(0) == b'[' {
+            self.at = start;
+            return;
+        }
+        self.at = start;
+        while self.at < self.text.len() && self.peek(0) != b'\n' { self.at += 1; }
+    }
+
+    // Nothing is skipped if there is no name
+    fn skip_name(&mut self) {
+        while is_in_name(self.peek(0)) && self.space_size() == 0 { self.at += 1; }
+    }
+
+    // After the first " or '
+    unsafe fn skip_text(&mut self, end: u8) {
+        while self.peek(0) != end {
+            if self.at >= self.text.len() { self.fail(b"text without end"); }
+            if self.peek(0) == b'\\' { self.at += 1; }
+            self.at += 1;
+        }
+        self.at += 1;
+    }
+
+    // At the first # or " of a raw text
+    unsafe fn skip_raw_text(&mut self) {
+        let mut count: usize = 0;
+        while self.peek(0) == b'#' {
+            count += 1;
+            self.at += 1;
+        }
+        self.at += 1;
+        loop {
+            if self.at >= self.text.len() { self.fail(b"text without end"); }
+            let c = self.peek(0);
+            self.at += 1;
+            if c == b'"' {
+                let mut n: usize = 0;
+                while n < count && self.peek(n) == b'#' { n += 1; }
+                if n == count {
+                    self.at += count;
+                    return;
+                }
+            }
+        }
+    }
+
+    // True for " and for # that are followed by "
+    fn is_raw_text(&self, from: usize) -> bool {
+        let mut n = from;
+        while self.peek(n) == b'#' { n += 1; }
+        return self.peek(n) == b'"';
+    }
+
+    fn skip_digits(&mut self) {
+        while is_digit(self.peek(0)) || self.peek(0) == b'_' { self.at += 1; }
+    }
+
+    // True if e is followed by a number
+    fn is_exponent(&self) -> bool {
+        if self.peek(0) != b'e' && self.peek(0) != b'E' { return false; }
+        let mut n: usize = 1;
+        if self.peek(1) == b'+' || self.peek(1) == b'-' { n = 2; }
+        while self.peek(n) == b'_' { n += 1; }
+        return is_digit(self.peek(n));
+    }
+
+    fn number(&mut self) -> Kind {
+        let mut kind = Kind::Integer;
+        let base = self.peek(1);
+        if self.peek(0) == b'0' && (base == b'x' || base == b'o' || base == b'b') {
+            // The digits and the type after them
+            self.skip_name();
+            return kind;
+        }
+        self.skip_digits();
+        // 1..2 and 1.max(2) start with an integer
+        if self.peek(0) == b'.' && self.peek(1) != b'.' && !starts_name(self.peek(1)) {
+            kind = Kind::Float;
+            self.at += 1;
+            if is_digit(self.peek(0)) { self.skip_digits(); }
+        }
+        if self.is_exponent() {
+            kind = Kind::Float;
+            self.at += 2;
+            self.skip_digits();
+        }
+        self.skip_name();
+        return kind;
+    }
+
+    // Size of the character at this place, in UTF-8
+    fn character_size(&self, n: usize) -> usize {
+        match self.peek(n) { 0xC0..=0xDF => 2, 0xE0..=0xEF => 3, 0xF0..=0xFF => 4, _ => 1 }
+    }
+
+    // 'c' or 'name
+    unsafe fn quote(&mut self) -> Kind {
+        let is_character = self.peek(1) == b'\\' || self.peek(1 + self.character_size(1)) == b'\'';
+        self.at += 1;
+        if is_character {
+            self.skip_text(b'\'');
+            return Kind::Character;
+        }
+        if self.peek(0) == b'r' && self.peek(1) == b'#' { self.at += 2; }
+        if !starts_name(self.peek(0)) { self.fail(b"name expected after '"); }
+        self.skip_name();
+        return Kind::Lifetime;
+    }
+
+    // A name, or a text with letters before it
+    unsafe fn word(&mut self) -> Kind {
+        let first = self.peek(0);
+        let second = self.peek(1);
+        if first == b'r' && self.is_raw_text(1) {
+            self.at += 1;
+            self.skip_raw_text();
+            return Kind::Text;
+        }
+        if first == b'r' && second == b'#' && starts_name(self.peek(2)) {
+            self.at += 2;
+            self.skip_name();
+            return Kind::RawName;
+        }
+        if first == b'b' && second == b'\'' {
+            self.at += 2;
+            self.skip_text(b'\'');
+            return Kind::Byte;
+        }
+        if first == b'b' || first == b'c' {
+            let kind = if first == b'b' { Kind::ByteText } else { Kind::CText };
+            if second == b'"' {
+                self.at += 2;
+                self.skip_text(b'"');
+                return kind;
+            }
+            if second == b'r' && self.is_raw_text(2) {
+                self.at += 2;
+                self.skip_raw_text();
+                return kind;
+            }
+        }
+        self.skip_name();
+        return Kind::Name;
+    }
+
+    // Link the brackets two by two. Until its Close, value of an Open is the one
+    // before it, + 1
+    unsafe fn bracket(&mut self, c: u8) -> Kind {
+        self.at += 1;
+        if c == b'(' || c == b'[' || c == b'{' { return Kind::Open; }
+        if self.open == 0 { self.fail(b"bracket without start"); }
+        let first = self.text[(*TOKENS.add(self.open - 1)).start as usize];
+        let right = match first { b'(' => b')', b'[' => b']', _ => b'}' };
+        if c != right { self.fail(b"wrong bracket"); }
+        return Kind::Close;
+    }
+
+    unsafe fn token(&mut self) -> Kind {
+        let c = self.peek(0);
+        if is_digit(c) { return self.number(); }
+        if starts_name(c) { return self.word(); }
+        match c {
+            b'\'' => self.quote(),
+            b'"' => {
+                self.at += 1;
+                self.skip_text(b'"');
+                Kind::Text
+            }
+            b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.bracket(c),
+            b';' | b',' | b'.' | b'@' | b'#' | b'~' | b'?' | b':' | b'$' | b'=' | b'!' | b'<' | b'>' | b'-' | b'&' | b'|' | b'+' | b'*' | b'/' | b'^' | b'%' => {
+                self.at += 1;
+                Kind::Symbol
+            }
+            _ => {
+                self.fail(b"unknown character");
+                Kind::End
+            }
+        }
+    }
+
+    unsafe fn value(&mut self, kind: Kind, start: usize) -> u32 {
+        match kind {
+            Kind::Name => name_number(&self.text[start..self.at]),
+            Kind::RawName => name_number(&self.text[start + 2..self.at]),
+            Kind::Lifetime => {
+                let raw = self.text[start + 1] == b'r' && self.at > start + 2 && self.text[start + 2] == b'#';
+                name_number(&self.text[start + (if raw { 3 } else { 1 })..self.at])
+            }
+            Kind::Symbol => self.text[start] as u32,
+            Kind::Open => {
+                let before = self.open;
+                self.open = TOKENS_COUNT + 1;
+                before as u32
+            }
+            Kind::Close => {
+                let other = self.open - 1;
+                self.open = (*TOKENS.add(other)).value as usize;
+                (*TOKENS.add(other)).value = TOKENS_COUNT as u32;
+                other as u32
+            }
+            _ => 0,
+        }
+    }
+
+    // Add all the tokens of the file to TOKENS, then End
+    unsafe fn all(&mut self) {
+        self.skip_first_line();
+        loop {
+            self.skip_spaces();
+            let start = self.at;
+            let is_end = start >= self.text.len();
+            let kind = if is_end { Kind::End } else { self.token() };
+            match kind {
+                // A type can follow, like after a number
+                Kind::Character | Kind::Byte | Kind::Text | Kind::ByteText | Kind::CText => self.skip_name(),
+                _ => { }
+            }
+            if self.at > self.text.len() { self.fail(b"text without end"); }
+            if is_end && self.open != 0 { self.fail(b"bracket without end"); }
+            let value = self.value(kind, start);
+            *TOKENS.add(TOKENS_COUNT) = Token { kind, start: start as u32, end: self.at as u32, value };
+            TOKENS_COUNT += 1;
+            if is_end { return; }
+        }
+    }
+}
