@@ -426,7 +426,13 @@ unsafe fn find_path(
             meaning = definition(meaning).parent;
         } else if name != K_SELF {
             let binding = find_binding(meaning, if i + 1 == end { space } else { TYPES }, name);
-            meaning = if binding == 0 {
+            // use a::b only takes what it can see: b can be a public function and also a
+            // private module
+            let is_hidden_import = binding != 0
+                && is_use
+                && i + 1 == end
+                && !is_visible((*BINDINGS.add(binding as usize)).visibility, module);
+            meaning = if binding == 0 || is_hidden_import {
                 0
             } else {
                 bound_definition(binding)
@@ -513,8 +519,11 @@ unsafe fn resolve_import(import: u32) -> bool {
         return true;
     }
     let mut changed = false;
-    let mut space: u32 = 0;
-    while space < 3 {
+    // use a::{self} takes the module a, but not a function or a macro with the same name
+    let is_module_only = (*STEPS.add(i.end - 1)).name == K_SELF;
+    let spaces_end = if is_module_only { TYPES + 1 } else { 3 };
+    let mut space: u32 = if is_module_only { TYPES } else { 0 };
+    while space < spaces_end {
         let meaning = find_path(i.first, i.end, i.module, space, i.scope, true);
         if meaning != 0 {
             let old = find_binding(i.module, space, i.name);
