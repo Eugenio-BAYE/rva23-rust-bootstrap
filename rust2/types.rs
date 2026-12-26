@@ -1237,6 +1237,19 @@ unsafe fn parameter_type(parameter: u32, item: u32) -> u32 {
     };
 }
 
+// A in const NAME: A, or in static NAME: A
+unsafe fn written_type(item: u32) -> u32 {
+    let is_constant = tree(item).kind == Node::Constant;
+    return child(
+        item,
+        if is_constant {
+            CONSTANT_TYPE
+        } else {
+            STATIC_TYPE
+        },
+    );
+}
+
 // The type T, for the parameter T in the source
 unsafe fn parameter_as_type(parameter: u32) -> u32 {
     return simple_type(Is::Parameter, tree(parameter).other, tree(parameter).value);

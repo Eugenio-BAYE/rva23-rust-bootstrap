@@ -886,8 +886,8 @@ impl Copier {
         while t < end {
             if is_symbol(t, b'$') {
                 t += 1;
-                let token_info =
-                    token(found(self.current(self.find(token(t).value))).start as usize);
+                let found_number = self.current(self.find(token(t).value));
+                let token_info = token(found(found_number).start as usize);
                 add_all_text(if token_info.kind == Kind::Name {
                     name_text(token_info.value)
                 } else {

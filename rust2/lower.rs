@@ -307,20 +307,8 @@ unsafe fn value_type_of(number: u32) -> u32 {
     let node = tree(i.item);
     let is_constant = node.kind == Node::Constant || node.kind == Node::Static;
     if is_constant {
-        return concrete(
-            type_from(
-                child(
-                    i.item,
-                    if node.kind == Node::Constant {
-                        CONSTANT_TYPE
-                    } else {
-                        STATIC_TYPE
-                    },
-                ),
-                i.item,
-            ),
-            i.arguments,
-        );
+        let value_type = type_from(written_type(i.item), i.item);
+        return concrete(value_type, i.arguments);
     }
     let needs_its_length =
         *VALUE_ITEMS.add(i.item as usize) != 0 && *IS_PROMOTED.add(i.item as usize) == 0;
@@ -616,14 +604,14 @@ unsafe fn call_location(t: u32) -> u64 {
     if *name == 0 {
         *name = new_text(text_of_path(path));
     }
-    let name_offset = field_offset(kind, 0, field_number(kind, name_number(b"filename")));
+    let name_offset = offset_by_name(kind, b"filename");
     let name_at = memory.add(name_offset as usize);
     write_number(name_at, *name, 8);
     write_number(name_at.add(8), length(path) as u64, 8);
     let line = line_of(file, place);
-    let line_offset = field_offset(kind, 0, field_number(kind, name_number(b"line")));
+    let line_offset = offset_by_name(kind, b"line");
     write_number(memory.add(line_offset as usize), line as u64, 4);
-    let column_offset = field_offset(kind, 0, field_number(kind, name_number(b"col")));
+    let column_offset = offset_by_name(kind, b"col");
     write_number(
         memory.add(column_offset as usize),
         column_of(file, place, line),
@@ -631,6 +619,12 @@ unsafe fn call_location(t: u32) -> u64 {
     );
     *known = memory as u64;
     return *known;
+}
+
+// Place of a field in a struct, from its name
+unsafe fn offset_by_name(kind: u32, name: &[u8]) -> u64 {
+    let number = field_number(kind, name_number(name));
+    return field_offset(kind, 0, number);
 }
 
 fn flag_of_name(name: u32) -> u8 {
@@ -3714,10 +3708,10 @@ unsafe fn patterns_count(first: u32) -> u32 {
 
 // If a pattern takes a mutable reference
 unsafe fn pattern_changes(pattern: u32) -> bool {
-    let changes_type = tree(pattern).kind == Node::PatternName
-        && *BORROW.add(pattern as usize) != 0
-        && type_(known(*BORROW.add(pattern as usize))).subject != 0;
-    if changes_type {
+    let borrow = *BORROW.add(pattern as usize);
+    let is_borrowed_name = tree(pattern).kind == Node::PatternName && borrow != 0;
+    let is_borrowed_mut = is_borrowed_name && type_(known(borrow)).subject != 0;
+    if is_borrowed_mut {
         return true;
     }
     let mut current = tree(pattern).first;

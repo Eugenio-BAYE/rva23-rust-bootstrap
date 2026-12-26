@@ -795,6 +795,16 @@ unsafe fn function_pointer(t: u32) -> u32 {
     return new_type(Is::FunctionPointer, 0, 0, start);
 }
 
+// Type of a parameter in a signature, or 0 if the signature does not say it
+unsafe fn parameter_hope(signature: u32, index: u32) -> u32 {
+    if signature == 0 {
+        return 0;
+    }
+    let parameters = known(part(signature, SIGNATURE_PARAMETERS));
+    let is_known = type_(parameters).is == Is::Tuple && index < type_(parameters).count;
+    return if is_known { part(parameters, index) } else { 0 };
+}
+
 // What the use of a closure says about it. parameters is a tuple, or 0
 struct WantedSignature {
     parameters: u32,
@@ -1958,12 +1968,8 @@ impl Body {
             if has_written_type {
                 t = self.type_in(child(parameter, PARAMETER_TYPE));
             }
-            let has_hope = signature != 0
-                && type_(known(part(signature, SIGNATURE_PARAMETERS))).is == Is::Tuple
-                && index < type_(known(part(signature, SIGNATURE_PARAMETERS))).count;
-            if has_hope {
-                let parameter_types = known(part(signature, SIGNATURE_PARAMETERS));
-                let hope = part(parameter_types, index);
+            let hope = parameter_hope(signature, index);
+            if hope != 0 {
                 if t == 0 {
                     t = hope;
                 } else {
@@ -3276,17 +3282,8 @@ unsafe fn infer_item(function: u32) {
             module,
             result: 0,
         };
-        body.value_as(
-            constant,
-            body.type_in(child(
-                function,
-                if tree(function).kind == Node::Constant {
-                    CONSTANT_TYPE
-                } else {
-                    STATIC_TYPE
-                },
-            )),
-        );
+        let written = written_type(function);
+        body.value_as(constant, body.type_in(written));
     }
     end_variables(crate_of(module).edition);
     find_captures(if constant == 0 {

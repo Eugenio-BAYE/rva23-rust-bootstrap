@@ -538,11 +538,8 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_ASSERT => emit_assert(macro_info.owner, open, call),
         K_CFG => {
             let mut parser = new_parser(open + 1, 2021);
-            emit(if parser.condition(definition(module).owner) {
-                b"true"
-            } else {
-                b"false"
-            });
+            let is_condition_true = parser.condition(definition(module).owner);
+            emit(if is_condition_true { b"true" } else { b"false" });
         }
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
         K_STRINGIFY => add_text_token(Kind::Text, tokens_text(open + 1, close)),

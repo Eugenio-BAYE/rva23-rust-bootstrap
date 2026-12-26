@@ -569,33 +569,23 @@ unsafe fn use_value(v: u32) {
     use_plain_value(v);
 }
 
+// To read a value that can be copied, a reference is enough
+unsafe fn mode_of_use(v: u32) -> u32 {
+    let is_copied = is_copy(*TREE_TYPES.add(v as usize));
+    return if is_copied { BY_REFERENCE } else { BY_COPY };
+}
+
 // Without the changes of type
 unsafe fn use_plain_value(v: u32) {
     let node = tree(v);
     match node.kind {
         Node::ValuePath | Node::FieldValue | Node::TupleField | Node::Index => {
-            use_other(
-                v,
-                0,
-                if is_copy(*TREE_TYPES.add(v as usize)) {
-                    BY_REFERENCE
-                } else {
-                    BY_COPY
-                },
-            );
+            use_other(v, 0, mode_of_use(v));
             return;
         }
         Node::Unary => {
             if node.value as u8 == b'*' {
-                use_other(
-                    v,
-                    0,
-                    if is_copy(*TREE_TYPES.add(v as usize)) {
-                        BY_REFERENCE
-                    } else {
-                        BY_COPY
-                    },
-                );
+                use_other(v, 0, mode_of_use(v));
                 return;
             }
         }

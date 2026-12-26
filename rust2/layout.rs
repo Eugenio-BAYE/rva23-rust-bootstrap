@@ -288,15 +288,15 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, rules: &Orde
     while i < count {
         push(i as u32);
         let mut place = i;
-        while i < ordered
-            && place > 0
-            && is_before(
-                layout(*STACK.add(start + i)),
-                layout(*STACK.add(start + *STACK.add(order + place - 1) as usize)),
-                rules,
-            )
-        {
-            *STACK.add(order + place) = *STACK.add(order + place - 1);
+        // Move the fields that must be after this one
+        while i < ordered && place > 0 {
+            let before = *STACK.add(order + place - 1);
+            let own_layout = layout(*STACK.add(start + i));
+            let layout_before = layout(*STACK.add(start + before as usize));
+            if !is_before(own_layout, layout_before, rules) {
+                break;
+            }
+            *STACK.add(order + place) = before;
             place -= 1;
         }
         *STACK.add(order + place) = i as u32;

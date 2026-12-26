@@ -16,6 +16,12 @@ const TABLE_FUNCTIONS: u32 = 3;
 // By TraitUse whose first part is the type
 static mut TABLES: *mut u64 = 0 as *mut u64;
 
+// Like Send, a trait without methods that has no table
+unsafe fn is_auto_trait(meaning: u32) -> bool {
+    let trait_tree = definition(meaning).tree;
+    return tree(trait_tree).flags & FLAG_AUTO != 0;
+}
+
 // Main trait of dyn Trait for a type. The definition is 0 if there is none
 unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
     let start = STACK_COUNT;
@@ -23,8 +29,7 @@ unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
     let mut i: u32 = 0;
     while i < type_(meaning).count {
         let bound = part(meaning, i);
-        let is_main = type_(bound).is == Is::TraitUse
-            && tree(definition(type_(bound).subject).tree).flags & FLAG_AUTO == 0;
+        let is_main = type_(bound).is == Is::TraitUse && !is_auto_trait(type_(bound).subject);
         if is_main {
             push_parts(bound);
             return new_type(Is::TraitUse, type_(bound).subject, 0, start);

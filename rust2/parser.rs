@@ -704,8 +704,9 @@ impl Parser {
 
     // $type::name
     unsafe fn is_part_of_path(&self) -> bool {
-        return operator_of(TOKENS.add(self.visible(self.token(0).value as usize + 1)))
-            == op(b':', b':', 0);
+        let end = self.token(0).value as usize;
+        let after = self.visible(end + 1);
+        return operator_of(TOKENS.add(after)) == op(b':', b':', 0);
     }
 
     unsafe fn type_without_plus(&mut self) -> u32 {
