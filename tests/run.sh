@@ -38,6 +38,22 @@ for tool in hex0 hex1 hex2 catm M0 rust0; do
     check "$tool is the file of the repository" cmp -s $tool "$root/${tool}_riscv64c"
 done
 
+# hex2, M0 and rust0 only keep the number hash = hash * 129 + c of a name
+python3 -I - "$root" > same_numbers <<'END'
+import glob, re, sys
+words = {}
+for path in glob.glob(sys.argv[1] + "/*.hex*") + glob.glob(sys.argv[1] + "/*.M1") + [sys.argv[1] + "/rust1.rs"]:
+    text = open(path).read()
+    # With and without the prefix of a reference, such as @ or :
+    for word in text.split() + re.findall(r"\w+", text):
+        number = 0
+        for c in word.encode():
+            number = (number * 129 + c) % 2**64
+        if words.setdefault(number, word) != word:
+            print(word, words[number])
+END
+check "all the names of the first tools have different numbers" [ ! -s same_numbers ]
+
 # reference source output: compile a program for rust1 with rustc
 reference() {
     { echo '#![allow(warnings, arithmetic_overflow)]'; cat "$1" "$root/tests/host.rs"; echo "$3"; } > "$2.host.rs"
@@ -163,20 +179,20 @@ fn f<T(a: T) { }
 END
 core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
 if [ -d "$core" ]; then
-    check "same tokens as rustc in the sources of core" "$root/tests/lexer.sh" rust2 "$core" "$root/tests/rare_tokens.rs"
-    check "same trees as rustc in the sources of core" "$root/tests/trees.sh" rust2 "$core" "$root/tests/rare_syntax.rs"
+    check "same tokens as rustc in the sources of core and alloc" "$root/tests/lexer.sh" rust2 "$core" "$core/../alloc" "$root/tests/rare_tokens.rs"
+    check "same trees as rustc in the sources of core and alloc" "$root/tests/trees.sh" rust2 "$core" "$core/../alloc" "$root/tests/rare_syntax.rs"
     # At the same time, because rustc needs some seconds for each
     library() { "$root/tests/library.sh" "$1" rust2 "${@:2}" > "$1.log" 2>&1; }
     library programs & programs=$!
     library random "$first" "$count" & random=$!
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
     library self & self=$!
-    library macros core & macros=$!
-    library names alloc rare_names & names=$!
+    library macros alloc core & macros=$!
+    library names alloc core rare_names & names=$!
     library types alloc core & types=$!
     library values alloc core & values=$!
-    check "same macros as rustc in core" wait $macros
-    check "same meaning of names as rustc in alloc and in rare cases" wait $names
+    check "same macros as rustc in core and alloc" wait $macros
+    check "same meaning of names as rustc in core, in alloc and in rare cases" wait $names
     check "same types of functions as rustc in core and alloc" wait $types
     check "same types of values as rustc in core and alloc" wait $values
     check "same results as rustc for the programs" wait $programs
