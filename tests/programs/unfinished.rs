@@ -66,6 +66,26 @@ fn assigned(place: Option<usize>) -> Option<()> {
     note(21);
     None
 }
+// The parts that are not finished are dropped before the temporaries, and the variables
+// of a block before what is outside
+fn none(_from: &Loud) -> Option<Loud> {
+    None
+}
+fn part_and_temporary() -> Option<(Loud, Loud)> {
+    let _variable = Loud(1);
+    Some((Loud(2), none(&Loud(3))?))
+}
+fn part_and_guard(missing: Option<bool>) -> Option<(Loud, u64)> {
+    let part = |_: u64| Loud(4);
+    let value = (
+        part(0),
+        match (3, Loud(5)) {
+            (n, _) if missing? => n,
+            _ => 2,
+        },
+    );
+    Some(value)
+}
 fn in_loop() {
     let mut turn = 0;
     let last = loop {
@@ -97,6 +117,9 @@ pub fn test() -> u64 {
     }
     assigned(None);
     assigned(Some(1));
+    part_and_temporary();
+    part_and_guard(None);
+    part_and_guard(Some(true));
     in_loop();
     unsafe { LOG }
 }

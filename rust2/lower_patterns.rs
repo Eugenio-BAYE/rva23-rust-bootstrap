@@ -121,6 +121,20 @@ impl Builder {
         self.label(good);
     }
 
+    // If the code after start can go to this label
+    unsafe fn has_jump_to(&self, label: u32, start: usize) -> bool {
+        let mut i = start;
+        while i < self.count {
+            let instruction = &*self.code.add(i);
+            let is_jump = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
+            if is_jump && instruction.target == label {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+
     unsafe fn match_code(&mut self, v: u32, to: u32) {
         let first = tree(v).first;
         let mut arm = tree(first).next;
@@ -141,13 +155,23 @@ impl Builder {
             let before = self.top;
             let next = self.new_label();
             let mark = self.owned_count;
+            let start = self.count;
+            let outside = self.enter_scope();
             self.arm_test(arm, &slot, next);
+            let always_matches = !self.has_jump_to(next, start);
             self.bind(tree(arm).first, &slot);
             let has_value = tree(child(arm, ARM_VALUE)).kind != Node::Nothing;
             if has_value {
                 self.value(child(arm, ARM_VALUE), to);
             }
             end = self.end_branch(mark, end);
+            self.depths = outside;
+            if always_matches {
+                // The next arms are never used
+                self.label(end);
+                self.release(top);
+                return;
+            }
             self.label(next);
             self.mark_as_absent(mark);
             self.release(before);

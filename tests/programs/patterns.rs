@@ -12,6 +12,31 @@ impl Drop for Loud {
 fn three() -> [Loud; 3] {
     [Loud(1), Loud(2), Loud(3)]
 }
+// The items that stay in the array are dropped from the last one, and an arm that is never
+// used changes nothing
+fn five(which: u64) -> u64 {
+    let list = [Loud(1), Loud(2), Loud(3), Loud(4), Loud(5)];
+    match list {
+        [_, a, ..] if which == 1 => a.0,
+        [.., a, _] if which == 2 => a.0,
+        [a, .., b] => a.0 + b.0,
+        [_, _, a, ..] => a.0,
+    }
+}
+// The condition is computed two times, and it has a pattern of the same kind
+fn choice_in_condition() -> u64 {
+    match (Some(1), (2, 3)) {
+        (Some(x), _) | (_, (x, _))
+            if (match (Some(Loud(1)), (Loud(2), Loud(3))) {
+                (Some(v), _) | (_, (v, _)) if x > 5 => v.0 == 1,
+                _ => false,
+            }) =>
+        {
+            x
+        }
+        _ => 9,
+    }
+}
 fn larger(pair: (Option<u64>, Option<u64>), limit: u64) -> u64 {
     match pair {
         (Some(x), _) | (_, Some(x)) if x > limit => x,
@@ -98,6 +123,13 @@ pub fn test() -> u64 {
     if let [_, middle @ .., Loud(3)] = &three() {
         s = s * 31 + middle.len() as u64;
     }
+    unsafe { DROPS %= 1000 }
+    s = s * 31 + five(1) + five(2) * 3 + five(3) * 5;
+    s = s * 31 + unsafe { DROPS };
+    unsafe { DROPS = 0 }
+    s = s * 31 + choice_in_condition();
+    s = s * 31 + unsafe { DROPS };
+    unsafe { DROPS = 0 }
     s = s * 31 + one_side();
     s = s * 31 + nested(false) + nested(true) * 3;
     s = s * 31 + sum_is_seven((1, 2), (3, 5)) + sum_is_seven((1, 2), (6, 5)) * 3;

@@ -15,7 +15,26 @@ impl Drop for Loud {
         unsafe { DROPS = DROPS * 10 + self.0 }
     }
 }
+struct Louds {
+    a: Loud,
+    b: Loud,
+    c: Loud,
+}
+// The parts without a place are dropped before the old value of the places
+fn drops_unused_first() {
+    let mut kept = Loud(1);
+    (.., kept, _) = (Loud(2), Loud(3), Loud(4));
+    Louds { b: kept, a: _, .. } = Louds {
+        a: Loud(5),
+        b: Loud(6),
+        c: Loud(7),
+    };
+    let _ = kept.0;
+}
 pub fn test() -> u64 {
+    drops_unused_first();
+    let first_drops = unsafe { DROPS };
+    unsafe { DROPS = 0 }
     let (mut a, mut b, mut c) = (1u64, 2u64, 3u64);
     (a, b) = (b, a);
     let mut s = a * 10 + b;
@@ -40,5 +59,5 @@ pub fn test() -> u64 {
     for x in list {
         s = s * 31 + x;
     }
-    s * 10000 + unsafe { DROPS }
+    s * 10000 + unsafe { DROPS } + first_drops * 7
 }

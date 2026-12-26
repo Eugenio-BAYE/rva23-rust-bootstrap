@@ -81,6 +81,7 @@ struct Builder {
     try_place: u32,
     try_type: u32,
     try_mark: usize,
+    depths: Depths,
     // End in the frame of the values that live as long as the let around
     kept_top: u32,
     // See drops.rs
@@ -1234,6 +1235,11 @@ unsafe fn make_code(number: u32) {
         try_place: 0,
         try_type: 0,
         try_mark: 0,
+        depths: Depths {
+            variables: 0,
+            temporaries: 1,
+            extended: 0,
+        },
         kept_top: 0,
         paths: work.add(PATHS_PLACE) as *mut Path,
         paths_count: 0,

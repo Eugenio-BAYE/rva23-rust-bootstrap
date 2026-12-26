@@ -43,9 +43,20 @@ enum Role {
     Part,
 }
 
+// Order of the drops when return, break or ? leaves several scopes at the same time: the
+// deepest values are first
+#[derive(Clone, Copy)]
+struct Depths {
+    variables: u32,
+    temporaries: u32,
+    // For the variables of the let around
+    extended: u32,
+}
+
 // Value to drop at the end of its scope
 struct Owned {
     path: u32,
+    depth: u32,
     is_address: bool,
     at: u32,
     offset: u32,
@@ -376,6 +387,7 @@ impl Builder {
         self.reset_flags(path);
         *self.owned.add(self.owned_count) = Owned {
             path,
+            depth: self.depth_of(role),
             is_address: slot.is_address,
             at: slot.at,
             offset: slot.offset,
@@ -408,6 +420,52 @@ impl Builder {
         }
     }
 
+    // The parts of a value that is not finished are the deepest
+    unsafe fn depth_of(&self, role: Role) -> u32 {
+        return match role {
+            Role::Variable => self.depths.variables,
+            Role::Temporary => self.depths.temporaries,
+            Role::Extended => self.depths.extended,
+            Role::Part => self.deepest() + 1,
+        };
+    }
+
+    unsafe fn deepest(&self) -> u32 {
+        let depths = self.depths;
+        return if depths.variables > depths.temporaries {
+            depths.variables
+        } else {
+            depths.temporaries
+        };
+    }
+
+    // A block, or a branch that has its own variables. The result is for the end of the scope
+    unsafe fn enter_scope(&mut self) -> Depths {
+        let outside = self.depths;
+        // The parts that are not finished are between the two
+        self.depths.variables = self.deepest() + 2;
+        self.depths.temporaries = self.depths.variables + 1;
+        return outside;
+    }
+
+    // The code goes out of all the scopes after mark
+    unsafe fn leave_scopes(&mut self, mark: usize) {
+        let mut depth = self.deepest() + 1;
+        loop {
+            let mut i = self.owned_count;
+            while i > mark {
+                i -= 1;
+                if (*self.owned.add(i)).depth == depth {
+                    self.drop_owned(i);
+                }
+            }
+            if depth == 0 {
+                return;
+            }
+            depth -= 1;
+        }
+    }
+
     unsafe fn drop_from(&mut self, mark: usize) {
         self.drop_range(mark, self.owned_count);
     }
@@ -425,6 +483,7 @@ impl Builder {
             let operator = &*self.owned.add(i);
             *self.owned.add(to) = Owned {
                 path: operator.path,
+                depth: operator.depth,
                 is_address: operator.is_address,
                 at: operator.at,
                 offset: operator.offset,
@@ -564,13 +623,7 @@ impl Builder {
             return;
         }
         if type_info.is == Is::Array {
-            let count = constant_number(part(slot.kind, ARRAY_COUNT)) as u32;
-            let mut i: u32 = 0;
-            while i < count {
-                let one = self.array_part(slot, i);
-                self.drop_tracked(&one);
-                i += 1;
-            }
+            self.drop_items(slot);
             return;
         }
         let end = self.new_label();
@@ -599,6 +652,34 @@ impl Builder {
             v += 1;
         }
         self.label(end);
+    }
+
+    // Drop an array that has items that can move alone. This is the order of rustc: from
+    // the last item to the first one, but the items between two that can move are a group,
+    // and the first one of the group is dropped first
+    unsafe fn drop_items(&mut self, slot: &Slot) {
+        let mut end = constant_number(part(slot.kind, ARRAY_COUNT)) as u32;
+        while end > 0 {
+            let mut start = end - 1;
+            while start > 0
+                && !self.can_move_alone(slot, start)
+                && !self.can_move_alone(slot, start - 1)
+            {
+                start -= 1;
+            }
+            let mut i = start;
+            while i < end {
+                let one = self.array_part(slot, i);
+                self.drop_tracked(&one);
+                i += 1;
+            }
+            end = start;
+        }
+    }
+
+    unsafe fn can_move_alone(&mut self, slot: &Slot, number: u32) -> bool {
+        let one = self.array_part(slot, number);
+        return self.has_flags(one.path);
     }
 
     unsafe fn array_part(&mut self, slot: &Slot, number: u32) -> Slot {
