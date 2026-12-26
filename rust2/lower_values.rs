@@ -592,8 +592,38 @@ impl Builder {
         let can_fail = (code == Op::Div || code == Op::Rem) && flag != WITH_FLOAT;
         if can_fail {
             self.check_division(right_place, size, code == Op::Div);
+            if flag & WITH_SIGN != 0 {
+                self.check_lowest(left_place, right_place, size, code == Op::Div);
+            }
         }
         self.emit(code, size, flag, to, left_place, right_place);
+    }
+
+    // The lowest number divided by -1 is too large for its type: Rust always stops there
+    unsafe fn check_lowest(&mut self, left: u32, right: u32, size: u64, is_division: bool) {
+        let lowest = self.space(size, size);
+        let minus_one = self.space(size, size);
+        // A number of 128 bits is written in two halves
+        let half = if size == 16 { 8 } else { size };
+        if size == 16 {
+            self.number(lowest, 0, 8);
+            self.number(minus_one, !0, 8);
+        }
+        let high = (size - half) as u32;
+        self.number(lowest + high, 1 << half * 8 - 1, half);
+        self.number(minus_one + high, !0, half);
+        let is_same = self.space(1, 1);
+        let end = self.new_label();
+        self.emit(Op::Equal, size, 0, is_same, left, lowest);
+        self.jump_if_zero(is_same, end);
+        self.emit(Op::Equal, size, 0, is_same, right, minus_one);
+        self.jump_if_zero(is_same, end);
+        self.call_panic(if is_division {
+            b"panic_const_div_overflow"
+        } else {
+            b"panic_const_rem_overflow"
+        });
+        self.label(end);
     }
 
     unsafe fn check_division(&mut self, divisor: u32, size: u64, is_division: bool) {
@@ -606,7 +636,11 @@ impl Builder {
         self.jump_if_zero(is_right, wrong);
         self.jump(end);
         self.label(wrong);
-        self.divided_by_zero(is_division);
+        self.call_panic(if is_division {
+            b"panic_const_div_by_zero"
+        } else {
+            b"panic_const_rem_by_zero"
+        });
         self.label(end);
     }
 
@@ -1369,7 +1403,14 @@ impl Builder {
             let slot = new_place(false, from, old_kind);
             let at = self.space(8, 8);
             self.read_discriminant(&slot, at);
-            self.emit(Op::Copy, 0, 0, to, at, layout(new_kind).size as u32);
+            let repr = repr_of(type_tree(old_kind));
+            let sign = if is_unsigned_repr(&repr) {
+                0
+            } else {
+                WITH_SIGN
+            };
+            let new_size = layout(new_kind).size as u32;
+            self.emit(Op::Convert, 8, sign, to, at, new_size);
             return;
         }
         let size = layout(old_kind).size;

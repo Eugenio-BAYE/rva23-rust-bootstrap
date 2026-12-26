@@ -28,15 +28,12 @@ impl Builder {
         self.emit(Op::Call, 0, 0, instance, passed, 0);
     }
 
-    unsafe fn divided_by_zero(&mut self, is_division: bool) {
+    // Call a function of core::panicking::panic_const, that has the message
+    unsafe fn call_panic(&mut self, name: &[u8]) {
         let binding = find_binding(
             core_item(b"panicking", b"panic_const"),
             VALUES,
-            name_number(if is_division {
-                b"panic_const_div_by_zero"
-            } else {
-                b"panic_const_rem_by_zero"
-            }),
+            name_number(name),
         );
         let start = begin_arguments();
         let nothing = self.space(0, 1);
