@@ -124,6 +124,30 @@ unsafe fn are_fields_fixed(first: u32) -> bool {
     return true;
 }
 
+// A type whose operators are not functions of the program
+unsafe fn is_plain_type(t: u32) -> bool {
+    return is_numeric(t) || is_primitive(t, K_BOOL) || is_primitive(t, K_CHAR);
+}
+
+// If one value can be used by all the runs of a function: nothing changes it or drops it
+unsafe fn can_be_shared(t: u32) -> bool {
+    let real_type = known_all(t);
+    let is_not_real = type_(real_type).has & HAS_PARAMETER != 0;
+    if is_not_real {
+        return true;
+    }
+    let finished_type = finish(real_type);
+    return !layout(finished_type).has_cell && !needs_drop(finished_type);
+}
+
+unsafe fn is_literal_not_zero(v: u32) -> bool {
+    if tree(v).kind != Node::Literal {
+        return false;
+    }
+    let t = token(tree(v).value as usize);
+    return t.kind == Kind::Integer && integer_value(token_text(t)).low != 0;
+}
+
 // If a value has only constants
 unsafe fn is_fixed(v: u32) -> bool {
     let node = tree(v);
@@ -143,21 +167,28 @@ unsafe fn is_fixed(v: u32) -> bool {
             }
             return true;
         }
-        Node::Reference => return node.flags & FLAG_MUT == 0 && is_fixed(node.first),
+        Node::Reference => {
+            let t = known_type_of(node.first);
+            return node.flags & FLAG_MUT == 0 && can_be_shared(t) && is_fixed(node.first);
+        }
+        Node::ConstBlock => return true,
         Node::Paren | Node::Tuple | Node::Array | Node::StructField => {}
         Node::Unary => {
-            let is_not_plain = node.value as u8 == b'*' || !is_numeric(known_type_of(node.first));
+            let is_not_plain =
+                node.value as u8 == b'*' || !is_plain_type(known_type_of(node.first));
             if is_not_plain {
                 return false;
             }
         }
         Node::Binary => {
             let can_stop = node.value == op(b'/', 0, 0) || node.value == op(b'%', 0, 0);
-            if can_stop {
+            let is_stop_possible = can_stop && !is_literal_not_zero(child(v, RIGHT_VALUE));
+            if is_stop_possible {
                 return false;
             }
-            let is_not_number = !is_numeric(known_type_of(node.first));
-            if is_not_number {
+            let has_jump = node.value == op(b'&', b'&', 0) || node.value == op(b'|', b'|', 0);
+            let is_not_plain = has_jump || !is_plain_type(known_type_of(node.first));
+            if is_not_plain {
                 return false;
             }
         }
