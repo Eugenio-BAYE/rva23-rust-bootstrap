@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2021 Andrius Štikonas
+# Copyright (C) 2026 Eugenio BAYE
+
+# hex1 for RISC-V Linux, RV64I + C. Usage: hex1 input output
+# hex0 plus one-character labels (ASCII, not a space). Only \n ends a comment.
+#   :x  define label x
+#   @x  B-type branch       $x  jal
+#   ~x  auipc               !x  I-type, 4 bytes after its auipc
+#   )x  c.beqz, c.bnez      /x  c.j
+# A reference comes before its instruction: )x 01 C1
+# Any other character above space outside a comment is an error, not detected.
+
+# The input is processed twice. The first pass fills the label table and writes
+# bad references, the second one overwrites the output.
+
+# a0: value of a reference
+# a1: I/O buffer (first byte of the argv[0] string)
+# a2: open flags, then byte count 1, then scratch
+# a3: ip, starts at 448 (only differences are used)
+# a4: current character, then its value or an address
+# a5: pending character (label prefix or comment), 0 to 32 if none
+# s0: toggle, 1 after the first digit of a pair
+# s1: bits to XOR into the next bytes
+# t0: 16, t1: 33
+# 32(sp): input fd, 40(sp): output fd, 48(sp): 1 in the first pass, then 0
+# Label x is stored at address x * 2048, above the code
+
+# ELF header (0x10000)
+7F 45 4C 46             # magic
+02 01 01 03 00          # 64-bit, little-endian, version 1, Linux, ABI version 0
+00 00 00 00 00 00 00    # padding
+02 00                   # e_type: executable
+F3 00                   # e_machine: RISC-V
+01 00 00 00             # e_version
+78 00 01 00 00 00 00 00 # e_entry
+40 00 00 00 00 00 00 00 # e_phoff
+00 00 00 00 00 00 00 00 # e_shoff
+01 00 00 00             # e_flags: EF_RISCV_RVC
+40 00                   # e_ehsize
+38 00                   # e_phentsize
+01 00                   # e_phnum
+00 00                   # e_shentsize
+00 00                   # e_shnum
+00 00                   # e_shstrndx
+
+# Program header (0x10040)
+01 00 00 00             # p_type: PT_LOAD
+07 00 00 00             # p_flags: RWX
+00 00 00 00 00 00 00 00 # p_offset
+00 00 01 00 00 00 00 00 # p_vaddr
+00 00 01 00 00 00 00 00 # p_paddr
+60 01 00 00 00 00 00 00 # p_filesz: 352
+00 00 03 00 00 00 00 00 # p_memsz: up to 0x40000, for the label table
+01 00 00 00 00 00 00 00 # p_align
+
+#:_start ; (0x10078)
+05 45          # c.li a0,1           ; first pass marker, saved to 48(sp) below
+#:start ; (0x1007A)
+61 01          # c.addi sp,24        ; the open loop lowers sp by 24
+13 06 10 24    # addi a2,x0,577      ; O_WRONLY|O_CREAT|O_TRUNC
+93 06 00 1C    # addi a3,x0,448      ; mode 0700, then ip
+93 08 80 03    # addi a7,x0,56       ; sys_openat
+C1 42          # c.li t0,16
+13 03 10 02    # addi t1,x0,33
+01 44          # c.li s0,0           ; no digit yet
+81 44          # c.li s1,0           ; nothing to XOR
+
+# a2=577 : argv[2], output
+# a2=0x24: argv[1], input (O_RDONLY, Linux ignores both bits)
+# a2=2   : argv[0], result unused, saves the input fd and sets a1
+#:open ; (0x10092)
+82 65          # c.ldsp a1,0(sp)     ; path, one argument lower each time
+61 11          # c.addi sp,-8
+2A F0          # c.sdsp a0,32(sp)    ; save previous fd, above argv[2]
+13 05 C0 F9    # addi a0,x0,-100     ; AT_FDCWD
+# Also used by write: a2=1 shifts to 0 and falls through
+#:syscall ; (0x1009C)
+73 00 00 00    # ecall               ; openat or write
+11 82          # c.srli a2,4         ; next open flags
+65 FA          # c.bnez a2,open      ; to 0x10092
+
+#:clear ; (0x100A4)
+81 47          # c.li a5,0           ; nothing pending
+#:loop ; (0x100A6)
+05 46          # c.li a2,1           ; byte count
+9A 88          # c.mv a7,t1          ; 33+30 = 63
+02 75          # c.ldsp a0,32(sp)    ; input fd
+#:read ; (0x100AC)
+F9 08          # c.addi a7,30        ; 63 = sys_read, then 93 = sys_exit
+73 00 00 00    # ecall               ; read or exit
+01 E5          # c.bnez a0,char      ; to 0x100BA
+42 77          # c.ldsp a4,48(sp)    ; end of file, a0=0
+7D DB          # c.beqz a4,read      ; to 0x100AC, second pass: exit(0)
+C9 B7          # c.j start           ; to 0x1007A, first pass: start again with a0=0
+
+#:char ; (0x100BA)
+03 87 05 00    # lb a4,0(a1)         ; signed, so bytes >= 0x80 are negative
+63 D9 67 02    # bge a5,t1,pending   ; to 0x100F0
+BA 87          # c.mv a5,a4          ; pending if above space and not a digit
+13 07 67 FC    # addi a4,a4,-58      ; '0'-'9' are -10 to -1
+63 44 07 00    # blt a4,x0,value     ; to 0x100D0, not a letter
+65 17          # c.addi a4,-7
+7D 8B          # c.andi a4,31        ; 'A'-'F' and 'a'-'f' are 0 to 5
+#:value ; (0x100D0)
+29 07          # c.addi a4,10        ; hex digits are now 0 to 15
+E3 7A 57 FC    # bgeu a4,t0,loop     ; to 0x100A6, not a digit
+
+31 8C          # c.xor s0,a2         ; flip the toggle
+11 C0          # c.beqz s0,low       ; to 0x100DC
+12 07          # c.slli a4,4         ; first digit
+#:low ; (0x100DC)
+B9 8C          # c.xor s1,a4
+79 F0          # c.bnez s0,clear     ; to 0x100A4, need a second digit
+23 80 95 00    # sb s1,0(a1)
+9B D4 84 00    # srliw s1,s1,8       ; also drops bits above 31
+85 06          # c.addi a3,1         ; next ip
+22 75          # c.ldsp a0,40(sp)    ; output fd
+85 08          # c.addi a7,1         ; 64 = sys_write
+7D B7          # c.j syscall         ; to 0x1009C
+
+#:pending ; (0x100F0)
+13 86 D7 FD    # addi a2,a5,-35      ; a2 = prefix - 35
+19 C2          # c.beqz a2,comment   ; to 0x100FA, '#'
+21 16          # c.addi a2,-24       ; a2 = prefix - 59
+01 E6          # c.bnez a2,label     ; to 0x10100, not ';'
+#:comment ; (0x100FA)
+59 17          # c.addi a4,-10
+45 D7          # c.beqz a4,clear     ; to 0x100A4, \n
+65 B7          # c.j loop            ; to 0x100A6
+
+#:label ; (0x10100)
+2E 07          # c.slli a4,11        ; address of the label
+05 06          # c.addi a2,1         ; a2 = prefix - 58
+19 E2          # c.bnez a2,ref       ; to 0x1010A, not ':'
+14 C3          # c.sw a3,0(a4)       ; label = ip
+71 BF          # c.j clear           ; to 0x100A4
+
+#:ref ; (0x1010A)
+08 43          # c.lw a0,0(a4)
+15 8D          # c.sub a0,a3         ; label - ip
+65 06          # c.addi a2,25        ; a2 = prefix - 33
+31 C2          # c.beqz a2,itype     ; to 0x10154, '!'
+15 82          # c.srli a2,5         ; only '~' gives more than 0
+11 C6          # c.beqz a2,table     ; to 0x10120
+
+2D 85          # c.srai a0,11        ; '~': (value + 0x800) >> 12
+05 05          # c.addi a0,1
+05 85          # c.srai a0,1
+32 05          # c.slli a0,12
+2D A8          # c.j apply           ; to 0x10158
+
+# Move the bits of the value, lowest first, as listed at 0x1011C + prefix.
+# One byte per run: (length - 1) * 32 + first target bit.
+# A list ends with 0 or when a run reaches bit 31. Bit 0 of the value is 0
+#:table ; (0x10120)
+41 67          # c.lui a4,0x10
+3E 97          # c.add a4,a5         ; 0x10000 + prefix
+#:run ; (0x10124)
+83 47 C7 11    # lbu a5,284(a4)      ; next run
+05 07          # c.addi a4,1
+#:bit ; (0x1012A)
+AD DF          # c.beqz a5,clear     ; to 0x100A4, end of list
+2A 86          # c.mv a2,a0
+05 8A          # c.andi a2,1         ; lowest bit of the value
+3B 16 F6 00    # sllw a2,a2,a5       ; uses the low 5 bits of a5, the target bit
+B1 8C          # c.xor s1,a2
+05 81          # c.srli a0,1         ; next bit
+85 17          # c.addi a5,-31       ; target + 1, length - 1
+E3 C5 07 FE    # blt a5,x0,run       ; to 0x10124, end of run
+F5 B7          # c.j bit             ; to 0x1012A
+
+# '$' (0x10140): bits 0-7 to 20, 8-10 to 28, 11 to 20, 12-19 to 12, 20 to 31
+F4 5C 14 EC 1F
+# ')' (0x10145): bits 0-2 to 2, 3-4 to 10, 5 to 2, 6-7 to 5, 8 to 12
+42 2A 02 25 0C 00
+# '/' (0x1014B): bits 0-3 to 2, 4 to 11, 5 to 2, 6 to 7, 7 to 6, 8-9 to 9,
+# 10 to 8, 11 to 12
+62 0B 02 07 06 29 08 0C 00
+
+# This code fills the gap between '/' and '@'
+#:itype ; (0x10154)
+11 05          # c.addi a0,4         ; '!': from the auipc, 4 bytes back
+52 05          # c.slli a0,20
+#:apply ; (0x10158)
+A9 8C          # c.xor s1,a0
+A9 B7          # c.j clear           ; to 0x100A4
+
+# '@' (0x1015C): bits 0-4 to 7, 5-10 to 25, 11 to 7, 12 to 31
+87 B9 07 1F
