@@ -1202,6 +1202,31 @@ unsafe fn computed_number(operator: u32, left: u64, right: u64) -> u32 {
     return 0;
 }
 
+// The size in size_of::<u32>(), 0 if it is another call or a type with fields
+unsafe fn size_of_call(call: u32, item: u32) -> u64 {
+    let function = tree(tree(call).first);
+    if function.kind != Node::ValuePath {
+        return 0;
+    }
+    let path = tree(function.first);
+    if !is_path_to(path, Def::Function) {
+        return 0;
+    }
+    let is_size_of =
+        is_core_trait(path.other) && same_text(definition_name(path.other), b"size_of");
+    let arguments = tree(path.last).first;
+    let has_type = is_size_of && tree(arguments).kind == Node::GenericArguments;
+    if !has_type {
+        return 0;
+    }
+    let t = type_from(tree(arguments).first, item);
+    return if type_(t).is == Is::Primitive {
+        primitive_size(type_(t).subject)
+    } else {
+        0
+    };
+}
+
 unsafe fn constant_from(v: u32, item: u32) -> u32 {
     let node = tree(v);
     match node.kind {
@@ -1254,6 +1279,12 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
             if is_path_to(path, Def::Constant) {
                 let constant = definition(path.other).tree;
                 return constant_from(child(constant, CONSTANT_VALUE), constant);
+            }
+        }
+        Node::Call => {
+            let size = size_of_call(v, item);
+            if size != 0 {
+                return number(size);
             }
         }
         Node::TypeInfer => return UNKNOWN,

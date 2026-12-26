@@ -608,6 +608,24 @@ unsafe fn init_traits() {
     KNOWN_USES = reserve_large() as *mut KnownUse;
 }
 
+// With impl X<{ length }>, a length that is not known here would be equal to all the others
+unsafe fn check_lengths(t: u32) {
+    let is_not_known = type_(t).is == Is::Computation && type_(t).count == 0;
+    if is_not_known {
+        let place = token(tree(type_(t).subject).token as usize);
+        fail_at(
+            place.file,
+            place.start as usize,
+            b"rust2 cannot compute a length here",
+        );
+    }
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        check_lengths(part(t, i));
+        i += 1;
+    }
+}
+
 // Put the new impls in the lists: by trait, or by the names of their members
 unsafe fn collect_impls() {
     while IMPL_TREES_DONE < IMPL_TREES_COUNT {
@@ -615,6 +633,7 @@ unsafe fn collect_impls() {
         IMPL_TREES_DONE += 1;
         let of = impl_trait(t);
         if of == 0 {
+            check_lengths(type_from(child(t, IMPL_TYPE), t));
             add_members(t, t);
         }
         // impl !Trait for T
