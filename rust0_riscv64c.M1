@@ -3,15 +3,19 @@
 
 # rust0 for RISC-V Linux, RV64I + C. Usage: rust0 input output
 # Compiles a small part of Rust to text for M0. Exit code 1 for a syntax error.
-#   fn name() -> type { statements }      without -> type if there is no result
+#   fn name(name: type, ...) -> type { statements }   8 parameters at most
+#   unsafe before fn, mut before a parameter and no -> type are accepted
 #   let name: type = value;   let mut name: type = value;
-#   name = value;   name();   return value;   return;
+#   name = value;   *pointer = value;   name(...);   return value;   return;
 #   if value { } else if value { } else { }   while value { }   break;  continue;
-#   types: u64 i64 u8 bool
+#   types: u64 i64 usize u8 bool, *mut type
 #   values: numbers below 2^31 (capital letters in 0x), true, false, name,
-#   name(), (value), !value, value as type, + - << >> & ^ | == != < > <= >=
+#   name(value, ...), (value), !value, *pointer, pointer.add(value),
+#   value as type, + - << >> & ^ | == != < > <= >=
 #   && ||
-# The program starts with entry(), its value is the exit code. Types are used
+#   syscall(number, 6 values) -> i64 calls Linux
+# The program starts with entry(argc: u64, argv: *mut *mut u8), its value is
+# the exit code. Types are used
 # to choose signed or unsigned code, a wrong one is not reported. Overflow is
 # not detected. Keywords and type names cannot be used as names. The input is
 # read twice.
@@ -20,12 +24,14 @@
 # the stack at its let, and removed at the end of its block. Labels are numbers.
 
 # a1: I/O buffer (first byte of the argv[0] string), a2: 1
-# a4: next character, s1 and s8: current token, s0: its text, 1 KiB
-# s3: end of the table of names (16 bytes each: hash, place in the frame + type)
+# a4: next character, s1 and s8: current token, s0: its text, 4 KiB
+# gp and s3: start and end of the table of names, 16 bytes each: hash, then
+#   place in the frame * 32 + type, the place is 0 for a function
 # s4: input fd, s5: output fd, s7: type of the last value, s9: 1 the second time
 # s10: place of the last variable, s2 and s11: for the current statement
 # s6: next label, t3: label of the current loop
-# Types: 0 number, 1 u64, 2 i64, 3 u8, 5 bool. Odd types are unsigned
+# Types: 0 number, 1 u64, 2 i64, 3 u8, 5 bool, 7 usize, + 8 for each *mut.
+# Odd types are unsigned
 # Return addresses: t0 getc and putc, t1 puts, ra the others
 
 # Keywords: hash of each name. The first types are numbered like their codes
@@ -37,7 +43,7 @@ D3 C4 1A 00 00 00 00 00         # i64
 C5 9F 1B 00 00 00 00 00         # let
 2C 7B A6 0C 00 00 00 00         # bool
 A0 05 AC C1 BA 03 00 00         # return
-54 31 00 00 00 00 00 00         # as
+B0 3E 02 9A 07 00 00 00         # usize
 40 DC F4 0E 00 00 00 00         # true
 0B C5 1E A0 06 00 00 00         # false
 D6 E8 1B 00 00 00 00 00         # mut
@@ -46,6 +52,14 @@ A9 FE 07 0D 00 00 00 00         # else
 19 EB 9C B9 07 00 00 00         # while
 85 C6 43 60 06 00 00 00         # break
 E5 2B 19 DD A5 EA D2 00         # continue
+54 31 00 00 00 00 00 00         # as
+82 43 DB 49 D4 03 00 00         # unsafe
+08 84 16 08 C4 03 00 00         # static
+# Other names with a special use
+:name_syscall
+FB 5B 91 D0 F2 E5 01 00         # syscall
+:name_add
+29 D4 18 00 00 00 00 00         # add
 
 # Operators, 24 bytes each: character, next character or 0, precedence,
 # position and change of the digit for signed numbers, code for a1 op a0 to a0
@@ -114,10 +128,10 @@ cs_a4 )token c.beqz
 rd_a5 rs1_a4 !-10 addi
 cs_a5 )comment c.bnez
 # Read a token: a word goes to the buffer, its hash to s1 and its number in the
-# keyword table to s8 (16 if absent). For any other character, the buffer is
+# keyword table to s8 (19 if absent). For any other character, the buffer is
 # empty and s1 is the character, 0 at the end
 :token
-rd_s8 ci_16 c.li
+rd_s8 ci_19 c.li
 rd_t2 c2_s0 c.mv
 rd_s1 ci_0 c.li
 cs_a4 )no_word c.beqz
@@ -153,7 +167,7 @@ rd_a5 rs1_a5 !keywords addi
 rd_s8 ci_-1 c.li
 :keyword
 rd_s8 ci_1 c.addi
-rd_a0 ci_16 c.li
+rd_a0 ci_19 c.li
 rs1_s8 rs2_a0 @return beq
 cd_a0 cs_a5 cld_0 c.ld
 rd_a5 ci_8 c.addi
@@ -169,7 +183,7 @@ rd_t0 c2_ra c.mv
 # The current token must be the character a3, read the next one
 :expect
 rs1_s1 rs2_a3 @token beq
-/fail c.j
+$fail jal
 
 # Write a3 as 4 hexadecimal digits
 :hex
@@ -191,9 +205,8 @@ rd_ra c.jr
 # a5 = 0 if absent
 :find
 rd_a5 c2_s3 c.mv
-rd_a3 rs1_s0 !1024 addi
 :find_next
-rs1_a5 rs2_a3 @absent beq
+rs1_a5 rs2_gp @absent beq
 rd_a5 ci_-16 c.addi
 cd_a0 cs_a5 cld_0 c.ld
 rs1_a0 rs2_s1 @find_next bne
@@ -201,6 +214,7 @@ cd_a3 cs_a5 cld_8 c.ld
 rd_ra c.jr
 :absent
 rd_a5 ci_0 c.li
+rd_a3 ci_0 c.li
 rd_ra c.jr
 
 # Add the name s11 with the value a3
@@ -212,17 +226,32 @@ rd_ra c.jr
 
 # Read a type into s7
 :type
-rd_a5 !46 addi
+rd_s7 ci_0 c.li
+:type_star
+rd_a5 rs1_s1 !-42 addi
+cs_a5 )type_name c.bnez         # '*'
+rd_s7 ci_8 c.addi
+rd_t5 c2_ra c.mv
+rd_ra $token jal
+rd_a5 rs1_s8 !-10 addi
+rs1_a5 @fail bne                # mut
+rd_ra $token jal
+rd_ra c2_t5 c.mv
+/type_star c.j
+:type_name
+rd_a5 !174 addi
 rd_a5 rs1_a5 rs2_s8 srl
 cs_a5 ci_1 c.andi
-rs1_a5 @fail beq                # not 1, 2, 3 or 5
-rd_s7 c2_s8 c.mv
+rs1_a5 @fail beq                # not 1, 2, 3, 5 or 7
+rd_s7 c2_s8 c.add
 /token c.j
 
 :_start
 rd_s0 ~1048576 lui
 rd_s0 rs1_sp rs2_s0 sub
-rd_s3 rs1_s0 !1024 addi
+rd_gp ci_1 c.lui
+rd_gp c2_s0 c.add
+rd_s3 c2_gp c.mv
 rd_s9 ci_0 c.li
 # The whole compilation runs twice: calls need the types of functions that come
 # later. The second time, the output starts again and all the names are known
@@ -244,11 +273,20 @@ rd_a2 ci_1 c.li
 rd_s6 ci_0 c.li
 rd_t0 $getc jal
 rd_t1 $puts jal
-" :_start 0A85 $entry EF000000 9308D005 73000000"
+":_start 0265 2C00 $entry EF000000 9308D005 73000000
+:syscall AA88 2E85 B285 3686 BA86 3E87 C287 73000000 8280"
+rd_a5 ~name_syscall auipc
+rd_s11 rs1_a5 !name_syscall ld
+rd_a3 ci_2 c.li
+rd_ra $add_name jal
 rd_ra $token jal
 
 :item
 rs1_s1 @end beq
+rd_a5 rs1_s8 !-17 addi
+cs_a5 )item_fn c.bnez           # unsafe
+rd_ra $token jal
+:item_fn
 rs1_s8 @fail bne                # fn
 rd_ra $token jal
 rd_s11 c2_s1 c.mv
@@ -259,8 +297,29 @@ rd_ra $putword jal
 rd_t1 $puts jal
 " 4111 06E4 22E0 0A84 "
 rd_ra $token jal
+c2_s3 sdsp_0 c.sdsp
+rd_a3 ci_0 c.li
+rd_ra $add_name jal             # the type comes later
+rd_s10 ci_0 c.li
 rd_a3 !40 addi
 rd_ra $expect jal               # '('
+:param
+rd_a5 rs1_s1 !-41 addi
+cs_a5 )params_end c.beqz        # ')'
+rd_ra $declare jal
+rd_t1 $puts jal
+"  6111 "
+rd_a3 rs1_s10 !7 slli
+rd_a5 ci_3 c.lui
+rd_a3 rs1_a5 rs2_a3 sub
+rd_a3 rs1_a3 !-1312 addi        # 0x2AE0, code that saves a0, 0x2EE0 for a1...
+rd_ra $hex jal
+rd_ra $add_local jal
+rd_a5 rs1_s1 !-44 addi
+cs_a5 )params_end c.bnez        # ','
+rd_ra $token jal
+/param c.j
+:params_end
 rd_a3 !41 addi
 rd_ra $expect jal               # ')'
 rd_s7 ci_0 c.li
@@ -271,12 +330,35 @@ rd_a3 !62 addi
 rd_ra $expect jal               # '>'
 rd_ra $type jal
 :no_result
-rd_a3 c2_s7 c.mv
-rd_ra $add_name jal
-rd_s10 ci_0 c.li
+rd_a5 ldsp_0 c.ldsp
+rs1_a5 rs2_s7 @8 sd
 rd_ra $block jal
 rd_ra $epilogue jal
+rd_s3 ldsp_0 c.ldsp
+rd_s3 ci_16 c.addi              # only keep the function
 /item c.j
+
+# Read "name: type", with or without mut: name in s11, type in s2
+:declare
+rd_t6 c2_ra c.mv
+rd_a5 rs1_s8 !-10 addi
+cs_a5 )declare_name c.bnez
+rd_ra $token jal                # mut
+:declare_name
+rd_s11 c2_s1 c.mv
+rd_ra $token jal
+rd_a3 !58 addi
+rd_ra $expect jal               # ':'
+rd_ra $type jal
+rd_s2 c2_s7 c.mv
+rd_t6 c.jr
+
+# Add the variable s11 of type s2, at the next place of the frame
+:add_local
+rd_s10 ci_-8 c.addi
+rd_a3 rs1_s10 !5 slli
+rd_a3 c2_s2 c.add
+/add_name c.j
 
 # Write the code that leaves the function
 :epilogue
@@ -334,15 +416,18 @@ cs_a5 )return_stmt c.beqz
 rd_a5 rs1_s8 !-11 addi
 cs_a5 )if_stmt c.beqz
 rd_a5 rs1_s8 !-13 addi
-cs_a5 )while_stmt c.beqz
+rs1_a5 @while_stmt beq
 rd_a3 c2_t3 c.mv
 rd_a5 rs1_s8 !-15 addi
 cs_a5 )jump_stmt c.beqz         # continue
 rd_a3 ci_1 c.addi
 rd_a5 rs1_s8 !-14 addi
 cs_a5 )jump_stmt c.beqz         # break
+rd_a5 rs1_s1 !-42 addi
+cs_a5 )pointer_stmt c.beqz      # '*'
 rd_ra $find jal
-rd_s2 rs1_a3 !-8 andi
+rd_s2 rs1_a3 !1032 srai
+rd_s2 ci_3 c.slli
 cs_a5 )call_stmt c.beqz
 rs1_s2 @call_stmt beq           # a function
 rd_ra $token jal
@@ -359,6 +444,25 @@ rd_t1 $puts jal
 rd_a3 !59 addi
 rd_ra $expect jal               # ';'
 /stmt c.j
+:pointer_stmt
+rd_ra $token jal
+rd_ra $unary jal
+rd_s2 rs1_s7 !-11 addi
+rd_ra $push jal
+rd_a3 !61 addi
+rd_ra $expect jal               # '='
+rd_ra $expr jal
+rd_t1 $puts jal
+" 8265 2101 "
+rd_s2 rs1_s2 !-3 andi
+rs1_s2 @store_byte beq          # pointer to u8 or bool
+rd_t1 $puts jal
+"  88E1 "
+/semicolon c.j
+:store_byte
+rd_t1 $puts jal
+"  2380A500 "
+/semicolon c.j
 :call_stmt
 rd_ra $expr jal
 /semicolon c.j
@@ -379,23 +483,12 @@ rd_ra $epilogue jal
 /semicolon c.j
 :let
 rd_ra $token jal
-rd_a5 rs1_s8 !-10 addi
-cs_a5 )let_name c.bnez
-rd_ra $token jal                # mut
-:let_name
-rd_s11 c2_s1 c.mv
-rd_ra $token jal
-rd_a3 !58 addi
-rd_ra $expect jal               # ':'
-rd_ra $type jal
-rd_s2 c2_s7 c.mv
+rd_ra $declare jal
 rd_a3 !61 addi
 rd_ra $expect jal               # '='
 rd_ra $expr jal
 rd_ra $push jal
-rd_s10 ci_-8 c.addi
-rd_a3 rs1_s10 rs2_s2 add        # place in the frame + type
-rd_ra $add_name jal
+rd_ra $add_local jal
 /semicolon c.j
 # t3: label of the current loop, the next label is its end
 :while_stmt
@@ -486,7 +579,7 @@ c2_ra sdsp_0 c.sdsp
 c2_a3 sdsp_8 c.sdsp
 rd_ra $unary jal
 :cast
-rd_a5 ci_7 c.li
+rd_a5 ci_16 c.li
 rs1_s8 rs2_a5 @binary_next bne  # as
 rd_ra $token jal
 rd_ra $type jal
@@ -597,10 +690,26 @@ rd_t1 $puts jal
 :mask_end
 rd_ra c.jr
 
-# Compile a value with the ! before it
+# Compile a value with the ! and * before it
 :unary
-rd_sp ci_-16 c.addi
+rd_sp ci_-32 c.addi
 c2_ra sdsp_0 c.sdsp
+rd_a5 rs1_s1 !-42 addi
+cs_a5 )no_star c.bnez           # '*'
+rd_ra $token jal
+rd_ra $unary jal
+rd_s7 ci_-8 c.addi
+rd_a5 rs1_s7 !-3 addi
+cs_a5 ci_-3 c.andi
+cs_a5 )load_byte c.beqz         # u8 or bool
+rd_t1 $puts jal
+"  0861 "
+/unary_end c.j
+:load_byte
+rd_t1 $puts jal
+"  03450500 "
+/unary_end c.j
+:no_star
 rd_a5 rs1_s1 !-33 addi
 cs_a5 )primary c.bnez           # '!'
 rd_ra $token jal
@@ -640,15 +749,16 @@ rd_t1 $puts jal
 "  0145 "
 /value_end c.j
 :not_false
-rd_a5 ci_16 c.li
+rd_a5 ci_19 c.li
 rs1_s8 rs2_a5 @fail bne
 rd_a5 rs1_s0 !0 lbu
-cs_a5 )fail c.beqz
+rs1_a5 @fail beq
 rd_a5 rs1_a5 !-58 addi
 rs1_a5 @number blt
 rd_ra $find jal
-rd_s7 rs1_a3 !7 andi
-cs_a3 ci_-8 c.andi
+rd_s7 rs1_a3 !255 andi
+cs_a3 ci_8 c.srai
+rd_a3 ci_3 c.slli
 cs_a5 )unknown c.beqz
 cs_a3 )call c.beqz
 rd_t1 $puts jal
@@ -659,20 +769,61 @@ rd_t1 $puts jal
 /value_end c.j
 :unknown
 rs1_s9 @fail bne
-rd_s7 ci_0 c.li
+# The name stays in the buffer while the arguments use the rest of it
 :call
+c2_s0 sdsp_8 c.sdsp
+c2_s7 sdsp_16 c.sdsp
+c2_zero sdsp_24 c.sdsp
+:call_name
+rd_a5 rs1_s0 !0 lbu
+rd_s0 ci_1 c.addi
+cs_a5 )call_name c.bnez
+rd_ra $token jal
+rd_a3 !40 addi
+rd_ra $expect jal               # '('
+:argument
+rd_a5 rs1_s1 !-41 addi
+cs_a5 )argument_pop c.beqz      # ')'
+rd_ra $expr jal
+rd_ra $push jal
+rd_a5 ldsp_24 c.ldsp
+rd_a5 ci_1 c.addi
+c2_a5 sdsp_24 c.sdsp
+rd_a5 rs1_s1 !-44 addi
+cs_a5 )argument_pop c.bnez      # ','
+rd_ra $token jal
+/argument c.j
+:argument_pop
+rd_a3 ldsp_24 c.ldsp
+cs_a3 )call_code c.beqz
+rd_a3 ci_-1 c.addi
+c2_a3 sdsp_24 c.sdsp
+rd_a5 rs1_a3 !15 slli
+cs_a3 ci_1 c.srli
+cs_a3 cd_a5 c.or
+rd_a3 ci_48 c.slli
+cs_a3 ci_48 c.srli
+rd_a3 rs1_a3 !613 addi          # 0x0265, code that loads a0, 0x8265 for a1...
+rd_t1 $puts jal
+" "
+rd_ra $hex jal
+rd_t1 $puts jal
+"  2101 "
+/argument_pop c.j
+:call_code
+rd_a5 !41 addi
+rs1_s1 rs2_a5 @fail bne         # ')'
+rd_s0 ldsp_8 c.ldsp
+rd_s7 ldsp_16 c.ldsp
 rd_t1 $puts jal
 "  $"
 rd_ra $putword jal
 rd_t1 $puts jal
 "  EF000000 "
-rd_ra $token jal
-rd_a3 !40 addi
-rd_ra $expect jal               # '('
 :close
 rd_a3 !41 addi
 rd_ra $expect jal               # ')'
-/unary_end c.j
+/method c.j
 :number
 rd_t2 c2_s0 c.mv
 :number_check
@@ -696,9 +847,32 @@ rd_t1 $puts jal
 "  1B050500 "
 :value_end
 rd_ra $token jal
+:method
+rd_a5 rs1_s1 !-46 addi
+cs_a5 )unary_end c.bnez         # '.'
+rd_ra $token jal
+rd_a5 ~name_add auipc
+rd_a5 rs1_a5 !name_add ld
+rs1_a5 rs2_s1 @fail bne
+c2_s7 sdsp_16 c.sdsp
+rd_ra $push jal
+rd_ra $token jal
+rd_a3 !40 addi
+rd_ra $expect jal               # '('
+rd_ra $expr jal
+rd_s7 ldsp_16 c.ldsp
+rd_a5 rs1_s7 !-11 addi
+cs_a5 ci_-3 c.andi
+cs_a5 )add_bytes c.beqz         # pointer to u8 or bool
+rd_t1 $puts jal
+"  0E05 "
+:add_bytes
+rd_t1 $puts jal
+"  8265 2101 2E95 "
+/close c.j
 :unary_end
 rd_ra ldsp_0 c.ldsp
-rd_sp ci_16 c.addi
+c16_32 c.addi16sp
 rd_ra c.jr
 
 :end
