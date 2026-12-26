@@ -1244,6 +1244,14 @@ unsafe fn infer_function(function: u32, module: u32) {
         parameter = tree(parameter).next;
     }
     add_hidden_waits(result);
+    let mut i: usize = 0;
+    while i < DEFINERS_COUNT {
+        let definer = &*DEFINERS.add(i);
+        if definer.function == function {
+            add_hidden_waits(type_from(child(definer.alias, ALIAS_TYPE), definer.alias));
+        }
+        i += 1;
+    }
     body.block_as(child(function, FUNCTION_BODY), result);
 }
 

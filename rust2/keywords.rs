@@ -227,9 +227,10 @@ const K_FNPTR: u32 = 213;
 const K_PROC_MACRO_DERIVE: u32 = 214;
 const K_PROC_MACRO_ATTRIBUTE: u32 = 215;
 const K_DOC: u32 = 216;
+const K_DEFINE_OPAQUE: u32 = 217;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 216] = [
+    let words: [&[u8]; 217] = [
         b"_",
         b"as",
         b"break",
@@ -446,6 +447,7 @@ unsafe fn init_names() {
         b"proc_macro_derive",
         b"proc_macro_attribute",
         b"doc",
+        b"define_opaque",
     ];
     let mut i: usize = 0;
     while i < words.len() {

@@ -822,4 +822,5 @@ unsafe fn resolve_crate(crate_name: u32) {
         i += 1;
     }
     DERIVED_COUNT = 0;
+    find_definers(crate_(crate_name).trees + 1);
 }

@@ -275,7 +275,7 @@ unsafe fn real_type_of(opaque: u32) -> u32 {
     if in_impl != 0 {
         return in_impl;
     }
-    need_types(item);
+    need_types(definer_of(item));
     if *HIDDEN.add(place as usize) == 0 {
         fail_type(b"unknown type for ", opaque);
     }

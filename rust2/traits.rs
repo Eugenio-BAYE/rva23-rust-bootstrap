@@ -151,8 +151,133 @@ static mut DEFINING: u32 = 0;
 // The variable that holds this type, by TypeImpl tree
 static mut HIDDEN: *mut u32 = 0 as *mut u32;
 
+// With type X = impl Trait, this function gives the real type
+struct Definer {
+    alias: u32,
+    function: u32,
+}
+
+static mut DEFINERS: *mut Definer = 0 as *mut Definer;
+static mut DEFINERS_COUNT: usize = 0;
+
+unsafe fn add_definer(alias: u32, function: u32) {
+    *DEFINERS.add(DEFINERS_COUNT) = Definer { alias, function };
+    DEFINERS_COUNT += 1;
+}
+
+// Read which functions of a crate give the real type of an alias
+unsafe fn find_definers(first: u32) {
+    let mut t = first;
+    while t <= TREES_COUNT {
+        let kind = tree(t).kind;
+        if kind == Node::Function {
+            add_named_definers(t);
+        } else if kind == Node::Impl {
+            add_impl_definers(t);
+        }
+        t += 1;
+    }
+}
+
+// #[define_opaque(X, Y)]
+unsafe fn add_named_definers(function: u32) {
+    let open = find_attribute(function, K_DEFINE_OPAQUE);
+    let has_names = open != 0 && child(function, FUNCTION_BODY) != 0;
+    if !has_names {
+        return;
+    }
+    let module = tree(child(function, FUNCTION_BODY)).rest;
+    let mut t = open + 1;
+    while t < token(open).value as usize {
+        let binding = find_binding(module, TYPES, token(t).value);
+        let is_found = token(t).kind == Kind::Name && binding != 0;
+        if is_found {
+            add_definer(definition(bound_definition(binding)).tree, function);
+        }
+        t += 1;
+    }
+}
+
+// In an impl, a function whose result has the name of the alias, such as Self::IntoIter
+unsafe fn add_impl_definers(impl_tree: u32) {
+    let mut alias = tree(impl_tree).first;
+    while alias != 0 {
+        let is_hidden = tree(alias).kind == Node::TypeAlias
+            && has_kind_inside(child(alias, ALIAS_TYPE), Node::TypeImpl);
+        let mut function = if is_hidden { tree(impl_tree).first } else { 0 };
+        while function != 0 {
+            let gives_alias = tree(function).kind == Node::Function
+                && names_segment(child(function, FUNCTION_RESULT), tree(alias).value);
+            if gives_alias {
+                add_definer(alias, function);
+            }
+            function = tree(function).next;
+        }
+        alias = tree(alias).next;
+    }
+}
+
+unsafe fn has_kind_inside(t: u32, kind: Node) -> bool {
+    if tree(t).kind == kind {
+        return true;
+    }
+    let mut inside = tree(t).first;
+    while inside != 0 {
+        if has_kind_inside(inside, kind) {
+            return true;
+        }
+        inside = tree(inside).next;
+    }
+    return false;
+}
+
+unsafe fn names_segment(t: u32, name: u32) -> bool {
+    let is_here = tree(t).kind == Node::Segment && tree(t).value == name;
+    if is_here {
+        return true;
+    }
+    let mut inside = tree(t).first;
+    while inside != 0 {
+        if names_segment(inside, name) {
+            return true;
+        }
+        inside = tree(inside).next;
+    }
+    return false;
+}
+
+// The function that gives the real type of the impl Trait of an item
+unsafe fn definer_of(item: u32) -> u32 {
+    let mut i: usize = 0;
+    while i < DEFINERS_COUNT {
+        let definer = &*DEFINERS.add(i);
+        if definer.alias == item {
+            return definer.function;
+        }
+        i += 1;
+    }
+    return item;
+}
+
 unsafe fn is_defining(t: u32) -> bool {
-    return DEFINING != 0 && type_(t).is == Is::Opaque && opaque_item(type_(t).subject) == DEFINING;
+    let is_possible = DEFINING != 0 && type_(t).is == Is::Opaque;
+    if !is_possible {
+        return false;
+    }
+    let item = opaque_item(type_(t).subject);
+    if item == DEFINING {
+        return true;
+    }
+    let mut i: usize = 0;
+    while i < DEFINERS_COUNT {
+        let definer = &*DEFINERS.add(i);
+        let is_definer = definer.alias == item && definer.function == DEFINING;
+        if is_definer {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
 }
 
 unsafe fn hidden_type(t: u32) -> u32 {
@@ -595,6 +720,7 @@ unsafe fn init_traits() {
     VARIABLES = reserve() as *mut u32;
     IS_NUMBER = reserve();
     HIDDEN = reserve() as *mut u32;
+    DEFINERS = reserve() as *mut Definer;
     TRAIL = reserve() as *mut u32;
     CONDITIONS = reserve() as *mut Condition;
     POSTPONED = reserve() as *mut Condition;
