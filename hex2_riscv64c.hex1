@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2021 Andrius Štikonas
+# Copyright (C) 2026 Eugenio BAYE
+
+# hex2 for RISC-V Linux, RV64I + C. Usage: hex2 input output
+# hex1 with long labels, for programs loaded at 0x600000.
+#   :name  define a label
+#   @name  B-type branch       $name  jal
+#   ~name  auipc               !name  I-type, 4 bytes after its auipc
+#   )name  c.beqz, c.bnez      /name  c.j
+#   &name  4-byte address      %name  4-byte offset from the next byte
+#   %a>b   4-byte a - b
+#   .XXXXXXXX  4 bytes to XOR into the next 4
+#   <      zero bytes up to a multiple of 4
+# A name ends with a space, a tab or a new line. Only \n ends a comment.
+# An undefined label stops the program with a segmentation fault.
+# Any other character above space outside a comment is an error, not detected.
+
+# The input is processed twice. The first pass fills the label table and writes
+# bad references, the second one overwrites the output.
+
+# Names are not stored, only a 64-bit hash (hash * 129 + c for each character).
+# Two names with the same hash would be mixed up without warning, but this is
+# very unlikely: about 1 in 10^12 for 5000 labels.
+
+# a0: value of a reference
+# a1: I/O buffer (first byte of the argv[0] string)
+# a2: open flags, then byte count 1, then scratch
+# a3: ip + 448
+# a4: current character, then its value or an address
+# a5: pending character (prefix or comment), 0 to 32 if none
+# s0: toggle, 1 after the first digit of a pair
+# s1: bits to XOR into the next bytes
+# t0: 16, t1: 33
+# t2: above 0, zero bytes to write. Below 0, bytes left after '.'
+# t3: value of the label before '>'
+# t4: hash of the name
+# 32(sp): input fd, 40(sp): output fd
+# 48(sp): a valid address in the first pass, then 0
+# Label table at 0x11010, 16 bytes each: hash, ip + 448. Hash 0 ends it
+
+# ELF header (0x10000)
+7F 45 4C 46             # magic
+02 01 01 03 00          # 64-bit, little-endian, version 1, Linux, ABI version 0
+00 00 00 00 00 00 00    # padding
+02 00                   # e_type: executable
+F3 00                   # e_machine: RISC-V
+01 00 00 00             # e_version
+78 00 01 00 00 00 00 00 # e_entry
+40 00 00 00 00 00 00 00 # e_phoff
+00 00 00 00 00 00 00 00 # e_shoff
+01 00 00 00             # e_flags: EF_RISCV_RVC
+40 00                   # e_ehsize
+38 00                   # e_phentsize
+01 00                   # e_phnum
+00 00                   # e_shentsize
+00 00                   # e_shnum
+00 00                   # e_shstrndx
+
+# Program header (0x10040)
+01 00 00 00             # p_type: PT_LOAD
+07 00 00 00             # p_flags: RWX
+00 00 00 00 00 00 00 00 # p_offset
+00 00 01 00 00 00 00 00 # p_vaddr
+00 00 01 00 00 00 00 00 # p_paddr
+E0 01 00 00 00 00 00 00 # p_filesz: 480
+00 00 00 01 00 00 00 00 # p_memsz: 16 MiB, for the label table
+01 00 00 00 00 00 00 00 # p_align
+
+0A 85             # c.mv a0,sp          ; first pass marker, saved to 48(sp) below
+:s # start
+61 01             # c.addi sp,24        ; the open loop lowers sp by 24
+13 06 10 24       # addi a2,x0,577      ; O_WRONLY|O_CREAT|O_TRUNC
+B7 06 60 00       # lui a3,0x600        ; ip = 0x600000
+93 86 06 1C       # addi a3,a3,448      ; mode 0700, only the low 12 bits count
+93 08 80 03       # addi a7,x0,56       ; sys_openat
+C1 42             # c.li t0,16
+13 03 10 02       # addi t1,x0,33
+01 44             # c.li s0,0           ; no digit yet
+81 44             # c.li s1,0           ; nothing to XOR
+81 43             # c.li t2,0           ; normal bytes
+
+# a2=577 : argv[2], output
+# a2=0x24: argv[1], input (O_RDONLY, Linux ignores both bits)
+# a2=2   : argv[0], result unused, saves the input fd and sets a1
+:o # open
+82 65             # c.ldsp a1,0(sp)     ; path, one argument lower each time
+61 11             # c.addi sp,-8
+2A F0             # c.sdsp a0,32(sp)    ; save previous fd, above argv[2]
+13 05 C0 F9       # addi a0,x0,-100     ; AT_FDCWD
+# Also used by write: a2=1 shifts to 0 and falls through
+:S # syscall
+73 00 00 00       # ecall               ; openat or write
+11 82             # c.srli a2,4         ; next open flags
+)o 01 E2          # c.bnez a2,open
+
+:c # clear
+81 47             # c.li a5,0           ; nothing pending
+:g # again
+81 4E             # c.li t4,0           ; empty name
+:l # loop
+05 46             # c.li a2,1           ; byte count
+@b 63 40 70 00    # blt x0,t2,byte      ; zero bytes to write
+9A 88             # c.mv a7,t1          ; 33+30 = 63
+02 75             # c.ldsp a0,32(sp)    ; input fd
+:r # read
+F9 08             # c.addi a7,30        ; 63 = sys_read, then 93 = sys_exit
+73 00 00 00       # ecall               ; read or exit
+)h 01 E1          # c.bnez a0,char
+42 77             # c.ldsp a4,48(sp)    ; end of file, a0=0
+)r 01 C3          # c.beqz a4,read      ; second pass: exit(0)
+/s 01 A0          # c.j start           ; first pass: start again with a0=0
+
+:h # char
+03 87 05 00       # lb a4,0(a1)         ; signed, so bytes >= 0x80 are negative
+@p 63 D0 67 00    # bge a5,t1,pending
+BA 87             # c.mv a5,a4          ; pending if above space and not a digit
+13 07 67 FC       # addi a4,a4,-58      ; '0'-'9' are -10 to -1
+@v 63 40 07 00    # blt a4,x0,value     ; not a letter
+65 17             # c.addi a4,-7
+7D 8B             # c.andi a4,31        ; 'A'-'F' and 'a'-'f' are 0 to 5
+:v # value
+29 07             # c.addi a4,10        ; hex digits are now 0 to 15
+@d 63 60 57 00    # bltu a4,t0,digit
+09 07             # c.addi a4,2
+)l 01 E3          # c.bnez a4,loop      ; not '.'
+F1 53             # c.li t2,-4          ; 4 bytes to keep
+/c 01 A0          # c.j clear
+
+:d # digit
+31 8C             # c.xor s0,a2         ; flip the toggle
+)L 01 C0          # c.beqz s0,low
+12 07             # c.slli a4,4         ; first digit
+:L # low
+B9 8C             # c.xor s1,a4
+)c 01 E0          # c.bnez s0,clear     ; need a second digit
+85 03             # c.addi t2,1         ; 1 for a normal byte, 0 or less after '.'
+:b # byte
+26 87             # c.mv a4,s1
+9B D4 84 00       # srliw s1,s1,8       ; also drops bits above 31
+@k 63 50 70 00    # bge x0,t2,keep
+FD 13             # c.addi t2,-1
+23 80 E5 00       # sb a4,0(a1)
+85 06             # c.addi a3,1         ; next ip
+22 75             # c.ldsp a0,40(sp)    ; output fd
+93 08 00 04       # addi a7,x0,64       ; sys_write
+/S 01 A0          # c.j syscall
+# Rotate s1 instead of writing: after 4 bytes, each one is back in place
+:k # keep
+62 07             # c.slli a4,24
+B9 8C             # c.xor s1,a4
+/c 01 A0          # c.j clear
+
+# Move the bits of the value, lowest first, as listed at 0x1019C + prefix.
+# One byte per run: (length - 1) * 32 + first target bit.
+# A list ends with 0 or when a run reaches bit 31. Bit 0 of the value is 0
+:t # table
+C1 67             # c.lui a5,0x10
+3E 97             # c.add a4,a5         ; 0x10000 + prefix - 33
+:R # run
+83 47 D7 1B       # lbu a5,445(a4)      ; next run
+05 07             # c.addi a4,1
+:B # bit
+)c 81 C3          # c.beqz a5,clear     ; end of list
+2A 86             # c.mv a2,a0
+05 8A             # c.andi a2,1         ; lowest bit of the value
+3B 16 F6 00       # sllw a2,a2,a5       ; uses the low 5 bits of a5, the target bit
+B1 8C             # c.xor s1,a2
+05 81             # c.srli a0,1         ; next bit
+85 17             # c.addi a5,-31       ; target + 1, length - 1
+@R 63 C0 07 00    # blt a5,x0,run       ; end of run
+/B 01 A0          # c.j bit
+
+:p # pending
+13 86 D7 FD       # addi a2,a5,-35      ; a2 = prefix - 35
+)C 01 C2          # c.beqz a2,comment   ; '#'
+21 16             # c.addi a2,-24       ; a2 = prefix - 59
+)n 01 E2          # c.bnez a2,name      ; not ';'
+:C # comment
+59 17             # c.addi a4,-10
+)c 01 C3          # c.beqz a4,clear     ; \n
+/l 01 A0          # c.j loop
+
+:n # name
+@e 63 40 67 00    # blt a4,t1,end       ; space, tab or new line
+13 05 27 FC       # addi a0,a4,-62
+)e 01 C1          # c.beqz a0,end       ; '>'
+76 97             # c.add a4,t4
+9E 0E             # c.slli t4,7
+BA 9E             # c.add t4,a4         ; hash = hash * 129 + c
+/l 01 A0          # c.j loop
+
+:e # end
+BA 87             # c.mv a5,a4          ; '>' becomes the next prefix
+45 67             # c.lui a4,0x11       ; search the table
+:f # find
+41 07             # c.addi a4,16
+08 63             # c.ld a0,0(a4)
+@F 63 00 D5 01    # beq a0,t4,found
+)f 01 E1          # c.bnez a0,find
+23 30 D7 01       # sd t4,0(a4)         ; new name, value 0
+:F # found
+05 06             # c.addi a2,1         ; a2 = prefix - 58
+)a 01 E2          # c.bnez a2,align     ; not ':'
+14 E7             # c.sd a3,8(a4)
+/c 01 A0          # c.j clear
+
+:a # align
+79 16             # c.addi a2,-2        ; a2 = prefix - 60
+)x 01 E2          # c.bnez a2,ref       ; not '<'
+15 8E             # c.sub a2,a3         ; -ip, 448 is a multiple of 4
+0D 8A             # c.andi a2,3
+B2 83             # c.mv t2,a2
+/c 01 A0          # c.j clear
+
+:x # ref
+08 67             # c.ld a0,8(a4)
+)K 01 E1          # c.bnez a0,known
+42 77             # c.ldsp a4,48(sp)    ; undefined, normal in the first pass
+18 43             # c.lw a4,0(a4)       ; second pass: address 0, stops here
+:K # known
+79 16             # c.addi a2,-2        ; a2 = prefix - 62
+)1 01 E2          # c.bnez a2,first     ; not '>'
+33 05 AE 40       # sub a0,t3,a0
+/w 01 A0          # c.j word
+
+:1 # first
+2A 8E             # c.mv t3,a0          ; in case of '>'
+@g 63 D0 67 00    # bge a5,t1,again     ; '>' follows
+61 06             # c.addi a2,24        ; a2 = prefix - 38
+)2 01 E2          # c.bnez a2,relative  ; not '&'
+13 05 05 E4       # addi a0,a0,-448
+/w 01 A0          # c.j word
+
+:2 # relative
+15 8D             # c.sub a0,a3         ; label - ip
+05 06             # c.addi a2,1         ; a2 = prefix - 37
+)O 01 C2          # c.beqz a2,offset    ; '%'
+11 06             # c.addi a2,4         ; a2 = prefix - 33
+)i 01 C2          # c.beqz a2,itype     ; '!'
+32 87             # c.mv a4,a2
+15 82             # c.srli a2,5         ; only '~' gives more than 0
+)t 01 C2          # c.beqz a2,table
+
+2D 85             # c.srai a0,11        ; '~': (value + 0x800) >> 12
+05 05             # c.addi a0,1
+05 85             # c.srai a0,1
+32 05             # c.slli a0,12
+/A 01 A0          # c.j apply
+
+:i # itype
+11 05             # c.addi a0,4         ; '!': from the auipc, 4 bytes back
+52 05             # c.slli a0,20
+/A 01 A0          # c.j apply
+
+# '$' (0x101C0): bits 0-7 to 20, 8-10 to 28, 11 to 20, 12-19 to 12, 20 to 31
+F4 5C 14 EC 1F
+# ')' (0x101C5): bits 0-2 to 2, 3-4 to 10, 5 to 2, 6-7 to 5, 8 to 12
+42 2A 02 25 0C 00
+# '/' (0x101CB): bits 0-3 to 2, 4 to 11, 5 to 2, 6 to 7, 7 to 6, 8-9 to 9,
+# 10 to 8, 11 to 12
+62 0B 02 07 06 29 08 0C 00
+
+# This code fills the gap between '/' and '@'
+:O # offset
+71 15             # c.addi a0,-4
+:w # word
+91 43             # c.li t2,4           ; write 4 zero bytes, s1 gives them their value
+:A # apply
+A9 8C             # c.xor s1,a0
+/c 01 A0          # c.j clear
+
+# '@' (0x101DC): bits 0-4 to 7, 5-10 to 25, 11 to 7, 12 to 31
+87 B9 07 1F
