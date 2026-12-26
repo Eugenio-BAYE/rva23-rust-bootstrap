@@ -158,6 +158,7 @@ static mut W_AS_PTR: u64 = 0;
 static mut W_RAW: u64 = 0;
 static mut W_LEN: u64 = 0;
 static mut W_SELF: u64 = 0;
+static mut W_AS_MUT_PTR: u64 = 0;
 
 unsafe fn init_names() {
     NAME_TEXT = alloc_words(0x10000) as *mut *mut u8;
@@ -187,6 +188,7 @@ unsafe fn init_names() {
     W_RAW = word(b"raw\0".as_ptr() as *mut u8);
     W_LEN = word(b"len\0".as_ptr() as *mut u8);
     W_SELF = word(b"self\0".as_ptr() as *mut u8);
+    W_AS_MUT_PTR = word(b"as_mut_ptr\0".as_ptr() as *mut u8);
     // In the order of the types
     FIRST_TYPE = word(b"u8\0".as_ptr() as *mut u8);
     word(b"u16\0".as_ptr() as *mut u8);
@@ -335,7 +337,7 @@ unsafe fn is_pair(a: u8, b: u8) -> bool {
         return a == b'=' || a == b'!' || a == b'<' || a == b'>' || a == b'+' || a == b'-' || a == b'*' || a == b'/' || a == b'%' || a == b'&' || a == b'|' || a == b'^';
     }
     if a == b'-' && b == b'>' { return true; }
-    if a == b':' && b == b':' { return true; }
+    if (a == b':' || a == b'.') && b == a { return true; }
     return a == b && (a == b'&' || a == b'|' || a == b'<' || a == b'>');
 }
 
@@ -475,7 +477,11 @@ static mut RAW_MUT: u64 = 0;
 static mut RAW_CONST: u64 = 1;
 static mut REF_MUT: u64 = 2;
 static mut REF: u64 = 3;
+// The place given by a range, before &
+static mut NO_KIND: u64 = 4;
 static mut TYPE_POINTER: *mut u64 = 0 as *mut u64;
+// For a slice, the type of its items + 1. The value is an address and a count
+static mut TYPE_SLICE: *mut u64 = 0 as *mut u64;
 
 unsafe fn pointer_type(kind: u64, t: u64) -> u64 {
     let mut i: u64 = 0;
@@ -491,6 +497,22 @@ unsafe fn pointer_type(kind: u64, t: u64) -> u64 {
 
 unsafe fn pointer_to(t: u64) -> u64 {
     return pointer_type(RAW_MUT, t);
+}
+
+unsafe fn slice_type(kind: u64, item: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < TYPES {
+        if *TYPE_SLICE.add(i as usize) == item + 1 && *TYPE_POINTER.add(i as usize) == kind { return i; }
+        i = i + 1;
+    }
+    i = new_type();
+    *TYPE_SLICE.add(i as usize) = item + 1;
+    *TYPE_POINTER.add(i as usize) = kind;
+    return i;
+}
+
+unsafe fn is_slice(t: u64) -> bool {
+    return *TYPE_SLICE.add(t as usize) != 0;
 }
 
 unsafe fn is_reference(t: u64) -> bool {
@@ -518,18 +540,19 @@ unsafe fn is_struct(t: u64) -> bool {
 }
 
 unsafe fn is_large(t: u64) -> bool {
-    return is_array(t) || is_struct(t);
+    return is_array(t) || is_struct(t) || is_slice(t);
 }
 
 // The items of an array and the target of a pointer can be without a type until
 // the last time
 unsafe fn is_known(t: u64) -> bool {
-    if is_array(t) { return is_known(item_type(t)); }
+    if is_array(t) || is_slice(t) { return is_known(item_type(t)); }
     if is_pointer(t) { return is_known(target(t)); }
     return t != INTEGER;
 }
 
 unsafe fn item_type(t: u64) -> u64 {
+    if is_slice(t) { return *TYPE_SLICE.add(t as usize) - 1; }
     if !is_array(t) { fail(b"array expected\0".as_ptr() as *mut u8); }
     return *TYPE_ITEM.add(t as usize) - 1;
 }
@@ -568,17 +591,6 @@ unsafe fn check_number(v: u64, t: u64) {
     let mut max: u64 = !0 >> 64 - bits(t);
     if is_signed(t) { max = max >> 1; }
     if t != INTEGER && v > max { fail(b"number too big\0".as_ptr() as *mut u8); }
-}
-
-// Make sure that a value can be used as another type, and return this type. A
-// reference can become one that allows less, or a pointer
-unsafe fn convert(to: u64, from: u64) -> u64 {
-    if to == from || !is_pointer(to) || !is_pointer(from) { return same_type(to, from); }
-    let a: u64 = *TYPE_POINTER.add(to as usize);
-    let b: u64 = *TYPE_POINTER.add(from as usize);
-    let allowed: bool = a == b || b == REF_MUT || a == RAW_CONST;
-    if !allowed { fail(b"wrong type\0".as_ptr() as *mut u8); }
-    return pointer_type(a, same_type(target(to), target(from)));
 }
 
 // Make sure that both types are the same, and return it
@@ -649,6 +661,7 @@ unsafe fn init_tables() {
     SYMBOL_FRAME = alloc_words(0x10000);
     TYPE_ITEM = alloc_words(0x1000);
     TYPE_POINTER = alloc_words(0x1000);
+    TYPE_SLICE = alloc_words(0x1000);
     SYMBOL_OWNER = alloc_words(0x10000);
     SYMBOL_SELF = alloc_words(0x10000);
     TYPE_COUNT = alloc_words(0x1000);
@@ -748,6 +761,9 @@ unsafe fn measure(t: u64) {
         let count: u64 = *TYPE_COUNT.add(t as usize);
         if size > 0x1000000 || count > 0x1000000 || multiply(size, count) > 0x1000000 { fail(b"type too big\0".as_ptr() as *mut u8); }
         size = multiply(size, count);
+    } else if is_slice(t) {
+        align = 8;
+        size = 16;
     } else {
         let mut i: u64 = *TYPE_FIELDS.add(t as usize);
         let end: u64 = i + *TYPE_COUNT.add(t as usize);
@@ -798,6 +814,14 @@ unsafe fn array_length() -> u64 {
     return v;
 }
 
+// The part of an array type after the type of the items
+unsafe fn array_end(item: u64) -> u64 {
+    expect(b';');
+    let count: u64 = array_length();
+    expect(b']');
+    return array_of(item, count);
+}
+
 // Lifetimes change nothing here
 unsafe fn accept_lifetime() {
     if accept(b'\'') { next(); }
@@ -813,13 +837,7 @@ unsafe fn accept_lifetimes() {
 }
 
 unsafe fn read_type() -> u64 {
-    if accept(b'[') {
-        let item: u64 = read_type();
-        expect(b';');
-        let count: u64 = array_length();
-        expect(b']');
-        return array_of(item, count);
-    }
+    if accept(b'[') { return array_end(read_type()); }
     if KIND == WORD && VALUE > LAST_KEYWORD {
         let s: u64 = *GLOBAL_OF_NAME.add(VALUE as usize);
         if s != 0 && *SYMBOL_KIND.add(s as usize) == STRUCT {
@@ -835,8 +853,12 @@ unsafe fn read_type() -> u64 {
     }
     if accept_and() {
         accept_lifetime();
-        if accept_word(W_MUT) { return pointer_type(REF_MUT, read_type()); }
-        return pointer_type(REF, read_type());
+        let mut kind: u64 = REF;
+        if accept_word(W_MUT) { kind = REF_MUT; }
+        if !accept(b'[') { return pointer_type(kind, read_type()); }
+        let item: u64 = read_type();
+        if accept(b']') { return slice_type(kind, item); }
+        return pointer_type(kind, array_end(item));
     }
     if is_keyword(W_OWNER) && OWNER != 0 {
         next();
@@ -1067,6 +1089,36 @@ unsafe fn emit_keep(t: u64) {
     emit_frame_address(place);
 }
 
+// Store a slice in the frame: the address is in a1 and the count in a2. Then a0
+// is the address of the slice
+unsafe fn emit_slice() {
+    emit_frame_address(reserve(16));
+    emit2(0xE10C); // c.sd a1,0(a0)
+    emit2(0xE510); // c.sd a2,8(a0)
+}
+
+// Make sure that the value in a0 can be used as another type, and return this
+// type. A reference can become one that allows less, or a pointer. A reference
+// to an array can become a slice
+unsafe fn convert(to: u64, from: u64) -> u64 {
+    let to_slice: bool = is_slice(to) && (is_slice(from) || is_reference(from));
+    if to == from || !to_slice && (!is_pointer(to) || !is_pointer(from)) { return same_type(to, from); }
+    let a: u64 = *TYPE_POINTER.add(to as usize);
+    let b: u64 = *TYPE_POINTER.add(from as usize);
+    let allowed: bool = a == b || b == REF_MUT || a == RAW_CONST;
+    if !allowed { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    if !to_slice { return pointer_type(a, same_type(target(to), target(from))); }
+    if is_slice(from) { return slice_type(a, same_type(item_type(to), item_type(from))); }
+    let array: u64 = target(from);
+    same_type(item_type(to), item_type(array));
+    if !is_array(array) { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    emit2(0x85AA); // c.mv a1,a0
+    emit_number(*TYPE_COUNT.add(array as usize));
+    emit2(0x862A); // c.mv a2,a0
+    emit_slice();
+    return to;
+}
+
 // n arguments are already on the stack
 unsafe fn call(s: usize, already: u64) -> u64 {
     let first: u64 = *SYMBOL_PARAMETERS.add(s);
@@ -1096,20 +1148,18 @@ unsafe fn call(s: usize, already: u64) -> u64 {
 }
 
 // The text is in the code, a jump puts its address in a0 and goes over it
-unsafe fn string() -> u64 {
+unsafe fn text_value() -> u64 {
     let end: usize = POSITION - 1;
     let l: usize = new_label();
     emit_jump(10, *LABEL_PLACE.add(l));
+    let start: usize = SIZE;
     POSITION = TOKEN_START + 2;
     while POSITION < end { emit_byte(read_character()); }
+    let count: usize = SIZE - start;
     if SIZE & 1 == 1 { emit_byte(0); }
     set_label(l);
     rewind(end + 1);
-    expect(b'.');
-    if !accept_word(W_AS_PTR) { fail(b"as_ptr expected\0".as_ptr() as *mut u8); }
-    expect(b'(');
-    expect(b')');
-    return pointer_to(U8);
+    return pointer_type(REF, array_of(U8, count as u64));
 }
 
 unsafe fn number_type(v: u64, suffix: u64, want: u64) -> u64 {
@@ -1212,9 +1262,9 @@ unsafe fn first_item(want: u64) -> u64 {
 // [value; count] or [value, value]
 unsafe fn array_value(want: u64) -> u64 {
     let mut item: u64 = INTEGER;
-    if is_array(want) { item = item_type(want); }
+    if is_array(want) || is_slice(want) { item = item_type(want); }
     if is_symbol(b']') {
-        if !is_array(want) { fail(b"unknown type\0".as_ptr() as *mut u8); }
+        if !is_array(want) && !is_slice(want) { fail(b"unknown type\0".as_ptr() as *mut u8); }
         next();
         return array_of(item, 0);
     }
@@ -1290,7 +1340,7 @@ unsafe fn primary(want: u64) -> u64 {
         emit_number(v);
         return U8;
     }
-    if KIND == STRING { return string(); }
+    if KIND == STRING { return text_value(); }
     if accept(b'[') {
         let t: u64 = array_value(want);
         PLACE = 0;
@@ -1381,22 +1431,92 @@ unsafe fn field(t: u64) -> u64 {
     return *FIELD_TYPE.add(i as usize);
 }
 
+// After [ of an array or a slice: value] or start..end], both can be missing
 unsafe fn index(t: u64) -> u64 {
     let item: u64 = item_type(t);
     load(t);
+    // Save the address of the items, then their count
+    if is_slice(t) {
+        emit2(0x862A); // c.mv a2,a0
+        emit2(0x6208); // c.ld a0,0(a2)
+        emit_push();
+        emit2(0x6608); // c.ld a0,8(a2)
+    } else {
+        emit_push();
+        emit_number(*TYPE_COUNT.add(t as usize));
+    }
     emit_push();
-    same_type(USIZE, expression(0, USIZE));
+    if is_range() {
+        emit_number(0);
+    } else {
+        same_type(USIZE, expression(0, USIZE));
+    }
+    if is_range() { return range(item); }
     expect(b']');
-    emit2(0x85AA); // c.mv a1,a0
-    emit_number(*TYPE_COUNT.add(t as usize));
-    emit4(0xA5E363); // bltu a1,a0,6
+    emit_pop(1);
+    emit4(0xB56363); // bltu a0,a1,6
     emit2(0x9002); // c.ebreak, the index is too big
-    emit2(0x852E); // c.mv a0,a1
     emit_scale(item);
     emit_pop(1);
     emit2(0x952E); // c.add a0,a1
     PLACE = 1;
     return item;
+}
+
+unsafe fn is_range() -> bool {
+    return KIND == SYMBOL && VALUE == two(b'.', b'.');
+}
+
+unsafe fn range(item: u64) -> u64 {
+    next();
+    emit_push();
+    if is_symbol(b']') {
+        emit2(0x6522); // c.ldsp a0,8(sp)
+    } else {
+        same_type(USIZE, expression(0, USIZE));
+    }
+    expect(b']');
+    emit_pop(1);
+    emit_pop(2);
+    emit4(0xA67363); // bgeu a2,a0,6
+    emit2(0x9002); // c.ebreak, the end is too big
+    emit4(0xB57363); // bgeu a0,a1,6
+    emit2(0x9002); // c.ebreak, the start is after the end
+    emit4(0x40B50533); // sub a0,a0,a1
+    emit_push();
+    emit2(0x852E); // c.mv a0,a1
+    emit_scale(item);
+    emit_pop(2);
+    emit_pop(1);
+    emit2(0x95AA); // c.add a1,a0
+    emit_slice();
+    PLACE = 0;
+    return slice_type(NO_KIND, item);
+}
+
+// Methods of arrays and slices
+unsafe fn array_method(t: u64) -> u64 {
+    let mut result: u64 = USIZE;
+    load(t);
+    if accept_word(W_LEN) {
+        if is_slice(t) {
+            emit2(0x6508); // c.ld a0,8(a0)
+        } else {
+            emit_number(*TYPE_COUNT.add(t as usize));
+        }
+    } else {
+        if accept_word(W_AS_PTR) {
+            result = pointer_type(RAW_CONST, item_type(t));
+        } else if accept_word(W_AS_MUT_PTR) {
+            result = pointer_to(item_type(t));
+        } else {
+            fail(b"unknown method\0".as_ptr() as *mut u8);
+        }
+        if is_slice(t) { emit2(0x6108); } // c.ld a0,0(a0)
+    }
+    expect(b'(');
+    expect(b')');
+    return result;
 }
 
 unsafe fn postfix(want: u64) -> u64 {
@@ -1411,13 +1531,8 @@ unsafe fn postfix(want: u64) -> u64 {
             add_method(t);
         } else {
             t = follow(t);
-            if is_array(t) {
-                if !accept_word(W_LEN) { fail(b"unknown method\0".as_ptr() as *mut u8); }
-                expect(b'(');
-                expect(b')');
-                emit_number(*TYPE_COUNT.add(t as usize));
-                PLACE = 0;
-                t = USIZE;
+            if is_array(t) || is_slice(t) {
+                t = array_method(t);
             } else {
                 t = field(t);
             }
@@ -1431,6 +1546,7 @@ unsafe fn address_value(want: u64) -> u64 {
     let mut kind: u64 = REF;
     let mut inside: u64 = INTEGER;
     if is_pointer(want) { inside = target(want); }
+    if is_slice(want) { inside = want; }
     if is_keyword(W_RAW) {
         let start: usize = TOKEN_START;
         next();
@@ -1456,6 +1572,11 @@ unsafe fn address_value(want: u64) -> u64 {
         t = unary(I32);
     }
     if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    if is_slice(t) && *TYPE_POINTER.add(t as usize) == NO_KIND {
+        if kind < REF_MUT { fail(b"wrong type\0".as_ptr() as *mut u8); }
+        PLACE = 0;
+        return slice_type(kind, item_type(t));
+    }
     if PLACE == 0 && kind < REF_MUT { fail(b"place expected\0".as_ptr() as *mut u8); }
     if PLACE == 0 && !is_large(t) {
         // The value needs a place
@@ -1726,7 +1847,7 @@ unsafe fn let_statement() {
     if typed || t != INTEGER { convert(t, found); }
     if t == INTEGER { t = found; }
     if is_known(t) { *LET_TYPE.add(l) = t; }
-    if t == UNIT { fail(b"wrong type\0".as_ptr() as *mut u8); }
+    if t == UNIT || is_slice(t) && *TYPE_POINTER.add(t as usize) == NO_KIND { fail(b"wrong type\0".as_ptr() as *mut u8); }
     // The value can be in the frame after this place
     if !is_large(t) && !is_pointer(t) { FRAME = frame; }
     let place: u64 = reserve(size_of(t));

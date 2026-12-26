@@ -70,3 +70,11 @@ impl u64 { fn f() { } } fn entry() { }
 fn entry() -> u64 { return Self::f(); }
 fn entry() -> u64 { let p = 0 as *mut u64; let r: &u64 = p; return 1; }
 fn f(p: &[u64; 2]) { } fn entry() { f(&[1, 2, 3]); }
+fn f(s: &mut [u8]) { } fn entry() { f(&[1u8]); }
+fn f(s: &[u8]) { } fn entry() { f(&[1u16]); }
+fn f(s: &[u8]) { } fn entry() { f([1u8]); }
+fn entry() { let a = [1u8, 2]; let b = a[0..1]; }
+fn f(s: [u8]) { } fn entry() { }
+fn f(s: &[u8; 2]) { } fn g(s: &[u8]) { f(s); } fn entry() { }
+fn entry() { let p: *mut u8 = b"abc".as_ptr(); }
+fn f(s: &mut [u8]) { } fn g(s: &[u8]) { f(s); } fn entry() { }

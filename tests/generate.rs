@@ -212,7 +212,12 @@ unsafe fn put_part(most: u64, read: bool) -> u64 {
     let v = find_variable(t);
     let form = random(8);
     if form == 0 { put(b"(*(&raw mut \0".as_ptr() as *mut u8); }
-    if form == 1 || form == 2 {
+    if form == 1 && TYPES[t as usize].is_array {
+        put(b"part\0".as_ptr() as *mut u8);
+        put_number(t);
+        put(b"(&mut \0".as_ptr() as *mut u8);
+        depth = 0;
+    } else if form == 1 || form == 2 {
         put(b"point\0".as_ptr() as *mut u8);
         put_number(t);
         put(b"(&mut \0".as_ptr() as *mut u8);
@@ -231,6 +236,7 @@ unsafe fn put_part(most: u64, read: bool) -> u64 {
     } else {
         put_variable(*VARIABLE_NAME.add(v - 1));
     }
+    if form == 1 && TYPES[t as usize].is_array && random(2) == 0 { put(b"[..]\0".as_ptr() as *mut u8); }
     if form == 0 { put(b"))\0".as_ptr() as *mut u8); }
     if form == 1 || form == 2 { put(b")\0".as_ptr() as *mut u8); }
     while is_large(t) {
@@ -357,6 +363,52 @@ unsafe fn put_set(t: u64, depth: u64) -> bool {
     return true;
 }
 
+// A range inside a length, with a part of it at least. The result is its length
+unsafe fn put_range(length: u64) -> u64 {
+    let start = random(length);
+    let end = start + 1 + random(length - start);
+    put(b"[\0".as_ptr() as *mut u8);
+    if start > 0 || random(2) == 0 { put_number(start); }
+    put(b"..\0".as_ptr() as *mut u8);
+    if end < length || random(2) == 0 { put_number(end); }
+    put(b"]\0".as_ptr() as *mut u8);
+    return end - start;
+}
+
+// An item of an array of numbers, through a slice
+unsafe fn put_item(t: u64, depth: u64) -> bool {
+    let array = 11 + random(LAST_TYPE - 11);
+    let item = TYPES[array as usize].fields[0];
+    let form = random(4);
+    let mut borrowed = false;
+    if !TYPES[array as usize].is_array || is_large(item) || t == 4 { return false; }
+    put(b"(item\0".as_ptr() as *mut u8);
+    put_number(array);
+    put(b"(&\0".as_ptr() as *mut u8);
+    if form == 0 {
+        expression(array, depth, 0);
+    } else {
+        let v = find_variable(array);
+        borrowed = v != 0;
+        if form == 1 { put(b"(&\0".as_ptr() as *mut u8); }
+        if v == 0 { put_static(array); } else { put_variable(*VARIABLE_NAME.add(v - 1)); }
+        let size = put_range(TYPES[array as usize].count);
+        if form == 1 {
+            put(b")\0".as_ptr() as *mut u8);
+            put_range(size);
+        }
+    }
+    put(b", \0".as_ptr() as *mut u8);
+    // A variable cannot be changed while the slice is used
+    if borrowed { put_number(random(50)); } else { expression(3, depth, 0); }
+    put(b")\0".as_ptr() as *mut u8);
+    if item == 4 { put(b" as u8\0".as_ptr() as *mut u8); }
+    put(b" as \0".as_ptr() as *mut u8);
+    put_type(t);
+    put(b")\0".as_ptr() as *mut u8);
+    return true;
+}
+
 unsafe fn put_simple(t: u64, depth: u64) {
     let form: u64 = random(10);
     if form < 4 {
@@ -400,6 +452,7 @@ unsafe fn put_simple(t: u64, depth: u64) {
         put(b"))\0".as_ptr() as *mut u8);
         return;
     }
+    if depth > 0 && !is_large(t) && random(5) == 0 && put_item(t, depth - 1) { return; }
     if depth > 0 && t != 4 && !is_large(t) && random(8) == 0 && put_set(t, depth - 1) { return; }
     if is_large(t) {
         put(b"(\0".as_ptr() as *mut u8);
@@ -787,6 +840,24 @@ unsafe fn put_function() {
     put(b";\n}\n\n\0".as_ptr() as *mut u8);
 }
 
+// Functions that use slices, for each array type
+unsafe fn put_slice_helpers(t: u64) {
+    let item = TYPES[t as usize].fields[0];
+    put(b"unsafe fn item\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b"(s: &[\0".as_ptr() as *mut u8);
+    put_type(item);
+    put(b"], i: usize) -> \0".as_ptr() as *mut u8);
+    put_type(item);
+    put(b" { SUSIZE += s.len(); return s[i % s.len()]; }\nunsafe fn part\0".as_ptr() as *mut u8);
+    put_number(t);
+    put(b"<'a>(s: &'a mut [\0".as_ptr() as *mut u8);
+    put_type(item);
+    put(b"]) -> &'a mut [\0".as_ptr() as *mut u8);
+    put_type(item);
+    put(b"] { return s; }\n\0".as_ptr() as *mut u8);
+}
+
 // Functions that use references, for each type
 unsafe fn put_helpers(t: u64) {
     put(b"unsafe fn copy\0".as_ptr() as *mut u8);
@@ -875,6 +946,8 @@ unsafe fn put_types() {
             }
             put(b"}\n\0".as_ptr() as *mut u8);
             put_methods(t);
+        } else {
+            put_slice_helpers(t);
         }
         put(b"static mut L\0".as_ptr() as *mut u8);
         put_number(t);
