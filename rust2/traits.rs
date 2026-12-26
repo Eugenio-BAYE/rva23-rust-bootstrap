@@ -194,11 +194,19 @@ unsafe fn unify(first: u32, second: u32) -> bool {
     let has_projection =
         type_(from_type).is == Is::Projection || type_(to_type).is == Is::Projection;
     if has_projection {
+        let was_postponing = IS_POSTPONING;
+        IS_POSTPONING = false;
         let left = normal(from_type);
         let right = normal(to_type);
+        IS_POSTPONING = was_postponing;
         let has_changed = left != from_type || right != to_type;
         if has_changed {
             return unify(left, right);
+        }
+        if IS_POSTPONING {
+            *POSTPONED.add(POSTPONED_COUNT) = Condition { left, right };
+            POSTPONED_COUNT += 1;
+            return true;
         }
     }
     if is_defining(from_type) {
@@ -240,6 +248,30 @@ struct Condition {
 
 static mut CONDITIONS: *mut Condition = 0 as *mut Condition;
 static mut CONDITIONS_COUNT: u32 = 0;
+
+// In "impl<S: Server> Encode<Store<S>> for Box<S::Name>", S::Name has no value before S is
+// found in Store<S>. The pairs with such a type wait here
+static mut POSTPONED: *mut Condition = 0 as *mut Condition;
+static mut POSTPONED_COUNT: usize = 0;
+static mut IS_POSTPONING: bool = false;
+
+// Like unify, but the types that need a variable of another part are compared at the end
+unsafe fn unify_impl(own: u32, wanted: u32) -> bool {
+    let was_postponing = IS_POSTPONING;
+    let first = POSTPONED_COUNT;
+    IS_POSTPONING = true;
+    let mut is_same = unify(own, wanted);
+    IS_POSTPONING = false;
+    let mut i = first;
+    while i < POSTPONED_COUNT && is_same {
+        let pair = &*POSTPONED.add(i);
+        is_same = unify(pair.left, pair.right);
+        i += 1;
+    }
+    POSTPONED_COUNT = first;
+    IS_POSTPONING = was_postponing;
+    return is_same;
+}
 
 unsafe fn add_condition(left: u32, right: u32) {
     *CONDITIONS.add(CONDITIONS_COUNT as usize) = Condition { left, right };
@@ -565,6 +597,7 @@ unsafe fn init_traits() {
     HIDDEN = reserve() as *mut u32;
     TRAIL = reserve() as *mut u32;
     CONDITIONS = reserve() as *mut Condition;
+    POSTPONED = reserve() as *mut Condition;
     SIZED_PLACES = reserve() as *mut u32;
     TRAIT_LISTS = reserve() as *mut List;
     FACTS = reserve() as *mut Condition;
@@ -851,7 +884,7 @@ unsafe fn is_same_use(bound: u32, wanted: u32) -> bool {
     return false;
 }
 
-// The facts do not say if the type has the trait
+// What was read does not say if the type has the trait
 const NO_ANSWER: u32 = 3;
 
 // With the conditions of the item that uses the trait
@@ -965,7 +998,7 @@ unsafe fn solve_use(of: u32) -> u32 {
     }
     FOUND_BOUND = false;
     let special = solve_special(of, t);
-    if special != MAYBE {
+    if special != NO_ANSWER {
         return special;
     }
     return solve_with_impls(of, before);
@@ -981,7 +1014,7 @@ unsafe fn can_be_any_type(t: u32) -> bool {
 unsafe fn try_impl(number: u32, of: u32) -> u32 {
     let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
     let arguments = new_arguments(parameters_count(impl_info.tree));
-    if !unify(replace(impl_info.of, arguments), of) {
+    if !unify_impl(replace(impl_info.of, arguments), of) {
         return NO;
     }
     load_conditions(impl_info);
@@ -1115,10 +1148,7 @@ unsafe fn solve_own(of: u32, t: u32) -> u32 {
         while i < type_info.count {
             let inside = part(t, i);
             if type_(inside).is == Is::TraitUse {
-                let start = STACK_COUNT;
-                push(t);
-                push_parts(inside);
-                add_condition(new_type(Is::TraitUse, type_(inside).subject, 0, start), 0);
+                add_condition(use_of_dyn(t, inside), 0);
             }
             i += 1;
         }
@@ -1244,6 +1274,7 @@ unsafe fn solve_parts(meaning: u32, t: u32) -> u32 {
     return answer;
 }
 
+// The traits that the compiler gives itself. NO_ANSWER if only the impls can say it
 unsafe fn solve_special(of: u32, t: u32) -> u32 {
     let meaning = type_(of).subject;
     if is_auto_trait(meaning) {
@@ -1256,7 +1287,7 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         return if has_cell_inside { NO } else { YES };
     }
     if !is_core_trait(meaning) {
-        return MAYBE;
+        return NO_ANSWER;
     }
     let name = definition(meaning).name;
     let is = type_(t).is;
@@ -1307,13 +1338,13 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         if is_copied_as_is {
             return YES;
         }
-        return MAYBE;
+        return NO_ANSWER;
     }
     let is_call_trait = name == K_FNONCE || name == K_FNMUT || name == K_FN_TRAIT;
     if is_call_trait {
         let signature = function_signature(t);
         if signature == 0 {
-            return MAYBE;
+            return NO_ANSWER;
         }
         let has_same_parameters = unify(
             part(of, USE_ARGUMENT),
@@ -1321,7 +1352,7 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         );
         return if has_same_parameters { YES } else { NO };
     }
-    return MAYBE;
+    return NO_ANSWER;
 }
 
 // Tuple of (tuple of the parameters, result) for a type that can be called, or 0
@@ -1597,6 +1628,31 @@ unsafe fn value_of_dyn(t: u32, name: u32) -> u32 {
     return 0;
 }
 
+// The same with "trait Trait: Above<Name = B>", 0 if the traits above do not give the name
+unsafe fn value_above_dyn(t: u32, number: u32) -> u32 {
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        let inside = part(t, i);
+        i += 1;
+        if type_(inside).is != Is::TraitUse {
+            continue;
+        }
+        let found = equal_above(use_of_dyn(t, inside), number, 0);
+        if found != 0 {
+            return found;
+        }
+    }
+    return 0;
+}
+
+// dyn Trait<A>: Trait<A>
+unsafe fn use_of_dyn(t: u32, inside: u32) -> u32 {
+    let start = STACK_COUNT;
+    push(t);
+    push_parts(inside);
+    return new_type(Is::TraitUse, type_(inside).subject, 0, start);
+}
+
 // The value of a name from the bounds of its type, 0 if they do not say it
 unsafe fn value_by_bounds(t: u32, number: u32) -> u32 {
     let type_info = type_(t);
@@ -1645,6 +1701,10 @@ unsafe fn special_value(number: u32, of: u32) -> u32 {
         let found = value_of_dyn(t, name);
         if found != 0 {
             return found;
+        }
+        let found_above = value_above_dyn(t, number);
+        if found_above != 0 {
+            return found_above;
         }
     }
     let is_only_known_by_bounds = type_info.is == Is::Projection || type_info.is == Is::Opaque;

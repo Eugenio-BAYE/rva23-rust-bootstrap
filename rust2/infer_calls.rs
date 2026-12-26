@@ -503,15 +503,16 @@ impl Body {
     // Type::name
     unsafe fn member_value(&mut self, t: u32, segment: u32, module: u32) -> u32 {
         let known_type = solid(t);
-        let mut found = self.find_member(known_type, tree(segment).value, module, false);
+        // For <_>::name, only a trait can have the name
+        let mut found = if is_unknown(known_type) {
+            self.member_of_any_type(known_type, tree(segment).value, module)
+        } else {
+            self.find_member(known_type, tree(segment).value, module, false)
+        };
         if found == 0 {
             ALLOWS_UNSTABLE = true;
             found = self.find_member(known_type, tree(segment).value, module, false);
             ALLOWS_UNSTABLE = false;
-        }
-        let is_type_unknown = found == 0 && is_unknown(known_type);
-        if is_type_unknown {
-            found = self.member_of_any_type(known_type, tree(segment).value, module);
         }
         if found == 0 {
             wrong_type(segment, t, 0);
