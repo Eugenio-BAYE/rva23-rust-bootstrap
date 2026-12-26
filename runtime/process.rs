@@ -86,7 +86,8 @@ pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn setenv(name: *const u8, value: *const u8, can_replace: i32) -> i32 {
     let (place, old) = unsafe { find_variable(name) };
-    if !old.is_null() && can_replace == 0 {
+    let must_keep_old = !old.is_null() && can_replace == 0;
+    if must_keep_old {
         return 0;
     }
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();

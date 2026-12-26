@@ -1248,7 +1248,8 @@ unsafe fn infer_function(function: u32, module: u32) {
     while i < DEFINERS_COUNT {
         let definer = &*DEFINERS.add(i);
         if definer.function == function {
-            add_hidden_waits(type_from(child(definer.alias, ALIAS_TYPE), definer.alias));
+            let hidden_type = child(definer.alias, ALIAS_TYPE);
+            add_hidden_waits(type_from(hidden_type, definer.alias));
         }
         i += 1;
     }

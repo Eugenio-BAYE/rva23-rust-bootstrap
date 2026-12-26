@@ -130,7 +130,8 @@ unsafe fn put_call(call: u32) {
     put(b"in the code of the macro at ");
     put(text_of_path((*FILES.add(t.file as usize)).path));
     put(b":");
-    put_number(line_in_text(file_text(t.file), t.start as usize));
+    let line = line_in_text(file_text(t.file), t.start as usize);
+    put_number(line);
     put(b"\n");
 }
 

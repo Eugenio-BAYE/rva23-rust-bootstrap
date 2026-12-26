@@ -192,7 +192,8 @@ unsafe fn add_named_definers(function: u32) {
         let binding = find_binding(module, TYPES, token(t).value);
         let is_found = token(t).kind == Kind::Name && binding != 0;
         if is_found {
-            add_definer(definition(bound_definition(binding)).tree, function);
+            let alias = definition(bound_definition(binding)).tree;
+            add_definer(alias, function);
         }
         t += 1;
     }
@@ -738,7 +739,8 @@ unsafe fn init_traits() {
 unsafe fn check_lengths(t: u32) {
     let is_not_known = type_(t).is == Is::Computation && type_(t).count == 0;
     if is_not_known {
-        let place = token(tree(type_(t).subject).token as usize);
+        let length = tree(type_(t).subject);
+        let place = token(length.token as usize);
         fail_at(
             place.file,
             place.start as usize,
@@ -759,7 +761,8 @@ unsafe fn collect_impls() {
         IMPL_TREES_DONE += 1;
         let of = impl_trait(t);
         if of == 0 {
-            check_lengths(type_from(child(t, IMPL_TYPE), t));
+            let own_type = type_from(child(t, IMPL_TYPE), t);
+            check_lengths(own_type);
             add_members(t, t);
         }
         // impl !Trait for T

@@ -266,11 +266,11 @@ unsafe fn send_token(t: usize, place: u32) {
     send_number(sent_kind(t));
     send_number(place);
     let is_name = token_info.kind == Kind::Name || token_info.kind == Kind::RawName;
-    let is_bracket = token_info.kind == Kind::Open || token_info.kind == Kind::Close;
+    // The brackets around what $a:expr found have no text
+    let is_without_text = is_hidden_bracket(t, Kind::Open) || is_hidden_bracket(t, Kind::Close);
     if is_name {
         send_text(name_text(token_info.value));
-    } else if is_bracket && token_info.symbol == 0 {
-        // The brackets around what $a:expr found have no text
+    } else if is_without_text {
         send_text(b"");
     } else {
         send_text(token_text(token_info));
@@ -424,11 +424,24 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
     return count + send_part(close, close + 1);
 }
 
+// The token before from is a hidden bracket, closed at to or before
+unsafe fn is_opened_before(from: usize, to: usize) -> bool {
+    let bracket = from - 1;
+    let is_closed_inside = token(bracket).value as usize <= to;
+    return is_hidden_bracket(bracket, Kind::Open) && is_closed_inside;
+}
+
+// The token at to is a hidden bracket, opened at from or after
+unsafe fn is_closed_after(from: usize, to: usize) -> bool {
+    let is_opened_inside = token(to).value as usize >= from;
+    return is_hidden_bracket(to, Kind::Close) && is_opened_inside;
+}
+
 // The first token of an item or a field, with the hidden brackets around its start
 unsafe fn first_token(t: u32) -> usize {
     let mut from = tree(t).token as usize;
     let to = tree(t).token_end as usize;
-    while is_hidden_bracket(from - 1, Kind::Open) && token(from - 1).value as usize <= to {
+    while is_opened_before(from, to) {
         from -= 1;
     }
     return from;
@@ -438,7 +451,7 @@ unsafe fn first_token(t: u32) -> usize {
 unsafe fn token_after(t: u32) -> usize {
     let from = first_token(t);
     let mut to = tree(t).token_end as usize;
-    while is_hidden_bracket(to, Kind::Close) && token(to).value as usize >= from {
+    while is_closed_after(from, to) {
         to += 1;
     }
     return to;
