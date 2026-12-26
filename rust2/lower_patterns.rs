@@ -8,6 +8,35 @@
 // is 0 because the value always matches.
 
 impl Builder {
+    // Go to next if the value is not for this arm. In A | B if c, the condition is tested
+    // again with B if it is false with A
+    unsafe fn arm_test(&mut self, arm: u32, slot: &Slot, next: u32) {
+        let pattern = tree(arm).first;
+        let guard = child(arm, ARM_CONDITION);
+        let has_guard = tree(guard).kind != Node::Nothing;
+        let is_simple = !has_guard || tree(pattern).kind != Node::PatternOr;
+        if is_simple {
+            self.pattern_code(pattern, slot, next);
+            if has_guard {
+                self.condition(guard, next);
+            }
+            return;
+        }
+        self.make_variables(tree(pattern).first, false);
+        let found = self.new_label();
+        let mut current = tree(pattern).first;
+        while current != 0 {
+            let other = self.new_label();
+            self.pattern_code(current, slot, other);
+            self.condition(guard, other);
+            self.jump(found);
+            self.label(other);
+            current = tree(current).next;
+        }
+        self.jump(next);
+        self.label(found);
+    }
+
     unsafe fn match_code(&mut self, v: u32, to: u32) {
         let first = tree(v).first;
         let mut arm = tree(first).next;
@@ -27,12 +56,8 @@ impl Builder {
         while arm != 0 {
             let before = self.top;
             let next = self.new_label();
-            self.pattern_code(tree(arm).first, &slot, next);
-            let guard = child(arm, ARM_CONDITION);
             let mark = self.owned_count;
-            if tree(guard).kind != Node::Nothing {
-                self.condition(guard, next);
-            }
+            self.arm_test(arm, &slot, next);
             self.bind(tree(arm).first, &slot);
             let has_value = tree(child(arm, ARM_VALUE)).kind != Node::Nothing;
             if has_value {
@@ -413,13 +438,33 @@ impl Builder {
         }
     }
 
+    // rest in [a, rest @ ..] takes the items from first to end, if it is not a reference
+    unsafe fn bind_rest(&mut self, pattern: u32, place: &Slot, first: u32, end: u32) {
+        let is_moved =
+            tree(pattern).kind == Node::PatternName && *BORROW.add(pattern as usize) == 0;
+        if !is_moved {
+            return;
+        }
+        let mut index = first;
+        while index < end {
+            let one = self.array_part(place, index);
+            self.move_out(&one);
+            index += 1;
+        }
+        let kind = self.concrete_type(*VARIABLE_TYPES.add(pattern as usize));
+        let own = new_place(false, *self.variables.add(pattern as usize) - 1, kind);
+        self.own(pattern, &own, false);
+    }
+
     unsafe fn bind_array(&mut self, first: u32, place: &Slot, count: u32) {
         let total = constant_number(part(place.kind, ARRAY_COUNT)) as u32;
         let mut index: u32 = 0;
         let mut current = first;
         while current != 0 {
             if is_rest(current) {
-                index = total - (count - index);
+                let end = total - (count - index);
+                self.bind_rest(current, place, index, end);
+                index = end;
             } else {
                 let one = self.array_part(place, index);
                 self.pattern_code(current, &one, 0);
