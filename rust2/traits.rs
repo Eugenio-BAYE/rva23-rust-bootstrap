@@ -1,0 +1,910 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Which impl gives a trait to a type, and what is <T as Trait>::Name
+
+// Variables: types that are not known yet
+
+const ANY: u32 = 0;
+const INTEGER: u32 = 1;
+const FLOAT: u32 = 2;
+
+// Value of each variable, 0 if it is not known
+static mut VARIABLES: *mut u32 = 0 as *mut u32;
+static mut VARIABLES_COUNT: u32 = 0;
+// Variables that got a value, to remove it after a try
+static mut TRAIL: *mut u32 = 0 as *mut u32;
+static mut TRAIL_COUNT: usize = 0;
+
+unsafe fn new_variable(kind: u32) -> u32 {
+    VARIABLES_COUNT += 1;
+    *VARIABLES.add(VARIABLES_COUNT as usize) = 0;
+    return simple_type(Is::Variable, VARIABLES_COUNT, kind);
+}
+
+unsafe fn set_variable(v: u32, t: u32) {
+    *VARIABLES.add(type_(v).a as usize) = t;
+    *TRAIL.add(TRAIL_COUNT) = type_(v).a;
+    TRAIL_COUNT += 1;
+}
+
+unsafe fn go_back(count: usize) {
+    while TRAIL_COUNT > count {
+        TRAIL_COUNT -= 1;
+        *VARIABLES.add(*TRAIL.add(TRAIL_COUNT) as usize) = 0;
+    }
+}
+
+// The type, or its value if it is a variable
+unsafe fn known(t: u32) -> u32 {
+    let mut k = t;
+    while type_(k).is == Is::Variable {
+        let next = *VARIABLES.add(type_(k).a as usize);
+        if next == 0 { return k; }
+        k = next;
+    }
+    return k;
+}
+
+// With the values of all the variables inside
+unsafe fn known_all(t: u32) -> u32 {
+    if type_(t).has & HAS_VARIABLE == 0 { return t; }
+    let k = known(t);
+    if type_(k).is == Is::Variable || type_(k).has & HAS_VARIABLE == 0 { return k; }
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(k).count {
+        push(known_all(part(k, i)));
+        i += 1;
+    }
+    return new_type(type_(k).is, type_(k).a, type_(k).b, start);
+}
+
+unsafe fn has_inside(t: u32, v: u32) -> bool {
+    if type_(t).has & HAS_VARIABLE == 0 { return false; }
+    let k = known(t);
+    if k == v { return true; }
+    let mut i: u32 = 0;
+    while i < type_(k).count {
+        if has_inside(part(k, i), v) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn is_integer_name(name: u32) -> bool {
+    return match name {
+        K_I8 | K_I16 | K_I32 | K_I64 | K_I128 | K_ISIZE | K_U8 | K_U16 | K_U32 | K_U64 | K_U128 | K_USIZE => true,
+        _ => false,
+    };
+}
+
+fn is_float_name(name: u32) -> bool {
+    return match name { K_F16 | K_F32 | K_F64 | K_F128 => true, _ => false };
+}
+
+unsafe fn can_set(v: u32, t: u32) -> bool {
+    let kind = type_(v).b;
+    if kind == ANY { return !has_inside(t, v); }
+    let x = type_(t);
+    if x.is == Is::Variable { return x.b == kind || x.b == ANY; }
+    return x.is == Is::Primitive && if kind == INTEGER { is_integer_name(x.a) } else { is_float_name(x.a) };
+}
+
+// Make two types equal. If it is not possible, some variables can have a value:
+// use go_back
+unsafe fn unify(first: u32, second: u32) -> bool {
+    let a = known(first);
+    let b = known(second);
+    if a == b || a == UNKNOWN || b == UNKNOWN { return true; }
+    if type_(a).is == Is::Variable {
+        // The kind that says more is kept
+        if type_(b).is == Is::Variable && type_(b).b == ANY {
+            set_variable(b, a);
+            return true;
+        }
+        if !can_set(a, b) { return false; }
+        set_variable(a, b);
+        return true;
+    }
+    if type_(b).is == Is::Variable {
+        if !can_set(b, a) { return false; }
+        set_variable(b, a);
+        return true;
+    }
+    if type_(a).is == Is::Projection || type_(b).is == Is::Projection {
+        let x = normal(a);
+        let y = normal(b);
+        if x != a || y != b { return unify(x, y); }
+    }
+    if type_(a).is == Is::Computation || type_(b).is == Is::Computation { return true; }
+    if type_(a).is != type_(b).is || type_(a).a != type_(b).a || type_(a).b != type_(b).b || type_(a).count != type_(b).count { return false; }
+    let mut i: u32 = 0;
+    while i < type_(a).count {
+        if !unify(part(a, i), part(b, i)) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// The conditions of an item: T: Trait, or T::Name == type
+
+struct Condition {
+    // TraitUse, or the Projection of an equality
+    left: u32,
+    // 0 for a TraitUse
+    right: u32,
+}
+
+static mut CONDITIONS: *mut Condition = 0 as *mut Condition;
+static mut CONDITIONS_COUNT: u32 = 0;
+
+unsafe fn add_condition(left: u32, right: u32) {
+    *CONDITIONS.add(CONDITIONS_COUNT as usize) = Condition { left, right };
+    CONDITIONS_COUNT += 1;
+}
+
+// Conditions that are written in one item
+unsafe fn add_conditions(item: u32) {
+    let g = item_generics(item);
+    if g == 0 { return; }
+    let mut p = tree(g).first;
+    while p != 0 {
+        if tree(p).kind == Node::TypeParameter { add_bounds(simple_type(Is::Parameter, tree(p).other, tree(p).value), tree(p).first, item); }
+        p = tree(p).next;
+    }
+    if tree(item).kind == Node::Function { add_impl_bounds(child(item, 2), item); }
+    let mut w = tree(item).first;
+    while w != 0 {
+        if tree(w).kind == Node::Where {
+            p = tree(w).first;
+            while p != 0 {
+                if is_type(tree(child(p, 1)).kind) { add_bounds(type_from(child(p, 1), item), child(p, 2), item); }
+                p = tree(p).next;
+            }
+        }
+        w = tree(w).next;
+    }
+}
+
+unsafe fn add_impl_bounds(t: u32, item: u32) {
+    if tree(t).kind == Node::TypeImpl { add_bounds(simple_type(Is::Parameter, tree(t).value - 1, K_IMPL), tree(t).first, item); }
+    let mut c = tree(t).first;
+    while c != 0 {
+        add_impl_bounds(c, item);
+        c = tree(c).next;
+    }
+}
+
+unsafe fn add_bounds(t: u32, bounds: u32, item: u32) {
+    let mut b = tree(bounds).first;
+    while b != 0 {
+        let path = bound_path(b);
+        if path != 0 {
+            let of = trait_use(path, t, item);
+            add_condition(of, 0);
+            add_equal(path, of, item);
+        }
+        b = tree(b).next;
+    }
+}
+
+// Trait<Name = type>, Trait<Name: Bound> and Fn(A) -> B
+unsafe fn add_equal(path: u32, of: u32, item: u32) {
+    let arguments = tree(tree(path).last).first;
+    let d = tree(path).other;
+    if tree(arguments).kind == Node::ParenArguments {
+        if tree(arguments).flags & FLAG_REST != 0 { return; }
+        let output = trait_name(d, K_OUTPUT);
+        if output != 0 { add_condition(name_of_use(of, output), result_from(child(arguments, 1), item)); }
+        return;
+    }
+    let mut a = tree(arguments).first;
+    while a != 0 {
+        if tree(a).kind == Node::Constraint {
+            let name = trait_name(d, tree(a).value);
+            if name != 0 {
+                let start = STACK_COUNT;
+                push_parts(climb(of, name));
+                push_arguments(definition(name).tree, a, start, false, item);
+                let left = new_type(Is::Projection, name, 0, start);
+                let right = child(a, 1);
+                if tree(right).kind == Node::Bounds { add_bounds(left, right, item); } else { add_condition(left, argument_from(right, item)); }
+            }
+        }
+        a = tree(a).next;
+    }
+}
+
+// <T as Trait>::Name without arguments for the name
+unsafe fn name_of_use(of: u32, name: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_parts(climb(of, name));
+    return new_type(Is::Projection, name, 0, start);
+}
+
+// Conditions of the traits, with Self: the traits that they need
+unsafe fn add_trait_conditions(d: u32) {
+    let t = definition(d).tree;
+    add_bounds(simple_type(Is::Parameter, 0, K_SELF_TYPE), child(t, 2), t);
+    let mut p = tree(child(t, 3)).first;
+    while p != 0 {
+        if is_self_path(child(p, 1)) { add_bounds(simple_type(Is::Parameter, 0, K_SELF_TYPE), child(p, 2), t); }
+        p = tree(p).next;
+    }
+}
+
+// Lists of conditions that are already made, by impl or by trait
+struct List {
+    first: u32,
+    count: u32,
+    is_ready: bool,
+}
+
+static mut TRAIT_LISTS: *mut List = 0 as *mut List;
+
+unsafe fn trait_conditions<'a>(d: u32) -> &'a List {
+    let l = &mut *TRAIT_LISTS.add(d as usize);
+    if !l.is_ready {
+        l.is_ready = true;
+        l.first = CONDITIONS_COUNT;
+        add_trait_conditions(d);
+        l.count = CONDITIONS_COUNT - l.first;
+    }
+    return l;
+}
+
+// What is true in the item that is read now, with the traits that the others need
+static mut FACTS: *mut Condition = 0 as *mut Condition;
+static mut FACTS_COUNT: u32 = 0;
+// It changes with the facts
+static mut FACTS_TURN: u32 = 1;
+static mut LAST_TURN: u32 = 1;
+// First one that is true now
+static mut FACTS_START: u32 = 0;
+
+unsafe fn add_fact(left: u32, right: u32) {
+    let mut i: u32 = FACTS_START;
+    while i < FACTS_COUNT {
+        let f = &*FACTS.add(i as usize);
+        if f.left == left && f.right == right { return; }
+        i += 1;
+    }
+    *FACTS.add(FACTS_COUNT as usize) = Condition { left, right };
+    FACTS_COUNT += 1;
+    if right != 0 { return; }
+    let l = trait_conditions(type_(left).a);
+    let first = l.first;
+    let count = l.count;
+    i = 0;
+    while i < count {
+        let c = &*CONDITIONS.add((first + i) as usize);
+        add_fact(replace(c.left, left), if c.right == 0 { 0 } else { replace(c.right, left) });
+        i += 1;
+    }
+}
+
+unsafe fn enter_item(item: u32) {
+    FACTS_COUNT = 0;
+    LAST_TURN += 1;
+    FACTS_TURN = LAST_TURN;
+    let mut owner = item;
+    while owner != 0 {
+        let first = CONDITIONS_COUNT;
+        add_conditions(owner);
+        if tree(owner).kind == Node::Trait {
+            let start = STACK_COUNT;
+            push_own_parameters(owner);
+            add_condition(new_type(Is::TraitUse, tree(owner).other, 0, start), 0);
+        }
+        let end = CONDITIONS_COUNT;
+        let mut i = first;
+        while i < end {
+            let c = &*CONDITIONS.add(i as usize);
+            add_fact(c.left, c.right);
+            i += 1;
+        }
+        owner = outside_item(owner);
+    }
+    // T::Name: Trait can be used with another name of the same type
+    let mut i: u32 = FACTS_START;
+    while i < FACTS_COUNT {
+        let f = &mut *FACTS.add(i as usize);
+        f.left = normal_parts(f.left);
+        i += 1;
+    }
+    LAST_TURN += 1;
+    FACTS_TURN = LAST_TURN;
+}
+
+// Impls
+
+struct Impl {
+    tree: u32,
+    // TraitUse
+    of: u32,
+    conditions: List,
+    // Next impl of the same trait
+    next: u32,
+}
+
+static mut TRAIT_IMPLS: *mut Impl = 0 as *mut Impl;
+static mut TRAIT_IMPLS_COUNT: u32 = 0;
+// First impl of each trait, by definition
+static mut IMPL_FIRST: *mut u32 = 0 as *mut u32;
+static mut IMPL_TREES_DONE: u32 = 0;
+
+unsafe fn init_traits() {
+    VARIABLES = reserve() as *mut u32;
+    TRAIL = reserve() as *mut u32;
+    CONDITIONS = reserve() as *mut Condition;
+    TRAIT_LISTS = reserve() as *mut List;
+    FACTS = reserve() as *mut Condition;
+    SPECIAL_PAIRS = reserve() as *mut Pair;
+    ANSWERS = reserve() as *mut Answer;
+    TRAIT_IMPLS = reserve() as *mut Impl;
+    IMPL_FIRST = reserve() as *mut u32;
+}
+
+unsafe fn collect_impls() {
+    while IMPL_TREES_DONE < IMPL_TREES_COUNT {
+        let t = *IMPL_TREES.add(IMPL_TREES_DONE as usize);
+        IMPL_TREES_DONE += 1;
+        let of = impl_trait(t);
+        // impl !Trait for T
+        if of != 0 && tree(t).flags & FLAG_NOT == 0 {
+            let d = type_(of).a;
+            TRAIT_IMPLS_COUNT += 1;
+            *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl { tree: t, of, conditions: List { first: 0, count: 0, is_ready: false }, next: *IMPL_FIRST.add(d as usize) };
+            *IMPL_FIRST.add(d as usize) = TRAIT_IMPLS_COUNT;
+        }
+    }
+}
+
+unsafe fn load_conditions(x: &mut Impl) {
+    if x.conditions.is_ready { return; }
+    x.conditions.is_ready = true;
+    x.conditions.first = CONDITIONS_COUNT;
+    add_conditions(x.tree);
+    x.conditions.count = CONDITIONS_COUNT - x.conditions.first;
+}
+
+// If a pattern with parameters can be a type, only from what is outside. It is fast
+unsafe fn may_match(pattern: u32, t: u32) -> bool {
+    let k = known(t);
+    let p = type_(pattern);
+    let x = type_(k);
+    if p.is == Is::Parameter || p.is == Is::Projection || p.is == Is::Unknown || p.is == Is::Computation { return true; }
+    if x.is == Is::Variable { return x.b == ANY || can_set(k, pattern); }
+    if x.is == Is::Projection || x.is == Is::Unknown || x.is == Is::Computation { return true; }
+    if p.is != x.is || p.a != x.a || p.b != x.b || p.count != x.count { return false; }
+    let mut i: u32 = 0;
+    while i < p.count {
+        if !may_match(part(pattern, i), part(k, i)) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+unsafe fn new_arguments(count: u32) -> u32 {
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < count {
+        push(new_variable(ANY));
+        i += 1;
+    }
+    return new_type(Is::Tuple, 0, 0, start);
+}
+
+const NO: u32 = 0;
+const YES: u32 = 1;
+// It depends on variables
+const MAYBE: u32 = 2;
+
+// What gave the last YES
+static mut FOUND_IMPL: u32 = 0;
+static mut FOUND_ARGUMENTS: u32 = 0;
+static mut DEPTH: u32 = 0;
+
+// If T: Trait is true. The variables get a value if there is only one answer
+unsafe fn solve(of: u32) -> u32 {
+    FOUND_IMPL = 0;
+    FOUND_ARGUMENTS = 0;
+    if DEPTH > 60 { return MAYBE; }
+    DEPTH += 1;
+    let answer = solve_use(normal_parts(known_all(of)));
+    DEPTH -= 1;
+    return answer;
+}
+
+unsafe fn solve_use(of: u32) -> u32 {
+    let d = type_(of).a;
+    let t = known(part(of, 0));
+    let mut i: u32 = FACTS_START;
+    let before = TRAIL_COUNT;
+    let mut maybe = false;
+    if type_(t).is != Is::Variable {
+        while i < FACTS_COUNT {
+            let f = (*FACTS.add(i as usize)).left;
+            if type_(f).is == Is::TraitUse && type_(f).a == d {
+                if unify(f, of) { return YES; }
+                go_back(before);
+            }
+            i += 1;
+        }
+        let answer = solve_own(of, t);
+        if answer == YES { return YES; }
+        go_back(before);
+    }
+    let special = solve_special(of, t);
+    if special != MAYBE { return special; }
+    let mut best: u32 = 0;
+    let mut n = *IMPL_FIRST.add(d as usize);
+    while n != 0 {
+        let x = &mut *TRAIT_IMPLS.add(n as usize);
+        if may_match(x.of, of) {
+            let answer = try_impl(n, of);
+            go_back(before);
+            if answer != NO {
+                if best == 0 || is_more_special(n, best) {
+                    best = n;
+                    maybe = answer == MAYBE;
+                } else if !is_more_special(best, n) {
+                    return MAYBE;
+                }
+            }
+        }
+        n = x.next;
+    }
+    if best == 0 { return if type_(t).is == Is::Variable { MAYBE } else { NO }; }
+    if type_(t).is == Is::Variable && type_(t).b == ANY { return MAYBE; }
+    try_impl(best, of);
+    return if maybe { MAYBE } else { YES };
+}
+
+unsafe fn try_impl(n: u32, of: u32) -> u32 {
+    let x = &mut *TRAIT_IMPLS.add(n as usize);
+    let arguments = new_arguments(parameters_count(x.tree));
+    if !unify(replace(x.of, arguments), of) { return NO; }
+    load_conditions(x);
+    let mut answer = YES;
+    let first = x.conditions.first;
+    let count = x.conditions.count;
+    // An equality can give the variables of the next conditions
+    let mut i: u32 = 0;
+    while i < count {
+        let c = &*CONDITIONS.add((first + i) as usize);
+        if c.right == 0 {
+            let one = solve(replace(c.left, arguments));
+            if one == NO { return NO; }
+            if one == MAYBE { answer = MAYBE; }
+        } else if !unify(replace(c.left, arguments), replace(c.right, arguments)) {
+            return NO;
+        }
+        i += 1;
+    }
+    FOUND_IMPL = x.tree;
+    FOUND_ARGUMENTS = arguments;
+    return answer;
+}
+
+// Answers of is_more_special
+struct Pair {
+    first: u32,
+    second: u32,
+    answer: bool,
+}
+
+const PAIRS: usize = 0x10000;
+
+static mut SPECIAL_PAIRS: *mut Pair = 0 as *mut Pair;
+
+// If all the types of the first impl are also in the second one, and not the opposite
+unsafe fn is_more_special(first: u32, second: u32) -> bool {
+    let p = &mut *SPECIAL_PAIRS.add((first as usize * 1031 + second as usize) % PAIRS);
+    if p.first != first || p.second != second {
+        let answer = is_part_of(first, second) && !is_part_of(second, first);
+        p.first = first;
+        p.second = second;
+        p.answer = answer;
+    }
+    return p.answer;
+}
+
+unsafe fn is_part_of(first: u32, second: u32) -> bool {
+    let x = &mut *TRAIT_IMPLS.add(first as usize);
+    load_conditions(x);
+    // Only the conditions of the first impl are true here
+    let start = FACTS_START;
+    let count = FACTS_COUNT;
+    let turn = FACTS_TURN;
+    FACTS_START = count;
+    LAST_TURN += 1;
+    FACTS_TURN = LAST_TURN;
+    let mut i: u32 = 0;
+    while i < x.conditions.count {
+        let c = &*CONDITIONS.add((x.conditions.first + i) as usize);
+        add_fact(c.left, c.right);
+        i += 1;
+    }
+    let before = TRAIL_COUNT;
+    let answer = try_impl(second, x.of) != NO;
+    go_back(before);
+    FACTS_START = start;
+    FACTS_COUNT = count;
+    FACTS_TURN = turn;
+    return answer;
+}
+
+// The traits that a type has from its own bounds: T::Name, impl Trait, dyn Trait
+unsafe fn solve_own(of: u32, t: u32) -> u32 {
+    let x = type_(t);
+    let first = CONDITIONS_COUNT;
+    if x.is == Is::Projection {
+        let item = definition(x.a).tree;
+        add_bounds(own_projection(x.a), child(item, 2), item);
+    } else if x.is == Is::Opaque {
+        let item = opaque_item(x.a);
+        let start = STACK_COUNT;
+        push_own_parameters(item);
+        add_bounds(new_type(Is::Opaque, x.a, 0, start), tree(x.a).first, item);
+    } else if x.is == Is::Dyn {
+        let mut i: u32 = 0;
+        while i < x.count {
+            let p = part(t, i);
+            if type_(p).is == Is::TraitUse {
+                let start = STACK_COUNT;
+                push(t);
+                push_parts(p);
+                add_condition(new_type(Is::TraitUse, type_(p).a, 0, start), 0);
+            }
+            i += 1;
+        }
+    } else {
+        return NO;
+    }
+    let mut i = first;
+    let before = TRAIL_COUNT;
+    while i < CONDITIONS_COUNT {
+        let c = &*CONDITIONS.add(i as usize);
+        if c.right == 0 {
+            let own = if x.is == Is::Dyn { c.left } else { replace(c.left, t) };
+            if type_(part(own, 0)).is == x.is && find_above(own, of, 0) { return YES; }
+            go_back(before);
+        }
+        i += 1;
+    }
+    return NO;
+}
+
+// If the use of a trait is another one, or needs it
+unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
+    let before = TRAIL_COUNT;
+    if type_(own).a == type_(wanted).a {
+        if unify(own, wanted) { return true; }
+        go_back(before);
+    }
+    if depth > 20 { return false; }
+    let l = trait_conditions(type_(own).a);
+    let first = l.first;
+    let count = l.count;
+    let mut i: u32 = 0;
+    while i < count {
+        let c = &*CONDITIONS.add((first + i) as usize);
+        if c.right == 0 && type_(part(c.left, 0)).is == Is::Parameter && find_above(replace(c.left, own), wanted, depth + 1) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+// Function of a TypeImpl
+unsafe fn opaque_item(t: u32) -> u32 {
+    return tree(t).other;
+}
+
+// Traits that the compiler gives itself
+
+unsafe fn is_core_trait(d: u32) -> bool {
+    return crate_(definition(d).owner).name == K_CORE;
+}
+
+unsafe fn solve_special(of: u32, t: u32) -> u32 {
+    let d = type_(of).a;
+    if tree(definition(d).tree).flags & FLAG_AUTO != 0 { return YES; }
+    if !is_core_trait(d) { return MAYBE; }
+    let name = definition(d).name;
+    let is = type_(t).is;
+    if name == K_METASIZED || name == K_POINTEESIZED || name == K_DESTRUCT || name == K_POINTEE || name == K_DISCRIMINANTKIND { return YES; }
+    if name == K_SIZED {
+        if is == Is::Slice || is == Is::Dyn || is == Is::Primitive && type_(t).a == K_STR { return NO; }
+        return YES;
+    }
+    if name == K_TUPLE { return if is == Is::Tuple { YES } else if is == Is::Variable { MAYBE } else { NO }; }
+    if name == K_DERIVE_COPY || name == K_DERIVE_CLONE {
+        if is == Is::Tuple || is == Is::Array && name == K_DERIVE_COPY {
+            let mut i: u32 = 0;
+            let count = if is == Is::Tuple { type_(t).count } else { 1 };
+            let mut answer = YES;
+            while i < count {
+                let one = solve(type_of(Is::TraitUse, d, part(t, i)));
+                if one == NO { return NO; }
+                if one == MAYBE { answer = MAYBE; }
+                i += 1;
+            }
+            FOUND_IMPL = 0;
+            return answer;
+        }
+        if is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure || is == Is::Never { return YES; }
+        return MAYBE;
+    }
+    if name == K_FNONCE || name == K_FNMUT || name == K_FN_TRAIT {
+        let signature = function_signature(t);
+        if signature == 0 { return MAYBE; }
+        return if unify(part(of, 1), part(signature, 0)) { YES } else { NO };
+    }
+    return MAYBE;
+}
+
+// Tuple of (tuple of the parameters, result) for a type that can be called, or 0
+unsafe fn function_signature(t: u32) -> u32 {
+    let x = type_(t);
+    let start = STACK_COUNT;
+    if x.is == Is::FunctionPointer {
+        let mut i: u32 = 0;
+        while i + 1 < x.count {
+            push(part(t, i));
+            i += 1;
+        }
+        let parameters = new_type(Is::Tuple, 0, 0, start);
+        push(parameters);
+        push(part(t, x.count - 1));
+        return new_type(Is::Tuple, 0, 0, start);
+    }
+    if x.is == Is::FunctionItem {
+        let mut result = UNKNOWN;
+        if x.b == 1 {
+            result = constructor_type(x.a, t);
+            let mut f = tree(variant_fields(definition(x.a).tree)).first;
+            while f != 0 {
+                push(replace(type_from(child(f, 1), constructor_item(x.a)), t));
+                f = tree(f).next;
+            }
+        } else {
+            let mut p = tree(child(x.a, 2)).first;
+            while p != 0 {
+                push(replace(parameter_type(p, x.a), t));
+                p = tree(p).next;
+            }
+            result = replace(result_from(child(x.a, 3), x.a), t);
+        }
+        let parameters = new_type(Is::Tuple, 0, 0, start);
+        push(parameters);
+        push(result);
+        return new_type(Is::Tuple, 0, 0, start);
+    }
+    return 0;
+}
+
+// Tree of the struct or enum of a Constructor
+unsafe fn constructor_item(d: u32) -> u32 {
+    let x = definition(definition(d).parent);
+    return if x.kind == Def::Variant { definition(x.parent).tree } else { x.tree };
+}
+
+unsafe fn constructor_type(d: u32, arguments: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_parts(arguments);
+    return new_type(Is::Named, tree(constructor_item(d)).other, 0, start);
+}
+
+// <T as Trait>::Name
+
+// Names that are searched now. One of them inside its own search stays as it is
+static mut ACTIVE: [u32; 64] = [0; 64];
+static mut ACTIVE_COUNT: usize = 0;
+
+// Answers of normal, for the types without variables
+struct Answer {
+    turn: u32,
+    value: u32,
+}
+
+static mut ANSWERS: *mut Answer = 0 as *mut Answer;
+
+// Replace the names of traits by their types, where they are known
+unsafe fn normal(t: u32) -> u32 {
+    if type_(t).has & HAS_PROJECTION == 0 { return t; }
+    let can_keep = type_(t).has & HAS_VARIABLE == 0;
+    let old = &mut *ANSWERS.add(t as usize);
+    if can_keep && old.turn == FACTS_TURN { return old.value; }
+    let k = normal_parts(t);
+    let answer = if type_(k).is == Is::Projection { search_projection(k) } else { k };
+    if can_keep && ACTIVE_COUNT == 0 {
+        old.turn = FACTS_TURN;
+        old.value = answer;
+    }
+    return answer;
+}
+
+unsafe fn search_projection(k: u32) -> u32 {
+    let mut i: usize = 0;
+    while i < ACTIVE_COUNT {
+        if ACTIVE[i] == k { return k; }
+        i += 1;
+    }
+    if ACTIVE_COUNT == 64 { return k; }
+    ACTIVE[ACTIVE_COUNT] = k;
+    ACTIVE_COUNT += 1;
+    let found = projection_value(k);
+    let answer = if found == 0 || found == k { k } else { normal(found) };
+    ACTIVE_COUNT -= 1;
+    return answer;
+}
+
+unsafe fn normal_parts(t: u32) -> u32 {
+    if type_(t).has & HAS_PROJECTION == 0 { return t; }
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        push(normal(part(t, i)));
+        i += 1;
+    }
+    return new_type(type_(t).is, type_(t).a, type_(t).b, start);
+}
+
+unsafe fn projection_value(t: u32) -> u32 {
+    let k = known_all(t);
+    let mut i: u32 = FACTS_START;
+    while i < FACTS_COUNT {
+        let f = &*FACTS.add(i as usize);
+        if f.right != 0 && f.left == k { return f.right; }
+        i += 1;
+    }
+    let name = type_(k).a;
+    let of = projection_use(k);
+    let before = TRAIL_COUNT;
+    let answer = solve(of);
+    let found = FOUND_IMPL;
+    let arguments = FOUND_ARGUMENTS;
+    if answer == YES && found != 0 {
+        let alias = impl_member(found, Node::TypeAlias, definition(name).name);
+        let start = STACK_COUNT;
+        if alias != 0 {
+            push_parts(arguments);
+            push_after(k, type_(of).count);
+            let all = new_type(Is::Tuple, 0, 0, start);
+            return known_all(replace(type_from(child(alias, 3), alias), all));
+        }
+        // A special impl can leave the name to the impl that it completes
+        let other = impl_with_name(of, definition(name).name);
+        if other != 0 {
+            let x = &*TRAIT_IMPLS.add(other as usize);
+            try_impl(other, of);
+            let written = impl_member(x.tree, Node::TypeAlias, definition(name).name);
+            push_parts(FOUND_ARGUMENTS);
+            push_after(k, type_(of).count);
+            let all = new_type(Is::Tuple, 0, 0, start);
+            return known_all(replace(type_from(child(written, 3), written), all));
+        }
+        // type Name = default type, in the trait
+        let written = child(definition(name).tree, 3);
+        if tree(written).kind != Node::Nothing { return replace(type_from(written, definition(name).tree), k); }
+        return 0;
+    }
+    go_back(before);
+    if answer == YES || answer == MAYBE { return special_value(k, of); }
+    return 0;
+}
+
+unsafe fn impl_with_name(of: u32, name: u32) -> u32 {
+    let mut n = *IMPL_FIRST.add(type_(of).a as usize);
+    while n != 0 {
+        let x = &mut *TRAIT_IMPLS.add(n as usize);
+        if impl_member(x.tree, Node::TypeAlias, name) != 0 && may_match(x.of, of) {
+            let before = TRAIL_COUNT;
+            let answer = try_impl(n, of);
+            go_back(before);
+            if answer == YES { return n; }
+        }
+        n = x.next;
+    }
+    return 0;
+}
+
+// The trait of <T as Trait>::Name with its arguments
+unsafe fn projection_use(t: u32) -> u32 {
+    let start = STACK_COUNT;
+    let d = definition(type_(t).a).parent;
+    let count = parameters_count(definition(d).tree);
+    let mut i: u32 = 0;
+    while i < count {
+        push(part(t, i));
+        i += 1;
+    }
+    return new_type(Is::TraitUse, d, 0, start);
+}
+
+unsafe fn push_after(t: u32, first: u32) {
+    let mut i = first;
+    while i < type_(t).count {
+        push(part(t, i));
+        i += 1;
+    }
+}
+
+// Item of an impl or a trait, 0 if it is not there
+unsafe fn impl_member(t: u32, kind: Node, name: u32) -> u32 {
+    let mut m = tree(t).first;
+    while m != 0 {
+        if tree(m).kind == kind && tree(m).value == name { return m; }
+        if tree(m).kind == Node::Items {
+            let found = impl_member(m, kind, name);
+            if found != 0 { return found; }
+        }
+        m = tree(m).next;
+    }
+    return 0;
+}
+
+// Names of the traits that the compiler gives, and of dyn Trait
+unsafe fn special_value(k: u32, of: u32) -> u32 {
+    let t = known(part(k, 0));
+    let x = type_(t);
+    let name = type_(k).a;
+    if x.is == Is::Dyn {
+        let mut i: u32 = 0;
+        while i < x.count {
+            let p = part(t, i);
+            if type_(p).is == Is::Equal && type_(p).a == name { return part(p, 0); }
+            i += 1;
+        }
+    }
+    if x.is == Is::Projection || x.is == Is::Opaque {
+        let first = CONDITIONS_COUNT;
+        if x.is == Is::Projection {
+            let item = definition(x.a).tree;
+            add_bounds(own_projection(x.a), child(item, 2), item);
+        } else {
+            let start = STACK_COUNT;
+            push_own_parameters(opaque_item(x.a));
+            add_bounds(new_type(Is::Opaque, x.a, 0, start), tree(x.a).first, opaque_item(x.a));
+        }
+        let mut i = first;
+        while i < CONDITIONS_COUNT {
+            let c = &*CONDITIONS.add(i as usize);
+            if c.right != 0 && replace(c.left, t) == k { return replace(c.right, t); }
+            i += 1;
+        }
+    }
+    if !is_core_trait(type_(of).a) { return 0; }
+    let trait_word = definition(type_(of).a).name;
+    if trait_word == K_FNONCE {
+        let signature = function_signature(t);
+        return if signature == 0 { 0 } else { part(signature, 1) };
+    }
+    if trait_word == K_POINTEE { return metadata(t); }
+    if trait_word == K_DISCRIMINANTKIND { return discriminant_type(t); }
+    return 0;
+}
+
+// What a pointer to this type has more than its address
+unsafe fn metadata(t: u32) -> u32 {
+    let x = type_(t);
+    if x.is == Is::Slice || x.is == Is::Primitive && x.a == K_STR { return primitive(K_USIZE); }
+    if x.is == Is::Variable || x.is == Is::Projection || x.is == Is::Opaque { return 0; }
+    if x.is == Is::Parameter {
+        // T: ?Sized is not known
+        return 0;
+    }
+    if x.is == Is::Named && definition(x.a).kind == Def::Struct {
+        let last = tree(child(definition(x.a).tree, 3)).last;
+        if last != 0 { return metadata(normal(replace(type_from(child(last, 1), definition(x.a).tree), t))); }
+    }
+    return UNIT;
+}
+
+unsafe fn discriminant_type(t: u32) -> u32 {
+    let x = type_(t);
+    if x.is == Is::Named && definition(x.a).kind == Def::Enum { return primitive(K_ISIZE); }
+    return if x.is == Is::Variable || x.is == Is::Parameter || x.is == Is::Projection { 0 } else { primitive(K_U8) };
+}

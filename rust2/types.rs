@@ -47,6 +47,8 @@ enum Is {
     Number,
     // Constant that is not computed yet. a is its tree
     Computation,
+    // Type that is not known yet, see traits.rs. a is its number, b its kind
+    Variable,
 }
 
 struct Type {
@@ -58,9 +60,14 @@ struct Type {
     count: u32,
     // Next type in the same list
     next: u32,
-    // If it has a Parameter inside
-    is_generic: bool,
+    // HAS_...
+    has: u32,
 }
+
+// What a type is or has inside
+const HAS_PARAMETER: u32 = 1;
+const HAS_VARIABLE: u32 = 2;
+const HAS_PROJECTION: u32 = 4;
 
 const UNKNOWN: u32 = 1;
 const NEVER: u32 = 2;
@@ -113,11 +120,16 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
     let count = (STACK_COUNT - start) as u32;
     let mut hash = (is as u32 as u64 * 31 + a as u64) * 0x9E3779B97F4A7C15 ^ b as u64;
     let mut i: usize = start;
-    let mut is_generic = is == Is::Parameter;
+    let mut has: u32 = match is {
+        Is::Parameter => HAS_PARAMETER,
+        Is::Variable => HAS_VARIABLE,
+        Is::Projection => HAS_PROJECTION,
+        _ => 0,
+    };
     while i < STACK_COUNT {
         let p = *STACK.add(i);
         hash = (hash ^ hash >> 29 ^ p as u64) * 0xBF58476D1CE4E5B9;
-        if type_(p).is_generic { is_generic = true; }
+        has |= type_(p).has;
         i += 1;
     }
     let list = (hash >> 32) as usize % TYPE_LISTS;
@@ -136,7 +148,7 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
     }
     PARTS_COUNT += count;
     TYPES_COUNT += 1;
-    *type_(TYPES_COUNT) = Type { is, a, b, first, count, next: *TYPE_FIRST.add(list), is_generic };
+    *type_(TYPES_COUNT) = Type { is, a, b, first, count, next: *TYPE_FIRST.add(list), has };
     *TYPE_FIRST.add(list) = TYPES_COUNT;
     return TYPES_COUNT;
 }
@@ -175,7 +187,7 @@ unsafe fn push_parts(t: u32) {
 
 // Replace the parameters: the one of place n is the part n of arguments
 unsafe fn replace(t: u32, arguments: u32) -> u32 {
-    if !type_(t).is_generic { return t; }
+    if type_(t).has & HAS_PARAMETER == 0 { return t; }
     let is = type_(t).is;
     let a = type_(t).a;
     if is == Is::Parameter { return if a < type_(arguments).count { part(arguments, a) } else { t }; }
@@ -345,6 +357,7 @@ unsafe fn type_from(t: u32, item: u32) -> u32 {
         Node::TypeNever => return NEVER,
         Node::TypeImpl => {
             if x.value != 0 { return simple_type(Is::Parameter, x.value - 1, K_IMPL); }
+            x.other = item;
             push_own_parameters(item);
             return new_type(Is::Opaque, t, 0, start);
         }
@@ -387,6 +400,14 @@ unsafe fn bound_path(b: u32) -> u32 {
     return child(b, 1);
 }
 
+// Order of the parts of Dyn
+unsafe fn is_after(a: u32, b: u32) -> bool {
+    let x = type_(a);
+    let y = type_(b);
+    if x.is != Is::TraitUse || y.is != Is::TraitUse || x.a <= y.a { return false; }
+    return tree(definition(x.a).tree).flags & tree(definition(y.a).tree).flags & FLAG_AUTO != 0;
+}
+
 unsafe fn dyn_type(bounds: u32, item: u32) -> u32 {
     let start = STACK_COUNT;
     let mut pass: u32 = 0;
@@ -406,6 +427,18 @@ unsafe fn dyn_type(bounds: u32, item: u32) -> u32 {
             b = tree(b).next;
         }
         pass += 1;
+    }
+    // Send + Sync and Sync + Send are the same type
+    let mut i = start + 1;
+    while i < STACK_COUNT {
+        let mut j = i;
+        while j > start && is_after(*STACK.add(j - 1), *STACK.add(j)) {
+            let other = *STACK.add(j);
+            *STACK.add(j) = *STACK.add(j - 1);
+            *STACK.add(j - 1) = other;
+            j -= 1;
+        }
+        i += 1;
     }
     return new_type(Is::Dyn, 0, 0, start);
 }
@@ -518,7 +551,7 @@ unsafe fn default_argument(target: u32, p: u32, start: usize, without_self: bool
     if tree(t).kind == Node::Nothing { return UNKNOWN; }
     let end = STACK_COUNT;
     let known = if tree(p).kind == Node::ConstParameter { constant_from(t, target) } else { type_from(t, target) };
-    if !type_(known).is_generic { return known; }
+    if type_(known).has & HAS_PARAMETER == 0 { return known; }
     if without_self { push(UNKNOWN); }
     let mut i = start;
     while i < end {

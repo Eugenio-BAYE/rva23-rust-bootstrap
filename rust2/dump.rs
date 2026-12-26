@@ -416,10 +416,23 @@ unsafe fn put_type(t: u32) {
         }
         Is::Number => put_number(number_value(t)),
         Is::Computation => put(b"?"),
+        Is::Variable => put(b"_"),
     }
 }
 
+// rustc writes the type that is hidden in the function
+unsafe fn has_opaque(t: u32) -> bool {
+    if type_(t).is == Is::Opaque { return true; }
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        if has_opaque(part(t, i)) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
 unsafe fn put_typed(t: u32, known: u32) {
+    if has_opaque(known) { return; }
     if token(tree(t).token as usize).file == 0 { return; }
     put_file_place(tree(t).token, tree(t).start);
     put(b" ");
@@ -430,17 +443,19 @@ unsafe fn put_typed(t: u32, known: u32) {
 }
 
 unsafe fn put_signatures() {
+    collect_impls();
     let mut i: u32 = 0;
     while i < FUNCTIONS_COUNT {
         let f = *FUNCTIONS.add(i as usize);
         if f > LAST_CRATE_TREE {
+            enter_item(f);
             let mut p = tree(child(f, 2)).first;
             while p != 0 {
                 let is_self = tree(p).kind == Node::SelfParameter;
-                put_typed(if is_self { p } else { tree(p).first }, parameter_type(p, f));
+                put_typed(if is_self { p } else { tree(p).first }, normal(parameter_type(p, f)));
                 p = tree(p).next;
             }
-            put_typed(child(f, 5), result_from(child(f, 3), f));
+            put_typed(child(f, 5), normal(result_from(child(f, 3), f)));
         }
         i += 1;
     }

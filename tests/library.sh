@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Compare rust2 with rustc on the crates of the standard library for RVA23:
-# the source after the macros, or what each name means.
-# Usage: tests/library.sh macros|names rust2 [crate...]
+# the source after the macros, what each name means, or the types.
+# Usage: tests/library.sh macros|names|types rust2 [crate...]
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -73,16 +73,20 @@ compare_macros() {
     echo "same $1: $(wc -l < "$1.expected") parts"
 }
 
-compare_names() {
+# With the step of rustc to compare with
+compare_trees() {
     local result=0
-    timeout 60 qemu-riscv64 "$rust2" names "$1.txt" > "$1.found" || result=1
-    reference "$1" hir-tree | ./names "$1.found" > "$1.result" || result=1
+    timeout 60 qemu-riscv64 "$rust2" "$what" "$1.txt" > "$1.found" || result=1
+    reference "$1" "$2" | ./compare "$1.found" > "$1.result" || result=1
     head -5 "$1.result" | grep -v 'the same,'
     echo "$1: $(tail -1 "$1.result")"
     return $result
 }
 
-[ "$what" = macros ] || rustc -O --edition 2021 -o names "$root/tests/names.rs" || exit 1
+compare_names() { compare_trees "$1" hir-tree; }
+compare_types() { compare_trees "$1" thir-tree; }
+
+[ "$what" = macros ] || rustc -O --edition 2024 -o compare "$root/tests/$what.rs" || exit 1
 last=$(cut -d' ' -f1 "$list" | grep -xF "$(printf '%s\n' "$@")" | tail -1)
 while read -r name edition path features uses; do
     prepare "$name" "$edition" "$path" "$features" "$uses"

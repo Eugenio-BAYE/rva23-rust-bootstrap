@@ -184,27 +184,37 @@ const K_CORE_PANIC: u32 = 170;
 const K_STD_PANIC: u32 = 171;
 const K_PRELUDE_IMPORT: u32 = 172;
 const K_IS: u32 = 173;
-const K_OUTPUT: u32 = 174;
-const K_OUT: u32 = 175;
-const K_LATEOUT: u32 = 176;
-const K_INOUT: u32 = 177;
-const K_INLATEOUT: u32 = 178;
-const K_SYM: u32 = 179;
-const K_LABEL: u32 = 180;
-const K_OPTIONS: u32 = 181;
-const K_CLOBBER_ABI: u32 = 182;
-const K_FIELD_OF: u32 = 183;
-const K_FORMAT_ARGS_NL: u32 = 184;
-const K_CONSTPARAMTY: u32 = 185;
-const K_REPR: u32 = 186;
-const K_PACKED: u32 = 187;
-const K_LOCAL_INNER_MACROS: u32 = 188;
-const K_UNSAFE_BINDER: u32 = 189;
-const K_BUILTIN: u32 = 190;
-const K_TYPE_ASCRIBE: u32 = 191;
+const K_METASIZED: u32 = 174;
+const K_POINTEESIZED: u32 = 175;
+const K_SIZED: u32 = 176;
+const K_DESTRUCT: u32 = 177;
+const K_POINTEE: u32 = 178;
+const K_DISCRIMINANTKIND: u32 = 179;
+const K_TUPLE: u32 = 180;
+const K_FNONCE: u32 = 181;
+const K_FNMUT: u32 = 182;
+const K_FN_TRAIT: u32 = 183;
+const K_OUTPUT: u32 = 184;
+const K_OUT: u32 = 185;
+const K_LATEOUT: u32 = 186;
+const K_INOUT: u32 = 187;
+const K_INLATEOUT: u32 = 188;
+const K_SYM: u32 = 189;
+const K_LABEL: u32 = 190;
+const K_OPTIONS: u32 = 191;
+const K_CLOBBER_ABI: u32 = 192;
+const K_FIELD_OF: u32 = 193;
+const K_FORMAT_ARGS_NL: u32 = 194;
+const K_CONSTPARAMTY: u32 = 195;
+const K_REPR: u32 = 196;
+const K_PACKED: u32 = 197;
+const K_LOCAL_INNER_MACROS: u32 = 198;
+const K_UNSAFE_BINDER: u32 = 199;
+const K_BUILTIN: u32 = 200;
+const K_TYPE_ASCRIBE: u32 = 201;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 191] = [
+    let words: [&[u8]; 201] = [
         b"_", b"as", b"break", b"const", b"continue", b"crate", b"else", b"enum",
         b"extern", b"false", b"fn", b"for", b"if", b"impl", b"in", b"let", b"loop",
         b"match", b"mod", b"move", b"mut", b"pub", b"ref", b"return", b"self", b"Self",
@@ -229,10 +239,11 @@ unsafe fn init_names() {
         b"i128", b"isize", b"f16", b"f32", b"f64", b"f128", b"rust_2015", b"rust_2018",
         b"rust_2021", b"rust_2024", b"v1", b"main", b"macros", b"no_std", b"no_core",
         b"log_syntax", b"trace_macros", b"core_panic", b"std_panic", b"prelude_import",
-        b"is", b"Output", b"out", b"lateout", b"inout", b"inlateout", b"sym", b"label",
-        b"options", b"clobber_abi", b"field_of", b"format_args_nl", b"ConstParamTy",
-        b"repr", b"packed", b"local_inner_macros", b"unsafe_binder", b"builtin",
-        b"type_ascribe",
+        b"is", b"MetaSized", b"PointeeSized", b"Sized", b"Destruct", b"Pointee",
+        b"DiscriminantKind", b"Tuple", b"FnOnce", b"FnMut", b"Fn", b"Output", b"out",
+        b"lateout", b"inout", b"inlateout", b"sym", b"label", b"options", b"clobber_abi",
+        b"field_of", b"format_args_nl", b"ConstParamTy", b"repr", b"packed",
+        b"local_inner_macros", b"unsafe_binder", b"builtin", b"type_ascribe",
     ];
     let mut i: usize = 0;
     while i < words.len() {

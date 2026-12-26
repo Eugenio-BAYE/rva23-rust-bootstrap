@@ -887,6 +887,7 @@ unsafe fn init_expand() {
     LATER = reserve() as *mut Later;
     BODIES = reserve() as *mut Later;
     init_types();
+    init_traits();
     DERIVED = reserve() as *mut Later;
     RIBS = reserve() as *mut Rib;
     IMPLS = reserve() as *mut Implementation;
