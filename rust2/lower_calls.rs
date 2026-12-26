@@ -8,6 +8,29 @@
 // the arguments into the frame of the called function, after the space for its result. At the
 // end, the result is copied to "to".
 
+unsafe fn parameters_of(function: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut parameter = first_parameter(function);
+    while parameter != 0 {
+        count += 1;
+        parameter = tree(parameter).next;
+    }
+    return count;
+}
+
+// If the last parameter is ...
+unsafe fn is_variadic(function: u32) -> bool {
+    let mut parameter = first_parameter(function);
+    while parameter != 0 {
+        let is_dots = tree(child(parameter, PARAMETER_TYPE)).kind == Node::TypeVariadic;
+        if is_dots {
+            return true;
+        }
+        parameter = tree(parameter).next;
+    }
+    return false;
+}
+
 impl Builder {
     unsafe fn call_instance(&mut self, instance: u32, start: usize, to: u32, result: u32) {
         let i = &*INSTANCES.add(instance as usize);
@@ -99,13 +122,39 @@ impl Builder {
                 self.clone_code(&slot, to);
             }
             FOREIGN => self.call_foreign(function, start, to, result),
+            SAME_ADDRESS => {
+                ARGUMENTS_COUNT = start;
+                self.copy(to, ARGUMENTS[start], 8);
+            }
             _ => self.call_table(t, start, to, result),
+        }
+    }
+
+    // In C, open(path, flags, ...) can have more arguments. The Rust function with the code
+    // has all of them, as numbers of 64 bits. The ones that the call does not give are 0
+    unsafe fn fix_arguments(&mut self, declared: u32, found: u32, start: usize) {
+        let mut i = start + (parameters_of(declared) as usize - 1) * 2;
+        let end = start + parameters_of(found) as usize * 2;
+        while i < end {
+            let number = self.space(8, 8);
+            if i < ARGUMENTS_COUNT {
+                self.cast(ARGUMENTS[i], ARGUMENTS[i + 1], number, primitive(K_I64));
+            } else {
+                self.number(number, 0, 8);
+                ARGUMENTS_COUNT += 2;
+            }
+            ARGUMENTS[i] = number;
+            ARGUMENTS[i + 1] = primitive(K_I64);
+            i += 2;
         }
     }
 
     unsafe fn call_foreign(&mut self, function: u32, start: usize, to: u32, result: u32) {
         let found = find_symbol(function);
         if found != 0 {
+            if is_variadic(function) {
+                self.fix_arguments(function, found, start);
+            }
             self.call_instance(instance(PLAIN, found, UNIT), start, to, result);
             return;
         }

@@ -1204,6 +1204,15 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         }
         return YES;
     }
+    if name == K_FNPTR {
+        return if is == Is::FunctionPointer {
+            YES
+        } else if is == Is::Variable {
+            MAYBE
+        } else {
+            NO
+        };
+    }
     if name == K_TUPLE {
         return if is == Is::Tuple {
             YES

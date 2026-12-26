@@ -458,6 +458,8 @@ const CLONE: u32 = 3;
 const METHOD_OF_TABLE: u32 = 4;
 // Function of another language, or that is written in no crate
 const FOREIGN: u32 = 5;
+// as_ptr or from_ptr of FnPtr: the result is the same address
+const SAME_ADDRESS: u32 = 6;
 
 // Answers of resolve
 static mut RESOLVED: u32 = 0;
@@ -545,6 +547,11 @@ unsafe fn choose_in_trait(t: u32, trait_tree: u32) {
         definition(used_trait).name == K_DERIVE_CLONE && same_text(tree_name(function), b"clone");
     if is_clone {
         RESOLVED = CLONE;
+    }
+    let has_no_body = tree(child(function, FUNCTION_BODY)).kind != Node::Block;
+    let is_same_address = definition(used_trait).name == K_FNPTR && has_no_body;
+    if is_same_address {
+        RESOLVED = SAME_ADDRESS;
     }
 }
 
@@ -636,6 +643,30 @@ unsafe fn find_symbol(function: u32) -> u32 {
     }
     let found = *SYMBOLS.add(name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start)) as usize);
     TEXTS_SIZE = start;
+    return found;
+}
+
+unsafe fn is_foreign_static(item: u32) -> bool {
+    return tree(item).kind == Node::Static && tree(constant_value(item)).kind == Node::Nothing;
+}
+
+// #[linkage = "extern_weak"]: the static has the address of the function with its name, or
+// 0 if no crate has this function
+unsafe fn is_weak(item: u32) -> bool {
+    return find_attribute(item, K_LINKAGE) != 0;
+}
+
+// The static that has the value. A static in extern { } is in another crate
+unsafe fn defined_static(item: u32) -> u32 {
+    let is_here = !is_foreign_static(item) || is_weak(item);
+    if is_here {
+        return item;
+    }
+    let found = find_symbol(item);
+    if found == 0 {
+        write(2, tree_name(item));
+        stop(b": no crate has this static");
+    }
     return found;
 }
 
@@ -1295,6 +1326,10 @@ impl Builder {
                 need_types(item);
                 let t = value_type_of(self.instance);
                 self.result = self.temporary(t);
+                if is_foreign_static(item) {
+                    self.weak_value(item);
+                    return;
+                }
                 extend(constant_value(item));
                 self.value(constant_value(item), self.result);
             } else {
@@ -1312,6 +1347,23 @@ impl Builder {
             self.drop_code(item);
         } else {
             self.function_code(kind);
+        }
+        self.emit(Op::Return, 0, 0, 0, 0, 0);
+    }
+
+    unsafe fn weak_value(&mut self, item: u32) {
+        let found = find_symbol(item);
+        if found == 0 {
+            self.number(self.result, 0, 8);
+        } else {
+            self.emit(
+                Op::Function,
+                8,
+                0,
+                self.result,
+                instance(PLAIN, found, UNIT),
+                0,
+            );
         }
         self.emit(Op::Return, 0, 0, 0, 0, 0);
     }

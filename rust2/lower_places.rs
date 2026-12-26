@@ -298,7 +298,8 @@ impl Builder {
                 }
                 if is_path_to(path, Def::Static) {
                     let at = self.space(8, 8);
-                    let static_instance = instance(VALUE, definition(path.other).tree, UNIT);
+                    let item = defined_static(definition(path.other).tree);
+                    let static_instance = instance(VALUE, item, UNIT);
                     let memory = value_address(static_instance);
                     self.emit(Op::Memory, 8, 0, at, memory as u32, (memory >> 32) as u32);
                     return new_place(true, at, self.kind(v));

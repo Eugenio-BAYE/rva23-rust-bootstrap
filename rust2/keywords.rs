@@ -222,9 +222,11 @@ const K_RUSTC_STD_INTERNAL_SYMBOL: u32 = 208;
 const K_PANIC_HANDLER: u32 = 209;
 const K_LINK_NAME: u32 = 210;
 const K_TRACK_CALLER: u32 = 211;
+const K_LINKAGE: u32 = 212;
+const K_FNPTR: u32 = 213;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 211] = [
+    let words: [&[u8]; 213] = [
         b"_",
         b"as",
         b"break",
@@ -436,6 +438,8 @@ unsafe fn init_names() {
         b"panic_handler",
         b"link_name",
         b"track_caller",
+        b"linkage",
+        b"FnPtr",
     ];
     let mut i: usize = 0;
     while i < words.len() {
