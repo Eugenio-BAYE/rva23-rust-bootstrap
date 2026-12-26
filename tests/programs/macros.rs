@@ -73,8 +73,26 @@ fn lines() -> u64 {
     let second = place_at!(Places, 1 + 1).line();
     (second - first) as u64
 }
+// A macro reads /// text as #[doc = "text"]
+macro_rules! text_of_docs {
+    ($(#[doc = $text:literal])* $name:ident) => {
+        concat!($($text, "|",)* stringify!($name))
+    };
+}
+
+fn docs() -> u64 {
+    let text = text_of_docs! {
+        /// one "#
+        /** two */
+        //// This one is not documentation
+        name
+    };
+    assert!(text == " one \"#| two |name");
+    text.len() as u64
+}
+
 pub fn test() -> u64 {
     let first = user::sum() * 100 + ALWAYS * 10 + WIDE;
     let second = high_bit!(u64, 12) + held(Holder { value: (1, 20) });
-    first * 100000 + second * 100 + lines()
+    docs() * 10_000_000_000 + first * 100000 + second * 100 + lines()
 }
