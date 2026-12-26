@@ -376,13 +376,13 @@ impl Parser {
         self.expect(b'(');
         while !self.is(b')') {
             let attributes = self.attributes(false);
-            let p = if tree(list).first == 0 && self.is_self() {
+            let parameter = if tree(list).first == 0 && self.is_self() {
                 self.self_parameter()
             } else {
                 self.parameter(in_trait)
             };
-            tree(p).attributes = attributes;
-            add_child(list, p);
+            tree(parameter).attributes = attributes;
+            add_child(list, parameter);
             if !self.accept(b',') {
                 break;
             }
@@ -395,10 +395,10 @@ impl Parser {
             self.add_nothing(i);
             return;
         }
-        let b = self.block();
-        add_child(i, b);
+        let body = self.block();
+        add_child(i, body);
         // The attributes inside are the ones of the function
-        self.move_attributes(b, i);
+        self.move_attributes(body, i);
     }
 
     unsafe fn move_attributes(&self, from: u32, to: u32) {

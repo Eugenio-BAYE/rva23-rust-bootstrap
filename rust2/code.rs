@@ -355,99 +355,111 @@ fn high_product(a: u64, b: u64) -> u64 {
     return (a >> 32) * (b >> 32) + (one >> 32) + (two >> 32);
 }
 
-unsafe fn has_overflow(op: Op, a: u64, b: u64, size: u64, is_signed: bool) -> bool {
+unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> bool {
     if is_signed {
-        let x = a as i64;
-        let y = b as i64;
+        let signed_left = left as i64;
+        let signed_right = right as i64;
         if op == Op::MulOverflow {
-            let p = a * b;
+            let product = left * right;
             if size < 8 {
-                return with_sign(p, size) != p;
+                return with_sign(product, size) != product;
             }
-            if x == 0 || y == 0 {
+            if signed_left == 0 || signed_right == 0 {
                 return false;
             }
-            if x == -1 {
-                return b == 1 << 63;
+            if signed_left == -1 {
+                return right == 1 << 63;
             }
-            if y == -1 {
-                return a == 1 << 63;
+            if signed_right == -1 {
+                return left == 1 << 63;
             }
-            return p as i64 / y != x;
+            return product as i64 / signed_right != signed_left;
         }
-        let r = if op == Op::AddOverflow { a + b } else { a - b };
+        let result = if op == Op::AddOverflow {
+            left + right
+        } else {
+            left - right
+        };
         if size < 8 {
-            return with_sign(r, size) != r;
+            return with_sign(result, size) != result;
         }
         return if op == Op::AddOverflow {
-            ((r as i64) < x) != (y < 0)
+            ((result as i64) < signed_left) != (signed_right < 0)
         } else {
-            (r as i64 > x) != (y < 0)
+            (result as i64 > signed_left) != (signed_right < 0)
         };
     }
     if op == Op::SubOverflow {
-        return a < b;
+        return left < right;
     }
-    let r = if op == Op::AddOverflow { a + b } else { a * b };
+    let result = if op == Op::AddOverflow {
+        left + right
+    } else {
+        left * right
+    };
     if size < 8 {
-        return r >> size * 8 != 0;
+        return result >> size * 8 != 0;
     }
     return if op == Op::AddOverflow {
-        r < a
+        result < left
     } else {
-        high_product(a, b) != 0
+        high_product(left, right) != 0
     };
 }
 
-unsafe fn compute(op: Op, a: u64, b: u64, size: u64, is_signed: bool) -> u64 {
+unsafe fn compute(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> u64 {
     match op {
-        Op::Add => return a + b,
-        Op::Sub => return a - b,
-        Op::Mul => return a * b,
+        Op::Add => return left + right,
+        Op::Sub => return left - right,
+        Op::Mul => return left * right,
         Op::Div | Op::Rem => {
-            if b == 0 {
+            if right == 0 {
                 stop(b"division by 0");
             }
             if !is_signed {
-                return if op == Op::Div { a / b } else { a % b };
+                return if op == Op::Div {
+                    left / right
+                } else {
+                    left % right
+                };
             }
-            if b as i64 == -1 {
-                return if op == Op::Div { 0 - a } else { 0 };
+            if right as i64 == -1 {
+                return if op == Op::Div { 0 - left } else { 0 };
             }
             return if op == Op::Div {
-                (a as i64 / b as i64) as u64
+                (left as i64 / right as i64) as u64
             } else {
-                (a as i64 % b as i64) as u64
+                (left as i64 % right as i64) as u64
             };
         }
-        Op::And => return a & b,
-        Op::Or => return a | b,
-        Op::Xor => return a ^ b,
-        Op::ShiftLeft => return a << (b & size * 8 - 1),
+        Op::And => return left & right,
+        Op::Or => return left | right,
+        Op::Xor => return left ^ right,
+        Op::ShiftLeft => return left << (right & size * 8 - 1),
         Op::ShiftRight => {
             return if is_signed {
-                (a as i64 >> (b & size * 8 - 1)) as u64
+                (left as i64 >> (right & size * 8 - 1)) as u64
             } else {
-                a >> (b & size * 8 - 1)
+                left >> (right & size * 8 - 1)
             }
         }
-        Op::Equal => return (a == b) as u64,
-        Op::NotEqual => return (a != b) as u64,
+        Op::Equal => return (left == right) as u64,
+        Op::NotEqual => return (left != right) as u64,
         Op::Less => {
             return if is_signed {
-                (a as i64) < b as i64
+                (left as i64) < right as i64
             } else {
-                a < b
+                left < right
             } as u64
         }
         Op::LessEqual => {
             return if is_signed {
-                a as i64 <= b as i64
+                left as i64 <= right as i64
             } else {
-                a <= b
+                left <= right
             } as u64
         }
-        _ => return has_overflow(op, a, b, size, is_signed) as u64,
+        _ => return has_overflow(op, left, right, size, is_signed) as u64,
     }
 }
 
@@ -538,90 +550,102 @@ unsafe fn begin_call(r: &Running, n: u32, passed: u32) {
 }
 
 // Run instructions until a call or a return
-unsafe fn step(r: &mut Running) {
-    let frame = r.frame;
+unsafe fn step(running: &mut Running) {
+    let frame = running.frame;
     loop {
-        let c = &*r.code;
-        r.code = r.code.add(1);
-        let size = c.size as u64;
-        let a = frame.add(c.a as usize);
-        let b = frame.add(c.b as usize);
-        let is_signed = c.flag & WITH_SIGN != 0;
+        let instruction = &*running.code;
+        running.code = running.code.add(1);
+        let size = instruction.size as u64;
+        let left = frame.add(instruction.a as usize);
+        let right = frame.add(instruction.b as usize);
+        let is_signed = instruction.flag & WITH_SIGN != 0;
         let is_wide_unary = size == 16
-            && c.flag & WITH_FLOAT == 0
-            && c.op as u32 >= Op::Not as u32
-            && c.op as u32 <= Op::ReverseBits as u32;
+            && instruction.flag & WITH_FLOAT == 0
+            && instruction.op as u32 >= Op::Not as u32
+            && instruction.op as u32 <= Op::ReverseBits as u32;
         if is_wide_unary {
-            wide_step(c, frame);
+            wide_step(instruction, frame);
             continue;
         }
-        match c.op {
-            Op::Number => write_code_number(c, frame),
-            Op::Copy => copy_bytes(a, b, c.c as u64),
-            Op::Address => write_number(a, b as u64, 8),
-            Op::Load => copy_bytes(a, read_number(b, 8) as *mut u8, c.c as u64),
-            Op::Store => copy_bytes(read_number(a, 8) as *mut u8, b, c.c as u64),
-            Op::Move => write_number(a, read_number(b, 8) + c.c as u64, 8),
-            Op::Not => write_number(a, !read_number(b, size), size),
+        match instruction.op {
+            Op::Number => write_code_number(instruction, frame),
+            Op::Copy => copy_bytes(left, right, instruction.c as u64),
+            Op::Address => write_number(left, right as u64, 8),
+            Op::Load => copy_bytes(left, read_number(right, 8) as *mut u8, instruction.c as u64),
+            Op::Store => copy_bytes(read_number(left, 8) as *mut u8, right, instruction.c as u64),
+            Op::Move => write_number(left, read_number(right, 8) + instruction.c as u64, 8),
+            Op::Not => write_number(left, !read_number(right, size), size),
             Op::Negate => {
-                if c.flag & WITH_FLOAT != 0 {
-                    float_step(c, frame);
+                if instruction.flag & WITH_FLOAT != 0 {
+                    float_step(instruction, frame);
                 } else {
-                    write_number(a, 0 - read_number(b, size), size);
+                    write_number(left, 0 - read_number(right, size), size);
                 }
             }
-            Op::CountOnes => write_number(a, count_ones(read_number(b, size)), 4),
-            Op::LeadingZeros => write_number(a, leading_zeros(read_number(b, size), size * 8), 4),
+            Op::CountOnes => write_number(left, count_ones(read_number(right, size)), 4),
+            Op::LeadingZeros => {
+                write_number(left, leading_zeros(read_number(right, size), size * 8), 4)
+            }
             Op::TrailingZeros => write_number(
-                a,
-                leading_zeros(reverse_bits(read_number(b, size), size * 8), size * 8),
+                left,
+                leading_zeros(reverse_bits(read_number(right, size), size * 8), size * 8),
                 4,
             ),
-            Op::SwapBytes => write_number(a, swap_bytes(read_number(b, size), size), size),
-            Op::ReverseBits => write_number(a, reverse_bits(read_number(b, size), size * 8), size),
-            Op::Convert => convert_step(c, frame),
-            Op::Jump => r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize),
+            Op::SwapBytes => write_number(left, swap_bytes(read_number(right, size), size), size),
+            Op::ReverseBits => {
+                write_number(left, reverse_bits(read_number(right, size), size * 8), size)
+            }
+            Op::Convert => convert_step(instruction, frame),
+            Op::Jump => {
+                running.code = (*INSTANCES.add(running.instance as usize))
+                    .code
+                    .add(instruction.a as usize)
+            }
             Op::JumpIfZero => {
-                if *b == 0 {
-                    r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize);
+                if *right == 0 {
+                    running.code = (*INSTANCES.add(running.instance as usize))
+                        .code
+                        .add(instruction.a as usize);
                 }
             }
             Op::Call => {
-                begin_call(r, c.a, c.b);
+                begin_call(running, instruction.a, instruction.b);
                 return;
             }
             Op::CallPointer => {
-                begin_call(r, function_at(read_number(a, 8)), c.b);
+                begin_call(running, function_at(read_number(left, 8)), instruction.b);
                 return;
             }
-            Op::Function => write_number(a, address_of(c.b), 8),
-            Op::Memory => write_number(a, c.b as u64 | (c.c as u64) << 32, 8),
+            Op::Function => write_number(left, address_of(instruction.b), 8),
+            Op::Memory => {
+                write_number(left, instruction.b as u64 | (instruction.c as u64) << 32, 8)
+            }
             Op::CopyMemory => copy_bytes(
-                read_number(a, 8) as *mut u8,
-                read_number(b, 8) as *mut u8,
-                read_number(frame.add(c.c as usize), 8),
+                read_number(left, 8) as *mut u8,
+                read_number(right, 8) as *mut u8,
+                read_number(frame.add(instruction.c as usize), 8),
             ),
-            Op::SetMemory => set_memory_step(c, frame),
-            Op::CompareMemory => compare_memory_step(c, frame),
-            Op::IsConstant => *a = (IN_CONSTANT != 0) as u8,
-            Op::LinuxCall => linux_step(c, frame),
+            Op::SetMemory => set_memory_step(instruction, frame),
+            Op::CompareMemory => compare_memory_step(instruction, frame),
+            Op::IsConstant => *left = (IN_CONSTANT != 0) as u8,
+            Op::LinuxCall => linux_step(instruction, frame),
             Op::Return => {
                 RUNNING_COUNT -= 1;
-                copy_bytes(r.result, frame, r.result_size);
+                copy_bytes(running.result, frame, running.result_size);
                 return;
             }
             Op::Stop => {
                 flush();
                 put_calls();
                 stop(bytes(
-                    (c.b as u64 | (c.c as u64) << 32) as *mut u8,
-                    c.a as usize,
+                    (instruction.b as u64 | (instruction.c as u64) << 32) as *mut u8,
+                    instruction.a as usize,
                 ));
             }
-            Op::Atomic => atomic_step(c, frame),
-            Op::CompareExchange => compare_exchange_step(c, frame),
+            Op::Atomic => atomic_step(instruction, frame),
+            Op::CompareExchange => compare_exchange_step(instruction, frame),
             Op::Fence => {}
-            _ => compute_step(c, frame),
+            _ => compute_step(instruction, frame),
         }
     }
 }

@@ -139,11 +139,11 @@ fn round_right(number: &Wide, n: u64) -> Wide {
 }
 
 // The bits of a float
-fn real_bits(r: &Real, size: u64) -> Wide {
+fn real_bits(real: &Real, size: u64) -> Wide {
     let places = precision_of(size) - 1;
     let sign = wide_left(
         &Wide {
-            low: r.is_negative as u64,
+            low: real.is_negative as u64,
             high: 0,
         },
         size * 8 - 1,
@@ -155,25 +155,25 @@ fn real_bits(r: &Real, size: u64) -> Wide {
         },
         places,
     );
-    if r.class == Class::Zero {
+    if real.class == Class::Zero {
         return sign;
     }
-    if r.class == Class::NotNumber {
+    if real.class == Class::NotNumber {
         return wide_add(&infinite, &wide_left(&Wide { low: 1, high: 0 }, places - 1));
     }
-    if r.class == Class::Infinite {
+    if real.class == Class::Infinite {
         return wide_add(&sign, &infinite);
     }
     let lowest = lowest_exponent(size);
-    let mut exponent = r.exponent + wide_bits(&r.number) as i64 - places as i64 - 1;
+    let mut exponent = real.exponent + wide_bits(&real.number) as i64 - places as i64 - 1;
     if exponent < lowest {
         exponent = lowest;
     }
-    let move_right = exponent - r.exponent;
+    let move_right = exponent - real.exponent;
     let number = if move_right >= 0 {
-        round_right(&r.number, move_right as u64)
+        round_right(&real.number, move_right as u64)
     } else {
-        wide_left(&r.number, (0 - move_right) as u64)
+        wide_left(&real.number, (0 - move_right) as u64)
     };
     // The first bit of the number adds 1 to the exponent, and also the end of the rounding
     let written = (exponent - lowest) as u64;
@@ -221,39 +221,49 @@ fn spread(r: &Real) -> Real {
 }
 
 // The numbers have 113 bits at most
-fn real_add(a: &Real, b: &Real) -> Real {
-    if a.class == Class::NotNumber || b.class == Class::NotNumber {
+fn real_add(left: &Real, right: &Real) -> Real {
+    if left.class == Class::NotNumber || right.class == Class::NotNumber {
         return special(Class::NotNumber, false);
     }
-    if a.class == Class::Infinite || b.class == Class::Infinite {
-        let is_wrong = a.class == b.class && a.is_negative != b.is_negative;
+    if left.class == Class::Infinite || right.class == Class::Infinite {
+        let is_wrong = left.class == right.class && left.is_negative != right.is_negative;
         return special(
             if is_wrong {
                 Class::NotNumber
             } else {
                 Class::Infinite
             },
-            if a.class == Class::Infinite {
-                a.is_negative
+            if left.class == Class::Infinite {
+                left.is_negative
             } else {
-                b.is_negative
+                right.is_negative
             },
         );
     }
-    if a.class == Class::Zero && b.class == Class::Zero {
-        return special(Class::Zero, a.is_negative && b.is_negative);
+    if left.class == Class::Zero && right.class == Class::Zero {
+        return special(Class::Zero, left.is_negative && right.is_negative);
     }
-    if a.class == Class::Zero {
-        return new_real(b.class, b.is_negative, wide_left(&b.number, 0), b.exponent);
+    if left.class == Class::Zero {
+        return new_real(
+            right.class,
+            right.is_negative,
+            wide_left(&right.number, 0),
+            right.exponent,
+        );
     }
-    if b.class == Class::Zero {
-        return new_real(a.class, a.is_negative, wide_left(&a.number, 0), a.exponent);
+    if right.class == Class::Zero {
+        return new_real(
+            left.class,
+            left.is_negative,
+            wide_left(&left.number, 0),
+            left.exponent,
+        );
     }
-    let mut large = spread(a);
-    let mut small = spread(b);
+    let mut large = spread(left);
+    let mut small = spread(right);
     if large.exponent < small.exponent {
-        large = spread(b);
-        small = spread(a);
+        large = spread(right);
+        small = spread(left);
     }
     let distance = (large.exponent - small.exponent) as u64;
     let mut other = Wide { low: 0, high: 0 };
@@ -269,10 +279,10 @@ fn real_add(a: &Real, b: &Real) -> Real {
     if back.low != small.number.low || back.high != small.number.high {
         other.low |= 1;
     }
-    if a.is_negative == b.is_negative {
+    if left.is_negative == right.is_negative {
         return new_real(
             Class::Finite,
-            a.is_negative,
+            left.is_negative,
             wide_add(&large.number, &other),
             large.exponent,
         );
@@ -497,10 +507,11 @@ fn real_order(a: &Real, b: &Real) -> i32 {
 }
 
 // To an integer: the nearest one that fits, 0 for NaN
-fn real_integer(a: &Real, size: u64, is_signed: bool) -> Wide {
+fn real_integer(left: &Real, size: u64, is_signed: bool) -> Wide {
     let zero = Wide { low: 0, high: 0 };
-    let gives_zero =
-        a.class == Class::NotNumber || a.class == Class::Zero || a.is_negative && !is_signed;
+    let gives_zero = left.class == Class::NotNumber
+        || left.class == Class::Zero
+        || left.is_negative && !is_signed;
     if gives_zero {
         return zero;
     }
@@ -519,12 +530,14 @@ fn real_integer(a: &Real, size: u64, is_signed: bool) -> Wide {
             },
         )
     };
-    let x = real_round(a, TO_ZERO);
-    if x.class == Class::Zero {
+    let left_real = real_round(left, TO_ZERO);
+    if left_real.class == Class::Zero {
         return zero;
     }
-    if x.class == Class::Infinite || x.exponent + wide_bits(&x.number) as i64 > bits as i64 {
-        return if a.is_negative {
+    if left_real.class == Class::Infinite
+        || left_real.exponent + wide_bits(&left_real.number) as i64 > bits as i64
+    {
+        return if left.is_negative {
             wide_add(
                 &wide_negate(&largest),
                 &Wide {
@@ -536,98 +549,107 @@ fn real_integer(a: &Real, size: u64, is_signed: bool) -> Wide {
             largest
         };
     }
-    let n = wide_left(&x.number, x.exponent as u64);
-    return if a.is_negative { wide_negate(&n) } else { n };
+    let number = wide_left(&left_real.number, left_real.exponent as u64);
+    return if left.is_negative {
+        wide_negate(&number)
+    } else {
+        number
+    };
 }
 
 // The interpreter
 
-unsafe fn float_convert(c: &Code, a: *mut u8, b: *mut u8) {
-    let from = c.size as u64;
-    let to = c.c as u64 & RESULT_SIZE as u64;
-    if c.flag & WITH_FLOAT != 0 {
-        let x = read_real(b, from);
-        if c.c & TO_FLOAT != 0 {
-            write_real(a, &x, to);
+unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
+    let from = instruction.size as u64;
+    let to = instruction.c as u64 & RESULT_SIZE as u64;
+    if instruction.flag & WITH_FLOAT != 0 {
+        let left_real = read_real(right, from);
+        if instruction.c & TO_FLOAT != 0 {
+            write_real(left, &left_real, to);
             return;
         }
-        let n = real_integer(&x, to, c.c & TO_SIGNED != 0);
+        let integer = real_integer(&left_real, to, instruction.c & TO_SIGNED != 0);
         if to == 16 {
-            write_wide(a, &n);
+            write_wide(left, &integer);
         } else {
-            write_number(a, n.low, to);
+            write_number(left, integer.low, to);
         }
         return;
     }
-    let mut n = if from == 16 {
-        read_wide(b)
+    let mut integer = if from == 16 {
+        read_wide(right)
     } else {
         Wide {
-            low: read_number(b, from),
+            low: read_number(right, from),
             high: 0,
         }
     };
     let mut is_negative = false;
-    if c.flag & WITH_SIGN != 0 {
+    if instruction.flag & WITH_SIGN != 0 {
         if from < 16 {
-            n.low = with_sign(n.low, from);
-            if (n.low as i64) < 0 {
-                n.high = 0xffffffffffffffff;
+            integer.low = with_sign(integer.low, from);
+            if (integer.low as i64) < 0 {
+                integer.high = 0xffffffffffffffff;
             }
         }
-        is_negative = (n.high as i64) < 0;
-        n = wide_absolute(&n);
+        is_negative = (integer.high as i64) < 0;
+        integer = wide_absolute(&integer);
     }
     write_real(
-        a,
-        &new_real(Class::Finite, is_negative && n.low | n.high != 0, n, 0),
+        left,
+        &new_real(
+            Class::Finite,
+            is_negative && integer.low | integer.high != 0,
+            integer,
+            0,
+        ),
         to,
     );
 }
 
-unsafe fn float_step(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let x = read_real(b, size);
+unsafe fn float_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let left = frame.add(instruction.a as usize);
+    let right = frame.add(instruction.b as usize);
+    let left_real = read_real(right, size);
     let is_missing = size == 16
-        && (c.op == Op::Mul
-            || c.op == Op::Div
-            || c.op == Op::Rem
-            || c.op == Op::Root
-            || c.op == Op::MulAdd);
+        && (instruction.op == Op::Mul
+            || instruction.op == Op::Div
+            || instruction.op == Op::Rem
+            || instruction.op == Op::Root
+            || instruction.op == Op::MulAdd);
     if is_missing {
         stop(b"this operation of f128 is not done");
     }
-    match c.op {
+    match instruction.op {
         Op::Negate => {
-            copy_bytes(a, b, size);
-            *a.add(size as usize - 1) ^= 128;
+            copy_bytes(left, right, size);
+            *left.add(size as usize - 1) ^= 128;
             return;
         }
         Op::Root => {
-            write_real(a, &real_root(&x), size);
+            write_real(left, &real_root(&left_real), size);
             return;
         }
         Op::Round => {
-            write_real(a, &real_round(&x, c.c), size);
+            write_real(left, &real_round(&left_real, instruction.c), size);
             return;
         }
         Op::MulAdd => {
-            let product = real_multiply(&x, &read_real(b.add(size as usize), size));
+            let product = real_multiply(&left_real, &read_real(right.add(size as usize), size));
             write_real(
-                a,
-                &real_add(&product, &read_real(b.add(size as usize * 2), size)),
+                left,
+                &real_add(&product, &read_real(right.add(size as usize * 2), size)),
                 size,
             );
             return;
         }
         _ => {}
     }
-    let y = read_real(frame.add(c.c as usize), size);
-    if is_test(c.op) {
-        let order = real_order(&x, &y);
-        *a = match c.op {
+    let right_real = read_real(frame.add(instruction.c as usize), size);
+    if is_test(instruction.op) {
+        let order = real_order(&left_real, &right_real);
+        *left = match instruction.op {
             Op::Equal => order == 0,
             Op::NotEqual => order != 0,
             Op::Less => order == -1,
@@ -635,22 +657,22 @@ unsafe fn float_step(c: &Code, frame: *mut u8) {
         } as u8;
         return;
     }
-    let r = match c.op {
-        Op::Add => real_add(&x, &y),
+    let result = match instruction.op {
+        Op::Add => real_add(&left_real, &right_real),
         Op::Sub => real_add(
-            &x,
+            &left_real,
             &Real {
-                class: y.class,
-                is_negative: !y.is_negative,
-                number: wide_left(&y.number, 0),
-                exponent: y.exponent,
+                class: right_real.class,
+                is_negative: !right_real.is_negative,
+                number: wide_left(&right_real.number, 0),
+                exponent: right_real.exponent,
             },
         ),
-        Op::Mul => real_multiply(&x, &y),
-        Op::Div => real_divide(&x, &y),
-        _ => real_rest(&x, &y),
+        Op::Mul => real_multiply(&left_real, &right_real),
+        Op::Div => real_divide(&left_real, &right_real),
+        _ => real_rest(&left_real, &right_real),
     };
-    write_real(a, &r, size);
+    write_real(left, &result, size);
 }
 
 // Literals. A long number is in words of 32 bits, from the lowest one
@@ -777,14 +799,14 @@ unsafe fn float_value(text: &[u8]) -> Real {
         if is_negative || text[i] == b'+' {
             i += 1;
         }
-        let mut n: i64 = 0;
+        let mut index: i64 = 0;
         while i < text.len() && (is_digit(text[i]) || text[i] == b'_') {
             if text[i] != b'_' {
-                n = n * 10 + (text[i] - b'0') as i64;
+                index = index * 10 + (text[i] - b'0') as i64;
             }
             i += 1;
         }
-        power += if is_negative { 0 - n } else { n };
+        power += if is_negative { 0 - index } else { index };
     }
     if number.bits() == 0 {
         return special(Class::Zero, false);
@@ -796,18 +818,18 @@ unsafe fn float_value(text: &[u8]) -> Real {
     let distance = number.bits() - by.bits();
     by.move_left(distance);
     number.move_left(0 - distance);
-    let mut q = Wide { low: 0, high: 0 };
-    let mut n = 0;
-    while n < 126 {
-        q = wide_left(&q, 1);
+    let mut digits = Wide { low: 0, high: 0 };
+    let mut index = 0;
+    while index < 126 {
+        digits = wide_left(&digits, 1);
         if number.try_subtract(&by) {
-            q.low |= 1;
+            digits.low |= 1;
         }
         number.move_left(1);
-        n += 1;
+        index += 1;
     }
     if number.bits() != 0 {
-        q.low |= 1;
+        digits.low |= 1;
     }
-    return new_real(Class::Finite, false, q, distance - 125);
+    return new_real(Class::Finite, false, digits, distance - 125);
 }

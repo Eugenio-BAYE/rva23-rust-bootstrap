@@ -146,33 +146,36 @@ unsafe fn bind(
     module: u32,
     space: u32,
     name: u32,
-    d: u32,
+    meaning: u32,
     visibility: u32,
     import: u32,
     is_star: bool,
 ) -> bool {
     let old = find_binding(module, space, name);
     if old != 0 {
-        let x = &mut *BINDINGS.add(old as usize);
-        if is_star && !x.is_star {
+        let binding_info = &mut *BINDINGS.add(old as usize);
+        if is_star && !binding_info.is_star {
             return false;
         }
-        let is_hidden_by_other = is_star && x.definition != d && x.import != import;
+        let is_hidden_by_other =
+            is_star && binding_info.definition != meaning && binding_info.import != import;
         if is_hidden_by_other {
             return false;
         }
-        if x.definition == d && x.is_star == is_star {
+        if binding_info.definition == meaning && binding_info.is_star == is_star {
             // The same thing by two ways: the largest visibility
-            if x.visibility == visibility || smallest(x.visibility, visibility) == visibility {
+            if binding_info.visibility == visibility
+                || smallest(binding_info.visibility, visibility) == visibility
+            {
                 return false;
             }
-            x.visibility = visibility;
+            binding_info.visibility = visibility;
             return true;
         }
-        x.definition = d;
-        x.visibility = visibility;
-        x.import = import;
-        x.is_star = is_star;
+        binding_info.definition = meaning;
+        binding_info.visibility = visibility;
+        binding_info.import = import;
+        binding_info.is_star = is_star;
         return true;
     }
     BINDINGS_COUNT += 1;
@@ -181,7 +184,7 @@ unsafe fn bind(
         module,
         name,
         space,
-        definition: d,
+        definition: meaning,
         visibility,
         import,
         is_star,
@@ -273,16 +276,16 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
             return code;
         }
     }
-    let mut m = module;
+    let mut around = module;
     loop {
-        let b = find_binding(m, space, name);
-        if b != 0 {
-            return (*BINDINGS.add(b as usize)).definition;
+        let binding = find_binding(around, space, name);
+        if binding != 0 {
+            return (*BINDINGS.add(binding as usize)).definition;
         }
-        if definition(m).kind == Def::Module {
+        if definition(around).kind == Def::Module {
             break;
         }
-        m = definition(m).parent;
+        around = definition(around).parent;
     }
     let owner = definition(module).owner;
     if space == TYPES {
@@ -293,25 +296,25 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     }
     if space == MACROS {
         // The macros with macro_export of core and std
-        let mut c: u32 = 1;
-        while c < owner {
-            let word = crate_(c).name;
+        let mut crate_number: u32 = 1;
+        while crate_number < owner {
+            let word = crate_(crate_number).name;
             let is_macro_of_core =
                 (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
             if is_macro_of_core {
-                let b = find_binding(crate_(c).root, MACROS, name);
-                if b != 0 && (*BINDINGS.add(b as usize)).visibility == 0 {
-                    return (*BINDINGS.add(b as usize)).definition;
+                let binding = find_binding(crate_(crate_number).root, MACROS, name);
+                if binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0 {
+                    return (*BINDINGS.add(binding as usize)).definition;
                 }
             }
-            c += 1;
+            crate_number += 1;
         }
     }
     let prelude = crate_(owner).prelude;
     if prelude != 0 {
-        let b = find_binding(prelude, space, name);
-        if b != 0 {
-            return (*BINDINGS.add(b as usize)).definition;
+        let binding = find_binding(prelude, space, name);
+        if binding != 0 {
+            return (*BINDINGS.add(binding as usize)).definition;
         }
     }
     let is_primitive_name = space == TYPES && name >= K_BOOL && name <= K_F128;
@@ -348,16 +351,16 @@ unsafe fn find_path(
     let step = &*STEPS.add(first);
     let owner = definition(module).owner;
     let mut i = first + 1;
-    let mut d: u32 = 0;
+    let mut meaning: u32 = 0;
     let first_space = if i == end { space } else { TYPES };
     if step.name == K_CRATE {
-        d = crate_(owner).root;
+        meaning = crate_(owner).root;
     } else if step.name == K_DOLLAR_CRATE {
-        d = crate_(token(step.token as usize).end).root;
+        meaning = crate_(token(step.token as usize).end).root;
     } else if step.name == K_SELF {
-        d = real_module(module);
+        meaning = real_module(module);
     } else if step.name == K_SUPER {
-        d = real_module(definition(real_module(module)).parent);
+        meaning = real_module(definition(real_module(module)).parent);
     } else if step.name == 0 || is_use && crate_(owner).edition < 2018 {
         // ::name is a crate, or before 2018, a name of the first module
         if step.name != 0 {
@@ -372,44 +375,44 @@ unsafe fn find_path(
             return crate_(owner).root;
         }
         if crate_(owner).edition < 2018 {
-            let b = find_binding(
+            let binding = find_binding(
                 crate_(owner).root,
                 if i + 1 == end { space } else { TYPES },
                 name,
             );
-            if b != 0 {
-                d = (*BINDINGS.add(b as usize)).definition;
+            if binding != 0 {
+                meaning = (*BINDINGS.add(binding as usize)).definition;
             }
         }
-        let can_be_crate = d == 0 && (i + 1 < end || space == TYPES);
+        let can_be_crate = meaning == 0 && (i + 1 < end || space == TYPES);
         if can_be_crate {
-            d = extern_crate(owner, name);
+            meaning = extern_crate(owner, name);
         }
         i += 1;
     } else {
         let place = macro_module(step.token);
         if place != 0 {
-            d = find_name(step.name, place, first_space, 0);
+            meaning = find_name(step.name, place, first_space, 0);
         }
-        if d == 0 {
-            d = find_name(step.name, module, first_space, scope);
+        if meaning == 0 {
+            meaning = find_name(step.name, module, first_space, scope);
         }
     }
-    while i < end && d != 0 {
+    while i < end && meaning != 0 {
         let name = (*STEPS.add(i)).name;
         if name == K_SUPER {
-            d = definition(d).parent;
+            meaning = definition(meaning).parent;
         } else if name != K_SELF {
-            let b = find_binding(d, if i + 1 == end { space } else { TYPES }, name);
-            d = if b == 0 {
+            let binding = find_binding(meaning, if i + 1 == end { space } else { TYPES }, name);
+            meaning = if binding == 0 {
                 0
             } else {
-                (*BINDINGS.add(b as usize)).definition
+                (*BINDINGS.add(binding as usize)).definition
             };
         }
         i += 1;
     }
-    return d;
+    return meaning;
 }
 
 // Imports

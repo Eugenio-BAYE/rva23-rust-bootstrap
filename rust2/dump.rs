@@ -215,20 +215,21 @@ unsafe fn is_assembly_call(t: u32) -> bool {
 }
 
 unsafe fn put_shape(t: u32, depth: u32) {
-    let x = tree(t);
+    let node = tree(t);
     let mut inside = depth;
-    if x.kind == Node::TypeMacro {
-        x.kind = Node::TypePattern;
+    if node.kind == Node::TypeMacro {
+        node.kind = Node::TypePattern;
     }
-    let is_macro =
-        x.kind == Node::MacroValue || x.kind == Node::StatementMacro || x.kind == Node::MacroItem;
+    let is_macro = node.kind == Node::MacroValue
+        || node.kind == Node::StatementMacro
+        || node.kind == Node::MacroItem;
     if is_macro {
         // The ones that rustc also keeps
         let name = tree(
-            tree(if x.kind == Node::MacroItem {
+            tree(if node.kind == Node::MacroItem {
                 child(t, 1)
             } else {
-                x.first
+                node.first
             })
             .last,
         )
@@ -238,80 +239,81 @@ unsafe fn put_shape(t: u32, depth: u32) {
         let is_builtin_kept =
             is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM;
         if is_builtin_kept {
-            x.kind = if is_format {
+            node.kind = if is_format {
                 Node::FormatArguments
             } else {
                 Node::Assembly
             };
         }
     }
-    if x.kind == Node::Segment && x.value == K_DOLLAR_CRATE {
-        let owner = token(x.token as usize).end;
-        x.value = if owner == CRATES_COUNT {
+    if node.kind == Node::Segment && node.value == K_DOLLAR_CRATE {
+        let owner = token(node.token as usize).end;
+        node.value = if owner == CRATES_COUNT {
             K_CRATE
         } else {
             crate_(owner).name
         };
     }
     // Not the same code as rustc, or added by rustc
-    let is_derived_impl = x.kind == Node::StatementItem
-        && tree(x.first).kind == Node::Impl
-        && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0;
+    let is_derived_impl = node.kind == Node::StatementItem
+        && tree(node.first).kind == Node::Impl
+        && find_attribute(node.first, K_AUTOMATICALLY_DERIVED) != 0;
     if is_derived_impl {
         return;
     }
-    if x.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 {
+    if node.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 {
         return;
     }
-    let is_added_by_compiler = x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
-        || x.kind == Node::ExternCrate;
+    let is_added_by_compiler = node.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
+        || node.kind == Node::ExternCrate;
     if is_added_by_compiler {
         return;
     }
-    let is_statement = x.kind == Node::StatementValue || x.kind == Node::StatementSemicolon;
-    let is_assembly = is_statement && is_assembly_call(x.first);
-    if !is_silent(x.kind) && !is_assembly {
+    let is_statement = node.kind == Node::StatementValue || node.kind == Node::StatementSemicolon;
+    let is_assembly = is_statement && is_assembly_call(node.first);
+    if !is_silent(node.kind) && !is_assembly {
         put_number(depth as u64);
         put(b" ");
-        put_number(x.kind as u64);
+        put_number(node.kind as u64);
         put(b" ");
-        if x.kind == Node::Literal {
-            let l = token(x.value as usize);
-            if l.kind == Kind::Integer {
-                let n = integer_value(token_text(l));
-                put_number(n.high);
+        if node.kind == Node::Literal {
+            let label = token(node.value as usize);
+            if label.kind == Kind::Integer {
+                let number_info = integer_value(token_text(label));
+                put_number(number_info.high);
                 put(b":");
-                put_number(n.low);
-                put(&token_text(l)[n.suffix..]);
-            } else if l.kind == Kind::Text {
+                put_number(number_info.low);
+                put(&token_text(label)[number_info.suffix..]);
+            } else if label.kind == Kind::Text {
                 let start = TEXTS_SIZE;
-                put_text(text_value(l.kind, token_text(l)));
+                put_text(text_value(label.kind, token_text(label)));
                 TEXTS_SIZE = start;
             } else {
-                put(token_text(l));
+                put(token_text(label));
             }
-        } else if x.value != 0
-            && x.value <= NAMES_COUNT
-            && x.kind != Node::TupleField
-            && x.kind != Node::QualifiedPath
-            && !has_operator(x.kind)
+        } else if node.value != 0
+            && node.value <= NAMES_COUNT
+            && node.kind != Node::TupleField
+            && node.kind != Node::QualifiedPath
+            && !has_operator(node.kind)
         {
-            put(name_text(x.value));
-        } else if x.kind != Node::TupleField {
-            put_number(x.value as u64);
+            put(name_text(node.value));
+        } else if node.kind != Node::TupleField {
+            put_number(node.value as u64);
         }
         put(b"\n");
         inside += 1;
     }
-    let has_no_children =
-        x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern;
+    let has_no_children = node.kind == Node::FormatArguments
+        || node.kind == Node::Assembly
+        || node.kind == Node::TypePattern;
     if has_no_children {
         return;
     }
-    let mut c = x.first;
-    while c != 0 {
-        put_shape(c, inside);
-        c = tree(c).next;
+    let mut current = node.first;
+    while current != 0 {
+        put_shape(current, inside);
+        current = tree(current).next;
     }
 }
 
@@ -343,47 +345,47 @@ unsafe fn put_names() {
 }
 
 unsafe fn put_name(path: u32) {
-    let x = tree(path);
-    if token(tree(x.first).token as usize).kind == Kind::Text {
+    let node = tree(path);
+    if token(tree(node.first).token as usize).kind == Kind::Text {
         put(b"text");
     } else {
         // $crate starts at $
-        let is_dollar = tree(x.first).value == K_DOLLAR_CRATE;
-        put_file_place(x.token, x.start - is_dollar as u32);
+        let is_dollar = tree(node.first).value == K_DOLLAR_CRATE;
+        put_file_place(node.token, node.start - is_dollar as u32);
     }
     put(b"\t");
     let mut count: u32 = 0;
-    let mut s = x.first;
-    while s != 0 {
+    let mut step = node.first;
+    while step != 0 {
         count += 1;
-        s = tree(s).next;
+        step = tree(step).next;
     }
-    s = x.first;
-    while count > x.rest {
-        if s != x.first {
+    step = node.first;
+    while count > node.rest {
+        if step != node.first {
             put(b"::");
         }
-        if tree(s).value == K_DOLLAR_CRATE {
+        if tree(step).value == K_DOLLAR_CRATE {
             put(b"$crate");
         } else {
-            put(name_text(tree(s).value));
+            put(name_text(tree(step).value));
         }
-        s = tree(s).next;
+        step = tree(step).next;
         count -= 1;
     }
     put(b"\t");
-    let other = tree(x.other);
-    if x.value == MEANS_DEFINITION {
-        let d = definition(x.other);
-        put(if d.kind == Def::Constructor {
+    let other = tree(node.other);
+    if node.value == MEANS_DEFINITION {
+        let meaning = definition(node.other);
+        put(if meaning.kind == Def::Constructor {
             b"value "
-        } else if d.kind == Def::Primitive {
+        } else if meaning.kind == Def::Primitive {
             b"primitive "
         } else {
             b"item "
         });
-        put_definition(x.other);
-    } else if x.value == MEANS_SELF {
+        put_definition(node.other);
+    } else if node.value == MEANS_SELF {
         put(b"Self");
     } else {
         put(b"local ");
@@ -452,21 +454,25 @@ unsafe fn put_arguments(t: u32) {
 }
 
 unsafe fn put_type(t: u32) {
-    let x = type_(t);
-    match x.is {
+    let type_info = type_(t);
+    match type_info.is {
         Is::Unknown => put(b"_"),
-        Is::Primitive => put(name_text(x.a)),
+        Is::Primitive => put(name_text(type_info.a)),
         Is::Never => put(b"!"),
         Is::Named | Is::TraitUse | Is::Projection => {
-            put(name_text(definition(x.a).name));
+            put(name_text(definition(type_info.a).name));
             put_arguments(t);
         }
         Is::Reference => {
-            put(if x.a != 0 { b"&mut " } else { b"&" });
+            put(if type_info.a != 0 { b"&mut " } else { b"&" });
             put_type(part(t, 0));
         }
         Is::Pointer => {
-            put(if x.a != 0 { b"*mut " } else { b"*const " });
+            put(if type_info.a != 0 {
+                b"*mut "
+            } else {
+                b"*const "
+            });
             put_type(part(t, 0));
         }
         Is::Slice => {
@@ -483,21 +489,21 @@ unsafe fn put_type(t: u32) {
         }
         Is::Tuple => {
             put(b"(");
-            put_types(t, 0, x.count);
+            put_types(t, 0, type_info.count);
             put(b")");
         }
         Is::FunctionPointer => {
             put(b"fn(");
-            put_types(t, 0, x.count - 1);
+            put_types(t, 0, type_info.count - 1);
             put(b") -> ");
-            put_type(part(t, x.count - 1));
+            put_type(part(t, type_info.count - 1));
         }
         Is::FunctionItem => {
             put(b"fn ");
-            put(name_text(if x.b == 1 {
-                definition(x.a).name
+            put(name_text(if type_info.b == 1 {
+                definition(type_info.a).name
             } else {
-                tree(x.a).value
+                tree(type_info.a).value
             }));
             put_arguments(t);
         }
@@ -505,20 +511,20 @@ unsafe fn put_type(t: u32) {
         Is::Dyn => {
             put(b"dyn");
             let mut i: u32 = 0;
-            while i < x.count {
+            while i < type_info.count {
                 put(b" ");
                 put_type(part(t, i));
                 i += 1;
             }
         }
-        Is::Parameter => put(name_text(x.b)),
+        Is::Parameter => put(name_text(type_info.b)),
         Is::Opaque => put(b"opaque"),
         Is::Pattern => {
             put_type(part(t, 0));
             put(b" is");
         }
         Is::Equal => {
-            put(name_text(definition(x.a).name));
+            put(name_text(definition(type_info.a).name));
             put(b"=");
             put_type(part(t, 0));
         }
@@ -588,10 +594,10 @@ fn is_pattern(kind: Node) -> bool {
 unsafe fn put_value_types(t: u32) {
     // The function that a method call uses is at its name
     if tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0 {
-        let s = child(t, 1);
-        let name = token(tree(s).token as usize);
+        let step = child(t, 1);
+        let name = token(tree(step).token as usize);
         if name.file != 0 {
-            put_file_place(tree(s).token, name.start);
+            put_file_place(tree(step).token, name.start);
             put(b" ");
             put_number(name.end as u64);
             put(b"\t");
@@ -624,10 +630,10 @@ unsafe fn put_value_types(t: u32) {
             put_typed(t, known_all(normal(known_all(*CHANGE.add(t as usize)))));
         }
     }
-    let mut c = tree(t).first;
-    while c != 0 {
-        put_value_types(c);
-        c = tree(c).next;
+    let mut current = tree(t).first;
+    while current != 0 {
+        put_value_types(current);
+        current = tree(current).next;
     }
 }
 

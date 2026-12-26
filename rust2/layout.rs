@@ -264,58 +264,61 @@ fn is_before(a: &Layout, b: &Layout, o: &Order) -> bool {
 
 // Give a place to the fields whose types are on STACK from start. The first ones, whose
 // count is ordered, can change their order
-unsafe fn place_ordered(start: usize, count: usize, ordered: usize, o: &Order) {
+unsafe fn place_ordered(start: usize, count: usize, ordered: usize, rules: &Order) {
     let fields = FIELDS_COUNT as usize;
     let order = STACK_COUNT;
     let mut i: usize = 0;
     while i < count {
         push(i as u32);
-        let mut k = i;
+        let mut place = i;
         while i < ordered
-            && k > 0
+            && place > 0
             && is_before(
                 layout(*STACK.add(start + i)),
-                layout(*STACK.add(start + *STACK.add(order + k - 1) as usize)),
-                o,
+                layout(*STACK.add(start + *STACK.add(order + place - 1) as usize)),
+                rules,
             )
         {
-            *STACK.add(order + k) = *STACK.add(order + k - 1);
-            k -= 1;
+            *STACK.add(order + place) = *STACK.add(order + place - 1);
+            place -= 1;
         }
-        *STACK.add(order + k) = i as u32;
+        *STACK.add(order + place) = i as u32;
         i += 1;
     }
-    let mut offset = o.used;
-    PLACED_ALIGN = if o.used == 0 { 1 } else { o.used };
+    let mut offset = rules.used;
+    PLACED_ALIGN = if rules.used == 0 { 1 } else { rules.used };
     PLACED_FREE_COUNT = 0;
     PLACED_FIRST_ALIGN = NO_FIRST;
     i = 0;
     while i < count {
-        let n = *STACK.add(order + i) as usize;
-        let t = *STACK.add(start + n);
-        let f = layout(t);
-        let own = if o.packed != 0 {
-            lower_of(f.align, o.packed)
+        let field_number = *STACK.add(order + i) as usize;
+        let t = *STACK.add(start + field_number);
+        let field_layout = layout(t);
+        let own = if rules.packed != 0 {
+            lower_of(field_layout.align, rules.packed)
         } else {
-            f.align
+            field_layout.align
         };
         offset = round_up(offset, own);
-        *FIELD_OFFSETS.add(fields + n) = offset;
-        *FIELD_TYPES.add(fields + n) = t;
+        *FIELD_OFFSETS.add(fields + field_number) = offset;
+        *FIELD_TYPES.add(fields + field_number) = t;
         PLACED_ALIGN = higher_of(PLACED_ALIGN, own);
-        let is_first_with_size = PLACED_FIRST_ALIGN == NO_FIRST && (f.size != 0 || f.align != 1);
+        let is_first_with_size =
+            PLACED_FIRST_ALIGN == NO_FIRST && (field_layout.size != 0 || field_layout.align != 1);
         if is_first_with_size {
-            PLACED_FIRST_ALIGN = f.align;
+            PLACED_FIRST_ALIGN = field_layout.align;
         }
-        let is_better_place = f.free_count > PLACED_FREE_COUNT
-            || o.is_end && f.free_count != 0 && f.free_count == PLACED_FREE_COUNT;
+        let is_better_place = field_layout.free_count > PLACED_FREE_COUNT
+            || rules.is_end
+                && field_layout.free_count != 0
+                && field_layout.free_count == PLACED_FREE_COUNT;
         if is_better_place {
-            PLACED_FREE_OFFSET = offset + f.free_offset;
-            PLACED_FREE_SIZE = f.free_size;
-            PLACED_FREE_FIRST = f.free_first;
-            PLACED_FREE_COUNT = f.free_count;
+            PLACED_FREE_OFFSET = offset + field_layout.free_offset;
+            PLACED_FREE_SIZE = field_layout.free_size;
+            PLACED_FREE_FIRST = field_layout.free_first;
+            PLACED_FREE_COUNT = field_layout.free_count;
         }
-        offset += f.size;
+        offset += field_layout.size;
         i += 1;
     }
     PLACED_SIZE = round_up(offset, PLACED_ALIGN);
@@ -325,51 +328,61 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, o: &Order) {
 // Give a place to the fields whose types are on STACK from start, after the bytes that
 // are used, and write what is found in PLACED_SIZE... If the size depends on the last
 // field, it is last in memory too
-unsafe fn place_fields(l: &mut Layout, start: usize, used: u64, r: &Repr, keep_last: bool) {
+unsafe fn place_fields(
+    own_layout: &mut Layout,
+    start: usize,
+    used: u64,
+    repr: &Repr,
+    keep_last: bool,
+) {
     let count = STACK_COUNT - start;
-    let mut o = Order {
+    let mut operator = Order {
         used,
-        packed: r.packed,
+        packed: repr.packed,
         is_end: false,
         most_align: 1,
         most_free: 0,
     };
-    let mut ordered = if r.is_c || r.integer != 0 { 0 } else { count };
+    let mut ordered = if repr.is_c || repr.integer != 0 {
+        0
+    } else {
+        count
+    };
     if keep_last && ordered != 0 {
         ordered -= 1;
     }
     // The layouts inside can add fields too
     let mut i: usize = 0;
     while i < count {
-        let f = layout(*STACK.add(start + i));
+        let field_layout = layout(*STACK.add(start + i));
         if i < ordered || !keep_last {
-            o.most_align = higher_of(o.most_align, f.align);
-            o.most_free = higher_of(o.most_free, f.free_count);
+            operator.most_align = higher_of(operator.most_align, field_layout.align);
+            operator.most_free = higher_of(operator.most_free, field_layout.free_count);
         }
-        if f.is_unsized {
-            l.is_unsized = true;
+        if field_layout.is_unsized {
+            own_layout.is_unsized = true;
         }
-        if f.is_void {
-            l.is_void = true;
+        if field_layout.is_void {
+            own_layout.is_void = true;
         }
-        if f.has_cell {
-            l.has_cell = true;
+        if field_layout.has_cell {
+            own_layout.has_cell = true;
         }
         i += 1;
     }
     (*SHAPES.add(SHAPES_COUNT as usize)).fields = FIELDS_COUNT;
     (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
-    place_ordered(start, count, ordered, &o);
+    place_ordered(start, count, ordered, &operator);
     let before = PLACED_FREE_OFFSET;
     let can_move_free_place = !keep_last && PLACED_FREE_COUNT != 0 && count > 1 && before != 0;
     if can_move_free_place {
         let after = PLACED_SIZE - before - PLACED_FREE_SIZE;
         if after > 0 {
-            o.is_end = true;
-            place_ordered(start, count, ordered, &o);
+            operator.is_end = true;
+            place_ordered(start, count, ordered, &operator);
             if PLACED_FREE_OFFSET <= before || PLACED_FREE_OFFSET <= after {
-                o.is_end = false;
-                place_ordered(start, count, ordered, &o);
+                operator.is_end = false;
+                place_ordered(start, count, ordered, &operator);
             }
         }
     }
@@ -413,17 +426,17 @@ fn set_valid(l: &mut Layout, size: u64, first: u64, last: u64) {
 // Layout of a type
 
 unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
-    let l = &mut *LAYOUTS.add(t as usize);
-    if l.state == 2 {
-        return l;
+    let own_layout = &mut *LAYOUTS.add(t as usize);
+    if own_layout.state == 2 {
+        return own_layout;
     }
-    if l.state == 1 {
+    if own_layout.state == 1 {
         stop(b"a type has itself inside");
     }
-    l.state = 1;
-    l.align = 1;
-    l.data_variant = NO_VARIANT;
-    let x = type_(t);
+    own_layout.state = 1;
+    own_layout.align = 1;
+    own_layout.data_variant = NO_VARIANT;
+    let type_info = type_(t);
     let start = STACK_COUNT;
     let plain = Repr {
         is_c: false,
@@ -431,34 +444,34 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
         packed: 0,
         align: 1,
     };
-    match x.is {
-        Is::Primitive => primitive_layout(l, t),
-        Is::Reference | Is::Pointer => pointer_layout(l, t),
+    match type_info.is {
+        Is::Primitive => primitive_layout(own_layout, t),
+        Is::Reference | Is::Pointer => pointer_layout(own_layout, t),
         Is::FunctionPointer => {
-            l.size = 8;
-            l.align = 8;
-            set_valid(l, 8, 1, 0xffffffffffffffff);
+            own_layout.size = 8;
+            own_layout.align = 8;
+            set_valid(own_layout, 8, 1, 0xffffffffffffffff);
         }
-        Is::Array => array_layout(l, t),
+        Is::Array => array_layout(own_layout, t),
         Is::Slice => {
-            l.align = layout(part(t, 0)).align;
-            l.is_unsized = true;
+            own_layout.align = layout(part(t, 0)).align;
+            own_layout.is_unsized = true;
         }
-        Is::Dyn => l.is_unsized = true,
-        Is::Tuple | Is::Closure => tuple_layout(l, t),
+        Is::Dyn => own_layout.is_unsized = true,
+        Is::Tuple | Is::Closure => tuple_layout(own_layout, t),
         Is::Pattern => {
             let inside = layout(part(t, 0));
-            l.size = inside.size;
-            l.align = inside.align;
-            set_pattern(l, child(x.a, 1), inside.size);
+            own_layout.size = inside.size;
+            own_layout.align = inside.align;
+            set_pattern(own_layout, child(type_info.a, 1), inside.size);
         }
-        Is::Named => named_layout(l, t),
-        Is::Never => l.is_void = true,
+        Is::Named => named_layout(own_layout, t),
+        Is::Never => own_layout.is_void = true,
         Is::FunctionItem => {}
         _ => fail_type(b"this type has no size: ", t),
     }
-    l.state = 2;
-    return l;
+    own_layout.state = 2;
+    return own_layout;
 }
 
 unsafe fn primitive_layout(l: &mut Layout, t: u32) {
@@ -617,38 +630,38 @@ unsafe fn is_core_type(d: u32, name: &[u8]) -> bool {
     return is_core_trait(d) && same_text(name_text(definition(d).name), name);
 }
 
-unsafe fn named_layout(l: &mut Layout, t: u32) {
-    let d = type_(t).a;
+unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
+    let meaning = type_(t).a;
     let item = type_tree(t);
     let start = STACK_COUNT;
-    let r = repr_of(item);
-    let kind = definition(d).kind;
+    let repr = repr_of(item);
+    let kind = definition(meaning).kind;
     if kind == Def::ForeignType {
-        l.is_unsized = true;
+        own_layout.is_unsized = true;
         return;
     }
     if kind == Def::Enum {
-        enum_layout(l, t, &r);
+        enum_layout(own_layout, t, &repr);
     } else {
         push_field_types(child(item, 3), t);
-        one_shape(l, start);
+        one_shape(own_layout, start);
         if kind == Def::Union {
             let count = STACK_COUNT - start;
             let types = new_type(Is::Tuple, 0, 0, start);
             (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
             let mut i: usize = 0;
             while i < count {
-                let f = layout(part(types, i as u32));
-                let own = if r.packed != 0 && f.align > r.packed {
-                    r.packed
+                let field_layout = layout(part(types, i as u32));
+                let own = if repr.packed != 0 && field_layout.align > repr.packed {
+                    repr.packed
                 } else {
-                    f.align
+                    field_layout.align
                 };
-                if own > l.align {
-                    l.align = own;
+                if own > own_layout.align {
+                    own_layout.align = own;
                 }
-                if f.size > l.size {
-                    l.size = f.size;
+                if field_layout.size > own_layout.size {
+                    own_layout.size = field_layout.size;
                 }
                 *FIELD_OFFSETS.add(FIELDS_COUNT as usize) = 0;
                 *FIELD_TYPES.add(FIELDS_COUNT as usize) = part(types, i as u32);
@@ -656,21 +669,21 @@ unsafe fn named_layout(l: &mut Layout, t: u32) {
                 i += 1;
             }
         } else {
-            place_fields(l, start, 0, &r, has_unsized_parameter(item));
-            use_placed(l);
+            place_fields(own_layout, start, 0, &repr, has_unsized_parameter(item));
+            use_placed(own_layout);
         }
-        if is_core_type(d, b"UnsafeCell") {
-            l.has_cell = true;
+        if is_core_type(meaning, b"UnsafeCell") {
+            own_layout.has_cell = true;
         }
-        if is_core_type(d, b"UnsafeCell") || kind == Def::Union {
-            l.free_count = 0;
+        if is_core_type(meaning, b"UnsafeCell") || kind == Def::Union {
+            own_layout.free_count = 0;
         }
     }
-    if r.align > l.align {
-        l.align = r.align;
+    if repr.align > own_layout.align {
+        own_layout.align = repr.align;
     }
-    if !l.is_unsized {
-        l.size = round_up(l.size, l.align);
+    if !own_layout.is_unsized {
+        own_layout.size = round_up(own_layout.size, own_layout.align);
     }
 }
 
@@ -684,35 +697,35 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
     if is == Is::Slice || is == Is::Dyn {
         return true;
     }
-    let mut p = tree(child(item, 1)).first;
-    while p != 0 {
-        if tree(p).kind == Node::TypeParameter {
-            let mut b = tree(tree(p).first).first;
-            while b != 0 {
-                if can_lack_size(b) {
+    let mut parameter = tree(child(item, 1)).first;
+    while parameter != 0 {
+        if tree(parameter).kind == Node::TypeParameter {
+            let mut bound = tree(tree(parameter).first).first;
+            while bound != 0 {
+                if can_lack_size(bound) {
                     return true;
                 }
-                b = tree(b).next;
+                bound = tree(bound).next;
             }
         }
-        p = tree(p).next;
+        parameter = tree(parameter).next;
     }
-    let mut w = tree(item).first;
-    while w != 0 {
-        if tree(w).kind == Node::Where {
-            p = tree(w).first;
-            while p != 0 {
-                let mut b = tree(child(p, 2)).first;
-                while b != 0 {
-                    if can_lack_size(b) {
+    let mut clause = tree(item).first;
+    while clause != 0 {
+        if tree(clause).kind == Node::Where {
+            parameter = tree(clause).first;
+            while parameter != 0 {
+                let mut bound = tree(child(parameter, 2)).first;
+                while bound != 0 {
+                    if can_lack_size(bound) {
                         return true;
                     }
-                    b = tree(b).next;
+                    bound = tree(bound).next;
                 }
-                p = tree(p).next;
+                parameter = tree(parameter).next;
             }
         }
-        w = tree(w).next;
+        clause = tree(clause).next;
     }
     return false;
 }
@@ -968,75 +981,75 @@ unsafe fn place_variant(l: &mut Layout, v: u32, t: u32, used: u64, forward: u64,
 
 // The largest variant keeps its place, and its free values say which other variant it
 // is. False if the other variants cannot be around these free values
-unsafe fn free_layout(l: &mut Layout, list: u32, t: u32, r: &Repr) -> bool {
+unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -> bool {
     let shapes = SHAPES_COUNT;
     let fields = FIELDS_COUNT;
     let mut data: u32 = 0;
-    let mut n: u32 = 0;
+    let mut index: u32 = 0;
     let mut align: u64 = 1;
-    l.size = 0;
+    own_layout.size = 0;
     let mut v = list;
     while v != 0 {
-        place_variant(l, v, t, 0, 0, r);
+        place_variant(own_layout, v, t, 0, 0, repr);
         align = higher_of(align, PLACED_ALIGN);
-        if PLACED_SIZE >= l.size {
-            data = n;
-            use_placed(l);
+        if PLACED_SIZE >= own_layout.size {
+            data = index;
+            use_placed(own_layout);
         }
-        n += 1;
+        index += 1;
         v = tree(v).next;
     }
     SHAPES_COUNT = shapes;
     FIELDS_COUNT = fields;
     let mut first = NO_VARIANT;
     let mut last: u32 = 0;
-    n = 0;
+    index = 0;
     v = list;
     while v != 0 {
-        if n != data && !is_absent(v, t) {
+        if index != data && !is_absent(v, t) {
             if first == NO_VARIANT {
-                first = n;
+                first = index;
             }
-            last = n;
+            last = index;
         }
-        n += 1;
+        index += 1;
         v = tree(v).next;
     }
     let count = (last - first + 1) as u64;
-    if count > l.free_count {
+    if count > own_layout.free_count {
         return false;
     }
-    l.align = align;
-    l.size = round_up(l.size, align);
-    n = 0;
+    own_layout.align = align;
+    own_layout.size = round_up(own_layout.size, align);
+    index = 0;
     v = list;
     while v != 0 {
-        place_variant(l, v, t, 0, 0, r);
-        if n != data && PLACED_SIZE > l.free_offset {
-            let forward = round_up(l.free_offset + l.free_size, PLACED_ALIGN);
-            if forward + PLACED_SIZE > l.size {
+        place_variant(own_layout, v, t, 0, 0, repr);
+        if index != data && PLACED_SIZE > own_layout.free_offset {
+            let forward = round_up(own_layout.free_offset + own_layout.free_size, PLACED_ALIGN);
+            if forward + PLACED_SIZE > own_layout.size {
                 return false;
             }
             SHAPES_COUNT -= 1;
             FIELDS_COUNT -= (*SHAPES.add(SHAPES_COUNT as usize + 1)).count;
-            place_variant(l, v, t, 0, forward, r);
+            place_variant(own_layout, v, t, 0, forward, repr);
         }
-        n += 1;
+        index += 1;
         v = tree(v).next;
     }
-    l.data_variant = data;
-    l.tag_offset = l.free_offset;
-    l.tag_size = l.free_size;
-    l.tag_variant = first;
-    l.tag_count = count as u32;
+    own_layout.data_variant = data;
+    own_layout.tag_offset = own_layout.free_offset;
+    own_layout.tag_size = own_layout.free_size;
+    own_layout.tag_variant = first;
+    own_layout.tag_count = count as u32;
     // Valid values now, from start to end
-    let mask: u64 = if l.free_size >= 8 {
+    let mask: u64 = if own_layout.free_size >= 8 {
         0xffffffffffffffff
     } else {
-        (1 << l.free_size * 8) - 1
+        (1 << own_layout.free_size * 8) - 1
     };
-    let start = l.free_first + l.free_count & mask;
-    let end = l.free_first - 1 & mask;
+    let start = own_layout.free_first + own_layout.free_count & mask;
+    let end = own_layout.free_first - 1 & mask;
     let new_end = end + count & mask;
     // 0 is used first if it is free
     let mut is_before_start = false;
@@ -1047,12 +1060,12 @@ unsafe fn free_layout(l: &mut Layout, list: u32, t: u32, r: &Repr) -> bool {
             new_end >= 1 && new_end <= end
         };
     }
-    l.free_count -= count;
+    own_layout.free_count -= count;
     if is_before_start {
-        l.first_tag = start - count & mask;
+        own_layout.first_tag = start - count & mask;
     } else {
-        l.first_tag = l.free_first;
-        l.free_first = l.free_first + count & mask;
+        own_layout.first_tag = own_layout.free_first;
+        own_layout.free_first = own_layout.free_first + count & mask;
     }
     return true;
 }

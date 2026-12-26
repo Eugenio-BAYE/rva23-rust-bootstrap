@@ -218,10 +218,10 @@ impl Format<'_> {
         if self.now() == b'}' {
             return;
         }
-        let c = character_value(self.text, self.at);
-        if c.end < self.text.len() && align_flag(self.text[c.end]) != NO_ALIGN {
-            self.fill = c.value;
-            self.at = c.end;
+        let character = character_value(self.text, self.at);
+        if character.end < self.text.len() && align_flag(self.text[character.end]) != NO_ALIGN {
+            self.fill = character.value;
+            self.at = character.end;
         }
         if align_flag(self.now()) != NO_ALIGN {
             self.flags = align_flag(self.now());
@@ -383,31 +383,31 @@ impl Builder {
     unsafe fn format_code(&mut self, v: u32, to: u32) {
         let values = tree(tree(v).first).next;
         let addresses = self.space(patterns_count(values) as u64 * 8, 8);
-        let mut n: u32 = 0;
-        let mut c = values;
-        while c != 0 {
-            let p = self.changed_place(format_value(c), false);
+        let mut index: u32 = 0;
+        let mut current = values;
+        while current != 0 {
+            let slot = self.changed_place(format_value(current), false);
             let at = self.space(16, 8);
-            self.address(&p, at);
-            self.copy(addresses + n * 8, at, 8);
-            n += 1;
-            c = tree(c).next;
+            self.address(&slot, at);
+            self.copy(addresses + index * 8, at, 8);
+            index += 1;
+            current = tree(current).next;
         }
         let kind = simple_type(Is::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
         let size = layout(kind).size;
-        let mut f = new_format(v);
+        let mut format = new_format(v);
         let mut placeholders: u64 = 0;
         let mut i: usize = 0;
-        while i < f.text.len() {
-            if f.text[i] == b'{' {
+        while i < format.text.len() {
+            if format.text[i] == b'{' {
                 placeholders += 1;
             }
             i += 1;
         }
         // The value, the width and the precision
         let list = self.space(size * placeholders * 3, 8);
-        let text = new_memory(f.text.len() as u64 * 20 + 64, 1);
-        let mut m = Template {
+        let text = new_memory(format.text.len() as u64 * 20 + 64, 1);
+        let mut template = Template {
             text,
             length: 0,
             piece: 0,
@@ -417,27 +417,27 @@ impl Builder {
             kind,
             size: size as u32,
         };
-        while f.at < f.text.len() {
-            let c = f.character();
-            if c != 0 {
-                m.put(c as u32, 1);
+        while format.at < format.text.len() {
+            let letter = format.character();
+            if letter != 0 {
+                template.put(letter as u32, 1);
             } else {
-                f.placeholder();
-                self.placeholder_code(&f, &mut m);
+                format.placeholder();
+                self.placeholder_code(&format, &mut template);
             }
         }
         // format_args_nl
         if tree(v).flags & FLAG_STAR != 0 {
-            m.put(b'\n' as u32, 1);
+            template.put(b'\n' as u32, 1);
         }
         let result = self.kind(v);
         let args = to + field_offset(result, 0, 1) as u32;
-        if m.count == 0 {
+        if template.count == 0 {
             // Only a text, with its size
-            self.number(args, (m.length as u64) << 1 | 1, 8);
+            self.number(args, (template.length as u64) << 1 | 1, 8);
         } else {
-            m.end_piece();
-            m.put(0, 1);
+            template.end_piece();
+            template.put(0, 1);
             self.emit(Op::Address, 8, 0, args, list, 0);
         }
         self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);

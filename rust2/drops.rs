@@ -95,43 +95,43 @@ unsafe fn search_drop(t: u32) -> bool {
 
 // Values in let x = &value that live as long as x
 unsafe fn extend(v: u32) {
-    let x = tree(v);
-    match x.kind {
-        Node::Reference => extend_place(x.first),
-        Node::Paren | Node::Cast => extend(x.first),
-        Node::Tuple | Node::Array => extend_all(x.first),
+    let node = tree(v);
+    match node.kind {
+        Node::Reference => extend_place(node.first),
+        Node::Paren | Node::Cast => extend(node.first),
+        Node::Tuple | Node::Array => extend_all(node.first),
         Node::StructValue => {
-            let mut f = tree(x.first).next;
-            while f != 0 {
-                if tree(f).kind == Node::StructField {
-                    extend(tree(f).first);
+            let mut field = tree(node.first).next;
+            while field != 0 {
+                if tree(field).kind == Node::StructField {
+                    extend(tree(field).first);
                 }
-                f = tree(f).next;
+                field = tree(field).next;
             }
         }
         Node::Call => {
-            let t = type_(known(*TREE_TYPES.add(x.first as usize)));
+            let t = type_(known(*TREE_TYPES.add(node.first as usize)));
             if t.is == Is::FunctionItem && t.b == 1 {
-                extend_all(tree(x.first).next);
+                extend_all(tree(node.first).next);
             }
         }
         Node::FormatArguments => {
-            let mut c = tree(x.first).next;
-            while c != 0 {
-                extend_place(format_value(c));
-                c = tree(c).next;
+            let mut current = tree(node.first).next;
+            while current != 0 {
+                extend_place(format_value(current));
+                current = tree(current).next;
             }
         }
-        Node::BlockValue => extend_last(x.first),
+        Node::BlockValue => extend_last(node.first),
         Node::If => {
             extend_last(child(v, 1));
             extend(child(v, 2));
         }
         Node::Match => {
-            let mut a = tree(x.first).next;
-            while a != 0 {
-                extend(child(a, 2));
-                a = tree(a).next;
+            let mut argument = tree(node.first).next;
+            while argument != 0 {
+                extend(child(argument, 2));
+                argument = tree(argument).next;
             }
         }
         _ => {}
@@ -402,27 +402,27 @@ impl Builder {
         self.top = top;
     }
 
-    unsafe fn drop_parts(&mut self, p: &Slot) {
-        let x = type_(p.kind);
-        if x.is == Is::Named && is_box_type(x.a) {
-            let inside = self.behind(p, true);
+    unsafe fn drop_parts(&mut self, slot: &Slot) {
+        let type_info = type_(slot.kind);
+        if type_info.is == Is::Named && is_box_type(type_info.a) {
+            let inside = self.behind(slot, true);
             self.drop_tracked(&inside);
-            self.free_box(p);
+            self.free_box(slot);
             return;
         }
-        if x.is == Is::Array {
-            let count = constant_number(part(p.kind, 1)) as u32;
+        if type_info.is == Is::Array {
+            let count = constant_number(part(slot.kind, 1)) as u32;
             let mut i: u32 = 0;
             while i < count {
-                let one = self.array_part(p, i);
+                let one = self.array_part(slot, i);
                 self.drop_tracked(&one);
                 i += 1;
             }
             return;
         }
         let end = self.new_label();
-        let count = if x.is == Is::Named && definition(x.a).kind == Def::Enum {
-            layout(p.kind).count
+        let count = if type_info.is == Is::Named && definition(type_info.a).kind == Def::Enum {
+            layout(slot.kind).count
         } else {
             1
         };
@@ -430,13 +430,13 @@ impl Builder {
         while v < count {
             let next = self.new_label();
             if count > 1 {
-                self.test_variant(p, v, next);
+                self.test_variant(slot, v, next);
             }
-            let fields = shape_of(p.kind, v).count;
+            let fields = shape_of(slot.kind, v).count;
             let mut i: u32 = 0;
             while i < fields {
-                if needs_drop(field_kind(p.kind, v, i)) {
-                    let one = self.field_place(p, v, i);
+                if needs_drop(field_kind(slot.kind, v, i)) {
+                    let one = self.field_place(slot, v, i);
                     self.drop_tracked(&one);
                 }
                 i += 1;
@@ -513,7 +513,7 @@ impl Builder {
     unsafe fn drop_code(&mut self, t: u32) {
         let at = self.temporary(type_of(Is::Pointer, 1, t));
         self.arguments_end = self.top;
-        let p = Slot {
+        let slot = Slot {
             is_address: true,
             at,
             offset: 0,
@@ -526,13 +526,13 @@ impl Builder {
             path: 0,
             is_virtual: false,
         };
-        let x = type_(t);
-        if x.is == Is::Array || x.is == Is::Slice {
+        let type_info = type_(t);
+        if type_info.is == Is::Array || type_info.is == Is::Slice {
             let one = part(t, 0);
-            let length = if x.is == Is::Array {
+            let length = if type_info.is == Is::Array {
                 self.new_number(constant_number(part(t, 1)))
             } else {
-                p.extra
+                slot.extra
             };
             let index = self.new_number(0);
             let is_inside = self.space(1, 1);
@@ -541,26 +541,26 @@ impl Builder {
             self.label(next);
             self.emit(Op::Less, 8, 0, is_inside, index, length);
             self.jump_if_zero(is_inside, end);
-            let inside = self.element(&p, one, index);
+            let inside = self.element(&slot, one, index);
             self.drop_place(&inside);
             self.with_number(Op::Add, 0, index, index, 1);
             self.jump(next);
             self.label(end);
             return;
         }
-        if x.is == Is::Named && is_box_type(x.a) {
-            let inside = self.behind(&p, true);
+        if type_info.is == Is::Named && is_box_type(type_info.a) {
+            let inside = self.behind(&slot, true);
             self.drop_place(&inside);
-            self.free_box(&p);
+            self.free_box(&slot);
             return;
         }
         if has_drop(t) {
-            self.call_drop(&p);
+            self.call_drop(&slot);
         }
-        if x.is == Is::Named && definition(x.a).kind == Def::Union {
+        if type_info.is == Is::Named && definition(type_info.a).kind == Def::Union {
             return;
         }
-        self.drop_parts(&p);
+        self.drop_parts(&slot);
     }
 
     // Moves of a pattern that matches: its variables are now the owners

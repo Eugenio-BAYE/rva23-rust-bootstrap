@@ -106,22 +106,22 @@ impl Derive {
     unsafe fn emit_start(&self, path: &[u8], with_bounds: bool) {
         let generics = child(self.item, 1);
         emit(b"#[automatically_derived] impl <");
-        let mut p = tree(generics).first;
-        while p != 0 {
-            let kind = tree(p).kind;
+        let mut parameter = tree(generics).first;
+        while parameter != 0 {
+            let kind = tree(parameter).kind;
             // Without the default value
-            let last = tree(p).last;
+            let last = tree(parameter).last;
             let with_default = kind != Node::LifetimeParameter && tree(last).kind != Node::Nothing;
             emit_range(
-                tree(p).token as usize,
+                tree(parameter).token as usize,
                 if with_default {
                     tree(last).token as usize - 1
                 } else {
-                    tree(p).token_end as usize
+                    tree(parameter).token_end as usize
                 },
             );
             if kind == Node::TypeParameter && with_bounds {
-                emit(if tree(tree(p).first).kind == Node::Nothing {
+                emit(if tree(tree(parameter).first).kind == Node::Nothing {
                     b":"
                 } else {
                     b"+"
@@ -129,7 +129,7 @@ impl Derive {
                 emit(derive_path(self.name));
             }
             emit(b",");
-            p = tree(p).next;
+            parameter = tree(parameter).next;
         }
         emit(b">");
         if self.is_constant {
@@ -141,11 +141,11 @@ impl Derive {
         let condition = child(self.item, 2);
         emit(b"where");
         if tree(condition).kind != Node::Nothing {
-            let mut c = tree(condition).first;
-            while c != 0 {
-                emit_tree(c);
+            let mut current = tree(condition).first;
+            while current != 0 {
+                emit_tree(current);
                 emit(b",");
-                c = tree(c).next;
+                current = tree(current).next;
             }
         }
         if with_bounds {
@@ -373,14 +373,14 @@ impl Derive {
             emit(b"=> match *other {");
             self.emit_pattern(v, b"y");
             emit(b"=>");
-            let mut f = tree(variant_fields(v)).first;
-            let mut n: u32 = 0;
-            while f != 0 {
+            let mut field = tree(variant_fields(v)).first;
+            let mut index: u32 = 0;
+            while field != 0 {
                 if is_equal {
                     emit(b"*");
-                    self.emit_field(b"x", n);
+                    self.emit_field(b"x", index);
                     emit(b"== *");
-                    self.emit_field(b"y", n);
+                    self.emit_field(b"y", index);
                     emit(b"&&");
                 } else {
                     emit(if is_partial {
@@ -388,17 +388,17 @@ impl Derive {
                     } else {
                         b"match $crate::cmp::Ord::cmp("
                     });
-                    self.emit_field(b"x", n);
+                    self.emit_field(b"x", index);
                     emit(b",");
-                    self.emit_field(b"y", n);
+                    self.emit_field(b"y", index);
                     emit(if is_partial {
                         b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>"
                     } else {
                         b") { $crate::cmp::Ordering::Equal =>"
                     });
                 }
-                f = tree(f).next;
-                n += 1;
+                field = tree(field).next;
+                index += 1;
             }
             emit(if is_equal {
                 b"true"
@@ -409,9 +409,9 @@ impl Derive {
                     b"$crate::cmp::Ordering::Equal"
                 }
             });
-            while n > 0 && !is_equal {
+            while index > 0 && !is_equal {
                 emit(b", result => result }");
-                n -= 1;
+                index -= 1;
             }
             emit(b",");
             if self.has_many() {

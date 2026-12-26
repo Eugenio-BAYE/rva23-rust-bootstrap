@@ -241,18 +241,18 @@ unsafe fn find_attribute(t: u32, name: u32) -> usize {
 
 // Replace the cfg_attr, and see if all the cfg are true
 unsafe fn is_enabled(t: u32, owner: u32) -> bool {
-    let mut a = tree(t).attributes;
+    let mut attribute = tree(t).attributes;
     let mut before: u32 = 0;
-    while a != 0 {
+    while attribute != 0 {
         // The brackets of $( #[$m] )* are not a name
-        while is_hidden(token(tree(a).other as usize)) {
-            tree(a).other += 1;
+        while is_hidden(token(tree(attribute).other as usize)) {
+            tree(attribute).other += 1;
         }
-        let open = tree(a).other as usize + 1;
-        let name = meta_name(a);
+        let open = tree(attribute).other as usize + 1;
+        let name = meta_name(attribute);
         if name == K_CFG && is_open(open, b'(') {
-            let mut p = new_parser(open + 1, 2021);
-            if !p.condition(owner) {
+            let mut parser = new_parser(open + 1, 2021);
+            if !parser.condition(owner) {
                 return false;
             }
         }
@@ -260,20 +260,20 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
         if is_for_tests {
             return false;
         }
-        let after = tree(a).next;
+        let after = tree(attribute).next;
         if name == K_CFG_ATTR {
-            let mut p = new_parser(open + 1, 2021);
-            let is_true = p.condition(owner);
+            let mut parser = new_parser(open + 1, 2021);
+            let is_true = parser.condition(owner);
             let mut last: u32 = 0;
             let mut first: u32 = 0;
-            while is_true && p.accept(b',') && !p.is(b')') {
-                let m = p.meta();
+            while is_true && parser.accept(b',') && !parser.is(b')') {
+                let meta = parser.meta();
                 if first == 0 {
-                    first = m;
+                    first = meta;
                 } else {
-                    tree(last).next = m;
+                    tree(last).next = meta;
                 }
-                last = m;
+                last = meta;
             }
             if first == 0 {
                 first = after;
@@ -285,11 +285,11 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
             } else {
                 tree(before).next = first;
             }
-            a = first;
+            attribute = first;
             continue;
         }
-        before = a;
-        a = after;
+        before = attribute;
+        attribute = after;
     }
     return true;
 }
@@ -389,11 +389,11 @@ unsafe fn add_literal_text(v: u32, call: u32) {
         }
         Kind::Character => add_character(character_value(text, 1).value),
         Kind::Integer => {
-            let n = integer_value(text);
-            if n.high != 0 {
+            let number_info = integer_value(text);
+            if number_info.high != 0 {
                 call_fail(call, b"number too large for concat!()");
             }
-            add_number_token(n.low, call);
+            add_number_token(number_info.low, call);
             TOKENS_COUNT -= 1;
             add_all_text(token_text(token(TOKENS_COUNT)));
         }
@@ -517,18 +517,18 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
 
 // The new tokens are from first to the end. False if the call has a tree of its own
 unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool {
-    let m = &*MACROS_.add(code as usize);
+    let macro_info = &*MACROS_.add(code as usize);
     let close = token(open).value as usize;
     let place = first_call(call);
-    match m.builtin {
+    match macro_info.builtin {
         K_PANIC | K_CORE_PANIC | K_STD_PANIC | K_UNREACHABLE => {
-            emit_panic(m.owner, m.builtin != K_UNREACHABLE, call);
+            emit_panic(macro_info.owner, macro_info.builtin != K_UNREACHABLE, call);
             copy_tokens(open, close + 1);
         }
-        K_ASSERT => emit_assert(m.owner, open, call),
+        K_ASSERT => emit_assert(macro_info.owner, open, call),
         K_CFG => {
-            let mut p = new_parser(open + 1, 2021);
-            emit(if p.condition(definition(module).owner) {
+            let mut parser = new_parser(open + 1, 2021);
+            emit(if parser.condition(definition(module).owner) {
                 b"true"
             } else {
                 b"false"
@@ -554,7 +554,7 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM
         | K_NAKED_ASM | K_PATTERN_TYPE => return false,
         _ => {
-            write(2, name_text(m.builtin));
+            write(2, name_text(macro_info.builtin));
             call_fail(call, b"this macro is not possible for now");
         }
     }

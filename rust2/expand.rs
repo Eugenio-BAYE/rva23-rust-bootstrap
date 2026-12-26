@@ -387,18 +387,18 @@ unsafe fn collect_item(item: u32, module: u32) {
     let name = tree(item).value;
     match kind {
         Node::Function => {
-            let d = define(Def::Function, name, module, item);
-            bind(module, VALUES, name, d, visibility, 0, false);
+            let meaning = define(Def::Function, name, module, item);
+            bind(module, VALUES, name, meaning, visibility, 0, false);
         }
         Node::Constant => {
             if name != K__ {
-                let d = define(Def::Constant, name, module, item);
-                bind(module, VALUES, name, d, visibility, 0, false);
+                let meaning = define(Def::Constant, name, module, item);
+                bind(module, VALUES, name, meaning, visibility, 0, false);
             }
         }
         Node::Static => {
-            let d = define(Def::Static, name, module, item);
-            bind(module, VALUES, name, d, visibility, 0, false);
+            let meaning = define(Def::Static, name, module, item);
+            bind(module, VALUES, name, meaning, visibility, 0, false);
             if find_attribute(item, K_GLOBAL_ALLOCATOR) != 0 {
                 add_allocator(item, module);
             }
@@ -412,9 +412,9 @@ unsafe fn collect_item(item: u32, module: u32) {
             expand_derives(item, module);
         }
         Node::Trait => {
-            let d = define_type(Def::Trait, item, module, visibility);
+            let meaning = define_type(Def::Trait, item, module, visibility);
             expand_members(item, module);
-            define_members(item, d);
+            define_members(item, meaning);
         }
         Node::TraitAlias => {
             define_type(Def::TraitAlias, item, module, visibility);
@@ -641,18 +641,18 @@ unsafe fn remove_disabled(t: u32, owner: u32) {
     tree(t).last = last;
 }
 
-unsafe fn define_members(t: u32, d: u32) {
+unsafe fn define_members(t: u32, meaning: u32) {
     let mut item = tree(t).first;
     while item != 0 {
         let name = tree(item).value;
         match tree(item).kind {
-            Node::Items => define_members(item, d),
+            Node::Items => define_members(item, meaning),
             Node::Function => {
                 bind(
-                    d,
+                    meaning,
                     VALUES,
                     name,
-                    define(Def::TraitFunction, name, d, item),
+                    define(Def::TraitFunction, name, meaning, item),
                     0,
                     0,
                     false,
@@ -660,10 +660,10 @@ unsafe fn define_members(t: u32, d: u32) {
             }
             Node::Constant => {
                 bind(
-                    d,
+                    meaning,
                     VALUES,
                     name,
-                    define(Def::TraitConstant, name, d, item),
+                    define(Def::TraitConstant, name, meaning, item),
                     0,
                     0,
                     false,
@@ -671,10 +671,10 @@ unsafe fn define_members(t: u32, d: u32) {
             }
             Node::TypeAlias => {
                 bind(
-                    d,
+                    meaning,
                     TYPES,
                     name,
-                    define(Def::TraitType, name, d, item),
+                    define(Def::TraitType, name, meaning, item),
                     0,
                     0,
                     false,
@@ -1042,14 +1042,14 @@ unsafe fn add_statement(b: u32, s: u32, outside: u32) {
     expand_children(s, module);
 }
 
-unsafe fn expand_statement(b: u32, s: u32, outside: u32, module: u32) {
-    let path = tree(s).first;
-    let d = macro_or_fail(path, module);
-    let open = tree(s).other as usize;
-    let is_finished = tree(s).flags & FLAG_SEMICOLON != 0;
-    let first = expand_call(d, open, tree(path).token, module);
+unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32) {
+    let path = tree(statement).first;
+    let meaning = macro_or_fail(path, module);
+    let open = tree(statement).other as usize;
+    let is_finished = tree(statement).flags & FLAG_SEMICOLON != 0;
+    let first = expand_call(meaning, open, tree(path).token, module);
     if first == 0 {
-        tree(s).kind = if is_finished {
+        tree(statement).kind = if is_finished {
             Node::StatementSemicolon
         } else {
             Node::StatementValue
@@ -1058,16 +1058,16 @@ unsafe fn expand_statement(b: u32, s: u32, outside: u32, module: u32) {
         tree(path).next = 0;
         add_child(v, path);
         tree(v).other = open as u32;
-        tree(s).first = v;
-        tree(s).last = v;
-        add_child(b, s);
+        tree(statement).first = v;
+        tree(statement).last = v;
+        add_child(block, statement);
         expand_tree(v, module);
         return;
     }
-    let mut p = macro_parser(d, first);
-    let list = p.open(Node::Block);
-    while p.token(0).kind != Kind::End {
-        add_child(list, p.statement());
+    let mut parser = macro_parser(meaning, first);
+    let list = parser.open(Node::Block);
+    while parser.token(0).kind != Kind::End {
+        add_child(list, parser.statement());
     }
     // The last one that has no false cfg
     let mut last: u32 = 0;
@@ -1086,7 +1086,7 @@ unsafe fn expand_statement(b: u32, s: u32, outside: u32, module: u32) {
             tree(last).flags |= FLAG_SEMICOLON;
         }
     }
-    add_statements(b, tree(list).first, outside);
+    add_statements(block, tree(list).first, outside);
 }
 
 // Crates
@@ -1157,32 +1157,32 @@ unsafe fn find_prelude(c: u32) {
     STEPS_COUNT = first;
 }
 
-unsafe fn load_crate(c: u32) {
-    let x = crate_(c);
-    x.trees = TREES_COUNT;
-    let first = read_tokens(x.path, x.edition);
-    let mut p = new_parser(first, x.edition);
-    let f = p.file();
-    let root = define(Def::Module, x.name, 0, f);
-    definition(root).owner = c;
-    let mut size = length(x.path);
-    while size > 0 && *x.path.add(size - 1) != b'/' {
+unsafe fn load_crate(crate_number: u32) {
+    let crate_info = crate_(crate_number);
+    crate_info.trees = TREES_COUNT;
+    let first = read_tokens(crate_info.path, crate_info.edition);
+    let mut parser = new_parser(first, crate_info.edition);
+    let file = parser.file();
+    let root = define(Def::Module, crate_info.name, 0, file);
+    definition(root).owner = crate_number;
+    let mut size = length(crate_info.path);
+    while size > 0 && *crate_info.path.add(size - 1) != b'/' {
         size -= 1;
     }
-    definition(root).folder = name_number(bytes(x.path, size));
-    x.root = root;
-    if !is_enabled(f, c) {
+    definition(root).folder = name_number(bytes(crate_info.path, size));
+    crate_info.root = root;
+    if !is_enabled(file, crate_number) {
         return;
     }
     SCOPE = 0;
     IMPORTS_DONE = IMPORTS_COUNT;
-    if find_attribute(f, K_PRELUDE) == 0 {
-        find_prelude(c);
+    if find_attribute(file, K_PRELUDE) == 0 {
+        find_prelude(crate_number);
     }
-    collect_items(f, root);
+    collect_items(file, root);
     loop {
-        if x.prelude >= PRELUDE_IMPORT {
-            find_prelude(c);
+        if crate_info.prelude >= PRELUDE_IMPORT {
+            find_prelude(crate_number);
         }
         resolve_imports();
         if LATER_COUNT == 0 {
@@ -1196,10 +1196,10 @@ unsafe fn load_crate(c: u32) {
     }
     let mut i: usize = 0;
     while i < BODIES_COUNT {
-        let b = &*BODIES.add(i);
-        SCOPE = b.scope;
+        let body = &*BODIES.add(i);
+        SCOPE = body.scope;
         IMPORTS_DONE = IMPORTS_COUNT;
-        expand_children(b.item, b.module);
+        expand_children(body.item, body.module);
         i += 1;
     }
     BODIES_COUNT = 0;

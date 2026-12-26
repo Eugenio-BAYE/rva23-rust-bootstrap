@@ -141,34 +141,36 @@ fn wide_absolute(a: &Wide) -> Wide {
     };
 }
 
-fn wide_overflow(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> bool {
-    let is_negative = (a.high as i64) < 0;
-    let other_negative = (b.high as i64) < 0;
+fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
+    let is_negative = (left.high as i64) < 0;
+    let other_negative = (right.high as i64) < 0;
     if op == Op::MulOverflow {
-        let x = if is_signed {
-            wide_absolute(a)
+        let left_size = if is_signed {
+            wide_absolute(left)
         } else {
             Wide {
-                low: a.low,
-                high: a.high,
+                low: left.low,
+                high: left.high,
             }
         };
-        let y = if is_signed {
-            wide_absolute(b)
+        let right_size = if is_signed {
+            wide_absolute(right)
         } else {
             Wide {
-                low: b.low,
-                high: b.high,
+                low: right.low,
+                high: right.high,
             }
         };
-        if x.high != 0 && y.high != 0 {
+        if left_size.high != 0 && right_size.high != 0 {
             return true;
         }
-        if high_product(x.high, y.low) != 0 || high_product(x.low, y.high) != 0 {
+        if high_product(left_size.high, right_size.low) != 0
+            || high_product(left_size.low, right_size.high) != 0
+        {
             return true;
         }
-        let middle = x.high * y.low + x.low * y.high;
-        let high = high_product(x.low, y.low) + middle;
+        let middle = left_size.high * right_size.low + left_size.low * right_size.high;
+        let high = high_product(left_size.low, right_size.low) + middle;
         if high < middle {
             return true;
         }
@@ -176,21 +178,23 @@ fn wide_overflow(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> bool {
             return false;
         }
         // Only the smallest number fits
-        return !(is_negative != other_negative && high == 1 << 63 && x.low * y.low == 0);
+        return !(is_negative != other_negative
+            && high == 1 << 63
+            && left_size.low * right_size.low == 0);
     }
     if op == Op::AddOverflow {
-        let r = wide_add(a, b);
+        let result = wide_add(left, right);
         return if is_signed {
-            wide_less(&r, a, true) != other_negative
+            wide_less(&result, left, true) != other_negative
         } else {
-            wide_less(&r, a, false)
+            wide_less(&result, left, false)
         };
     }
     if !is_signed {
-        return wide_less(a, b, false);
+        return wide_less(left, right, false);
     }
-    let r = wide_add(a, &wide_negate(b));
-    return wide_less(a, &r, true) != other_negative;
+    let result = wide_add(left, &wide_negate(right));
+    return wide_less(left, &result, true) != other_negative;
 }
 
 unsafe fn wide_divide_with(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> Wide {
@@ -231,90 +235,93 @@ unsafe fn wide_divide_with(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> Wide 
     };
 }
 
-unsafe fn wide_step(c: &Code, frame: *mut u8) {
-    let to = frame.add(c.a as usize);
-    let a = read_wide(frame.add(c.b as usize));
-    let is_signed = c.flag & WITH_SIGN != 0;
-    if c.op as u32 >= Op::Not as u32 {
-        match c.op {
+unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
+    let to = frame.add(instruction.a as usize);
+    let left = read_wide(frame.add(instruction.b as usize));
+    let is_signed = instruction.flag & WITH_SIGN != 0;
+    if instruction.op as u32 >= Op::Not as u32 {
+        match instruction.op {
             Op::Not => write_wide(
                 to,
                 &Wide {
-                    low: !a.low,
-                    high: !a.high,
+                    low: !left.low,
+                    high: !left.high,
                 },
             ),
-            Op::Negate => write_wide(to, &wide_negate(&a)),
-            Op::CountOnes => write_number(to, count_ones(a.low) + count_ones(a.high), 4),
+            Op::Negate => write_wide(to, &wide_negate(&left)),
+            Op::CountOnes => write_number(to, count_ones(left.low) + count_ones(left.high), 4),
             Op::LeadingZeros => write_number(
                 to,
-                if a.high != 0 {
-                    leading_zeros(a.high, 64)
+                if left.high != 0 {
+                    leading_zeros(left.high, 64)
                 } else {
-                    64 + leading_zeros(a.low, 64)
+                    64 + leading_zeros(left.low, 64)
                 },
                 4,
             ),
             Op::TrailingZeros => write_number(
                 to,
-                if a.low != 0 {
-                    leading_zeros(reverse_bits(a.low, 64), 64)
+                if left.low != 0 {
+                    leading_zeros(reverse_bits(left.low, 64), 64)
                 } else {
-                    64 + leading_zeros(reverse_bits(a.high, 64), 64)
+                    64 + leading_zeros(reverse_bits(left.high, 64), 64)
                 },
                 4,
             ),
             Op::SwapBytes => write_wide(
                 to,
                 &Wide {
-                    low: swap_bytes(a.high, 8),
-                    high: swap_bytes(a.low, 8),
+                    low: swap_bytes(left.high, 8),
+                    high: swap_bytes(left.low, 8),
                 },
             ),
             _ => write_wide(
                 to,
                 &Wide {
-                    low: reverse_bits(a.high, 64),
-                    high: reverse_bits(a.low, 64),
+                    low: reverse_bits(left.high, 64),
+                    high: reverse_bits(left.low, 64),
                 },
             ),
         }
         return;
     }
-    let b = read_wide(frame.add(c.c as usize));
-    let is_equal = a.low == b.low && a.high == b.high;
-    match c.op {
-        Op::Add => write_wide(to, &wide_add(&a, &b)),
-        Op::Sub => write_wide(to, &wide_add(&a, &wide_negate(&b))),
-        Op::Mul => write_wide(to, &wide_multiply(&a, &b)),
-        Op::Div | Op::Rem => write_wide(to, &wide_divide_with(c.op, &a, &b, is_signed)),
+    let right = read_wide(frame.add(instruction.c as usize));
+    let is_equal = left.low == right.low && left.high == right.high;
+    match instruction.op {
+        Op::Add => write_wide(to, &wide_add(&left, &right)),
+        Op::Sub => write_wide(to, &wide_add(&left, &wide_negate(&right))),
+        Op::Mul => write_wide(to, &wide_multiply(&left, &right)),
+        Op::Div | Op::Rem => write_wide(
+            to,
+            &wide_divide_with(instruction.op, &left, &right, is_signed),
+        ),
         Op::And => write_wide(
             to,
             &Wide {
-                low: a.low & b.low,
-                high: a.high & b.high,
+                low: left.low & right.low,
+                high: left.high & right.high,
             },
         ),
         Op::Or => write_wide(
             to,
             &Wide {
-                low: a.low | b.low,
-                high: a.high | b.high,
+                low: left.low | right.low,
+                high: left.high | right.high,
             },
         ),
         Op::Xor => write_wide(
             to,
             &Wide {
-                low: a.low ^ b.low,
-                high: a.high ^ b.high,
+                low: left.low ^ right.low,
+                high: left.high ^ right.high,
             },
         ),
-        Op::ShiftLeft => write_wide(to, &wide_left(&a, b.low & 127)),
-        Op::ShiftRight => write_wide(to, &wide_right(&a, b.low & 127, is_signed)),
+        Op::ShiftLeft => write_wide(to, &wide_left(&left, right.low & 127)),
+        Op::ShiftRight => write_wide(to, &wide_right(&left, right.low & 127, is_signed)),
         Op::Equal => *to = is_equal as u8,
         Op::NotEqual => *to = !is_equal as u8,
-        Op::Less => *to = wide_less(&a, &b, is_signed) as u8,
-        Op::LessEqual => *to = !wide_less(&b, &a, is_signed) as u8,
-        _ => *to = wide_overflow(c.op, &a, &b, is_signed) as u8,
+        Op::Less => *to = wide_less(&left, &right, is_signed) as u8,
+        Op::LessEqual => *to = !wide_less(&right, &left, is_signed) as u8,
+        _ => *to = wide_overflow(instruction.op, &left, &right, is_signed) as u8,
     }
 }

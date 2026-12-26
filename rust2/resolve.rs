@@ -148,91 +148,96 @@ impl Resolver {
         let is_alone = tree(first).next == 0;
         let is_global = tree(path).flags & FLAG_GLOBAL != 0;
         let mut rest: u32 = 0;
-        let mut s = tree(first).next;
-        while s != 0 {
+        let mut step = tree(first).next;
+        while step != 0 {
             rest += 1;
-            s = tree(s).next;
+            step = tree(step).next;
         }
         if name == K_SELF_TYPE {
             set_meaning(path, MEANS_SELF, self.self_tree, rest);
             return self.self_tree != 0;
         }
         let first_space = if is_alone { space } else { TYPES };
-        let mut d: u32 = 0;
+        let mut meaning: u32 = 0;
         let can_be_local = !is_global
             && name != K_CRATE
             && name != K_SUPER
             && name != K_DOLLAR_CRATE
             && (name != K_SELF || is_alone);
         if can_be_local {
-            let r = self.find_rib(name, tree(first).token, first_space);
-            if r != 0 {
-                let x = &*RIBS.add(r - 1);
-                if x.kind != RibKind::Block {
+            let rib = self.find_rib(name, tree(first).token, first_space);
+            if rib != 0 {
+                let rib_info = &*RIBS.add(rib - 1);
+                if rib_info.kind != RibKind::Block {
                     set_meaning(
                         path,
-                        if x.kind == RibKind::Variable {
+                        if rib_info.kind == RibKind::Variable {
                             MEANS_VARIABLE
                         } else {
                             MEANS_PARAMETER
                         },
-                        x.tree,
+                        rib_info.tree,
                         rest,
                     );
                     return true;
                 }
-                d = (*BINDINGS.add(find_binding(x.tree, first_space, name) as usize)).definition;
+                meaning = (*BINDINGS.add(find_binding(rib_info.tree, first_space, name) as usize))
+                    .definition;
             }
         }
         // The first name, or :: and the first name
         let mut last = first;
-        if d == 0 {
+        if meaning == 0 {
             let steps = STEPS_COUNT;
             if is_global {
                 add_step(0, tree(path).token);
             }
             add_step(name, tree(first).token);
-            d = find_path(steps, STEPS_COUNT, self.module, first_space, 0, false);
+            meaning = find_path(steps, STEPS_COUNT, self.module, first_space, 0, false);
             STEPS_COUNT = steps;
-            if d == 0 {
+            if meaning == 0 {
                 return false;
             }
         }
         // use a::u8 can hide the type u8
-        let is_also_primitive =
-            definition(d).kind == Def::Module && name >= K_BOOL && name <= K_F128 && !is_global;
+        let is_also_primitive = definition(meaning).kind == Def::Module
+            && name >= K_BOOL
+            && name <= K_F128
+            && !is_global;
         if is_also_primitive {
             let second = if rest == 0 {
                 0
             } else {
                 tree(tree(first).next).value
             };
-            if rest == 0 || find_binding(d, if rest == 1 { space } else { TYPES }, second) == 0 {
-                d = PRIMITIVES[(name - K_BOOL) as usize];
+            if rest == 0
+                || find_binding(meaning, if rest == 1 { space } else { TYPES }, second) == 0
+            {
+                meaning = PRIMITIVES[(name - K_BOOL) as usize];
             }
         }
         while rest > 0 {
             let next = tree(last).next;
             let word = tree(next).value;
-            let kind = definition(d).kind;
+            let kind = definition(meaning).kind;
             if word == K_SUPER {
-                d = real_module(definition(real_module(d)).parent);
+                meaning = real_module(definition(real_module(meaning)).parent);
             } else if kind == Def::Module || kind == Def::Enum || kind == Def::Trait {
-                let b = find_binding(d, if rest == 1 { space } else { TYPES }, word);
-                if b == 0 {
+                let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
+                if binding == 0 {
                     if kind == Def::Module {
                         return false;
                     }
                     break;
                 }
-                d = (*BINDINGS.add(b as usize)).definition;
+                meaning = (*BINDINGS.add(binding as usize)).definition;
             } else {
                 break;
             }
             last = next;
             rest -= 1;
         }
-        set_meaning(path, MEANS_DEFINITION, d, rest);
+        set_meaning(path, MEANS_DEFINITION, meaning, rest);
         return true;
     }
 
@@ -243,11 +248,11 @@ impl Resolver {
     }
 
     // A Path or a QualifiedPath, with the types that are inside
-    unsafe fn path(&mut self, p: u32, space: u32) {
-        if tree(p).kind == Node::QualifiedPath {
-            self.walk(tree(p).first);
-            let path = tree(p).last;
-            let count = tree(p).value;
+    unsafe fn path(&mut self, path_tree: u32, space: u32) {
+        if tree(path_tree).kind == Node::QualifiedPath {
+            self.walk(tree(path_tree).first);
+            let path = tree(path_tree).last;
+            let count = tree(path_tree).value;
             self.arguments(path);
             if count == 0 {
                 set_meaning(path, MEANS_NOTHING, 0, 1);
@@ -255,10 +260,10 @@ impl Resolver {
             }
             // The first names are the trait: cut the path for a moment
             let mut last = tree(path).first;
-            let mut n: u32 = 1;
-            while n < count {
+            let mut steps_count: u32 = 1;
+            while steps_count < count {
                 last = tree(last).next;
-                n += 1;
+                steps_count += 1;
             }
             let after = tree(last).next;
             tree(last).next = 0;
@@ -267,25 +272,25 @@ impl Resolver {
             }
             tree(last).next = after;
             let mut rest: u32 = 0;
-            let mut s = after;
-            while s != 0 {
+            let mut step = after;
+            while step != 0 {
                 rest += 1;
-                s = tree(s).next;
+                step = tree(step).next;
             }
             let after_space = if rest == 1 { space } else { TYPES };
             let after_name = if rest == 0 { 0 } else { tree(after).value };
-            let b = find_binding(tree(path).other, after_space, after_name);
-            if tree(path).value == MEANS_DEFINITION && b != 0 {
-                tree(path).other = (*BINDINGS.add(b as usize)).definition;
+            let binding = find_binding(tree(path).other, after_space, after_name);
+            if tree(path).value == MEANS_DEFINITION && binding != 0 {
+                tree(path).other = (*BINDINGS.add(binding as usize)).definition;
                 rest -= 1;
             }
             tree(path).rest = rest;
-            tree(path).start = tree(p).start;
+            tree(path).start = tree(path_tree).start;
             return;
         }
-        self.arguments(p);
-        if !self.find(p, space) {
-            self.fail_path(p);
+        self.arguments(path_tree);
+        if !self.find(path_tree, space) {
+            self.fail_path(path_tree);
         }
     }
 
@@ -523,10 +528,10 @@ impl Resolver {
             Node::TypePath => self.type_path(t),
             Node::StructValue => {
                 self.path(first, TYPES);
-                let mut c = tree(first).next;
-                while c != 0 {
-                    self.walk(c);
-                    c = tree(c).next;
+                let mut current = tree(first).next;
+                while current != 0 {
+                    self.walk(current);
+                    current = tree(current).next;
                 }
             }
             Node::TraitName => self.path(first, TYPES),
@@ -630,14 +635,14 @@ impl Resolver {
     // format_args!("{x}") uses the variable x
     unsafe fn format(&mut self, t: u32) {
         self.walk_children(t);
-        let mut l = tree(t).first;
-        while tree(l).kind == Node::Paren {
-            l = tree(l).first;
+        let mut literal = tree(t).first;
+        while tree(literal).kind == Node::Paren {
+            literal = tree(literal).first;
         }
-        if tree(l).kind != Node::Literal {
-            tree_fail(l, b"text expected");
+        if tree(literal).kind != Node::Literal {
+            tree_fail(literal, b"text expected");
         }
-        let place = tree(l).value;
+        let place = tree(literal).value;
         let text = text_value(Kind::Text, token_text(token(place as usize)));
         let mut i: usize = 0;
         while i < text.len() {

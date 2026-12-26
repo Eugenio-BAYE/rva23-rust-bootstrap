@@ -67,16 +67,16 @@ struct Escape {
 
 // The character at a place of a text, that can be an escape like \n
 unsafe fn character_value(text: &[u8], at: usize) -> Escape {
-    let c = text[at];
-    if c >= 0x80 {
-        let size: usize = if c >= 0xF0 {
+    let byte = text[at];
+    if byte >= 0x80 {
+        let size: usize = if byte >= 0xF0 {
             4
-        } else if c >= 0xE0 {
+        } else if byte >= 0xE0 {
             3
         } else {
             2
         };
-        let mut value = c as u32 & (0x7F >> size);
+        let mut value = byte as u32 & (0x7F >> size);
         let mut i: usize = 1;
         while i < size {
             value = value << 6 | text[at + i] as u32 & 0x3F;
@@ -87,9 +87,9 @@ unsafe fn character_value(text: &[u8], at: usize) -> Escape {
             end: at + size,
         };
     }
-    if c != b'\\' {
+    if byte != b'\\' {
         return Escape {
-            value: c as u32,
+            value: byte as u32,
             end: at + 1,
         };
     }
@@ -106,16 +106,16 @@ unsafe fn character_value(text: &[u8], at: usize) -> Escape {
         }
         b'u' => {
             // \u{1F600}
-            let mut n: u32 = 0;
+            let mut index: u32 = 0;
             let mut i = at + 3;
             while text[i] != b'}' {
                 if text[i] != b'_' {
-                    n = n * 16 + digit(text[i]) as u32;
+                    index = index * 16 + digit(text[i]) as u32;
                 }
                 i += 1;
             }
             return Escape {
-                value: n,
+                value: index,
                 end: i + 1,
             };
         }

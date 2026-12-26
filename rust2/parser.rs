@@ -891,11 +891,11 @@ impl Parser {
         if self.token(0).kind == Kind::Lifetime {
             return self.lifetime();
         }
-        let b = self.open(Node::TraitBound);
+        let bound_tree = self.open(Node::TraitBound);
         if self.accept_word(K_USE) {
-            tree(b).kind = Node::UseBound;
-            add_child(b, self.capture_list());
-            return self.close(b);
+            tree(bound_tree).kind = Node::UseBound;
+            add_child(bound_tree, self.capture_list());
+            return self.close(bound_tree);
         }
         let with_paren = self.accept(b'(');
         let mut generics: u32 = 0;
@@ -905,21 +905,21 @@ impl Parser {
         }
         loop {
             if self.accept(b'?') {
-                tree(b).flags |= FLAG_MAYBE;
+                tree(bound_tree).flags |= FLAG_MAYBE;
             } else if self.accept(b'!') {
-                tree(b).flags |= FLAG_NOT;
+                tree(bound_tree).flags |= FLAG_NOT;
             } else if self.accept(b'~') {
                 self.expect_word(K_CONST);
-                tree(b).flags |= FLAG_MAYBE_CONST;
+                tree(bound_tree).flags |= FLAG_MAYBE_CONST;
             } else if self.accept(b'[') {
                 self.expect_word(K_CONST);
                 self.expect(b']');
-                tree(b).flags |= FLAG_MAYBE_CONST;
+                tree(bound_tree).flags |= FLAG_MAYBE_CONST;
             } else if self.accept_word(K_CONST) {
-                tree(b).flags |= FLAG_CONST;
+                tree(bound_tree).flags |= FLAG_CONST;
             } else if self.is_word(K_ASYNC) && self.edition >= 2018 {
                 self.next();
-                tree(b).flags |= FLAG_ASYNC;
+                tree(bound_tree).flags |= FLAG_ASYNC;
             } else {
                 break;
             }
@@ -931,12 +931,12 @@ impl Parser {
         if generics == 0 {
             generics = self.nothing();
         }
-        add_child(b, generics);
-        add_child(b, self.path(Style::Type));
+        add_child(bound_tree, generics);
+        add_child(bound_tree, self.path(Style::Type));
         if with_paren {
             self.expect(b')');
         }
-        return self.close(b);
+        return self.close(bound_tree);
     }
 
     // use<'a, T>
@@ -967,14 +967,14 @@ impl Parser {
         self.next();
         while !self.is(b'>') {
             let attributes = self.attributes(false);
-            let p = self.open(Node::TypeParameter);
-            tree(p).attributes = attributes;
+            let parameter = self.open(Node::TypeParameter);
+            tree(parameter).attributes = attributes;
             if self.token(0).kind == Kind::Lifetime {
-                tree(p).kind = Node::LifetimeParameter;
-                tree(p).value = self.token(0).value;
+                tree(parameter).kind = Node::LifetimeParameter;
+                tree(parameter).value = self.token(0).value;
                 self.next();
                 add_child(
-                    p,
+                    parameter,
                     if self.accept(b':') {
                         self.bounds()
                     } else {
@@ -982,12 +982,12 @@ impl Parser {
                     },
                 );
             } else if self.accept_word(K_CONST) {
-                tree(p).kind = Node::ConstParameter;
-                tree(p).value = self.name();
+                tree(parameter).kind = Node::ConstParameter;
+                tree(parameter).value = self.name();
                 self.expect(b':');
-                add_child(p, self.type_());
+                add_child(parameter, self.type_());
                 add_child(
-                    p,
+                    parameter,
                     if self.accept(b'=') {
                         self.constant_argument()
                     } else {
@@ -995,9 +995,9 @@ impl Parser {
                     },
                 );
             } else {
-                tree(p).value = self.name();
+                tree(parameter).value = self.name();
                 add_child(
-                    p,
+                    parameter,
                     if self.accept(b':') {
                         self.bounds()
                     } else {
@@ -1005,7 +1005,7 @@ impl Parser {
                     },
                 );
                 add_child(
-                    p,
+                    parameter,
                     if self.accept(b'=') {
                         self.type_()
                     } else {
@@ -1013,7 +1013,7 @@ impl Parser {
                     },
                 );
             }
-            add_child(list, self.close(p));
+            add_child(list, self.close(parameter));
             if !self.accept(b',') {
                 break;
             }

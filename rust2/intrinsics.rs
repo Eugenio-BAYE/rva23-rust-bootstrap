@@ -154,23 +154,23 @@ impl Builder {
 
     // Size and alignment of a value. extra is the length or the table
     unsafe fn value_size(&mut self, kind: u32, extra: u32, size: u32, align: u32) {
-        let l = layout(kind);
-        let fixed = l.size;
-        let own_align = l.align;
+        let own_layout = layout(kind);
+        let fixed = own_layout.size;
+        let own_align = own_layout.align;
         self.number(align, own_align, 8);
         let what = extra_of(kind);
-        let x = type_(kind);
+        let type_info = type_(kind);
         if what == THIN {
             self.number(size, fixed, 8);
             return;
         }
-        if x.is == Is::Dyn {
+        if type_info.is == Is::Dyn {
             self.table_word(extra, TABLE_SIZE_WORD, size);
             self.table_word(extra, TABLE_ALIGN_WORD, align);
             return;
         }
-        if x.is == Is::Slice || is_primitive(kind, K_STR) {
-            let one = if x.is == Is::Slice {
+        if type_info.is == Is::Slice || is_primitive(kind, K_STR) {
+            let one = if type_info.is == Is::Slice {
                 layout(part(kind, 0)).size
             } else {
                 1
@@ -234,12 +234,19 @@ impl Builder {
         self.emit(Op::Xor, size, 0, to, to, largest);
     }
 
-    unsafe fn intrinsic(&mut self, f: u32, arguments: u32, start: usize, to: u32, result: u32) {
-        let name = name_text(tree(f).value);
+    unsafe fn intrinsic(
+        &mut self,
+        function: u32,
+        arguments: u32,
+        start: usize,
+        to: u32,
+        result: u32,
+    ) {
+        let name = name_text(tree(function).value);
         let count = (ARGUMENTS_COUNT - start) / 2;
-        let x = if count > 0 { ARGUMENTS[start] } else { 0 };
-        let y = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
-        let z = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
+        let first = if count > 0 { ARGUMENTS[start] } else { 0 };
+        let second = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
+        let third = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
         let t = if type_(arguments).count > 0 {
             part(arguments, 0)
         } else {
@@ -251,11 +258,11 @@ impl Builder {
         }
         if same_text(name, b"catch_unwind") {
             // A panic stops the program
-            let own = x;
+            let own = first;
             let callee = new_place(false, own, ARGUMENTS[start + 1]);
             let data_kind = ARGUMENTS[start + 3];
             ARGUMENTS_COUNT = start;
-            push_argument(y, data_kind);
+            push_argument(second, data_kind);
             let nothing = self.space(0, 1);
             self.call_place(&callee, start, nothing, UNIT);
             self.number(to, 0, 1);
@@ -264,43 +271,43 @@ impl Builder {
         ARGUMENTS_COUNT = start;
         let operation = operation_of(name);
         if operation != NO_OPERATION {
-            let mut count_at = y;
+            let mut count_at = second;
             if operation == Op::ShiftLeft || operation == Op::ShiftRight {
                 count_at = self.space(16, 16);
                 self.number(count_at, 0, 16);
-                self.copy(count_at, y, 1);
+                self.copy(count_at, second, 1);
             }
-            self.emit(operation, layout(t).size, flag_of(t), to, x, count_at);
+            self.emit(operation, layout(t).size, flag_of(t), to, first, count_at);
             return;
         }
         let unary = unary_of(name);
         if unary != NO_OPERATION {
-            self.emit(unary, layout(t).size, 0, to, x, 0);
+            self.emit(unary, layout(t).size, 0, to, first, 0);
             return;
         }
         if starts_with(name, b"atomic_") {
-            self.atomic(&name[7..], t, x, y, z, to, result);
+            self.atomic(&name[7..], t, first, second, third, to, result);
             return;
         }
         if starts_with(name, b"fmaf") {
             let size = layout(result).size;
             let all = self.space(size * 3, size);
-            self.copy(all, x, size);
-            self.copy(all + size as u32, y, size);
-            self.copy(all + size as u32 * 2, z, size);
+            self.copy(all, first, size);
+            self.copy(all + size as u32, second, size);
+            self.copy(all + size as u32 * 2, third, size);
             self.emit(Op::MulAdd, size, WITH_FLOAT, to, all, 0);
             return;
         }
-        let is_done = self.memory_intrinsic(name, t, x, y, z, to, result)
-            || self.type_intrinsic(name, t, x, y, to, result)
-            || self.number_intrinsic(name, t, x, y, to, result);
+        let is_done = self.memory_intrinsic(name, t, first, second, third, to, result)
+            || self.type_intrinsic(name, t, first, second, to, result)
+            || self.number_intrinsic(name, t, first, second, to, result);
         if is_done {
             return;
         }
-        if tree(child(f, 5)).kind == Node::Block {
+        if tree(child(function, 5)).kind == Node::Block {
             // The arguments are still there
             ARGUMENTS_COUNT = start + count * 2;
-            self.call_instance(instance(PLAIN, f, arguments), start, to, result);
+            self.call_instance(instance(PLAIN, function, arguments), start, to, result);
             return;
         }
         self.stop_here(name);
@@ -372,9 +379,9 @@ impl Builder {
         &mut self,
         name: &[u8],
         t: u32,
-        x: u32,
-        y: u32,
-        z: u32,
+        first: u32,
+        second: u32,
+        third: u32,
         to: u32,
         result: u32,
     ) -> bool {
@@ -382,8 +389,8 @@ impl Builder {
             || same_text(name, b"volatile_load")
             || same_text(name, b"unaligned_volatile_load");
         if is_load {
-            let p = new_place(true, x, t);
-            self.load(&p, to);
+            let slot = new_place(true, first, t);
+            self.load(&slot, to);
             return true;
         }
         let is_store = same_text(name, b"write_via_move")
@@ -391,41 +398,41 @@ impl Builder {
             || same_text(name, b"unaligned_volatile_store")
             || same_text(name, b"nontemporal_store");
         if is_store {
-            let p = new_place(true, x, t);
-            self.store(&p, y);
+            let slot = new_place(true, first, t);
+            self.store(&slot, second);
             return true;
         }
         if same_text(name, b"copy") || same_text(name, b"copy_nonoverlapping") {
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
-            self.emit(Op::CopyMemory, 0, 0, y, x, bytes);
+            self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
+            self.emit(Op::CopyMemory, 0, 0, second, first, bytes);
             return true;
         }
         if same_text(name, b"volatile_copy_memory")
             || same_text(name, b"volatile_copy_nonoverlapping_memory")
         {
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
-            self.emit(Op::CopyMemory, 0, 0, x, y, bytes);
+            self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
+            self.emit(Op::CopyMemory, 0, 0, first, second, bytes);
             return true;
         }
         if same_text(name, b"write_bytes") || same_text(name, b"volatile_set_memory") {
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
-            self.emit(Op::SetMemory, 0, 0, x, y, bytes);
+            self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
+            self.emit(Op::SetMemory, 0, 0, first, second, bytes);
             return true;
         }
         if same_text(name, b"compare_bytes") {
             let both = self.space(16, 8);
-            self.copy(both, x, 8);
-            self.copy(both + 8, y, 8);
-            self.emit(Op::CompareMemory, 0, 0, to, both, z);
+            self.copy(both, first, 8);
+            self.copy(both + 8, second, 8);
+            self.emit(Op::CompareMemory, 0, 0, to, both, third);
             return true;
         }
         if same_text(name, b"raw_eq") {
             let both = self.space(16, 8);
-            self.copy(both, x, 8);
-            self.copy(both + 8, y, 8);
+            self.copy(both, first, 8);
+            self.copy(both + 8, second, 8);
             let size = self.new_number(layout(t).size);
             let answer = self.space(4, 4);
             let zero = self.space(4, 4);
@@ -441,35 +448,35 @@ impl Builder {
                 t
             };
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, y, layout(one).size);
-            self.emit(Op::Add, 8, 0, to, x, bytes);
+            self.with_number(Op::Mul, 0, bytes, second, layout(one).size);
+            self.emit(Op::Add, 8, 0, to, first, bytes);
             return true;
         }
         if same_text(name, b"slice_get_unchecked") {
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, y, layout(part(result, 0)).size);
-            self.emit(Op::Add, 8, 0, to, x, bytes);
+            self.with_number(Op::Mul, 0, bytes, second, layout(part(result, 0)).size);
+            self.emit(Op::Add, 8, 0, to, first, bytes);
             return true;
         }
         if same_text(name, b"ptr_offset_from") || same_text(name, b"ptr_offset_from_unsigned") {
-            self.emit(Op::Sub, 8, 0, to, x, y);
+            self.emit(Op::Sub, 8, 0, to, first, second);
             self.with_number(Op::Div, WITH_SIGN, to, to, layout(t).size);
             return true;
         }
         if same_text(name, b"ptr_mask") {
-            self.emit(Op::And, 8, 0, to, x, y);
+            self.emit(Op::And, 8, 0, to, first, second);
             return true;
         }
         if same_text(name, b"aggregate_raw_ptr") {
-            self.copy(to, x, 8);
+            self.copy(to, first, 8);
             if extra_of(part(result, 0)) != THIN {
-                self.copy(to + 8, y, 8);
+                self.copy(to + 8, second, 8);
             }
             return true;
         }
         if same_text(name, b"ptr_metadata") {
             if extra_of(t) != THIN {
-                self.copy(to, x + 8, 8);
+                self.copy(to, first + 8, 8);
             }
             return true;
         }
@@ -481,28 +488,28 @@ impl Builder {
             if layout(t).size != size {
                 self.stop_here(b"transmute with two sizes");
             } else {
-                self.copy(to, x, size);
+                self.copy(to, first, size);
             }
             return true;
         }
         if same_text(name, b"write_box_via_move") {
             // The first word of a Box is the address
-            let p = new_place(true, x, t);
-            self.store(&p, y);
-            self.copy(to, x, layout(result).size);
+            let slot = new_place(true, first, t);
+            self.store(&slot, second);
+            self.copy(to, first, layout(result).size);
             return true;
         }
         if same_text(name, b"drop_glue") {
-            let p = Slot {
+            let slot = Slot {
                 is_address: true,
-                at: x,
+                at: first,
                 offset: 0,
-                extra: x + 8,
+                extra: first + 8,
                 kind: t,
                 path: 0,
                 is_virtual: false,
             };
-            self.drop_place(&p);
+            self.drop_place(&slot);
             return true;
         }
         let does_nothing = same_text(name, b"forget")
@@ -526,34 +533,34 @@ impl Builder {
         &mut self,
         name: &[u8],
         t: u32,
-        x: u32,
-        y: u32,
+        value_place: u32,
+        second: u32,
         to: u32,
         result: u32,
     ) -> bool {
         if same_text(name, b"size_of") || same_text(name, b"align_of") {
-            let l = layout(t);
-            let n = if same_text(name, b"size_of") {
-                l.size
+            let own_layout = layout(t);
+            let number = if same_text(name, b"size_of") {
+                own_layout.size
             } else {
-                l.align
+                own_layout.align
             };
-            self.number(to, n, 8);
+            self.number(to, number, 8);
             return true;
         }
         if same_text(name, b"size_of_val") {
             let other = self.space(8, 8);
-            self.value_size(t, x + 8, to, other);
+            self.value_size(t, value_place + 8, to, other);
             return true;
         }
         if same_text(name, b"align_of_val") {
             let other = self.space(8, 8);
-            self.value_size(t, x + 8, other, to);
+            self.value_size(t, value_place + 8, other, to);
             return true;
         }
         if same_text(name, b"vtable_size") || same_text(name, b"vtable_align") {
             self.table_word(
-                x,
+                value_place,
                 if same_text(name, b"vtable_size") {
                     TABLE_SIZE_WORD
                 } else {
@@ -572,9 +579,9 @@ impl Builder {
             return true;
         }
         if same_text(name, b"discriminant_value") {
-            let p = new_place(true, x, t);
+            let slot = new_place(true, value_place, t);
             let at = self.space(8, 8);
-            self.read_discriminant(&p, at);
+            self.read_discriminant(&slot, at);
             self.copy(to, at, layout(result).size);
             return true;
         }
@@ -619,8 +626,8 @@ impl Builder {
         &mut self,
         name: &[u8],
         t: u32,
-        x: u32,
-        y: u32,
+        first: u32,
+        second: u32,
         to: u32,
         result: u32,
     ) -> bool {
@@ -642,8 +649,8 @@ impl Builder {
                 size,
                 flag_of(t),
                 to + field_offset(result, 0, 0) as u32,
-                x,
-                y,
+                first,
+                second,
             );
             self.emit(
                 if is_add {
@@ -656,8 +663,8 @@ impl Builder {
                 size,
                 flag_of(t),
                 to + field_offset(result, 0, 1) as u32,
-                x,
-                y,
+                first,
+                second,
             );
             return true;
         }
@@ -666,7 +673,14 @@ impl Builder {
             let flag = flag_of(t);
             let is_over = self.space(1, 1);
             let end = self.new_label();
-            self.emit(if is_add { Op::Add } else { Op::Sub }, size, flag, to, x, y);
+            self.emit(
+                if is_add { Op::Add } else { Op::Sub },
+                size,
+                flag,
+                to,
+                first,
+                second,
+            );
             self.emit(
                 if is_add {
                     Op::AddOverflow
@@ -676,12 +690,12 @@ impl Builder {
                 size,
                 flag,
                 is_over,
-                x,
-                y,
+                first,
+                second,
             );
             self.jump_if_zero(is_over, end);
             if flag == WITH_SIGN {
-                self.limit(to, x, size);
+                self.limit(to, first, size);
             } else {
                 self.number(to, 0, size);
                 if is_add {
@@ -694,18 +708,18 @@ impl Builder {
         if same_text(name, b"three_way_compare") {
             let is_less = self.space(1, 1);
             let is_more = self.space(1, 1);
-            self.emit(Op::Less, layout(t).size, flag_of(t), is_less, x, y);
-            self.emit(Op::Less, layout(t).size, flag_of(t), is_more, y, x);
+            self.emit(Op::Less, layout(t).size, flag_of(t), is_less, first, second);
+            self.emit(Op::Less, layout(t).size, flag_of(t), is_more, second, first);
             self.emit(Op::Sub, 1, 0, to, is_more, is_less);
             return true;
         }
         if starts_with(name, b"sqrtf") {
-            self.emit(Op::Root, layout(result).size, WITH_FLOAT, to, x, 0);
+            self.emit(Op::Root, layout(result).size, WITH_FLOAT, to, first, 0);
             return true;
         }
         let how = rounding_of(name);
         if how != NO_ROUNDING {
-            self.emit(Op::Round, layout(result).size, WITH_FLOAT, to, x, how);
+            self.emit(Op::Round, layout(result).size, WITH_FLOAT, to, first, how);
             return true;
         }
         let mut code = NO_OPERATION;
@@ -725,7 +739,7 @@ impl Builder {
             code = Op::Rem;
         }
         if code != NO_OPERATION {
-            self.emit(code, layout(t).size, WITH_FLOAT, to, x, y);
+            self.emit(code, layout(t).size, WITH_FLOAT, to, first, second);
             return true;
         }
         if same_text(name, b"float_to_int_unchecked") {
@@ -734,7 +748,7 @@ impl Builder {
                 layout(t).size,
                 WITH_FLOAT,
                 to,
-                x,
+                first,
                 layout(result).size as u32
                     | if flag_of(result) == WITH_SIGN {
                         TO_SIGNED
