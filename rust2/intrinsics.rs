@@ -40,6 +40,17 @@ unsafe fn operation_of(name: &[u8]) -> Op {
     return NO_OPERATION;
 }
 
+const NO_ROUNDING: u32 = 5;
+
+unsafe fn rounding_of(name: &[u8]) -> u32 {
+    if starts_with(name, b"floorf") { return TO_FLOOR; }
+    if starts_with(name, b"ceilf") { return TO_CEILING; }
+    if starts_with(name, b"truncf") { return TO_ZERO; }
+    if starts_with(name, b"round_ties_even_f") { return TO_EVEN; }
+    if starts_with(name, b"roundf") { return TO_NEAREST; }
+    return NO_ROUNDING;
+}
+
 unsafe fn unary_of(name: &[u8]) -> Op {
     if same_text(name, b"ctpop") { return Op::CountOnes; }
     if starts_with(name, b"ctlz") { return Op::LeadingZeros; }
@@ -197,6 +208,15 @@ impl Builder {
         }
         if starts_with(name, b"atomic_") {
             self.atomic(&name[7..], t, x, y, z, to, result);
+            return;
+        }
+        if starts_with(name, b"fmaf") {
+            let size = layout(result).size;
+            let all = self.space(size * 3, size);
+            self.copy(all, x, size);
+            self.copy(all + size as u32, y, size);
+            self.copy(all + size as u32 * 2, z, size);
+            self.emit(Op::MulAdd, size, WITH_FLOAT, to, all, 0);
             return;
         }
         if self.memory_intrinsic(name, t, x, y, z, to, result) || self.type_intrinsic(name, t, x, y, to, result) || self.number_intrinsic(name, t, x, y, to, result) { return; }
@@ -470,6 +490,15 @@ impl Builder {
             self.emit(Op::Less, layout(t).size, flag_of(t), is_less, x, y);
             self.emit(Op::Less, layout(t).size, flag_of(t), is_more, y, x);
             self.emit(Op::Sub, 1, 0, to, is_more, is_less);
+            return true;
+        }
+        if starts_with(name, b"sqrtf") {
+            self.emit(Op::Root, layout(result).size, WITH_FLOAT, to, x, 0);
+            return true;
+        }
+        let how = rounding_of(name);
+        if how != NO_ROUNDING {
+            self.emit(Op::Round, layout(result).size, WITH_FLOAT, to, x, how);
             return true;
         }
         let mut code = NO_OPERATION;

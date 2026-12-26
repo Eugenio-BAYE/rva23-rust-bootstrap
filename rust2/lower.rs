@@ -1099,12 +1099,15 @@ impl Builder {
         let size = layout(kind).size;
         match t.kind {
             Kind::Integer => {
-                if flag_of(kind) == WITH_FLOAT { self.fail(v, b"floats are not done"); }
+                if flag_of(kind) == WITH_FLOAT {
+                    self.float_literal(text, size, to);
+                    return;
+                }
                 let n = integer_value(text);
                 self.number(to, n.low, size);
                 if size == 16 { self.number(to + 8, n.high, 8); }
             }
-            Kind::Float => self.stop_here(b"floats are not done"),
+            Kind::Float => self.float_literal(text, size, to),
             Kind::Character => self.number(to, character_value(text, 1).value as u64, 4),
             Kind::Byte => self.number(to, character_value(text, 2).value as u64, 1),
             Kind::Text | Kind::ByteText | Kind::CText => {
@@ -1116,6 +1119,12 @@ impl Builder {
             }
             _ => self.number(to, (t.value == K_TRUE) as u64, 1),
         }
+    }
+
+    unsafe fn float_literal(&mut self, text: &[u8], size: u64, to: u32) {
+        let w = real_bits(&float_value(text), size);
+        self.number(to, w.low, size);
+        if size == 16 { self.number(to + 8, w.high, 8); }
     }
 
     unsafe fn path(&mut self, v: u32, to: u32) {

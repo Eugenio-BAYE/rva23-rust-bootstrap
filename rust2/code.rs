@@ -47,6 +47,11 @@ enum Op {
     ReverseBits,
     // a = b with another size or kind. c is the new size, with TO_SIGNED and TO_FLOAT
     Convert,
+    // Only for floats: square root of b, b without decimals (c is TO_FLOOR...), and
+    // x * y + z with the 3 numbers at b
+    Root,
+    Round,
+    MulAdd,
     // a is the number of a label, then the place of the instruction
     Jump,
     // Jump if the byte b is 0
@@ -391,14 +396,17 @@ unsafe fn step(r: &mut Running) {
             Op::Store => copy_bytes(read_number(a, 8) as *mut u8, b, c.c as u64),
             Op::Move => write_number(a, read_number(b, 8) + c.c as u64, 8),
             Op::Not => write_number(a, !read_number(b, size), size),
-            Op::Negate => write_number(a, 0 - read_number(b, size), size),
+            Op::Negate => if c.flag & WITH_FLOAT != 0 { float_step(c, frame); } else { write_number(a, 0 - read_number(b, size), size); },
             Op::CountOnes => write_number(a, count_ones(read_number(b, size)), 4),
             Op::LeadingZeros => write_number(a, leading_zeros(read_number(b, size), size * 8), 4),
             Op::TrailingZeros => write_number(a, leading_zeros(reverse_bits(read_number(b, size), size * 8), size * 8), 4),
             Op::SwapBytes => write_number(a, swap_bytes(read_number(b, size), size), size),
             Op::ReverseBits => write_number(a, reverse_bits(read_number(b, size), size * 8), size),
             Op::Convert => {
-                if c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0 { stop(b"floats are not done"); }
+                if c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0 {
+                    float_convert(c, a, b);
+                    continue;
+                }
                 let n = if is_signed { with_sign(read_number(b, size), size) } else { read_number(b, size) };
                 let to = c.c as u64 & 255;
                 write_number(a, n, if to > 8 { 8 } else { to });
@@ -467,7 +475,10 @@ unsafe fn step(r: &mut Running) {
             }
             Op::Fence => { }
             _ => {
-                if c.flag & WITH_FLOAT != 0 { stop(b"floats are not done"); }
+                if c.flag & WITH_FLOAT != 0 {
+                    float_step(c, frame);
+                    continue;
+                }
                 if size > 8 {
                     wide_step(c, frame);
                     continue;
