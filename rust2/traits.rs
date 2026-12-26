@@ -199,6 +199,10 @@ unsafe fn add_impl_bounds(t: u32, item: u32) {
 // Parameters with the bound ?Sized, in the current item
 static mut UNSIZED: [u32; 64] = [0; 64];
 static mut UNSIZED_COUNT: usize = 0;
+// First one that is true now
+static mut UNSIZED_START: usize = 0;
+static mut SIZED_PLACES: *mut u32 = 0 as *mut u32;
+static mut SIZED_PLACES_COUNT: u32 = 0;
 static mut IS_ENTERING: bool = false;
 
 // ?Sized, or a trait that says less than Sized
@@ -209,21 +213,20 @@ unsafe fn can_lack_size(b: u32) -> bool {
 }
 
 unsafe fn is_sized(t: u32) -> bool {
-    if type_(t).b == K_SELF_TYPE {
-        let mut i = FACTS_START;
-        while i < FACTS_COUNT {
-            let f = (*FACTS.add(i as usize)).left;
-            if type_(f).is == Is::TraitUse && part(f, 0) == t && definition(type_(f).a).name == K_SIZED { return true; }
-            i += 1;
-        }
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < UNSIZED_COUNT {
-        if UNSIZED[i] == t { return false; }
+    let mut is_known = type_(t).b != K_SELF_TYPE;
+    let mut i: usize = UNSIZED_START;
+    while i < UNSIZED_COUNT && is_known {
+        if UNSIZED[i] == t { is_known = false; }
         i += 1;
     }
-    return true;
+    // where T: Sized
+    let mut n = FACTS_START;
+    while n < FACTS_COUNT && !is_known {
+        let f = (*FACTS.add(n as usize)).left;
+        if type_(f).is == Is::TraitUse && part(f, 0) == t && definition(type_(f).a).name == K_SIZED { is_known = true; }
+        n += 1;
+    }
+    return is_known;
 }
 
 unsafe fn add_bounds(t: u32, bounds: u32, item: u32) {
@@ -382,6 +385,9 @@ struct Impl {
     // TraitUse
     of: u32,
     conditions: List,
+    // Places of its parameters that must have a size, in SIZED_PLACES
+    sized: u32,
+    sized_count: u32,
     // Next impl of the same trait
     next: u32,
 }
@@ -398,6 +404,7 @@ unsafe fn init_traits() {
     HIDDEN = reserve() as *mut u32;
     TRAIL = reserve() as *mut u32;
     CONDITIONS = reserve() as *mut Condition;
+    SIZED_PLACES = reserve() as *mut u32;
     TRAIT_LISTS = reserve() as *mut List;
     FACTS = reserve() as *mut Condition;
     SPECIAL_PAIRS = reserve() as *mut Pair;
@@ -416,10 +423,42 @@ unsafe fn collect_impls() {
         if of != 0 && tree(t).flags & FLAG_NOT == 0 {
             let d = type_(of).a;
             TRAIT_IMPLS_COUNT += 1;
-            *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl { tree: t, of, conditions: List { first: 0, count: 0, is_ready: false }, next: *IMPL_FIRST.add(d as usize) };
+            *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl { tree: t, of, conditions: List { first: 0, count: 0, is_ready: false }, sized: 0, sized_count: 0, next: *IMPL_FIRST.add(d as usize) };
             *IMPL_FIRST.add(d as usize) = TRAIT_IMPLS_COUNT;
         }
     }
+}
+
+// Parameters of an impl that can lack a size
+unsafe fn add_unsized(t: u32) {
+    let first = CONDITIONS_COUNT;
+    IS_ENTERING = true;
+    add_conditions(t);
+    IS_ENTERING = false;
+    CONDITIONS_COUNT = first;
+}
+
+unsafe fn find_sized(x: &mut Impl) {
+    let start = UNSIZED_START;
+    let count = UNSIZED_COUNT;
+    let facts = FACTS_START;
+    // The current item can use the same parameters
+    FACTS_START = FACTS_COUNT;
+    UNSIZED_START = count;
+    add_unsized(x.tree);
+    x.sized = SIZED_PLACES_COUNT;
+    let mut p = tree(item_generics(x.tree)).first;
+    while p != 0 {
+        if tree(p).kind == Node::TypeParameter && is_sized(simple_type(Is::Parameter, tree(p).other, tree(p).value)) {
+            *SIZED_PLACES.add(SIZED_PLACES_COUNT as usize) = tree(p).other;
+            SIZED_PLACES_COUNT += 1;
+        }
+        p = tree(p).next;
+    }
+    x.sized_count = SIZED_PLACES_COUNT - x.sized;
+    FACTS_START = facts;
+    UNSIZED_START = start;
+    UNSIZED_COUNT = count;
 }
 
 unsafe fn load_conditions(x: &mut Impl) {
@@ -428,6 +467,7 @@ unsafe fn load_conditions(x: &mut Impl) {
     x.conditions.first = CONDITIONS_COUNT;
     add_conditions(x.tree);
     x.conditions.count = CONDITIONS_COUNT - x.conditions.first;
+    find_sized(x);
 }
 
 // If a pattern with parameters can be a type, only from what is outside. It is fast
@@ -578,6 +618,13 @@ unsafe fn try_impl(n: u32, of: u32) -> u32 {
     let arguments = new_arguments(parameters_count(x.tree));
     if !unify(replace(x.of, arguments), of) { return NO; }
     load_conditions(x);
+    let mut k: u32 = 0;
+    while k < x.sized_count {
+        let one = known(part(arguments, *SIZED_PLACES.add((x.sized + k) as usize)));
+        let is = type_(one).is;
+        if is == Is::Slice || is == Is::Dyn || is == Is::Primitive && type_(one).a == K_STR || is == Is::Parameter && !is_sized(one) { return NO; }
+        k += 1;
+    }
     let mut answer = YES;
     let first = x.conditions.first;
     let count = x.conditions.count;
@@ -631,6 +678,10 @@ unsafe fn is_part_of(first: u32, second: u32) -> bool {
     let start = FACTS_START;
     let count = FACTS_COUNT;
     let turn = FACTS_TURN;
+    let unsized_start = UNSIZED_START;
+    let unsized_count = UNSIZED_COUNT;
+    UNSIZED_START = unsized_count;
+    add_unsized(x.tree);
     FACTS_START = count;
     LAST_TURN += 1;
     FACTS_TURN = LAST_TURN;
@@ -643,6 +694,8 @@ unsafe fn is_part_of(first: u32, second: u32) -> bool {
     let before = TRAIL_COUNT;
     let answer = try_impl(second, x.of) != NO;
     go_back(before);
+    UNSIZED_START = unsized_start;
+    UNSIZED_COUNT = unsized_count;
     FACTS_START = start;
     FACTS_COUNT = count;
     FACTS_TURN = turn;

@@ -465,6 +465,14 @@ unsafe fn use_plain_value(v: u32) {
             }
             return;
         }
+        Node::FormatArguments => {
+            let mut c = tree(x.first).next;
+            while c != 0 {
+                use_new(format_value(c), BY_REFERENCE);
+                c = tree(c).next;
+            }
+            return;
+        }
         Node::Closure => {
             if OPEN_CLOSURES_COUNT == 64 { stop(b"too many closures inside each other"); }
             OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = v;

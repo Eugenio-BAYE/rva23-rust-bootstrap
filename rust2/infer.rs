@@ -766,9 +766,15 @@ impl Body {
                 return NEVER;
             }
             Node::FormatArguments => {
+                let mut f = new_format(v);
+                let mut n: u32 = 0;
                 let mut c = tree(x.first).next;
                 while c != 0 {
-                    self.value(if tree(c).kind == Node::StructField { tree(c).first } else { c }, 0);
+                    // A width or a precision
+                    let want = if f.is_count(n) { primitive(K_USIZE) } else { 0 };
+                    let t = self.value(format_value(c), want);
+                    if want != 0 { unify(t, want); }
+                    n += 1;
                     c = tree(c).next;
                 }
                 return named(CORE[C_ARGUMENTS], 0);
@@ -1811,22 +1817,27 @@ impl Body {
     }
 
     // self is t, &t, &mut t, or *const T for *mut T
+    unsafe fn find_method_of(&self, t: u32, name: u32, module: u32) -> u32 {
+        METHOD_SELF = t;
+        return self.find_member(t, name, module, true);
+    }
+
     unsafe fn find_method(&self, t: u32, name: u32, module: u32) -> u32 {
         if type_(t).is == Is::Variable && type_(t).b == ANY { return 0; }
         METHOD_BORROW = 0;
         METHOD_CHANGE = 0;
-        let mut found = self.find_member(t, name, module, true);
+        let mut found = self.find_method_of(t, name, module);
         if found != 0 { return found; }
         METHOD_BORROW = type_of(Is::Reference, 0, t);
-        found = self.find_member(METHOD_BORROW, name, module, true);
+        found = self.find_method_of(METHOD_BORROW, name, module);
         if found != 0 { return found; }
         METHOD_BORROW = type_of(Is::Reference, FLAG_MUT, t);
-        found = self.find_member(METHOD_BORROW, name, module, true);
+        found = self.find_method_of(METHOD_BORROW, name, module);
         if found != 0 { return found; }
         METHOD_BORROW = 0;
         if type_(t).is == Is::Pointer && type_(t).a != 0 {
             METHOD_CHANGE = type_of(Is::Pointer, 0, part(t, 0));
-            found = self.find_member(METHOD_CHANGE, name, module, true);
+            found = self.find_method_of(METHOD_CHANGE, name, module);
         }
         return found;
     }
@@ -1837,6 +1848,9 @@ impl Body {
         let t = self.function_type(f, MEMBER_ARGUMENTS, segment);
         *CALLS.add(v as usize) = t;
         let signature = settle(function_signature(t));
+        // self: Box<Self, A> gives A
+        let before = TRAIL_COUNT;
+        if !unify(part(part(signature, 0), 0), METHOD_SELF) { go_back(before); }
         return self.arguments(tree(segment).next, signature, 1, want);
     }
 
@@ -2059,6 +2073,8 @@ static mut PATH_USE: u32 = 0;
 // How self changes for the method that was found
 static mut METHOD_BORROW: u32 = 0;
 static mut METHOD_CHANGE: u32 = 0;
+// Type of the value as the method takes it
+static mut METHOD_SELF: u32 = 0;
 static mut MEMBER_ARGUMENTS: u32 = 0;
 static mut MEMBER_SELF: u32 = 0;
 

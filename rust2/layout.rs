@@ -198,7 +198,16 @@ unsafe fn place_fields(l: &mut Layout, start: usize, used: u64, r: &Repr, keep_l
 // Free values of a number from first to last. The values can go after the largest one
 // and continue at 0
 fn set_valid(l: &mut Layout, size: u64, first: u64, last: u64) {
-    if size > 8 { return; }
+    if size > 8 {
+        // Only the 0 of NonZero<u128> is used
+        if first == 1 {
+            l.free_size = size;
+            l.free_offset = 0;
+            l.free_first = 0;
+            l.free_count = 1;
+        }
+        return;
+    }
     let mask: u64 = if size == 8 { 0xffffffffffffffff } else { (1 << size * 8) - 1 };
     l.free_size = size;
     l.free_offset = 0;
@@ -262,7 +271,7 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
         Is::Named => named_layout(l, t),
         Is::Never => l.is_void = true,
         Is::FunctionItem => { }
-        _ => stop(b"this type has no size"),
+        _ => fail_type(b"this type has no size: ", t),
     }
     l.state = 2;
     return l;

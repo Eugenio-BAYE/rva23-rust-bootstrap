@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// format_args!: make a core::fmt::Arguments. Its template and its flags are explained in
+// core/src/fmt/mod.rs
+
+const PLUS_BIT: u32 = 0x200000;
+const MINUS_BIT: u32 = 0x400000;
+const OTHER_BIT: u32 = 0x800000;
+const ZERO_BIT: u32 = 0x1000000;
+const LOWER_HEX_BIT: u32 = 0x2000000;
+const UPPER_HEX_BIT: u32 = 0x4000000;
+const WIDTH_BIT: u32 = 0x8000000;
+const PRECISION_BIT: u32 = 0x10000000;
+const NO_ALIGN: u32 = 0x60000000;
+const NO_COUNT: u32 = 0xffffffff;
+
+// The text, and what is between the last { and }
+struct Format<'a> {
+    text: &'a [u8],
+    at: usize,
+    // FormatArguments
+    tree: u32,
+    // Next value for {}
+    next: u32,
+    value: u32,
+    flags: u32,
+    fill: u32,
+    // Numbers, or values if is_..._value. NO_COUNT if there is none
+    width: u32,
+    precision: u32,
+    is_width_value: bool,
+    is_precision_value: bool,
+    // Function that makes the Argument
+    function: &'a [u8],
+}
+
+// The core::fmt::Arguments
+struct Template {
+    text: *mut u8,
+    length: usize,
+    // Start of the text whose size is not written yet
+    piece: usize,
+    // Places in the frame of the addresses of the values, and of the list of Argument
+    addresses: u32,
+    list: u32,
+    count: u32,
+    kind: u32,
+    size: u32,
+}
+
+unsafe fn new_format<'a>(t: u32) -> Format<'a> {
+    let mut literal = tree(t).first;
+    while tree(literal).kind == Node::Paren { literal = tree(literal).first; }
+    let text = text_value(Kind::Text, token_text(token(tree(literal).value as usize)));
+    return Format { text, at: 0, tree: t, next: 0, value: 0, flags: 0, fill: 0, width: 0, precision: 0, is_width_value: false, is_precision_value: false, function: b"" };
+}
+
+unsafe fn format_value(c: u32) -> u32 {
+    return if tree(c).kind == Node::StructField { tree(c).first } else { c };
+}
+
+fn align_flag(c: u8) -> u32 {
+    return match c { b'<' => 0, b'>' => 0x20000000, b'^' => 0x40000000, _ => NO_ALIGN };
+}
+
+impl Format<'_> {
+    // The character here, 0 after the end
+    fn now(&self) -> u8 {
+        return if self.at < self.text.len() { self.text[self.at] } else { 0 };
+    }
+
+    fn accept(&mut self, c: u8) -> bool {
+        if self.now() != c { return false; }
+        self.at += 1;
+        return true;
+    }
+
+    // The next character, 0 if a placeholder starts after a {, and 0 at the end
+    fn character(&mut self) -> u8 {
+        let c = self.now();
+        self.at += 1;
+        if c == b'{' && !self.accept(b'{') { return 0; }
+        if c == b'}' { self.at += 1; }
+        return c;
+    }
+
+    fn number(&mut self) -> u32 {
+        let mut n: u32 = 0;
+        while is_digit(self.now()) {
+            n = n * 10 + (self.now() - b'0') as u32;
+            self.at += 1;
+        }
+        return n;
+    }
+
+    unsafe fn named_value(&self, name: u32) -> u32 {
+        let mut n: u32 = 0;
+        let mut c = tree(tree(self.tree).first).next;
+        while c != 0 {
+            if tree(c).kind == Node::StructField && tree(c).value == name { return n; }
+            n += 1;
+            c = tree(c).next;
+        }
+        tree_fail(self.tree, b"unknown name in the text");
+        return 0;
+    }
+
+    // Name or number of a value, NO_COUNT if there is none
+    unsafe fn read_value(&mut self) -> u32 {
+        if is_digit(self.now()) { return self.number(); }
+        let start = self.at;
+        while is_in_name(self.now()) { self.at += 1; }
+        if self.at == start { return NO_COUNT; }
+        return self.named_value(name_number(&self.text[start..self.at]));
+    }
+
+    fn next_value(&mut self) -> u32 {
+        self.next += 1;
+        return self.next - 1;
+    }
+
+    // 5 or name$, for a width or a precision
+    fn is_named_count(&self) -> bool {
+        let mut i = self.at;
+        while i < self.text.len() && is_in_name(self.text[i]) { i += 1; }
+        return i > self.at && i < self.text.len() && self.text[i] == b'$';
+    }
+
+    unsafe fn read_count(&mut self) -> u32 {
+        if self.is_named_count() {
+            let n = self.read_value();
+            self.at += 1;
+            return n;
+        }
+        return if is_digit(self.now()) { self.number() } else { NO_COUNT };
+    }
+
+    // After {
+    unsafe fn placeholder(&mut self) {
+        self.value = self.read_value();
+        self.flags = NO_ALIGN;
+        self.fill = b' ' as u32;
+        self.width = NO_COUNT;
+        self.precision = NO_COUNT;
+        self.is_width_value = false;
+        self.is_precision_value = false;
+        self.function = b"new_display";
+        if self.accept(b':') { self.options(); }
+        while self.accept(b' ') { }
+        if !self.accept(b'}') { tree_fail(self.tree, b"wrong text"); }
+        if self.value == NO_COUNT { self.value = self.next_value(); }
+    }
+
+    // [[fill]align][+|-][#][0][width][.precision][type]
+    unsafe fn options(&mut self) {
+        if self.now() == b'}' { return; }
+        let c = character_value(self.text, self.at);
+        if c.end < self.text.len() && align_flag(self.text[c.end]) != NO_ALIGN {
+            self.fill = c.value;
+            self.at = c.end;
+        }
+        if align_flag(self.now()) != NO_ALIGN {
+            self.flags = align_flag(self.now());
+            self.at += 1;
+        }
+        if self.accept(b'+') { self.flags |= PLUS_BIT; }
+        if self.accept(b'-') { self.flags |= MINUS_BIT; }
+        if self.accept(b'#') { self.flags |= OTHER_BIT; }
+        // 0$ is the value 0
+        let is_value = self.at + 1 < self.text.len() && self.text[self.at + 1] == b'$';
+        if !is_value && self.accept(b'0') { self.flags |= ZERO_BIT; }
+        self.is_width_value = self.is_named_count();
+        self.width = self.read_count();
+        if self.width != NO_COUNT { self.flags |= WIDTH_BIT; }
+        if self.accept(b'.') {
+            if self.accept(b'*') {
+                self.is_precision_value = true;
+                self.precision = self.next_value();
+            } else {
+                self.is_precision_value = self.is_named_count();
+                self.precision = self.read_count();
+            }
+            if self.precision != NO_COUNT { self.flags |= PRECISION_BIT; }
+        }
+        let start = self.at;
+        while self.now() != b'}' && self.now() != b' ' && self.now() != 0 { self.at += 1; }
+        self.read_type(start);
+    }
+
+    unsafe fn read_type(&mut self, start: usize) {
+        let word = &self.text[start..self.at];
+        if word.len() == 0 { return; }
+        let last = word[word.len() - 1];
+        if last == b'?' {
+            self.function = b"new_debug";
+            if word[0] == b'x' { self.flags |= LOWER_HEX_BIT; }
+            if word[0] == b'X' { self.flags |= UPPER_HEX_BIT; }
+            return;
+        }
+        self.function = match last {
+            b'x' => b"new_lower_hex",
+            b'X' => b"new_upper_hex",
+            b'o' => b"new_octal",
+            b'b' => b"new_binary",
+            b'e' => b"new_lower_exp",
+            b'E' => b"new_upper_exp",
+            b'p' => b"new_pointer",
+            _ => b"",
+        };
+        if self.function.len() == 0 { tree_fail(self.tree, b"unknown type in the text"); }
+    }
+
+    // If the value n is a width or a precision. Reads all the text
+    unsafe fn is_count(&mut self, n: u32) -> bool {
+        let mut found = false;
+        self.at = 0;
+        self.next = 0;
+        while self.at < self.text.len() {
+            if self.character() == 0 {
+                self.placeholder();
+                if self.is_width_value && self.width == n || self.is_precision_value && self.precision == n { found = true; }
+            }
+        }
+        return found;
+    }
+}
+
+impl Template {
+    unsafe fn put(&mut self, n: u32, size: usize) {
+        write_number(self.text.add(self.length), n as u64, size as u64);
+        self.length += size;
+    }
+
+    // Write the size before each piece of the text
+    unsafe fn end_piece(&mut self) {
+        let mut left = self.length - self.piece;
+        let copy = self.text.add(self.length + 16);
+        copy_bytes(copy, self.text.add(self.piece), left as u64);
+        self.length = self.piece;
+        let mut from: usize = 0;
+        while left > 0 {
+            let mut n = left;
+            if n > 65535 {
+                n = 65535;
+                while *copy.add(from + n) & 0xC0 == 0x80 { n -= 1; }
+            }
+            if n < 128 { self.put(n as u32, 1); } else {
+                self.put(128, 1);
+                self.put(n as u32, 2);
+            }
+            copy_bytes(self.text.add(self.length), copy.add(from), n as u64);
+            self.length += n;
+            from += n;
+            left -= n;
+        }
+    }
+}
+
+// Type in a module of a module of core
+unsafe fn core_type_in(module: &[u8], inside: &[u8], name: &[u8]) -> u32 {
+    let b = find_binding(core_item(module, inside), TYPES, name_number(name));
+    return (*BINDINGS.add(b as usize)).definition;
+}
+
+// First tree of the next crate
+unsafe fn crate_after(c: u32) -> u32 {
+    return if c == CRATES_COUNT { TREES_COUNT + 1 } else { crate_(c + 1).trees };
+}
+
+// Function of an impl of core, by a name that only one type has
+unsafe fn core_method(name: &[u8]) -> u32 {
+    let mut n = *MEMBER_FIRST.add(name_number(name) as usize);
+    while n != 0 {
+        let m = &*MEMBERS.add(n as usize);
+        if tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE)) { return m.tree; }
+        n = m.next;
+    }
+    stop(b"function of core not found");
+    return 0;
+}
+
+impl Builder {
+    unsafe fn format_code(&mut self, v: u32, to: u32) {
+        let values = tree(tree(v).first).next;
+        let addresses = self.space(patterns_count(values) as u64 * 8, 8);
+        let mut n: u32 = 0;
+        let mut c = values;
+        while c != 0 {
+            let p = self.changed_place(format_value(c), false);
+            let at = self.space(16, 8);
+            self.address(&p, at);
+            self.copy(addresses + n * 8, at, 8);
+            n += 1;
+            c = tree(c).next;
+        }
+        let kind = simple_type(Is::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
+        let size = layout(kind).size;
+        let mut f = new_format(v);
+        let mut placeholders: u64 = 0;
+        let mut i: usize = 0;
+        while i < f.text.len() {
+            if f.text[i] == b'{' { placeholders += 1; }
+            i += 1;
+        }
+        // The value, the width and the precision
+        let list = self.space(size * placeholders * 3, 8);
+        let text = new_memory(f.text.len() as u64 * 20 + 64, 1);
+        let mut m = Template { text, length: 0, piece: 0, addresses, list, count: 0, kind, size: size as u32 };
+        while f.at < f.text.len() {
+            let c = f.character();
+            if c != 0 { m.put(c as u32, 1); } else {
+                f.placeholder();
+                self.placeholder_code(&f, &mut m);
+            }
+        }
+        // format_args_nl
+        if tree(v).flags & FLAG_STAR != 0 { m.put(b'\n' as u32, 1); }
+        let result = self.kind(v);
+        let args = to + field_offset(result, 0, 1) as u32;
+        if m.count == 0 {
+            // Only a text, with its size
+            self.number(args, (m.length as u64) << 1 | 1, 8);
+        } else {
+            m.end_piece();
+            m.put(0, 1);
+            self.emit(Op::Address, 8, 0, args, list, 0);
+        }
+        self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);
+    }
+
+    unsafe fn placeholder_code(&mut self, f: &Format, m: &mut Template) {
+        m.end_piece();
+        let has_flags = f.flags != NO_ALIGN || f.fill != b' ' as u32;
+        let has_width = f.width != NO_COUNT;
+        let has_precision = f.precision != NO_COUNT;
+        let width = if f.is_width_value { self.format_argument(f.tree, m, f.width, b"from_usize") } else { f.width };
+        let precision = if f.is_precision_value { self.format_argument(f.tree, m, f.precision, b"from_usize") } else { f.precision };
+        let index = self.format_argument(f.tree, m, f.value, f.function);
+        // The index is always written
+        m.put(0xC8 | has_flags as u32 | (has_width as u32) << 1 | (has_precision as u32) << 2 | (f.is_width_value as u32) << 4 | (f.is_precision_value as u32) << 5, 1);
+        if has_flags { m.put(f.flags | f.fill, 4); }
+        if has_width { m.put(width, 2); }
+        if has_precision { m.put(precision, 2); }
+        m.put(index, 2);
+        m.piece = m.length;
+    }
+
+    // Add an Argument for the value n, and give its place in the list
+    unsafe fn format_argument(&mut self, t: u32, m: &mut Template, n: u32, function: &[u8]) -> u32 {
+        let c = child(t, n + 1);
+        let kind = self.final_kind(format_value(c));
+        let start = begin_arguments();
+        push_argument(m.addresses + n * 8, type_of(Is::Reference, 0, kind));
+        let first = STACK_COUNT;
+        if !same_text(function, b"from_usize") { push(kind); }
+        let f = new_type(Is::FunctionItem, core_method(function), 0, first);
+        self.call_function(f, start, m.list + m.count * m.size, m.kind);
+        m.count += 1;
+        return m.count - 1;
+    }
+}

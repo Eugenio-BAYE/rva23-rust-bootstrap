@@ -150,6 +150,9 @@ unsafe fn init_lower() {
     IS_PROMOTED = reserve();
     FINISHED = reserve() as *mut u32;
     VALUES_AT = reserve() as *mut u64;
+    SYMBOLS = reserve() as *mut u32;
+    collect_symbols(FUNCTIONS, FUNCTIONS_COUNT as usize);
+    collect_symbols(CONSTANTS, CONSTANTS_COUNT as usize);
     LAST_TURN += 1;
     CONCRETE_TURN = LAST_TURN;
 }
@@ -329,6 +332,55 @@ unsafe fn choose_function(t: u32) {
     }
     RESOLVED_ITEM = f;
     RESOLVED_ARGUMENTS = arguments;
+}
+
+// Functions and statics that the other languages see, by name
+static mut SYMBOLS: *mut u32 = 0 as *mut u32;
+
+// Text of #[name = "text"], or 0
+unsafe fn attribute_text(t: u32, name: u32) -> u32 {
+    let place = find_attribute(t, name);
+    if place == 0 { return 0; }
+    return name_number(text_value(Kind::Text, token_text(token(place + 1))));
+}
+
+unsafe fn collect_symbols(list: *mut u32, count: usize) {
+    let mut i: usize = 0;
+    while i < count {
+        let t = *list.add(i);
+        if tree(t).attributes != 0 {
+            let name = attribute_text(t, K_EXPORT_NAME);
+            if name != 0 { *SYMBOLS.add(name as usize) = t; }
+            if find_attribute(t, K_NO_MANGLE) != 0 || find_attribute(t, K_RUSTC_STD_INTERNAL_SYMBOL) != 0 { *SYMBOLS.add(tree(t).value as usize) = t; }
+            if find_attribute(t, K_PANIC_HANDLER) != 0 { *SYMBOLS.add(name_number(b"panic_impl") as usize) = t; }
+        }
+        i += 1;
+    }
+}
+
+// Tree of a function that is only declared
+unsafe fn find_symbol(f: u32) -> u32 {
+    let mut name = attribute_text(f, K_LINK_NAME);
+    if name == 0 { name = tree(f).value; }
+    if *SYMBOLS.add(name as usize) != 0 { return *SYMBOLS.add(name as usize); }
+    let text = name_text(name);
+    if !starts_with(text, b"__rust_") { return 0; }
+    // The functions that std has if the program gives none
+    let start = TEXTS_SIZE;
+    let first = b"__rdl_";
+    let mut i: usize = 0;
+    while i < first.len() {
+        add_text(first[i]);
+        i += 1;
+    }
+    i = 7;
+    while i < text.len() {
+        add_text(text[i]);
+        i += 1;
+    }
+    let found = *SYMBOLS.add(name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start)) as usize);
+    TEXTS_SIZE = start;
+    return found;
 }
 
 unsafe fn is_drop_glue(f: u32) -> bool {
@@ -974,7 +1026,7 @@ impl Builder {
             }
             Node::Try => self.try_code(v, to),
             Node::TryBlock => self.try_block(v, to),
-            Node::FormatArguments => self.stop_here(b"format_args is not done"),
+            Node::FormatArguments => self.format_code(v, to),
             Node::BuiltinValue => self.builtin(v, to),
             Node::Assembly => self.stop_here(b"asm is not done"),
             Node::AnyPlace => { }
@@ -1992,17 +2044,17 @@ impl Builder {
         if x.value == K_OFFSET_OF {
             // (Type, a.b)
             let mut t = concrete(type_from(x.first, self.item), self.arguments);
-            let mut i = x.other as usize + 1;
-            while !is_symbol(i, b',') { i += 1; }
-            i += 1;
+            let end = token(x.other as usize).value as usize;
+            let mut i = tree(x.first).token_end as usize;
             let mut offset: u64 = 0;
-            while token(i).kind != Kind::Close {
-                let is_number = token(i).kind == Kind::Integer;
-                let n = if is_number { integer_value(token_text(token(i))).low as u32 } else { field_number(t, token(i).value) };
-                offset += field_offset(t, 0, n);
-                t = field_kind(t, 0, n);
+            while i < end {
+                let kind = token(i).kind;
+                if kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName {
+                    let n = if kind == Kind::Integer { integer_value(token_text(token(i))).low as u32 } else { field_number(t, token(i).value) };
+                    offset += field_offset(t, 0, n);
+                    t = field_kind(t, 0, n);
+                }
                 i += 1;
-                if is_symbol(i, b'.') || is_symbol(i, b',') { i += 1; }
             }
             self.number(to, offset, 8);
             return;
@@ -2095,6 +2147,11 @@ impl Builder {
         if a == NEVER { return; }
         if x.is == Is::FunctionItem || x.is == Is::Closure {
             self.function_address(a, to);
+            return;
+        }
+        if x.is == Is::Named && y.is == Is::Named {
+            // Box<[T; 3]> to Box<[T]>
+            self.change(from, a, to, b);
             return;
         }
         if x.is == Is::Named {
@@ -2217,12 +2274,19 @@ impl Builder {
                 ARGUMENTS_COUNT = start;
                 self.clone_code(&p, to);
             }
-            FOREIGN => {
-                ARGUMENTS_COUNT = start;
-                self.stop_here(name_text(tree(f).value));
-            }
+            FOREIGN => self.call_foreign(f, start, to, result),
             _ => self.call_table(t, start, to, result),
         }
+    }
+
+    unsafe fn call_foreign(&mut self, f: u32, start: usize, to: u32, result: u32) {
+        let found = find_symbol(f);
+        if found != 0 {
+            self.call_instance(instance(PLAIN, found, UNIT), start, to, result);
+            return;
+        }
+        ARGUMENTS_COUNT = start;
+        if !same_text(name_text(tree(f).value), b"__rust_no_alloc_shim_is_unstable_v2") { self.stop_here(name_text(tree(f).value)); }
     }
 
     // Clone of a tuple, an array, a closure or a function

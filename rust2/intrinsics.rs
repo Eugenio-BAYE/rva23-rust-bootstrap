@@ -231,6 +231,11 @@ impl Builder {
     }
 
     unsafe fn atomic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) {
+        // The fences only have an order
+        if same_text(name, b"fence") || same_text(name, b"singlethreadfence") {
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            return;
+        }
         let size = layout(t).size;
         if same_text(name, b"load") {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
@@ -239,8 +244,6 @@ impl Builder {
         } else if same_text(name, b"store") {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
             self.emit(Op::Store, 0, 0, x, y, size as u32);
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
-        } else if same_text(name, b"fence") || same_text(name, b"singlethreadfence") {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
         } else if starts_with(name, b"cxchg") {
             // The old value and the new one, side by side
@@ -343,6 +346,13 @@ impl Builder {
         if same_text(name, b"transmute") || same_text(name, b"transmute_unchecked") || same_text(name, b"black_box") {
             let size = layout(result).size;
             if layout(t).size != size { self.stop_here(b"transmute with two sizes"); } else { self.copy(to, x, size); }
+            return true;
+        }
+        if same_text(name, b"write_box_via_move") {
+            // The first word of a Box is the address
+            let p = new_place(true, x, t);
+            self.store(&p, y);
+            self.copy(to, x, layout(result).size);
             return true;
         }
         if same_text(name, b"drop_glue") {

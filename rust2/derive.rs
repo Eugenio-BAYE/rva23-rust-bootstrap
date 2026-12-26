@@ -363,13 +363,43 @@ impl Derive {
             _ => { }
         }
         emit(b"}");
-        finish_tokens(first);
-        let mut p = new_parser(first, 2021);
-        let f = p.file();
-        collect_items(f, self.module);
-        *DERIVED.add(DERIVED_COUNT) = Later { item: f, module: self.module, scope: 0 };
-        DERIVED_COUNT += 1;
+        read_items(first, self.module);
     }
+}
+
+// Items whose tokens start at first
+unsafe fn read_items(first: usize, module: u32) {
+    finish_tokens(first);
+    let mut p = new_parser(first, 2021);
+    let f = p.file();
+    collect_items(f, module);
+    *DERIVED.add(DERIVED_COUNT) = Later { item: f, module, scope: 0 };
+    DERIVED_COUNT += 1;
+}
+
+// #[global_allocator]: functions that call the static for the crate alloc
+unsafe fn add_allocator(item: u32, module: u32) {
+    let first = TOKENS_COUNT;
+    let start: [&[u8]; 4] = [
+        b"const _: () = { #[rustc_std_internal_symbol] unsafe fn __rust_alloc(size: usize, align: $crate::mem::Alignment) -> *mut u8 { $crate::alloc::GlobalAlloc::alloc(&",
+        b"#[rustc_std_internal_symbol] unsafe fn __rust_dealloc(ptr: *mut u8, size: usize, align: $crate::mem::Alignment) -> () { $crate::alloc::GlobalAlloc::dealloc(&",
+        b"#[rustc_std_internal_symbol] unsafe fn __rust_realloc(ptr: *mut u8, size: usize, align: $crate::mem::Alignment, new_size: usize) -> *mut u8 { $crate::alloc::GlobalAlloc::realloc(&",
+        b"#[rustc_std_internal_symbol] unsafe fn __rust_alloc_zeroed(size: usize, align: $crate::mem::Alignment) -> *mut u8 { $crate::alloc::GlobalAlloc::alloc_zeroed(&",
+    ];
+    let end: [&[u8]; 4] = [
+        b", $crate::alloc::Layout::from_size_align_unchecked(size, $crate::mem::transmute::<$crate::mem::Alignment, usize>(align))) }",
+        b", ptr, $crate::alloc::Layout::from_size_align_unchecked(size, $crate::mem::transmute::<$crate::mem::Alignment, usize>(align))) }",
+        b", ptr, $crate::alloc::Layout::from_size_align_unchecked(size, $crate::mem::transmute::<$crate::mem::Alignment, usize>(align)), new_size) }",
+        b", $crate::alloc::Layout::from_size_align_unchecked(size, $crate::mem::transmute::<$crate::mem::Alignment, usize>(align))) } };",
+    ];
+    let mut i: usize = 0;
+    while i < 4 {
+        emit(start[i]);
+        copy_name(item);
+        emit(end[i]);
+        i += 1;
+    }
+    read_items(first, module);
 }
 
 // The name of a struct, a variant or a parameter, with its context

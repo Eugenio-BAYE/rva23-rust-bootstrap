@@ -283,6 +283,7 @@ unsafe fn collect_item(item: u32, module: u32) {
         Node::Static => {
             let d = define(Def::Static, name, module, item);
             bind(module, VALUES, name, d, visibility, 0, false);
+            if find_attribute(item, K_GLOBAL_ALLOCATOR) != 0 { add_allocator(item, module); }
         }
         Node::TypeAlias => { define_type(Def::TypeAlias, item, module, visibility); }
         Node::Struct | Node::Union | Node::Enum => {

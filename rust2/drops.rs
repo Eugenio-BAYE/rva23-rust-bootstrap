@@ -101,6 +101,13 @@ unsafe fn extend(v: u32) {
             let t = type_(known(*TREE_TYPES.add(x.first as usize)));
             if t.is == Is::FunctionItem && t.b == 1 { extend_all(tree(x.first).next); }
         }
+        Node::FormatArguments => {
+            let mut c = tree(x.first).next;
+            while c != 0 {
+                extend_place(format_value(c));
+                c = tree(c).next;
+            }
+        }
         Node::BlockValue => extend_last(x.first),
         Node::If => {
             extend_last(child(v, 1));

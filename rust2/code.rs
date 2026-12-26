@@ -449,9 +449,7 @@ unsafe fn step(r: &mut Running) {
             }
             Op::Stop => {
                 flush();
-                write(2, b"stop in ");
-                write(2, instance_name(r.instance));
-                write(2, b": ");
+                put_calls();
                 stop(bytes((c.b as u64 | (c.c as u64) << 32) as *mut u8, c.a as usize));
             }
             Op::Atomic => {
@@ -498,6 +496,16 @@ fn change_number(how: u8, old: u64, n: u64, size: u64) -> u64 {
         FETCH_MIN | FETCH_UMIN => if is_less { old } else { n },
         _ => n,
     };
+}
+
+// The functions that are running, the last one first
+unsafe fn put_calls() {
+    let mut i = RUNNING_COUNT;
+    while i > 0 && i + 16 > RUNNING_COUNT {
+        i -= 1;
+        write(2, instance_name((*RUNNING.add(i)).instance));
+        write(2, if i > 0 { b" < " } else { b"\n" });
+    }
 }
 
 // Addresses of the functions, that are not in the memory of the program
