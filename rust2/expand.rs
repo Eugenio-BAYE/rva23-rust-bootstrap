@@ -60,8 +60,21 @@ unsafe fn expand_call(d: u32, open: usize, call: u32, module: u32) -> usize {
     // Macros in the arguments also write tokens, so this is done in two times
     let start = TOKENS_COUNT;
     if !expand_builtin(code, open, call, module) { return 0; }
+    note_call(start, call);
     finish_tokens(start);
     return if m.builtin == K_CONCAT { TOKENS_COUNT - 2 } else { start };
+}
+
+// The new tokens from start know the call that made them
+unsafe fn note_call(start: usize, call: u32) {
+    CONTEXTS_COUNT += 1;
+    *CONTEXTS.add(CONTEXTS_COUNT as usize) = Context { code: 0, parent: 0, call };
+    let mut t = start;
+    while t < TOKENS_COUNT {
+        let x = token(t);
+        if x.file == 0 && x.context == 0 { x.context = CONTEXTS_COUNT; }
+        t += 1;
+    }
 }
 
 unsafe fn macro_parser(d: u32, first: usize) -> Parser {

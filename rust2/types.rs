@@ -76,7 +76,7 @@ const UNKNOWN: u32 = 1;
 const NEVER: u32 = 2;
 const UNIT: u32 = 3;
 
-const TYPE_LISTS: usize = 0x100000;
+const TYPE_LISTS: usize = 0x1000000;
 
 static mut KNOWN_TYPES: *mut Type = 0 as *mut Type;
 static mut TYPES_COUNT: u32 = 0;
@@ -555,7 +555,11 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
         push(new_type(Is::Tuple, 0, 0, types));
         return;
     }
-    let mut a = if tree(list).kind == Node::GenericArguments { tree(list).first } else { 0 };
+    let is_written = tree(list).kind == Node::GenericArguments;
+    // The arguments are types, also in a value
+    let in_value = IN_VALUE;
+    IN_VALUE = in_value && !is_written;
+    let mut a = if is_written { tree(list).first } else { 0 };
     let mut p = tree(g).first;
     while p != 0 {
         if tree(p).kind != Node::LifetimeParameter {
@@ -569,9 +573,10 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
         }
         p = tree(p).next;
     }
+    IN_VALUE = in_value;
 }
 
-// In a value, Vec::new() does not use the default types
+// In a value, Vec::new() does not use the default types, but Vec::<u8>::new() does
 static mut IN_VALUE: bool = false;
 
 unsafe fn default_argument(target: u32, p: u32, start: usize, without_self: bool) -> u32 {

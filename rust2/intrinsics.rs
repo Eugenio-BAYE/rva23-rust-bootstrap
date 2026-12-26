@@ -449,17 +449,7 @@ impl Builder {
             return true;
         }
         if same_text(name, b"caller_location") {
-            // Slot of the function that asks
-            let kind = part(result, 0);
-            let m = new_memory(layout(kind).size, 8);
-            let file = token(tree(self.item).token as usize).file as usize;
-            let path = (*FILES.add(file)).path;
-            let text = FILE_NAMES.add(file);
-            if *text == 0 { *text = new_text(bytes(path, length(path))); }
-            let name_at = m.add(field_offset(kind, 0, field_number(kind, name_number(b"filename"))) as usize);
-            write_number(name_at, *text, 8);
-            write_number(name_at.add(8), length(path) as u64, 8);
-            self.memory_address(to, m as u64);
+            if self.own_site == NO_PLACE { self.memory_address(to, call_location(if self.site == 0 { self.item } else { self.site })); } else { self.copy(to, self.own_site, 8); }
             return true;
         }
         return false;

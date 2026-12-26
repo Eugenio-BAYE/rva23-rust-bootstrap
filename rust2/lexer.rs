@@ -111,8 +111,61 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     put(b": ");
     put(message);
     put(b"\n");
+    // The text there, without the end of a long line
+    let mut end = if place < text.len() { place } else { text.len() };
+    let start = end;
+    while end < text.len() && end - start < 100 && text[end] != b'\n' { end += 1; }
+    put(&text[start..end]);
+    put(b"\n");
     write(2, &OUTPUT[..OUTPUT_SIZE]);
     exit(1);
+}
+
+// By file: where its lines start, 0 if it is not known
+static mut FILE_LINES: *mut *mut u32 = 0 as *mut *mut u32;
+static mut FILE_LINES_COUNT: *mut u32 = 0 as *mut u32;
+static mut LINE_STARTS: *mut u32 = 0 as *mut u32;
+static mut LINE_STARTS_COUNT: usize = 0;
+
+// Line of a place in a file, from 1
+unsafe fn line_of(file: u16, place: u32) -> u32 {
+    let lines = FILE_LINES.add(file as usize);
+    let count = FILE_LINES_COUNT.add(file as usize);
+    if *count == 0 {
+        let text = file_text(file);
+        *lines = LINE_STARTS.add(LINE_STARTS_COUNT);
+        *(*lines) = 0;
+        *count = 1;
+        let mut i: usize = 0;
+        while i < text.len() {
+            if text[i] == b'\n' {
+                *(*lines).add(*count as usize) = i as u32 + 1;
+                *count += 1;
+            }
+            i += 1;
+        }
+        LINE_STARTS_COUNT += *count as usize;
+    }
+    // The last line that starts before the place
+    let mut first: u32 = 0;
+    let mut end = *count;
+    while end - first > 1 {
+        let middle = (first + end) / 2;
+        if *(*lines).add(middle as usize) <= place { first = middle; } else { end = middle; }
+    }
+    return first + 1;
+}
+
+// Column of a place in its line, in characters from 1
+unsafe fn column_of(file: u16, place: u32, line: u32) -> u64 {
+    let text = file_text(file);
+    let mut i = *(*FILE_LINES.add(file as usize)).add(line as usize - 1) as usize;
+    let mut column: u64 = 1;
+    while i < place as usize {
+        if text[i] & 0xc0 != 0x80 { column += 1; }
+        i += 1;
+    }
+    return column;
 }
 
 struct Lexer<'a> {

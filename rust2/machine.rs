@@ -671,6 +671,7 @@ impl Machine {
         if size == 16 { return self.long_float(c); }
         let kind = if size == 8 { DOUBLE } else { 0 };
         if c.op == Op::Rem { return self.float_rest(c); }
+        if c.op == Op::MulAdd && size == 2 { return self.small_multiply_add(c); }
         self.read_float(A0, c.b, size);
         match c.op {
             Op::Root => put_r(FSQRT | kind, A2, A0, 0),
@@ -700,6 +701,19 @@ impl Machine {
             _ => { }
         }
         self.write_float(A2, c.a, size);
+    }
+
+    // f32 is not enough to round only once, but f64 is
+    unsafe fn small_multiply_add(&self, c: &Code) {
+        let mut i: u32 = 0;
+        while i < 3 {
+            self.read_with(FLOAT_LOAD | 1 << 12, A0 + i, self.at(c.b + i * 2));
+            put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0 + i, A0 + i, 2);
+            i += 1;
+        }
+        put_r(FMADD | DOUBLE | A2 << 27, A0, A0, A1);
+        put_r(FLOAT_TO_FLOAT | DOUBLE * 2, A0, A0, 1);
+        self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a));
     }
 
     unsafe fn float_rest(&mut self, c: &Code) {
@@ -837,9 +851,10 @@ impl Machine {
                 k += 1;
             }
         }
-        // An integer that is small becomes 64 bits
-        let given = if !from_float && size < 8 { 8 } else { size };
-        let result = if !to_float && to < 8 { 8 } else { to };
+        // An integer that is small becomes 64 bits. There is no function between f16 and
+        // an integer, so f16 becomes f32
+        let given = if !from_float && size < 8 { 8 } else if size == 2 && !to_float { 4 } else { size };
+        let result = if !to_float && to < 8 { 8 } else if to == 2 && !from_float { 4 } else { to };
         name[n] = size_letter(given, from_float);
         name[n + 1] = if from_float { b'f' } else { b'i' };
         name[n + 2] = size_letter(result, to_float);
@@ -850,13 +865,21 @@ impl Machine {
             n += 1;
         }
         let at = round_up(result, given) as i64;
-        if given != size {
+        if given != size && from_float {
+            self.read_float(A0, c.b, size);
+            put_s(FLOAT_STORE | 2 << 12, A0, SP, at);
+        } else if given != size {
             self.read(A0, c.b, size, is_signed);
             put_s(SD, A0, SP, at);
         } else {
             self.copy_any(SP, at, SP, self.at(c.b), size);
         }
         self.call_symbol(&name[..n]);
+        if result != to && to_float {
+            put_i(FLOAT_LOAD | 2 << 12, A0, SP, 0);
+            self.write_float(A0, c.a, to);
+            return;
+        }
         if !to_float && to < 8 { self.limit_code(to, is_signed); }
         self.copy_any(SP, self.at(c.a), SP, 0, to);
     }

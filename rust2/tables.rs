@@ -96,7 +96,7 @@ unsafe fn table_function(t: u32) -> u32 {
     // The table has only the address of self
     if type_(own).is == Is::Parameter && type_(own).a == 0 { return instance(POINTER_SHIM, t, UNIT); }
     choose_function(t);
-    return if RESOLVED == FOUND { instance(PLAIN, RESOLVED_ITEM, RESOLVED_ARGUMENTS) } else { instance(SHIM, t, UNIT) };
+    return found_instance(t);
 }
 
 // The trait n that a trait needs, or 0 after the last one

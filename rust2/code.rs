@@ -215,6 +215,11 @@ static mut IN_CONSTANT: u32 = 0;
 unsafe fn init_code() {
     PASSED = reserve() as *mut Passed;
     FILE_NAMES = reserve() as *mut u64;
+    CALL_PLACES = reserve() as *mut u64;
+    TRACKED = reserve();
+    FILE_LINES = reserve() as *mut *mut u32;
+    FILE_LINES_COUNT = reserve() as *mut u32;
+    LINE_STARTS = reserve() as *mut u32;
     INSTANCES = reserve() as *mut Instance;
     INSTANCE_FIRST = reserve() as *mut u32;
     FUNCTION_STUBS = reserve() as *mut u32;
@@ -369,7 +374,21 @@ unsafe fn enter(n: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
     if i.kind == VALUE { own = new_memory(i.frame as u64, 16); } else { after = frame.add(round_up(i.frame as u64, 16) as usize); }
     *RUNNING.add(RUNNING_COUNT) = Running { code: i.code, frame: own, result, result_size, instance: n, after };
     RUNNING_COUNT += 1;
-    if RUNNING_COUNT > 0x1000000 { stop(b"too many calls inside each other"); }
+    if RUNNING_COUNT > 0x1000000 { too_many_calls(); }
+}
+
+unsafe fn too_many_calls() {
+    flush();
+    put(b"too many calls inside each other:");
+    let mut i: usize = 1;
+    while i < 10 {
+        put(b" ");
+        put(instance_name((*RUNNING.add(RUNNING_COUNT - i)).instance));
+        i += 1;
+    }
+    put(b"\n");
+    flush();
+    exit(1);
 }
 
 // Run an instance without arguments

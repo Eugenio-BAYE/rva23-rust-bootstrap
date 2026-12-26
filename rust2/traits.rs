@@ -411,6 +411,7 @@ unsafe fn init_traits() {
     ANSWERS = reserve() as *mut Answer;
     TRAIT_IMPLS = reserve() as *mut Impl;
     IMPL_FIRST = reserve() as *mut u32;
+    KNOWN_USES = reserve_large() as *mut KnownUse;
 }
 
 unsafe fn collect_impls() {
@@ -509,12 +510,30 @@ static mut DEPTH: u32 = 0;
 // The questions that are open now
 static mut SOLVING: [u32; 64] = [0; 64];
 
+// By type: the answer for a use without variables or parameters, that is always the same
+struct KnownUse {
+    is_known: bool,
+    answer: u32,
+    found: u32,
+    arguments: u32,
+}
+
+static mut KNOWN_USES: *mut KnownUse = 0 as *mut KnownUse;
+
 // If T: Trait is true. The variables get a value if there is only one answer
 unsafe fn solve(of: u32) -> u32 {
     FOUND_IMPL = 0;
     FOUND_ARGUMENTS = 0;
     if DEPTH > 60 { return MAYBE; }
     let k = normal_parts(known_all(of));
+    let is_simple = type_(k).has == 0;
+    let old = &mut *KNOWN_USES.add(k as usize);
+    if is_simple && old.is_known {
+        FOUND_IMPL = old.found;
+        FOUND_ARGUMENTS = old.arguments;
+        FOUND_BOUND = false;
+        return old.answer;
+    }
     let mut i: usize = 0;
     while i < DEPTH as usize {
         // It needs itself
@@ -525,6 +544,10 @@ unsafe fn solve(of: u32) -> u32 {
     DEPTH += 1;
     let answer = solve_use(k);
     DEPTH -= 1;
+    if is_simple && DEPTH == 0 && !FOUND_BOUND {
+        let arguments = if FOUND_ARGUMENTS == 0 { 0 } else { known_all(FOUND_ARGUMENTS) };
+        if arguments == 0 || type_(arguments).has == 0 { *old = KnownUse { is_known: true, answer, found: FOUND_IMPL, arguments }; }
+    }
     return answer;
 }
 

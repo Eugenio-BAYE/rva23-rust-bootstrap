@@ -6,10 +6,12 @@
 # the source after the macros, what each name means, the types of the functions,
 # or the types of all the values and patterns.
 # With programs, it compares the results of the programs in tests/programs, run by
-# rust2 and also built for RVA23. With self, rust2 builds itself, and the result must
+# rust2 and also built for RVA23. With random, it does this with the random programs of
+# generate_rust.rs. With self, rust2 builds itself, and the result must
 # build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
+#        tests/library.sh random rust2 first count
 #        tests/library.sh self rust2
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
@@ -105,7 +107,7 @@ describe_program() {
 
 # Result of the function test of a program with rustc
 expect_program() {
-    { grep -v '^#!\[no_std\]' "$root/tests/programs/$1.rs"; echo 'fn main() { println!("{}", test()); }'; } > "$1.rs"
+    { sed 's/^#!\[no_std\]//' "$root/tests/programs/$1.rs"; echo 'fn main() { println!("{}", test()); }'; } > "$1.rs"
     rustc -A warnings --edition 2021 -C overflow-checks=off -o "$1.rustc" "$1.rs" && echo "$1 $("./$1.rustc")" > "$1.expected"
 }
 
@@ -123,12 +125,50 @@ if [ "$what" = self ]; then
     exit 1
 fi
 
+limited() {
+    timeout 200 "$@"
+    local code=$?
+    [ $code != 124 ] || echo "too long"
+    return $code
+}
+
+# Compare the results of all.rs, that has all the programs so that core is read only once,
+# with the ones in the file expected
+compare_programs() {
+    local result=0
+    describe_program alloc all.rs > build.txt
+    # With the checks of core
+    { describe alloc; grep -A9 '^crate program' build.txt; } > run.txt
+    limited qemu-riscv64 "$rust2" run run.txt > run.found 2>&1 &
+    limited qemu-riscv64 "$rust2" build build.txt all > build.found 2>&1 && timeout 60 $rva23 ./all > build.found 2>&1
+    wait
+    if diff expected build.found > difference; then echo "same for RVA23: $(wc -l < expected) programs"; else
+        echo "WRONG for RVA23:"
+        head -5 difference
+        result=1
+    fi
+    awk '{ print $2 }' expected | python3 -Ic 'import sys; n = 0
+for x in sys.stdin: n = (n * 1000003 + int(x)) % 2**64
+print(n)' > run.expected
+    cmp -s run.found run.expected && echo "same in the interpreter" || { echo "WRONG in the interpreter: $(tail -c 300 run.found)"; result=1; }
+    return $result
+}
+
+if [ "$what" = random ]; then
+    rustc -O --edition 2021 -o generate "$root/tests/generate_rust.rs" && ./generate "$1" "$2" > programs.rs || exit 1
+    { echo '#![feature(core_float_math)]'; echo 'extern crate alloc;'; cat programs.rs; echo 'fn main() { for (n, p) in PROGRAMS { println!("{n} {}", p()); } }'; } > reference.rs
+    rustc -A warnings -A arithmetic_overflow --edition 2021 -C overflow-checks=off -o reference reference.rs && ./reference > expected || exit 1
+    { echo '#![no_std]'; echo '#![feature(core_float_math)]'; echo 'extern crate alloc;'; cat programs.rs "$root/tests/entry.rs" "$root/tests/heap.rs"; } > all.rs
+    compare_programs
+    exit
+fi
+
 if [ "$what" = programs ]; then
     [ -f "$root/tests/programs/$1.rs" ] || set -- $(cd "$root/tests/programs" && ls | sed 's/\.rs$//')
     export -f expect_program
     export root
-    printf '%s\n' "$@" | xargs -P 8 -I{} bash -c 'expect_program {}' &
-    # All the programs are in one, to read core only once
+    printf '%s\n' "$@" | xargs -P 8 -I{} bash -c 'expect_program {}'
+    for name; do cat "$name.expected"; done > expected
     {
         echo '#![no_std]'
         for name; do grep -h '^#!\[feature' "$root/tests/programs/$name.rs"; done
@@ -138,20 +178,8 @@ if [ "$what" = programs ]; then
         echo '];'
         cat "$root/tests/entry.rs"
     } > all.rs
-    describe_program alloc all.rs > build.txt
-    # With the checks of core
-    { describe alloc; grep -A9 '^crate program' build.txt; } > run.txt
-    timeout 60 qemu-riscv64 "$rust2" run run.txt > run.found 2>&1 & running=$!
-    timeout 60 qemu-riscv64 "$rust2" build build.txt all > build.found 2>&1 && timeout 60 $rva23 ./all > build.found 2>&1
-    wait
-    for name; do cat "$name.expected"; done > expected
-    result=0
-    diff expected build.found && sed 's/ .*/: same for RVA23/' expected || result=1
-    awk '{ print $2 }' expected | python3 -Ic 'import sys; n = 0
-for x in sys.stdin: n = (n * 1000003 + int(x)) % 2**64
-print(n)' > run.expected
-    cmp -s run.found run.expected && echo "same in the interpreter" || { echo "WRONG in the interpreter: $(tail -c 300 run.found)"; result=1; }
-    exit $result
+    compare_programs
+    exit
 fi
 
 [ "$what" = macros ] || rustc -O --edition 2024 -o compare "$root/tests/${what/values/types}.rs" || exit 1

@@ -595,7 +595,7 @@ impl Copier {
                 t += 2;
             } else if next.kind == Kind::Name && next.value == K_CRATE {
                 // Its place is not in a file: it is the number of the crate
-                add_token(Token { kind: Kind::Name, symbol: 0, file: next.file, context: 0, start: next.start, end: (*MACROS_.add(self.code as usize)).owner, value: K_DOLLAR_CRATE });
+                add_token(Token { kind: Kind::Name, symbol: 0, file: next.file, context: self.context(0), start: next.start, end: (*MACROS_.add(self.code as usize)).owner, value: K_DOLLAR_CRATE });
                 t += 2;
             } else {
                 let l = if next.kind == Kind::Name { self.find(next.value) } else { 0 };
