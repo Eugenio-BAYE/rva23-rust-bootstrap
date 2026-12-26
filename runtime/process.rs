@@ -4,6 +4,7 @@
 // The process: its arguments, its end, its signals and the time.
 
 use crate::direct::{getpid, wait4};
+use crate::memory::malloc;
 use crate::{linux, linux_result};
 use core::ffi::CStr;
 
@@ -55,8 +56,9 @@ pub unsafe extern "C" fn getauxval(name: u64) -> u64 {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
+// The place of a variable in the list, and the text after its =. At the end of the list, the
+// text is null
+unsafe fn find_variable(name: *const u8) -> (*mut *mut u8, *mut u8) {
     let mut variable = unsafe { environ };
     while unsafe { !(*variable).is_null() } {
         let mut text = unsafe { *variable };
@@ -67,11 +69,67 @@ pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
         }
         let is_found = unsafe { *wanted == 0 && *text == b'=' };
         if is_found {
-            return unsafe { text.add(1) };
+            return (variable, unsafe { text.add(1) });
         }
         variable = unsafe { variable.add(1) };
     }
-    core::ptr::null_mut()
+    (variable, core::ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
+    unsafe { find_variable(name).1 }
+}
+
+// std gives name=value in two texts. The old text and the old list are not freed: a caller of
+// getenv can still read them
+#[no_mangle]
+pub unsafe extern "C" fn setenv(name: *const u8, value: *const u8, can_replace: i32) -> i32 {
+    let (place, old) = unsafe { find_variable(name) };
+    if !old.is_null() && can_replace == 0 {
+        return 0;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let value = unsafe { CStr::from_ptr(value) }.to_bytes_with_nul();
+    unsafe {
+        let text = malloc(name.len() + 1 + value.len());
+        text.copy_from_nonoverlapping(name.as_ptr(), name.len());
+        *text.add(name.len()) = b'=';
+        let to = text.add(name.len() + 1);
+        to.copy_from_nonoverlapping(value.as_ptr(), value.len());
+        if old.is_null() {
+            add_variable(place.offset_from(environ) as usize, text);
+        } else {
+            *place = text;
+        }
+    }
+    0
+}
+
+unsafe fn add_variable(count: usize, text: *mut u8) {
+    unsafe {
+        // With the new one and the null at the end
+        let list = malloc((count + 2) * size_of::<*mut u8>()) as *mut *mut u8;
+        list.copy_from_nonoverlapping(environ, count);
+        *list.add(count) = text;
+        *list.add(count + 1) = core::ptr::null_mut();
+        environ = list;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn unsetenv(name: *const u8) -> i32 {
+    let (mut place, old) = unsafe { find_variable(name) };
+    if old.is_null() {
+        return 0;
+    }
+    while unsafe { !(*place).is_null() } {
+        unsafe {
+            *place = *place.add(1);
+            place = place.add(1);
+        }
+    }
+    0
 }
 
 #[no_mangle]
