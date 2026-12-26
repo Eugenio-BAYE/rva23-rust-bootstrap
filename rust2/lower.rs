@@ -1412,9 +1412,6 @@ impl Builder {
                 self.captured = self.space(8, 8);
             }
             self.note_captures();
-            if *IS_ONCE.add(self.closure as usize) != 0 {
-                self.own_captures();
-            }
         }
         let start = begin_arguments();
         let mut parameter = first;
@@ -1436,6 +1433,11 @@ impl Builder {
             NO_PLACE
         };
         self.arguments_end = self.top;
+        // It makes places in the frame, so it is after the arguments
+        let is_called_once = self.closure != 0 && *IS_ONCE.add(self.closure as usize) != 0;
+        if is_called_once {
+            self.own_captures();
+        }
         let mut i = start;
         parameter = first;
         while parameter != 0 {

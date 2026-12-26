@@ -32,7 +32,20 @@ fn or_leave<F: FnOnce() -> Option<u64>>(f: F) -> Option<u64> {
     note(11);
     Some(x)
 }
+struct Wrapper<F>(F);
+impl<R, F: FnOnce(u64) -> R> Wrapper<F> {
+    fn call(self) -> R {
+        (self.0)(4)
+    }
+}
+// The closure has a reference and a value of 0 bytes: it is called once
+fn with_captures<F: FnOnce(&Loud, u64) -> u64>(f: F) -> u64 {
+    let (first, second) = (Loud(20), Loud(21));
+    let wrapper = Wrapper(|x| f(&first, x + second.0));
+    wrapper.call()
+}
 pub fn test() -> u64 {
+    note(with_captures(|a, x| a.0 * 100 + x));
     let (a, b, c) = (Loud(1), Loud(2), Loud(3));
     let f = move |x: Loud| {
         let _both = (&a, &b);
