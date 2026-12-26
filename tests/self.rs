@@ -4,9 +4,25 @@
 // Added at the end of rust2, to compile it with rust2.
 
 unsafe extern "C" {
-    fn linux_call(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64;
+    fn linux_call(
+        number: u64,
+        first: u64,
+        second: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64,
+        sixth: u64,
+    ) -> i64;
 }
 
-unsafe fn syscall(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
-    return linux_call(n, a, b, c, d, e, f);
+unsafe fn syscall(
+    number: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+) -> i64 {
+    return linux_call(number, first, second, third, fourth, fifth, sixth);
 }

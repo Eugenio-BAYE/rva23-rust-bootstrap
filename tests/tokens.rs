@@ -30,11 +30,8 @@ fn literal_kind(text: &str) -> char {
         let rest = &text[digits_end..];
         let exponent =
             rest.starts_with(['e', 'E']) && rest[1..].contains(|c: char| c.is_ascii_digit());
-        return if !based && (rest.starts_with('.') || exponent) {
-            'f'
-        } else {
-            'i'
-        };
+        let is_float = !based && (rest.starts_with('.') || exponent);
+        return if is_float { 'f' } else { 'i' };
     }
     match (bytes[0], bytes[1]) {
         (b'\'', _) => 'c',
@@ -142,8 +139,8 @@ fn flatten(stream: TokenStream, to: &mut Vec<Token>) {
     }
 }
 
-fn mix(hash: u64, n: u64) -> u64 {
-    (hash ^ n).wrapping_mul(0x100000001B3)
+fn mix(hash: u64, number: u64) -> u64 {
+    (hash ^ number).wrapping_mul(0x100000001B3)
 }
 
 #[proc_macro]
@@ -163,7 +160,9 @@ pub fn write(input: TokenStream) -> TokenStream {
             .map(|byte| format!("{byte:02X}"))
             .collect();
         result += &format!("{} {from} {to} {value}\n", token.kind);
-        hash = mix(mix(mix(hash, token.kind as u64), from as u64), to as u64);
+        hash = mix(hash, token.kind as u64);
+        hash = mix(hash, from as u64);
+        hash = mix(hash, to as u64);
         for byte in &token.value {
             hash = mix(hash, *byte as u64);
         }

@@ -5,12 +5,31 @@
 // rust2: prints the result of each one.
 
 unsafe extern "C" {
-    fn linux_call(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64;
+    fn linux_call(
+        number: u64,
+        first: u64,
+        second: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64,
+        sixth: u64,
+    ) -> i64;
 }
+
+const LINUX_WRITE: u64 = 64;
+const LINUX_EXIT_GROUP: u64 = 94;
 
 fn print(text: &[u8]) {
     unsafe {
-        linux_call(64, 1, text.as_ptr() as u64, text.len() as u64, 0, 0, 0);
+        linux_call(
+            LINUX_WRITE,
+            1,
+            text.as_ptr() as u64,
+            text.len() as u64,
+            0,
+            0,
+            0,
+        );
     }
 }
 
@@ -45,7 +64,7 @@ fn stop(info: &core::panic::PanicInfo) -> ! {
     let _ = core::fmt::Write::write_fmt(&mut Output, format_args!("{info}\n"));
     loop {
         unsafe {
-            linux_call(94, 101, 0, 0, 0, 0, 0);
+            linux_call(LINUX_EXIT_GROUP, 101, 0, 0, 0, 0, 0);
         }
     }
 }

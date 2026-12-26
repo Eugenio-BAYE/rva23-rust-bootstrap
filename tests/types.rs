@@ -18,7 +18,10 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn accept(&mut self, start: &str) -> bool {
         match self.text.strip_prefix(start) {
-            Some(rest) => { self.text = rest; true }
+            Some(rest) => {
+                self.text = rest;
+                true
+            }
             None => false,
         }
     }
@@ -39,7 +42,10 @@ impl Reader<'_> {
                 ')' | ']' | '}' => depth -= 1,
                 _ => {}
             }
-            if depth == 0 { self.text = &self.text[i + 1..]; return; }
+            if depth == 0 {
+                self.text = &self.text[i + 1..];
+                return;
+            }
         }
         self.text = "";
     }
@@ -47,20 +53,37 @@ impl Reader<'_> {
     // After <, to the > that closes it
     fn skip_angles(&mut self) {
         let mut depth = 1;
-        let at = self.text.char_indices().find(|&(i, c)| {
-            match c { '<' => depth += 1, '>' if !self.text[..i].ends_with('-') => depth -= 1, _ => {} }
-            depth == 0
-        }).map_or(self.text.len() - 1, |(i, _)| i);
+        let at = self
+            .text
+            .char_indices()
+            .find(|&(i, c)| {
+                match c {
+                    '<' => depth += 1,
+                    '>' if !self.text[..i].ends_with('-') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .map_or(self.text.len() - 1, |(i, _)| i);
         self.text = &self.text[at + 1..];
     }
 
     fn lifetime(&mut self) -> bool {
-        if !self.accept("'") { return false; }
-        if self.accept("{erased}") { return true; }
+        if !self.accept("'") {
+            return false;
+        }
+        if self.accept("{erased}") {
+            return true;
+        }
         self.accept("^");
-        let end = self.text.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '.').unwrap_or(self.text.len());
+        let end = self
+            .text
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
+            .unwrap_or(self.text.len());
         self.text = &self.text[end..];
-        if self.accept("(") { self.skip_group(); }
+        if self.accept("(") {
+            self.skip_group();
+        }
         true
     }
 
@@ -68,30 +91,52 @@ impl Reader<'_> {
     fn definition(&mut self) -> String {
         self.until(" ~ ");
         let path = self.until(")");
-        let name = path.rsplit("::").find(|p| !p.starts_with('{')).unwrap_or("");
+        let name = path
+            .rsplit("::")
+            .find(|p| !p.starts_with('{'))
+            .unwrap_or("");
         name.split(['#', '[']).next().unwrap().to_string()
     }
 
     fn list(&mut self, end: &str) -> Vec<String> {
         let mut all = Vec::new();
         while !self.accept(end) && !self.text.is_empty() {
-            if self.lifetime() { } else { all.push(self.one()); }
-            if !self.accept(", ") { self.accept(","); }
+            if self.lifetime() {
+            } else {
+                all.push(self.one());
+            }
+            if !self.accept(", ") {
+                self.accept(",");
+            }
         }
         all
     }
 
     fn arguments(all: &[String]) -> String {
-        if all.is_empty() { String::new() } else { format!("<{}>", all.join(", ")) }
+        if all.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", all.join(", "))
+        }
     }
 
     fn one(&mut self) -> String {
         if self.accept("&") {
-            if self.lifetime() { self.accept(" "); }
-            return if self.accept("mut ") { format!("&mut {}", self.one()) } else { format!("&{}", self.one()) };
+            if self.lifetime() {
+                self.accept(" ");
+            }
+            return if self.accept("mut ") {
+                format!("&mut {}", self.one())
+            } else {
+                format!("&{}", self.one())
+            };
         }
-        if self.accept("*const ") { return format!("*const {}", self.one()); }
-        if self.accept("*mut ") { return format!("*mut {}", self.one()); }
+        if self.accept("*const ") {
+            return format!("*const {}", self.one());
+        }
+        if self.accept("*mut ") {
+            return format!("*mut {}", self.one());
+        }
         if self.accept("[") {
             let inside = self.one();
             if self.accept("; ") {
@@ -102,8 +147,12 @@ impl Reader<'_> {
             self.accept("]");
             return format!("[{inside}]");
         }
-        if self.accept("(") { return format!("({})", self.list(")").join(", ")); }
-        if self.accept("!") { return "!".to_string(); }
+        if self.accept("(") {
+            return format!("({})", self.list(")").join(", "));
+        }
+        if self.accept("!") {
+            return "!".to_string();
+        }
         if self.accept("Binder { value: ") {
             let inside = self.one();
             self.skip_group();
@@ -115,13 +164,18 @@ impl Reader<'_> {
             return inside;
         }
         if self.accept("Alias(") {
-            let is_opaque = self.text.contains("kind: Opaque") && !self.text[..self.text.find("DefId").unwrap()].contains("Projection");
+            let is_opaque = self.text.contains("kind: Opaque")
+                && !self.text[..self.text.find("DefId").unwrap()].contains("Projection");
             let name = self.definition();
             self.until("args: [");
             let all = self.list("]");
             self.skip_group();
             self.accept(")");
-            return if is_opaque { "opaque".to_string() } else { name + &Self::arguments(&all) };
+            return if is_opaque {
+                "opaque".to_string()
+            } else {
+                name + &Self::arguments(&all)
+            };
         }
         if self.accept("FnDef(") {
             let name = self.definition();
@@ -131,7 +185,9 @@ impl Reader<'_> {
             self.accept(")");
             return format!("fn {name}{}", Self::arguments(&all));
         }
-        if self.accept("Foreign(") { return self.definition(); }
+        if self.accept("Foreign(") {
+            return self.definition();
+        }
         if self.accept("Closure(") {
             self.skip_group();
             return "closure".to_string();
@@ -165,11 +221,17 @@ impl Reader<'_> {
             return text.replace("Sync Send", "Send Sync");
         }
         self.accept("unsafe ");
-        if self.accept("extern ") { self.until(" "); }
+        if self.accept("extern ") {
+            self.until(" ");
+        }
         self.accept("unsafe ");
         if self.accept("fn(") {
             let all = self.list(")").join(", ");
-            let result = if self.accept(" -> ") { self.one() } else { "()".to_string() };
+            let result = if self.accept(" -> ") {
+                self.one()
+            } else {
+                "()".to_string()
+            };
             return format!("fn({all}) -> {result}");
         }
         if self.accept("impl ") {
@@ -184,9 +246,15 @@ impl Reader<'_> {
         }
         let mut name = self.name();
         loop {
-            if self.accept("/#") { self.number(); return name; }
+            if self.accept("/#") {
+                self.number();
+                return name;
+            }
             if self.accept("::") {
-                if self.accept("{") { self.until("}"); continue; }
+                if self.accept("{") {
+                    self.until("}");
+                    continue;
+                }
                 if self.accept("<impl ") {
                     self.skip_angles();
                     continue;
@@ -201,14 +269,23 @@ impl Reader<'_> {
             if self.accept("<") {
                 let all = self.list(">");
                 name += &Self::arguments(&all);
-                if !self.text.starts_with("::") { return name; }
+                if !self.text.starts_with("::") {
+                    return name;
+                }
                 continue;
             }
             break;
         }
         // 4_usize
-        if name.starts_with(|c: char| c.is_ascii_digit()) { name = name.split('_').next().unwrap().to_string(); }
-        match name.as_str() { "true" => "1".to_string(), "false" => "0".to_string(), "AsciiChar" => "Char".to_string(), _ => name }
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            name = name.split('_').next().unwrap().to_string();
+        }
+        match name.as_str() {
+            "true" => "1".to_string(),
+            "false" => "0".to_string(),
+            "AsciiChar" => "Char".to_string(),
+            _ => name,
+        }
     }
 
     fn number(&mut self) {
@@ -216,7 +293,10 @@ impl Reader<'_> {
     }
 
     fn name(&mut self) -> String {
-        let end = self.text.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '#').unwrap_or(self.text.len());
+        let end = self
+            .text
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '#')
+            .unwrap_or(self.text.len());
         let name = &self.text[..end];
         if end == 0 {
             // Something that is not known: go on, to finish
@@ -226,7 +306,11 @@ impl Reader<'_> {
         }
         self.text = &self.text[end..];
         let is_place = self.text.starts_with("/#");
-        if is_place { name.to_string() } else { name.trim_start_matches("r#").to_string() }
+        if is_place {
+            name.to_string()
+        } else {
+            name.trim_start_matches("r#").to_string()
+        }
     }
 }
 
@@ -240,7 +324,9 @@ impl Sources {
     // "a.rs:1:2: 3:4 (#0)" to "a.rs 1 20", with the places in bytes
     fn place(&mut self, text: &str) -> String {
         let text = text.split(" (#").next().unwrap();
-        let Some((first, last)) = text.split_once(": ") else { return String::new() };
+        let Some((first, last)) = text.split_once(": ") else {
+            return String::new();
+        };
         let mut parts = first.rsplitn(3, ':');
         let column = parts.next().unwrap();
         let line = parts.next().unwrap_or("0");
@@ -256,11 +342,24 @@ impl Sources {
             let line: usize = line.parse().unwrap_or(0);
             let column: usize = column.parse().unwrap_or(1);
             let start = *starts.get(line.wrapping_sub(1)).unwrap_or(&0);
-            start + text[start..].chars().take(column - 1).map(char::len_utf8).sum::<usize>()
+            start
+                + text[start..]
+                    .chars()
+                    .take(column - 1)
+                    .map(char::len_utf8)
+                    .sum::<usize>()
         };
         let first = at(line, column);
-        let place = format!("{} {first} {}", short_file(name), at(last_line, last_column));
-        if text[first..].starts_with('{') || text[first..].starts_with("unsafe {") { self.blocks.insert(place.clone()); }
+        let place = format!(
+            "{} {first} {}",
+            short_file(name),
+            at(last_line, last_column)
+        );
+        let written = &text[first..];
+        let is_block = written.starts_with('{') || written.starts_with("unsafe {");
+        if is_block {
+            self.blocks.insert(place.clone());
+        }
         place
     }
 }
@@ -269,14 +368,32 @@ impl Sources {
 fn short_file(name: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in name.split('/') {
-        if part == ".." { parts.pop(); } else if part != "." { parts.push(part); }
+        if part == ".." {
+            parts.pop();
+        } else if part != "." {
+            parts.push(part);
+        }
     }
     parts.join("/")
 }
 
+// If a value of the type before can become a value of the type after: an array becomes a
+// slice, and a reference becomes the value behind it
+fn is_type_after_change(before: &str, after: &str) -> bool {
+    let is_empty_array = after.starts_with('&') && before == "[T; 0]";
+    let behind = before.trim_start_matches('&').trim_start_matches("mut ");
+    let is_slice_of_array = before
+        .split_once("; ")
+        .is_some_and(|(item, _)| format!("{item}]") == after);
+    is_empty_array || behind == after || is_slice_of_array
+}
+
 fn main() {
     let found = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
-    let mut sources = Sources { starts: HashMap::new(), blocks: HashSet::new() };
+    let mut sources = Sources {
+        starts: HashMap::new(),
+        blocks: HashSet::new(),
+    };
     let mut expected: HashMap<String, HashSet<String>> = HashMap::new();
     let mut known: HashMap<String, String> = HashMap::new();
     let mut input = std::io::BufReader::with_capacity(1 << 20, std::io::stdin().lock());
@@ -288,9 +405,16 @@ fn main() {
         let indent = line.len() - line.trim_start().len();
         if let Some(t) = text.strip_prefix("ty: ") {
             last = (indent, t.to_string());
-        } else if let Some(span) = text.strip_prefix("span: ") && last.0 == indent {
-            let name = known.entry(std::mem::take(&mut last.1)).or_insert_with_key(|t| Reader { text: t }.one());
-            expected.entry(sources.place(span)).or_default().insert(name.clone());
+        } else if let Some(span) = text.strip_prefix("span: ")
+            && last.0 == indent
+        {
+            let name = known
+                .entry(std::mem::take(&mut last.1))
+                .or_insert_with_key(|t| Reader { text: t }.one());
+            expected
+                .entry(sources.place(span))
+                .or_default()
+                .insert(name.clone());
             last.0 = 0;
         }
         line.clear();
@@ -313,13 +437,29 @@ fn main() {
             // Constant that rust2 does not compute yet
             Some(_) if name.contains('?') => later += 1,
             // rustc makes a..=b with a function
-            Some(all) if name.starts_with("RangeInclusive<") && all.iter().any(|t| t.starts_with("fn new<")) => same += 1,
+            Some(all)
+                if name.starts_with("RangeInclusive<")
+                    && all.iter().any(|t| t.starts_with("fn new<")) =>
+            {
+                same += 1
+            }
             // The type of a block that changes is at its last value
-            Some(all) if sources.blocks.contains(&place) && all.iter().any(|t| t.starts_with('&') && *name == "[T; 0]" || name.trim_start_matches("&").trim_start_matches("mut ") == t || name.split_once("; ").is_some_and(|(a, _)| format!("{a}]") == *t)) => same += 1,
+            Some(all)
+                if sources.blocks.contains(&place)
+                    && all.iter().any(|other| is_type_after_change(name, other)) =>
+            {
+                same += 1
+            }
             Some(all) if all.iter().any(|t| t.contains('?')) => later += 1,
-            Some(all) => { wrong += 1; println!("wrong {place} {name}, not {all:?}"); }
+            Some(all) => {
+                wrong += 1;
+                println!("wrong {place} {name}, not {all:?}");
+            }
         }
     }
     println!("{same} the same, {wrong} wrong, {later} not computed, {elsewhere} at another place");
-    if wrong > 0 || expected.is_empty() { std::process::exit(1); }
+    let has_failed = wrong > 0 || expected.is_empty();
+    if has_failed {
+        std::process::exit(1);
+    }
 }

@@ -44,7 +44,9 @@ fn main() {
             attributes = Some(indent);
             continue;
         }
-        if text.starts_with('}') && parts.last().is_some_and(|part| part.indent == indent) {
+        let is_end =
+            text.starts_with('}') && parts.last().is_some_and(|part| part.indent == indent);
+        if is_end {
             let part = parts.pop().unwrap();
             // Parts that are not written in the source
             let is_hidden = part.is_hidden
@@ -55,7 +57,8 @@ fn main() {
                     parent.is_hidden = true;
                 }
             }
-            if !is_hidden && !part.place.is_empty() {
+            let is_written = !is_hidden && !part.place.is_empty();
+            if is_written {
                 let space = if part.kind.is_empty() { "" } else { " " };
                 writeln!(output, "{}{space}{} {}", part.name, part.kind, part.place).unwrap();
             }
@@ -70,14 +73,16 @@ fn main() {
                         .unwrap()
                         .to_string();
                     // A type in a trait has another name
-                    if part.name == "Item" && part.kind == "Type" {
+                    let is_type_alias = part.name == "Item" && part.kind == "Type";
+                    if is_type_alias {
                         part.kind = "TyAlias".to_string();
                     }
                 } else if let Some(span) = text.strip_prefix("span: ") {
                     part.place = place(span).unwrap_or_default();
                 }
             }
-            if part.name == "Pat" && indent == part.indent + 8 && text == "self#0," {
+            let is_self = part.name == "Pat" && indent == part.indent + 8 && text == "self#0,";
+            if is_self {
                 part.is_hidden = true;
             }
         }

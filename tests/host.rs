@@ -17,16 +17,44 @@ unsafe extern "C" {
     fn host_mmap(at: u64, size: usize, protection: i32, flags: i32, fd: i32, offset: i64) -> i64;
 }
 
-unsafe fn syscall(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
+// Numbers of the Linux calls for RISC-V
+const HOST_OPEN: u64 = 56;
+const HOST_CLOSE: u64 = 57;
+const HOST_READ: u64 = 63;
+const HOST_WRITE: u64 = 64;
+const HOST_EXIT: u64 = 93;
+const HOST_MMAP: u64 = 222;
+
+unsafe fn syscall(
+    number: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+) -> i64 {
     unsafe {
-        match n {
-            56 => host_open(a as i32, b as *const u8, c as i32, d as u32) as i64,
-            57 => host_close(a as i32) as i64,
-            63 => host_read(a as i32, b as *mut u8, c as usize) as i64,
-            64 => host_write(a as i32, b as *const u8, c as usize) as i64,
-            93 => std::process::exit(a as i32),
-            222 => host_mmap(a, b as usize, c as i32, d as i32, e as i32, f as i64),
-            _ => panic!("unknown Linux call {n}"),
+        match number {
+            HOST_OPEN => host_open(
+                first as i32,
+                second as *const u8,
+                third as i32,
+                fourth as u32,
+            ) as i64,
+            HOST_CLOSE => host_close(first as i32) as i64,
+            HOST_READ => host_read(first as i32, second as *mut u8, third as usize) as i64,
+            HOST_WRITE => host_write(first as i32, second as *const u8, third as usize) as i64,
+            HOST_EXIT => std::process::exit(first as i32),
+            HOST_MMAP => host_mmap(
+                first,
+                second as usize,
+                third as i32,
+                fourth as i32,
+                fifth as i32,
+                sixth as i64,
+            ),
+            _ => panic!("unknown Linux call {number}"),
         }
     }
 }

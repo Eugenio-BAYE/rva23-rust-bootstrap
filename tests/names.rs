@@ -28,7 +28,8 @@ impl Sources {
         let column: usize = parts.next().unwrap().parse().unwrap_or(0);
         let line: usize = parts.next().unwrap_or("0").parse().unwrap_or(0);
         let name = parts.next().unwrap_or("");
-        if line == 0 || column == 0 {
+        let has_no_place = line == 0 || column == 0;
+        if has_no_place {
             return String::new();
         }
         let (text, starts) = self.starts.entry(name.to_string()).or_insert_with(|| {
@@ -147,7 +148,8 @@ fn meaning(text: &str) -> String {
     if text.starts_with("Self") {
         return "Self".to_string();
     }
-    if text.starts_with("Def(TyParam") || text.starts_with("Def(ConstParam") {
+    let is_parameter = text.starts_with("Def(TyParam") || text.starts_with("Def(ConstParam");
+    if is_parameter {
         return format!(
             "local {}",
             between(text, "DefId(").split(')').next().unwrap()
@@ -202,16 +204,18 @@ fn main() {
         has_input = true;
         let text = line.trim();
         let indent = line.len() - line.trim_start().len();
-        while let Some(p) = open.last() {
-            if indent > p.indent {
+        while let Some(path) = open.last() {
+            if indent > path.indent {
                 break;
             }
-            let p = open.pop().unwrap();
-            if !p.place.is_empty() && !p.meaning.is_empty() {
-                paths.insert((p.place, p.names.join("::"), meaning(&p.meaning)));
+            let path = open.pop().unwrap();
+            let is_complete = !path.place.is_empty() && !path.meaning.is_empty();
+            if is_complete {
+                paths.insert((path.place, path.names.join("::"), meaning(&path.meaning)));
             }
         }
-        if text == "Path {" || text.ends_with(": Path {") {
+        let starts_path = text == "Path {" || text.ends_with(": Path {");
+        if starts_path {
             open.push(Path {
                 indent,
                 place: String::new(),
@@ -221,28 +225,30 @@ fn main() {
             });
             continue;
         }
-        if let Some(p) = open.last_mut() {
-            if indent == p.indent + 4 {
-                p.is_in_meaning = text.starts_with("res: ");
+        if let Some(path) = open.last_mut() {
+            if indent == path.indent + 4 {
+                path.is_in_meaning = text.starts_with("res: ");
                 if let Some(span) = text.strip_prefix("span: ") {
-                    p.place = sources.place(span);
+                    path.place = sources.place(span);
                 }
             }
-            if p.is_in_meaning {
-                p.meaning.push_str(text);
+            if path.is_in_meaning {
+                path.meaning.push_str(text);
             }
-            if indent == p.indent + 12 && text.starts_with("ident: ") {
+            let is_part_name = indent == path.indent + 12 && text.starts_with("ident: ");
+            if is_part_name {
                 let name = text[7..].split('#').next().unwrap();
                 // For ::a, there is a first name
                 if name != "{{root}}" {
-                    p.names.push(name.to_string());
+                    path.names.push(name.to_string());
                 }
             }
         }
         if text == "kind: Binding(" {
             in_binding = true;
         }
-        if in_binding && text.starts_with("HirId(") {
+        let is_variable = in_binding && text.starts_with("HirId(");
+        if is_variable {
             variables.push((indent - 4, text.trim_end_matches([',', ')']).to_string()));
             in_binding = false;
         }
@@ -297,12 +303,12 @@ fn main() {
         let is_local = meaning.starts_with("local ");
         let is_equal =
             |n: &str, m: &str| n == names && (is_same(&meaning, m) || is_local && m == "local ?");
+        let is_somewhere = by_name
+            .get(names)
+            .is_some_and(|all| all.iter().any(|other| is_equal(names, other)));
         // Variable in a text: only the text has a place
         if place == "text" {
-            if by_name
-                .get(names)
-                .is_some_and(|a| a.iter().any(|m| is_equal(names, m)))
-            {
+            if is_somewhere {
                 texts.insert((names.to_string(), meaning.clone()));
                 same += 1;
             } else {
@@ -313,17 +319,15 @@ fn main() {
         }
         let (file, at) = place.rsplit_once(' ').unwrap();
         let place = format!("{} {at}", short_file(file));
-        match expected.get(&place) {
-            // rustc gives another place if a part of the path is from a macro
-            all if all.is_none_or(|a| {
-                a.iter()
-                    .all(|(n, m)| n != names || is_other_use(&place, &meaning, m))
-            }) && by_name
-                .get(names)
-                .is_some_and(|a| a.iter().any(|m| is_equal(names, m))) =>
-            {
-                elsewhere += 1
-            }
+        let wanted = expected.get(&place);
+        let is_not_here = wanted.is_none_or(|all| {
+            all.iter()
+                .all(|(name, other)| name != names || is_other_use(&place, &meaning, other))
+        });
+        // rustc gives another place if a part of the path is from a macro
+        let is_elsewhere = is_not_here && is_somewhere;
+        match wanted {
+            _ if is_elsewhere => elsewhere += 1,
             None => {
                 unknown += 1;
                 println!("unknown {place} {names}: {meaning}");
@@ -343,22 +347,25 @@ fn main() {
         }
         for (names, meaning) in all {
             // Names of use have no meaning. A parameter is not a use of itself
-            if meaning.is_empty()
+            let is_not_use = meaning.is_empty()
                 || *meaning == format!("local {place}")
-                || texts
-                    .iter()
-                    .any(|(n, m)| n == names && (is_same(m, meaning) || meaning == "local ?"))
-                || is_definition(&sources, place)
-                || !is_written(&sources, place, names)
-            {
+                || is_definition(&sources, place);
+            let is_in_text = texts.iter().any(|(name, other)| {
+                name == names && (is_same(other, meaning) || meaning == "local ?")
+            });
+            let can_miss = is_not_use || is_in_text || !is_written(&sources, place, names);
+            if can_miss {
                 continue;
             }
             missing += 1;
             println!("missing {place} {names}: {meaning}");
         }
     }
-    println!("{same} the same, {elsewhere} the same at another place, {wrong} wrong, {unknown} only in rust2, {missing} only in rustc");
-    if wrong + unknown + missing > 0 || !has_input {
+    println!(
+        "{same} the same, {elsewhere} the same at another place, {wrong} wrong, {unknown} only in rust2, {missing} only in rustc"
+    );
+    let has_failed = wrong + unknown + missing > 0 || !has_input;
+    if has_failed {
         std::process::exit(1);
     }
 }
