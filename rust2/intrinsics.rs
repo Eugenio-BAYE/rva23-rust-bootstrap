@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Functions of core that the compiler makes
+
+const SWAP: u8 = 0;
+const FETCH_ADD: u8 = 1;
+const FETCH_AND: u8 = 2;
+const FETCH_OR: u8 = 3;
+const FETCH_XOR: u8 = 4;
+const FETCH_MAX: u8 = 5;
+const FETCH_MIN: u8 = 6;
+const FETCH_UMAX: u8 = 7;
+const FETCH_UMIN: u8 = 8;
+const FETCH_NAND: u8 = 9;
+
+unsafe fn starts_with(text: &[u8], start: &[u8]) -> bool {
+    return text.len() >= start.len() && same_text(&text[..start.len()], start);
+}
+
+// Operation of unchecked_add, wrapping_add, exact_div, NO_OPERATION if there is none
+const NO_OPERATION: Op = Op::Return;
+
+unsafe fn operation_of(name: &[u8]) -> Op {
+    let mut i: usize = 0;
+    while name[i] != b'_' {
+        i += 1;
+        if i == name.len() { return NO_OPERATION; }
+    }
+    let first = &name[..i];
+    if !same_text(first, b"unchecked") && !same_text(first, b"wrapping") && !same_text(first, b"exact") { return NO_OPERATION; }
+    let last = &name[i + 1..];
+    if same_text(last, b"add") { return Op::Add; }
+    if same_text(last, b"sub") { return Op::Sub; }
+    if same_text(last, b"mul") { return Op::Mul; }
+    if same_text(last, b"div") { return Op::Div; }
+    if same_text(last, b"rem") { return Op::Rem; }
+    if same_text(last, b"shl") { return Op::ShiftLeft; }
+    if same_text(last, b"shr") { return Op::ShiftRight; }
+    return NO_OPERATION;
+}
+
+unsafe fn unary_of(name: &[u8]) -> Op {
+    if same_text(name, b"ctpop") { return Op::CountOnes; }
+    if starts_with(name, b"ctlz") { return Op::LeadingZeros; }
+    if starts_with(name, b"cttz") { return Op::TrailingZeros; }
+    if same_text(name, b"bswap") { return Op::SwapBytes; }
+    if same_text(name, b"bitreverse") { return Op::ReverseBits; }
+    return NO_OPERATION;
+}
+
+unsafe fn atomic_of(name: &[u8]) -> u8 {
+    if same_text(name, b"xchg") { return SWAP; }
+    if same_text(name, b"xadd") { return FETCH_ADD; }
+    if same_text(name, b"and") { return FETCH_AND; }
+    if same_text(name, b"or") { return FETCH_OR; }
+    if same_text(name, b"xor") { return FETCH_XOR; }
+    if same_text(name, b"max") { return FETCH_MAX; }
+    if same_text(name, b"min") { return FETCH_MIN; }
+    if same_text(name, b"umax") { return FETCH_UMAX; }
+    if same_text(name, b"umin") { return FETCH_UMIN; }
+    return FETCH_NAND;
+}
+
+unsafe fn new_text(text: &[u8]) -> u64 {
+    let m = new_memory(text.len() as u64 + 1, 1);
+    copy_bytes(m, text.as_ptr() as *mut u8, text.len() as u64);
+    return m as u64;
+}
+
+impl Builder {
+    unsafe fn memory_address(&mut self, to: u32, address: u64) {
+        self.emit(Op::Memory, 8, 0, to, address as u32, (address >> 32) as u32);
+    }
+
+    // to = from op n, on 8 bytes
+    unsafe fn with_number(&mut self, op: Op, flag: u8, to: u32, from: u32, n: u64) {
+        let at = self.new_number(n);
+        self.emit(op, 8, flag, to, from, at);
+    }
+
+    // Size and alignment of a value. extra is the length or the table
+    unsafe fn value_size(&mut self, kind: u32, extra: u32, size: u32, align: u32) {
+        let l = layout(kind);
+        let fixed = l.size;
+        let own_align = l.align;
+        self.number(align, own_align, 8);
+        let what = extra_of(kind);
+        let x = type_(kind);
+        if what == THIN {
+            self.number(size, fixed, 8);
+            return;
+        }
+        if x.is == Is::Dyn {
+            self.table_word(extra, TABLE_SIZE_WORD, size);
+            self.table_word(extra, TABLE_ALIGN_WORD, align);
+            return;
+        }
+        if x.is == Is::Slice || is_primitive(kind, K_STR) {
+            let one = if x.is == Is::Slice { layout(part(kind, 0)).size } else { 1 };
+            self.with_number(Op::Mul, 0, size, extra, one);
+            return;
+        }
+        // Struct: the last field starts after the others, with its own alignment
+        let count = shape_of(kind, 0).count;
+        let last = field_kind(kind, 0, count - 1);
+        let last_size = self.space(8, 8);
+        let last_align = self.space(8, 8);
+        self.value_size(last, extra, last_size, last_align);
+        let is_less = self.space(1, 1);
+        let end = self.new_label();
+        self.emit(Op::Less, 8, 0, is_less, align, last_align);
+        self.jump_if_zero(is_less, end);
+        self.copy(align, last_align, 8);
+        self.label(end);
+        self.number(size, self.end_before_last(kind), 8);
+        self.round_to(size, last_align);
+        self.emit(Op::Add, 8, 0, size, size, last_size);
+        self.round_to(size, align);
+    }
+
+    // First byte that is free for the last field of a struct
+    unsafe fn end_before_last(&self, kind: u32) -> u64 {
+        let count = shape_of(kind, 0).count;
+        let mut end: u64 = 0;
+        let mut i: u32 = 0;
+        while i + 1 < count {
+            let one = field_offset(kind, 0, i) + layout(field_kind(kind, 0, i)).size;
+            if one > end { end = one; }
+            i += 1;
+        }
+        return end;
+    }
+
+    // at = the next multiple of the number in align
+    unsafe fn round_to(&mut self, at: u32, align: u32) {
+        let mask = self.space(8, 8);
+        self.with_number(Op::Sub, 0, mask, align, 1);
+        self.emit(Op::Add, 8, 0, at, at, mask);
+        self.emit(Op::Not, 8, 0, mask, mask, 0);
+        self.emit(Op::And, 8, 0, at, at, mask);
+    }
+
+    // The largest number of a type, or the smallest one if the sign bit of from is set
+    unsafe fn limit(&mut self, to: u32, from: u32, size: u64) {
+        let count = self.space(16, 16);
+        let largest = self.space(16, 16);
+        self.number(count, size * 8 - 1, 16);
+        self.emit(Op::ShiftRight, size, WITH_SIGN, to, from, count);
+        self.number(largest, 0, 16);
+        self.emit(Op::Not, size, 0, largest, largest, 0);
+        let one = self.space(16, 16);
+        self.number(one, 1, 16);
+        self.emit(Op::ShiftRight, size, 0, largest, largest, one);
+        self.emit(Op::Xor, size, 0, to, to, largest);
+    }
+
+    unsafe fn intrinsic(&mut self, f: u32, arguments: u32, start: usize, to: u32, result: u32) {
+        let name = name_text(tree(f).value);
+        let count = (ARGUMENTS_COUNT - start) / 2;
+        let x = if count > 0 { ARGUMENTS[start] } else { 0 };
+        let y = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
+        let z = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
+        let t = if type_(arguments).count > 0 { part(arguments, 0) } else { UNIT };
+        if same_text(name, b"const_eval_select") {
+            self.select_code(start, to, result);
+            return;
+        }
+        if same_text(name, b"catch_unwind") {
+            // A panic stops the program
+            let own = x;
+            let callee = new_place(false, own, ARGUMENTS[start + 1]);
+            let data_kind = ARGUMENTS[start + 3];
+            ARGUMENTS_COUNT = start;
+            push_argument(y, data_kind);
+            let nothing = self.space(0, 1);
+            self.call_place(&callee, start, nothing, UNIT);
+            self.number(to, 0, 1);
+            return;
+        }
+        ARGUMENTS_COUNT = start;
+        let operation = operation_of(name);
+        if operation != NO_OPERATION {
+            let mut count_at = y;
+            if operation == Op::ShiftLeft || operation == Op::ShiftRight {
+                count_at = self.space(16, 16);
+                self.number(count_at, 0, 16);
+                self.copy(count_at, y, 1);
+            }
+            self.emit(operation, layout(t).size, flag_of(t), to, x, count_at);
+            return;
+        }
+        let unary = unary_of(name);
+        if unary != NO_OPERATION {
+            self.emit(unary, layout(t).size, 0, to, x, 0);
+            return;
+        }
+        if starts_with(name, b"atomic_") {
+            self.atomic(&name[7..], t, x, y, z, to, result);
+            return;
+        }
+        if self.memory_intrinsic(name, t, x, y, z, to, result) || self.type_intrinsic(name, t, x, y, to, result) || self.number_intrinsic(name, t, x, y, to, result) { return; }
+        if tree(child(f, 5)).kind == Node::Block {
+            // The arguments are still there
+            ARGUMENTS_COUNT = start + count * 2;
+            self.call_instance(instance(PLAIN, f, arguments), start, to, result);
+            return;
+        }
+        self.stop_here(name);
+    }
+
+    // const_eval_select((a, b), in_constant, in_program)
+    unsafe fn select_code(&mut self, start: usize, to: u32, result: u32) {
+        let tuple = ARGUMENTS[start];
+        let tuple_kind = ARGUMENTS[start + 1];
+        let constant = new_place(false, ARGUMENTS[start + 2], ARGUMENTS[start + 3]);
+        let normal_one = new_place(false, ARGUMENTS[start + 4], ARGUMENTS[start + 5]);
+        ARGUMENTS_COUNT = start;
+        let is_constant = self.space(1, 1);
+        let other = self.new_label();
+        let end = self.new_label();
+        self.emit(Op::IsConstant, 1, 0, is_constant, 0, 0);
+        self.jump_if_zero(is_constant, other);
+        self.push_tuple(tuple, tuple_kind);
+        self.call_place(&constant, start, to, result);
+        self.jump(end);
+        self.label(other);
+        self.push_tuple(tuple, tuple_kind);
+        self.call_place(&normal_one, start, to, result);
+        self.label(end);
+    }
+
+    unsafe fn atomic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) {
+        let size = layout(t).size;
+        if same_text(name, b"load") {
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit(Op::Load, 0, 0, to, x, size as u32);
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+        } else if same_text(name, b"store") {
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit(Op::Store, 0, 0, x, y, size as u32);
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+        } else if same_text(name, b"fence") || same_text(name, b"singlethreadfence") {
+            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+        } else if starts_with(name, b"cxchg") {
+            // The old value and the new one, side by side
+            let both = self.space(size * 2, size);
+            self.copy(both, y, size);
+            self.copy(both + size as u32, z, size);
+            let old = to + field_offset(result, 0, 0) as u32;
+            self.emit(Op::CompareExchange, size, 0, old, x, both);
+            self.emit(Op::Equal, size, 0, to + field_offset(result, 0, 1) as u32, old, both);
+        } else if same_text(name, b"xsub") {
+            let value = self.space(size, size);
+            self.emit(Op::Negate, size, 0, value, y, 0);
+            self.emit(Op::Atomic, size, FETCH_ADD, to, x, value);
+        } else {
+            self.emit(Op::Atomic, size, atomic_of(name), to, x, y);
+        }
+    }
+
+    // Each of the next functions says if it knows the name
+
+    unsafe fn memory_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) -> bool {
+        if same_text(name, b"read_via_copy") || same_text(name, b"volatile_load") || same_text(name, b"unaligned_volatile_load") {
+            let p = new_place(true, x, t);
+            self.load(&p, to);
+            return true;
+        }
+        if same_text(name, b"write_via_move") || same_text(name, b"volatile_store") || same_text(name, b"unaligned_volatile_store") || same_text(name, b"nontemporal_store") {
+            let p = new_place(true, x, t);
+            self.store(&p, y);
+            return true;
+        }
+        if same_text(name, b"copy") || same_text(name, b"copy_nonoverlapping") {
+            let bytes = self.space(8, 8);
+            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
+            self.emit(Op::CopyMemory, 0, 0, y, x, bytes);
+            return true;
+        }
+        if same_text(name, b"volatile_copy_memory") || same_text(name, b"volatile_copy_nonoverlapping_memory") {
+            let bytes = self.space(8, 8);
+            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
+            self.emit(Op::CopyMemory, 0, 0, x, y, bytes);
+            return true;
+        }
+        if same_text(name, b"write_bytes") || same_text(name, b"volatile_set_memory") {
+            let bytes = self.space(8, 8);
+            self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
+            self.emit(Op::SetMemory, 0, 0, x, y, bytes);
+            return true;
+        }
+        if same_text(name, b"compare_bytes") {
+            let both = self.space(16, 8);
+            self.copy(both, x, 8);
+            self.copy(both + 8, y, 8);
+            self.emit(Op::CompareMemory, 0, 0, to, both, z);
+            return true;
+        }
+        if same_text(name, b"raw_eq") {
+            let both = self.space(16, 8);
+            self.copy(both, x, 8);
+            self.copy(both + 8, y, 8);
+            let size = self.new_number(layout(t).size);
+            let answer = self.space(4, 4);
+            let zero = self.space(4, 4);
+            self.emit(Op::CompareMemory, 0, 0, answer, both, size);
+            self.number(zero, 0, 4);
+            self.emit(Op::Equal, 4, 0, to, answer, zero);
+            return true;
+        }
+        if same_text(name, b"offset") || same_text(name, b"arith_offset") {
+            let one = if same_text(name, b"offset") { part(t, 0) } else { t };
+            let bytes = self.space(8, 8);
+            self.with_number(Op::Mul, 0, bytes, y, layout(one).size);
+            self.emit(Op::Add, 8, 0, to, x, bytes);
+            return true;
+        }
+        if same_text(name, b"slice_get_unchecked") {
+            let bytes = self.space(8, 8);
+            self.with_number(Op::Mul, 0, bytes, y, layout(part(result, 0)).size);
+            self.emit(Op::Add, 8, 0, to, x, bytes);
+            return true;
+        }
+        if same_text(name, b"ptr_offset_from") || same_text(name, b"ptr_offset_from_unsigned") {
+            self.emit(Op::Sub, 8, 0, to, x, y);
+            self.with_number(Op::Div, WITH_SIGN, to, to, layout(t).size);
+            return true;
+        }
+        if same_text(name, b"ptr_mask") {
+            self.emit(Op::And, 8, 0, to, x, y);
+            return true;
+        }
+        if same_text(name, b"aggregate_raw_ptr") {
+            self.copy(to, x, 8);
+            if extra_of(part(result, 0)) != THIN { self.copy(to + 8, y, 8); }
+            return true;
+        }
+        if same_text(name, b"ptr_metadata") {
+            if extra_of(t) != THIN { self.copy(to, x + 8, 8); }
+            return true;
+        }
+        if same_text(name, b"transmute") || same_text(name, b"transmute_unchecked") || same_text(name, b"black_box") {
+            let size = layout(result).size;
+            if layout(t).size != size { self.stop_here(b"transmute with two sizes"); } else { self.copy(to, x, size); }
+            return true;
+        }
+        if same_text(name, b"drop_glue") {
+            let p = Slot { is_address: true, at: x, offset: 0, extra: x + 8, kind: t, path: 0, is_virtual: false };
+            self.drop_place(&p);
+            return true;
+        }
+        if same_text(name, b"forget") || same_text(name, b"assert_inhabited") || same_text(name, b"assert_zero_valid") || same_text(name, b"assert_mem_uninitialized_valid") { return true; }
+        if same_text(name, b"abort") || same_text(name, b"unreachable") || same_text(name, b"breakpoint") {
+            self.stop_here(name);
+            return true;
+        }
+        return false;
+    }
+
+    unsafe fn type_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, to: u32, result: u32) -> bool {
+        if same_text(name, b"size_of") || same_text(name, b"align_of") {
+            let l = layout(t);
+            let n = if same_text(name, b"size_of") { l.size } else { l.align };
+            self.number(to, n, 8);
+            return true;
+        }
+        if same_text(name, b"size_of_val") {
+            let other = self.space(8, 8);
+            self.value_size(t, x + 8, to, other);
+            return true;
+        }
+        if same_text(name, b"align_of_val") {
+            let other = self.space(8, 8);
+            self.value_size(t, x + 8, other, to);
+            return true;
+        }
+        if same_text(name, b"vtable_size") || same_text(name, b"vtable_align") {
+            self.table_word(x, if same_text(name, b"vtable_size") { TABLE_SIZE_WORD } else { TABLE_ALIGN_WORD }, to);
+            return true;
+        }
+        if same_text(name, b"needs_drop") {
+            self.number(to, needs_drop(t) as u64, 1);
+            return true;
+        }
+        if same_text(name, b"variant_count") {
+            self.number(to, layout(t).count as u64, 8);
+            return true;
+        }
+        if same_text(name, b"discriminant_value") {
+            let p = new_place(true, x, t);
+            let at = self.space(8, 8);
+            self.read_discriminant(&p, at);
+            self.copy(to, at, layout(result).size);
+            return true;
+        }
+        if same_text(name, b"offset_of") {
+            // The numbers are values, but the types are known
+            self.stop_here(name);
+            return true;
+        }
+        if same_text(name, b"type_id") {
+            self.number(to, t as u64 * 0x9E3779B97F4A7C15, 8);
+            self.number(to + 8, t as u64, 8);
+            return true;
+        }
+        if same_text(name, b"type_name") {
+            let start = OUTPUT_SIZE;
+            if start + 0x1000 > OUTPUT.len() { flush(); }
+            let first = OUTPUT_SIZE;
+            put_type(t);
+            let text = &OUTPUT[first..OUTPUT_SIZE];
+            self.memory_address(to, new_text(text));
+            self.number(to + 8, text.len() as u64, 8);
+            OUTPUT_SIZE = first;
+            return true;
+        }
+        if same_text(name, b"caller_location") {
+            // Slot of the function that asks
+            let kind = part(result, 0);
+            let m = new_memory(layout(kind).size, 8);
+            let file = (*FILES.add(token(tree(self.item).token as usize).file as usize)).path;
+            let size = length(file);
+            let name_at = m.add(field_offset(kind, 0, field_number(kind, name_number(b"filename"))) as usize);
+            write_number(name_at, file as u64, 8);
+            write_number(name_at.add(8), size as u64, 8);
+            self.memory_address(to, m as u64);
+            return true;
+        }
+        return false;
+    }
+
+    unsafe fn number_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, to: u32, result: u32) -> bool {
+        let is_add = starts_with(name, b"add_") || same_text(name, b"saturating_add");
+        if same_text(name, b"add_with_overflow") || same_text(name, b"sub_with_overflow") || same_text(name, b"mul_with_overflow") {
+            let is_sub = starts_with(name, b"sub_");
+            let size = layout(t).size;
+            self.emit(if is_add { Op::Add } else if is_sub { Op::Sub } else { Op::Mul }, size, flag_of(t), to + field_offset(result, 0, 0) as u32, x, y);
+            self.emit(if is_add { Op::AddOverflow } else if is_sub { Op::SubOverflow } else { Op::MulOverflow }, size, flag_of(t), to + field_offset(result, 0, 1) as u32, x, y);
+            return true;
+        }
+        if starts_with(name, b"saturating_") {
+            let size = layout(t).size;
+            let flag = flag_of(t);
+            let is_over = self.space(1, 1);
+            let end = self.new_label();
+            self.emit(if is_add { Op::Add } else { Op::Sub }, size, flag, to, x, y);
+            self.emit(if is_add { Op::AddOverflow } else { Op::SubOverflow }, size, flag, is_over, x, y);
+            self.jump_if_zero(is_over, end);
+            if flag == WITH_SIGN { self.limit(to, x, size); } else {
+                self.number(to, 0, size);
+                if is_add { self.emit(Op::Not, size, 0, to, to, 0); }
+            }
+            self.label(end);
+            return true;
+        }
+        if same_text(name, b"three_way_compare") {
+            let is_less = self.space(1, 1);
+            let is_more = self.space(1, 1);
+            self.emit(Op::Less, layout(t).size, flag_of(t), is_less, x, y);
+            self.emit(Op::Less, layout(t).size, flag_of(t), is_more, y, x);
+            self.emit(Op::Sub, 1, 0, to, is_more, is_less);
+            return true;
+        }
+        let mut code = NO_OPERATION;
+        if starts_with(name, b"fadd_") { code = Op::Add; }
+        if starts_with(name, b"fsub_") { code = Op::Sub; }
+        if starts_with(name, b"fmul_") { code = Op::Mul; }
+        if starts_with(name, b"fdiv_") { code = Op::Div; }
+        if starts_with(name, b"frem_") { code = Op::Rem; }
+        if code != NO_OPERATION {
+            self.emit(code, layout(t).size, WITH_FLOAT, to, x, y);
+            return true;
+        }
+        if same_text(name, b"float_to_int_unchecked") {
+            self.emit(Op::Convert, layout(t).size, WITH_FLOAT, to, x, layout(result).size as u32 | if flag_of(result) == WITH_SIGN { TO_SIGNED } else { 0 });
+            return true;
+        }
+        return false;
+    }
+}

@@ -528,3 +528,25 @@ unsafe fn put_values() {
         i += 1;
     }
 }
+
+// Size and alignment of the type X = ... of the last crate
+unsafe fn put_sizes() {
+    collect_impls();
+    find_core();
+    init_lower();
+    let mut b = *INSIDE.add(crate_(CRATES_COUNT).root as usize);
+    while b != 0 {
+        let x = &*BINDINGS.add(b as usize);
+        let d = definition(x.definition);
+        if d.kind == Def::TypeAlias {
+            let l = layout(concrete(type_from(child(d.tree, 3), d.tree), UNIT));
+            put(name_text(d.name));
+            put(b" ");
+            put_number(l.size);
+            put(b" ");
+            put_number(l.align);
+            put(b"\n");
+        }
+        b = x.after;
+    }
+}

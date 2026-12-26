@@ -214,9 +214,11 @@ const K_BUILTIN: u32 = 200;
 const K_TYPE_ASCRIBE: u32 = 201;
 const K_UNSTABLE: u32 = 202;
 const K_FEATURE: u32 = 203;
+const K_ALIGN: u32 = 204;
+const K_RUSTC_INTRINSIC: u32 = 205;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 203] = [
+    let words: [&[u8]; 205] = [
         b"_", b"as", b"break", b"const", b"continue", b"crate", b"else", b"enum",
         b"extern", b"false", b"fn", b"for", b"if", b"impl", b"in", b"let", b"loop",
         b"match", b"mod", b"move", b"mut", b"pub", b"ref", b"return", b"self", b"Self",
@@ -246,7 +248,7 @@ unsafe fn init_names() {
         b"lateout", b"inout", b"inlateout", b"sym", b"label", b"options", b"clobber_abi",
         b"field_of", b"format_args_nl", b"ConstParamTy", b"repr", b"packed",
         b"local_inner_macros", b"unsafe_binder", b"builtin", b"type_ascribe", b"unstable",
-        b"feature",
+        b"feature", b"align", b"rustc_intrinsic",
     ];
     let mut i: usize = 0;
     while i < words.len() {

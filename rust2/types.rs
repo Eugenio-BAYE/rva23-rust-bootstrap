@@ -69,6 +69,8 @@ struct Type {
 const HAS_PARAMETER: u32 = 1;
 const HAS_VARIABLE: u32 = 2;
 const HAS_PROJECTION: u32 = 4;
+// impl Trait, or a constant that is not computed
+const HAS_HIDDEN: u32 = 8;
 
 const UNKNOWN: u32 = 1;
 const NEVER: u32 = 2;
@@ -94,6 +96,9 @@ static mut FUNCTIONS_COUNT: u32 = 0;
 static mut CONSTANTS: *mut u32 = 0 as *mut u32;
 static mut CONSTANTS_COUNT: u32 = 0;
 
+// Item around, by tree of a closure or of a constant in a type
+static mut VALUE_ITEMS: *mut u32 = 0 as *mut u32;
+
 unsafe fn init_types() {
     KNOWN_TYPES = reserve() as *mut Type;
     TYPE_FIRST = reserve() as *mut u32;
@@ -102,6 +107,7 @@ unsafe fn init_types() {
     IMPL_TREES = reserve() as *mut u32;
     FUNCTIONS = reserve() as *mut u32;
     CONSTANTS = reserve() as *mut u32;
+    VALUE_ITEMS = reserve() as *mut u32;
     new_type(Is::Unknown, 0, 0, 0);
     new_type(Is::Never, 0, 0, 0);
     new_type(Is::Tuple, 0, 0, 0);
@@ -129,6 +135,7 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
         Is::Parameter => HAS_PARAMETER,
         Is::Variable => HAS_VARIABLE,
         Is::Projection => HAS_PROJECTION,
+        Is::Opaque | Is::Computation => HAS_HIDDEN,
         _ => 0,
     };
     while i < STACK_COUNT {
@@ -876,6 +883,7 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
     }
     let start = STACK_COUNT;
     push_own_parameters(item);
+    *VALUE_ITEMS.add(v as usize) = item;
     return new_type(Is::Computation, v, 0, start);
 }
 

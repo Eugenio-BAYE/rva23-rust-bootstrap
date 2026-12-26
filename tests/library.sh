@@ -5,7 +5,9 @@
 # Compare rust2 with rustc on the crates of the standard library for RVA23:
 # the source after the macros, what each name means, the types of the functions,
 # or the types of all the values and patterns.
+# With programs, it compares the results of the programs in tests/programs.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
+#        tests/library.sh programs rust2 [program...]
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -87,6 +89,25 @@ compare_trees() {
 compare_names() { compare_trees "$1" hir-tree; }
 compare_types() { compare_trees "$1" thir-tree; }
 compare_values() { compare_trees "$1" thir-tree; }
+
+# Result of the function test of a program
+run_program() {
+    local file=$root/tests/programs/$1.rs last=core
+    ! grep -q '^extern crate alloc' "$file" || last=alloc
+    { describe $last; echo "crate program 2021 $file"; echo "use core"; [ $last = core ] || echo "use alloc"; } > "$1.txt"
+    { grep -v '^#!\[no_std\]' "$file"; echo 'fn main() { println!("{}", test()); }'; } > "$1.rs"
+    rustc -A warnings --edition 2021 -C overflow-checks=off -o "$1.rustc" "$1.rs" && "./$1.rustc" > "$1.expected" || return 1
+    timeout 60 qemu-riscv64 "$rust2" run "$1.txt" > "$1.found" 2>&1
+    cmp -s "$1.found" "$1.expected" && echo "same $1" || { echo "WRONG $1: $(tail -c 300 "$1.found")"; return 1; }
+}
+
+if [ "$what" = programs ]; then
+    [ -f "$root/tests/programs/$1.rs" ] || set -- $(cd "$root/tests/programs" && ls | sed 's/\.rs$//')
+    export -f run_program describe
+    export root rust2 list target
+    printf '%s\n' "$@" | xargs -P 8 -I{} bash -c 'run_program {}'
+    exit
+fi
 
 [ "$what" = macros ] || rustc -O --edition 2024 -o compare "$root/tests/${what/values/types}.rs" || exit 1
 last=$(cut -d' ' -f1 "$list" | grep -xF "$(printf '%s\n' "$@")" | tail -1)

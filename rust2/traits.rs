@@ -737,9 +737,17 @@ unsafe fn is_core_trait(d: u32) -> bool {
     return crate_(definition(d).owner).name == K_CORE;
 }
 
+static mut FREEZE_TRAIT: u32 = 0;
+// Turn of the facts when there are no parameters
+static mut CONCRETE_TURN: u32 = 0;
+
 unsafe fn solve_special(of: u32, t: u32) -> u32 {
     let d = type_(of).a;
-    if tree(definition(d).tree).flags & FLAG_AUTO != 0 { return YES; }
+    if tree(definition(d).tree).flags & FLAG_AUTO != 0 {
+        // A parameter has only what the conditions say
+        if type_(t).is == Is::Parameter { return NO; }
+        return if d == FREEZE_TRAIT && FACTS_TURN == CONCRETE_TURN && layout(t).has_cell { NO } else { YES };
+    }
     if !is_core_trait(d) { return MAYBE; }
     let name = definition(d).name;
     let is = type_(t).is;

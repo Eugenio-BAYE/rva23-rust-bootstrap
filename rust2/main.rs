@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// Commands. For now, only the ones that test the lexer:
+// Commands. For now, only the ones for the tests:
 //   rust2 tokens file...   write each token: kind, start, end, and its value
 //   rust2 hash file...     write one number for each file, made from its tokens
 //   rust2 tree edition file...   write each part of the tree, with the names of rustc
 //   rust2 shape edition file     write the tree without places
 //   rust2 expand program         write the tree of the last crate after its macros
+//   rust2 run program            write the result of the function test of the last crate
 
 fn kind_letter(kind: Kind) -> u8 {
     match kind {
@@ -141,6 +142,18 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if same_text(command, b"types") {
         load_program(*argv.add(2), true);
         put_signatures();
+        flush();
+        return 0;
+    }
+    if same_text(command, b"sizes") {
+        load_program(*argv.add(2), true);
+        put_sizes();
+        flush();
+        return 0;
+    }
+    if same_text(command, b"run") {
+        load_program(*argv.add(2), true);
+        put_run();
         flush();
         return 0;
     }

@@ -42,7 +42,17 @@ const CORE_COUNT: usize = 41;
 
 static mut CORE: [u32; 41] = [0; 41];
 
+unsafe fn core_item(module: &[u8], name: &[u8]) -> u32 {
+    let m = find_binding(crate_(find_crate(K_CORE)).root, TYPES, name_number(module));
+    let b = find_binding((*BINDINGS.add(m as usize)).definition, TYPES, name_number(name));
+    return (*BINDINGS.add(b as usize)).definition;
+}
+
 unsafe fn find_core() {
+    COPY_TRAIT = core_item(b"marker", b"Copy");
+    FREEZE_TRAIT = core_item(b"marker", b"Freeze");
+    FN_TRAIT = core_item(b"ops", b"Fn");
+    FN_MUT_TRAIT = core_item(b"ops", b"FnMut");
     let names: [&[u8]; 41] = [
         b"Add", b"Sub", b"Mul", b"Div", b"Rem", b"BitAnd", b"BitOr", b"BitXor", b"Shl", b"Shr",
         b"AddAssign", b"SubAssign", b"MulAssign", b"DivAssign", b"RemAssign", b"BitAndAssign",
@@ -51,13 +61,10 @@ unsafe fn find_core() {
         b"RangeToInclusive", b"Try", b"FromResidual", b"FnOnce", b"PartialEq", b"PartialOrd",
         b"Iterator", b"IntoIterator", b"Arguments", b"CStr", b"Future", b"IntoFuture",
     ];
-    let c = find_crate(K_CORE);
     let mut i: usize = 0;
     while i < CORE_COUNT {
         let module: &[u8] = if i <= C_FN_ONCE { b"ops" } else if i <= C_PARTIAL_ORD { b"cmp" } else if i <= C_INTO_ITERATOR { b"iter" } else if i == C_ARGUMENTS { b"fmt" } else if i == C_CSTR { b"ffi" } else { b"future" };
-        let m = find_binding(crate_(c).root, TYPES, name_number(module));
-        let b = find_binding((*BINDINGS.add(m as usize)).definition, TYPES, name_number(names[i]));
-        CORE[i] = (*BINDINGS.add(b as usize)).definition;
+        CORE[i] = core_item(module, names[i]);
         i += 1;
     }
 }
@@ -97,7 +104,9 @@ unsafe fn add_members(list: u32, owner: u32) {
 static mut TREE_TYPES: *mut u32 = 0 as *mut u32;
 // Type of the variable of a PatternName or of a SelfParameter
 static mut VARIABLE_TYPES: *mut u32 = 0 as *mut u32;
-// The FunctionItem that a method call or an operator calls, 0 for a simple operator
+// What a tree uses. For a method call it is the FunctionItem, and for a path it is one
+// too: the function, the constant or the Constructor with its arguments. For the value
+// or the pattern of a struct, it is the tree of the Fields
 static mut CALLS: *mut u32 = 0 as *mut u32;
 
 // What happens to a value before its use, in this order. In a pattern, DEREFS and BORROW
@@ -154,7 +163,7 @@ unsafe fn find_steps(v: u32, from: u32, to: u32) -> bool {
     let a = known_all(normal(known_all(from)));
     let b = known_all(normal(known_all(to)));
     // The last arguments of a C function can have any type
-    if a == b || a == NEVER || type_(b).is == Is::Variable { return true; }
+    if a == b || a == NEVER || b == UNKNOWN || type_(b).is == Is::Variable { return true; }
     let x = type_(a);
     let y = type_(b);
     let is_reference = y.is == Is::Reference || y.is == Is::Pointer;
@@ -235,6 +244,9 @@ unsafe fn init_infer() {
     TREE_TYPES = reserve() as *mut u32;
     VARIABLE_TYPES = reserve() as *mut u32;
     CALLS = reserve() as *mut u32;
+    init_captures();
+    VARIABLE_CLOSURE = reserve() as *mut u32;
+    CLOSURE_OUTSIDE = reserve() as *mut u32;
     LOOPS = reserve() as *mut AnyLoop;
     DEREFS = reserve();
     BORROW = reserve() as *mut u32;
@@ -367,6 +379,14 @@ unsafe fn is_primitive(t: u32, name: u32) -> bool {
 
 unsafe fn has_size(t: u32) -> bool {
     return type_(t).is != Is::Slice && type_(t).is != Is::Dyn && !is_primitive(t, K_STR);
+}
+
+// Type of the last field, inside the structs
+unsafe fn last_part(t: u32) -> u32 {
+    let k = known(t);
+    if type_(k).is != Is::Named || definition(type_(k).a).kind != Def::Struct { return k; }
+    let f = tree(child(type_tree(k), 3)).last;
+    return if f == 0 { k } else { last_part(replace(type_from(child(f, 1), type_tree(k)), k)) };
 }
 
 // The type that * gives, or 0
@@ -555,7 +575,7 @@ impl Body {
         match x.kind {
             Node::Paren => return self.value(x.first, want),
             Node::Literal => return self.literal_type(x.value, want),
-            Node::ValuePath => return self.path_value(v),
+            Node::ValuePath => return self.path_use(v, v),
             Node::Binary => return self.binary(v, want),
             Node::Assign => {
                 if tree(x.first).kind == Node::AnyPlace {
@@ -579,7 +599,7 @@ impl Body {
                 if k != 0 && (type_(k).is == Is::Reference || type_(k).is == Is::Pointer) {
                     inside = known(part(k, 0));
                     // &[1, 2] can become a slice
-                    if type_(inside).is == Is::Dyn && tree(x.first).kind != Node::Closure { inside = 0; }
+                    if type_(inside).is == Is::Dyn && tree(x.first).kind != Node::Closure || type_(inside).is == Is::Named && !has_size(last_part(inside)) { inside = 0; }
                 }
                 let t = self.value(x.first, inside);
                 return type_of(if x.flags & FLAG_RAW != 0 { Is::Pointer } else { Is::Reference }, x.flags & FLAG_MUT, t);
@@ -1034,7 +1054,6 @@ impl Body {
             return UNIT;
         }
         let of = use_of(CORE[n + first], left, k);
-        *CALLS.add(v as usize) = of;
         if first != C_ADD {
             wait(of, 0);
             return UNIT;
@@ -1047,13 +1066,11 @@ impl Body {
         if c == b'*' {
             let t = solid(self.value(tree(v).first, 0));
             if type_(t).is == Is::Pointer || type_(t).is == Is::Reference { return part(t, 0); }
-            *CALLS.add(v as usize) = use_of(CORE[C_DEREF], t, 0);
             return name_type(C_DEREF, b"Target", t, 0);
         }
         let t = solid(self.value(tree(v).first, want));
         if is_numeric(t) || is_primitive(t, K_BOOL) || t == NEVER { return t; }
         let n = if c == b'!' { C_NOT } else { C_NEG };
-        *CALLS.add(v as usize) = use_of(CORE[n], t, 0);
         return name_type(n, b"Output", t, 0);
     }
 
@@ -1107,7 +1124,6 @@ impl Body {
             if answer == NO { go_back(before); }
             if answer != NO && type_(t).is != Is::Reference {
                 *DEREFS.add(tree(v).first as usize) = steps as u8;
-                *CALLS.add(v as usize) = of;
                 return name_type(C_INDEX, b"Output", t, i);
             }
             go_back(before);
@@ -1218,6 +1234,7 @@ impl Body {
     unsafe fn struct_value(&mut self, v: u32, want: u32) -> u32 {
         let path = tree(v).first;
         let fields = self.struct_path(path);
+        *CALLS.add(v as usize) = fields;
         let t = STRUCT_TYPE;
         if want != 0 {
             let before = TRAIL_COUNT;
@@ -1244,6 +1261,8 @@ impl Body {
     // Closures
 
     unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
+        HAS_CLOSURE = true;
+        *VALUE_ITEMS.add(v as usize) = self.item;
         let parameters = child(v, 1);
         let written = child(v, 2);
         let body = child(v, 3);
@@ -1474,6 +1493,14 @@ impl Body {
         return t;
     }
 
+    // Type of a path, and note in the tree user what it is
+    unsafe fn path_use(&mut self, v: u32, user: u32) -> u32 {
+        PATH_USE = 0;
+        let t = self.path_value(v);
+        *CALLS.add(user as usize) = PATH_USE;
+        return t;
+    }
+
     unsafe fn path_value(&mut self, v: u32) -> u32 {
         let p = tree(v).first;
         let x = tree(p);
@@ -1544,7 +1571,10 @@ impl Body {
         let d = definition(x.other);
         match d.kind {
             Def::Function => return if type_or_extern(d.tree) { self.function_type(d.tree, 0, segment) } else { new_variable(ANY) },
-            Def::Constant => return settle(type_from(child(d.tree, 2), d.tree)),
+            Def::Constant => {
+                PATH_USE = simple_type(Is::FunctionItem, d.tree, 0);
+                return settle(type_from(child(d.tree, 2), d.tree));
+            }
             Def::Static => return settle(type_from(child(d.tree, 1), d.tree)),
             Def::Constructor => {
                 let parent = definition(d.parent);
@@ -1591,16 +1621,19 @@ impl Body {
 
     unsafe fn constructor_value(&self, d: u32, t: u32) -> u32 {
         if d == 0 { return t; }
-        if tree(variant_fields(definition(d).tree)).flags & FLAG_PAREN == 0 { return t; }
         let start = STACK_COUNT;
         push_parts(t);
-        return new_type(Is::FunctionItem, d, 1, start);
+        PATH_USE = new_type(Is::FunctionItem, d, 1, start);
+        return if tree(variant_fields(definition(d).tree)).flags & FLAG_PAREN == 0 { t } else { PATH_USE };
     }
 
     // Function or constant of an impl or of a trait
     unsafe fn member_type(&self, m: u32, outside: u32, segment: u32) -> u32 {
         if tree(m).kind == Node::Function { return self.function_type(m, outside, segment); }
         self.add_waits(m, outside);
+        let start = STACK_COUNT;
+        push_parts(outside);
+        PATH_USE = new_type(Is::FunctionItem, m, 0, start);
         return settle(replace(type_from(child(m, 2), m), outside));
     }
 
@@ -1837,7 +1870,7 @@ impl Body {
                 let v = new_tree(Node::ValuePath, x.start);
                 tree(v).first = x.first;
                 tree(v).other = x.other;
-                unify(self.path_value(v), t);
+                unify(self.path_use(v, p), t);
             }
             Node::PatternValue => {
                 let found = self.value(x.first, t);
@@ -1892,6 +1925,7 @@ impl Body {
                     ERRORS += 1;
                     return;
                 }
+                *CALLS.add(p as usize) = fields;
                 self.pattern_fields(p, fields, own, m);
             }
             Node::PatternBox => {
@@ -2021,6 +2055,7 @@ const BY_MUT: u32 = 2;
 
 // Second answers of some functions
 static mut STRUCT_TYPE: u32 = 0;
+static mut PATH_USE: u32 = 0;
 // How self changes for the method that was found
 static mut METHOD_BORROW: u32 = 0;
 static mut METHOD_CHANGE: u32 = 0;
@@ -2141,6 +2176,7 @@ unsafe fn infer_item(f: u32) {
     let constant = constant_value(f);
     let module = if constant == 0 { tree(child(f, 5)).rest } else { tree(f).other };
     enter_item(f);
+    HAS_CLOSURE = false;
     DEFINING = f;
     WAITS_START = WAITS_COUNT;
     LOOPS_COUNT = 0;
@@ -2150,6 +2186,7 @@ unsafe fn infer_item(f: u32) {
         b.value_as(constant, b.type_in(child(f, if tree(f).kind == Node::Constant { 2 } else { 1 })));
     }
     end_variables(crate_(definition(module).owner).edition);
+    find_captures(if constant == 0 { child(f, 5) } else { constant });
     DEFINING = 0;
     if ERRORS != 0 { fail_at(token(tree(f).token as usize).file, tree(f).start as usize, b"wrong types in this item"); }
 }
@@ -2164,6 +2201,36 @@ unsafe fn infer_function(f: u32, module: u32) {
         p = tree(p).next;
     }
     b.block_as(child(f, 5), result);
+}
+
+// Module of the names in a value, or 0
+unsafe fn module_inside(v: u32) -> u32 {
+    if tree(v).kind == Node::ValuePath || tree(v).kind == Node::MethodCall { return tree(v).other; }
+    let mut c = tree(v).first;
+    while c != 0 {
+        let m = module_inside(c);
+        if m != 0 { return m; }
+        c = tree(c).next;
+    }
+    return 0;
+}
+
+// Types in the value v of a type, like the length of an array
+unsafe fn infer_length(v: u32, item: u32) {
+    let mut module = module_inside(v);
+    if module == 0 { module = crate_(CRATES_COUNT).root; }
+    enter_item(item);
+    HAS_CLOSURE = false;
+    DEFINING = 0;
+    WAITS_START = WAITS_COUNT;
+    LOOPS_COUNT = 0;
+    IS_LOST = false;
+    let mut b = Body { item, module, result: 0 };
+    let t = if tree(v).kind == Node::Block { b.block(v, 0) } else { b.value(v, 0) };
+    if type_(known(t)).is == Is::Variable { unify(t, primitive(K_USIZE)); }
+    end_variables(crate_(definition(module).owner).edition);
+    find_captures(v);
+    if ERRORS != 0 { fail_at(token(tree(v).token as usize).file, tree(v).start as usize, b"wrong types in this constant"); }
 }
 
 // Give a type to the variables that nothing decided
