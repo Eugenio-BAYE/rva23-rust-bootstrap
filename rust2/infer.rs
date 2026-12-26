@@ -1223,7 +1223,53 @@ unsafe fn infer_function(function: u32, module: u32) {
         }
         parameter = tree(parameter).next;
     }
+    add_hidden_waits(result);
     body.block_as(child(function, FUNCTION_BODY), result);
+}
+
+// The value that a function gives for impl Trait must have this trait
+unsafe fn add_hidden_waits(t: u32) {
+    if !is_defining(t) {
+        let mut i: u32 = 0;
+        while i < type_(t).count {
+            add_hidden_waits(part(t, i));
+            i += 1;
+        }
+        return;
+    }
+    let hidden = hidden_type(t);
+    let mut i = CONDITIONS_COUNT;
+    add_bounds(
+        t,
+        tree(type_(t).subject).first,
+        opaque_item(type_(t).subject),
+    );
+    let end = CONDITIONS_COUNT;
+    while i < end {
+        let condition = &*CONDITIONS.add(i as usize);
+        wait(with_type(condition.left, t, hidden), condition.right);
+        if condition.right != 0 {
+            add_hidden_waits(condition.right);
+        }
+        i += 1;
+    }
+}
+
+// The type t with new_one at the places of old
+unsafe fn with_type(t: u32, old: u32, new_one: u32) -> u32 {
+    if t == old {
+        return new_one;
+    }
+    if type_(t).count == 0 {
+        return t;
+    }
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        push(with_type(part(t, i), old, new_one));
+        i += 1;
+    }
+    return new_type(type_(t).is, type_(t).subject, type_(t).detail, start);
 }
 
 // Module of the names in a value, or 0

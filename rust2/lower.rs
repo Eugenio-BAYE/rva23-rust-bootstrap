@@ -262,6 +262,62 @@ unsafe fn end_facts() {
     FACTS_TURN = CONCRETE_TURN;
 }
 
+// The type that a function gives for impl Trait
+unsafe fn real_type_of(opaque: u32) -> u32 {
+    let place = type_(opaque).subject;
+    let item = opaque_item(place);
+    let in_impl = result_in_impl(opaque, item);
+    if in_impl != 0 {
+        return in_impl;
+    }
+    need_types(item);
+    if *HIDDEN.add(place as usize) == 0 {
+        fail_type(b"unknown type for ", opaque);
+    }
+    return replace(known_all(*HIDDEN.add(place as usize)), opaque);
+}
+
+// For a function of a trait: what its impl gives there. 0 if the code is in the trait
+unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
+    let owner = outside_item(item);
+    let is_in_trait = owner != 0 && tree(owner).kind == Node::Trait;
+    if !is_in_trait {
+        return 0;
+    }
+    let resolved = RESOLVED;
+    let resolved_item = RESOLVED_ITEM;
+    let resolved_arguments = RESOLVED_ARGUMENTS;
+    let start = STACK_COUNT;
+    push_parts(opaque);
+    choose_function(new_type(Is::FunctionItem, item, 0, start));
+    let mut found: u32 = 0;
+    if RESOLVED_ITEM != item {
+        let given = concrete(written_result(RESOLVED_ITEM), RESOLVED_ARGUMENTS);
+        found = type_at_opaque(written_result(item), given, type_(opaque).subject);
+    }
+    RESOLVED = resolved;
+    RESOLVED_ITEM = resolved_item;
+    RESOLVED_ARGUMENTS = resolved_arguments;
+    return found;
+}
+
+// In Option<impl Trait> and Option<u8>, this is u8. 0 if impl Trait is not in the first type
+unsafe fn type_at_opaque(written: u32, given: u32, place: u32) -> u32 {
+    let is_here = type_(written).is == Is::Opaque && type_(written).subject == place;
+    if is_here {
+        return given;
+    }
+    let mut i: u32 = 0;
+    while i < type_(written).count && i < type_(given).count {
+        let found = type_at_opaque(part(written, i), part(given, i), place);
+        if found != 0 {
+            return found;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
 // Types without parameters
 
 // By type
@@ -295,13 +351,7 @@ unsafe fn finish(t: u32) -> u32 {
             }
             answer = finish(simpler);
         } else if type_info.is == Is::Opaque {
-            let item = opaque_item(type_info.subject);
-            need_types(item);
-            if *HIDDEN.add(type_info.subject as usize) == 0 {
-                fail_type(b"unknown type for ", rebuilt);
-            }
-            let hidden = known_all(*HIDDEN.add(type_info.subject as usize));
-            answer = finish(replace(hidden, rebuilt));
+            answer = finish(real_type_of(rebuilt));
         } else {
             answer = rebuilt;
         }
