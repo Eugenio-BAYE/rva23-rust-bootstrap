@@ -9,12 +9,46 @@ const NO_STRUCT: u32 = 1;
 // At the start of a statement, a value like if { } is complete after its }
 const STATEMENT: u32 = 2;
 
+// True if there is nothing between two symbols
+fn is_joined(a: &Token, b: &Token) -> bool {
+    return b.kind == Kind::Symbol && a.end == b.start && a.file == b.file;
+}
+
+// The longest operator that starts at a token, 0 if there is none. The one after
+// it in memory always exists, because the End token is not a symbol
+unsafe fn operator_of(t: *mut Token) -> u32 {
+    let first = &*t;
+    if first.kind != Kind::Symbol { return 0; }
+    let a = first.symbol;
+    let mut b: u8 = 0;
+    let mut c: u8 = 0;
+    let second = &*t.add(1);
+    if is_joined(first, second) {
+        b = second.symbol;
+        let third = &*t.add(2);
+        if is_joined(second, third) { c = third.symbol; }
+    }
+    if a == b && (a == b'<' || a == b'>') { return op(a, b, if c == b'=' { c } else { 0 }); }
+    if a == b'.' && b == b'.' { return op(a, b, if c == b'=' || c == b'.' { c } else { 0 }); }
+    if a == b && (a == b'&' || a == b'|' || a == b':') { return op(a, b, 0); }
+    if a == b'-' && b == b'>' || a == b'=' && b == b'>' { return op(a, b, 0); }
+    let with_equal = match a {
+        b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'&' | b'|' => b == b'=',
+        _ => false,
+    };
+    return op(a, if with_equal { b } else { 0 }, 0);
+}
+
+// The parts of a macro that the parser sees
+unsafe fn is_part(t: &Token, part: u32) -> bool {
+    return t.kind == Kind::Open && t.symbol == 0 && t.end == 1 && t.start == part;
+}
+
 struct Parser {
-    path: *mut u8,
-    text: *mut u8,
-    size: usize,
     // Next token
     at: usize,
+    // The one after the last token that was read, also if it is hidden
+    used: usize,
     // End of the last token
     last: u32,
     limits: u32,
@@ -30,30 +64,59 @@ fn op(a: u8, b: u8, c: u8) -> u32 {
     return a as u32 | (b as u32) << 8 | (c as u32) << 16;
 }
 
+fn is_hidden(t: &Token) -> bool {
+    return t.symbol == 0 && (t.kind == Kind::Open || t.kind == Kind::Close) && t.end == 0;
+}
+
+unsafe fn new_parser(first: usize, edition: u32) -> Parser {
+    let mut p = Parser { at: 0, used: first, last: 0, limits: 0, edition };
+    p.go(first);
+    return p;
+}
+
 impl Parser {
     unsafe fn fail(&self, message: &[u8]) {
-        let place = Lexer { path: self.path, text: bytes(self.text, self.size), at: self.token(0).start as usize, open: 0 };
-        place.fail(message);
+        let t = self.token(0);
+        fail_at(t.file, t.start as usize, message);
     }
 
     // Tokens
 
+    // Brackets that cannot be seen are not given to the parser, except the ones of
+    // a value or of a type
+    unsafe fn visible(&self, first: usize) -> usize {
+        let mut t = first;
+        while is_hidden(token(t)) { t += 1; }
+        return t;
+    }
+
     unsafe fn token<'a>(&self, n: usize) -> &'a mut Token {
-        return &mut *TOKENS.add(self.at + n);
+        let mut t = self.at;
+        let mut i: usize = 0;
+        while i < n && token(t).kind != Kind::End {
+            t = self.visible(t + 1);
+            i += 1;
+        }
+        return token(t);
+    }
+
+    // Go to a token
+    unsafe fn go(&mut self, t: usize) {
+        self.at = self.visible(t);
     }
 
     unsafe fn next(&mut self) {
         self.last = self.token(0).end;
-        if self.token(0).kind != Kind::End { self.at += 1; }
+        self.used = self.at + 1;
+        if self.token(0).kind != Kind::End { self.go(self.at + 1); }
     }
 
     unsafe fn character(&self, n: usize) -> u8 {
-        return *self.text.add(self.token(n).start as usize);
+        return self.token(n).symbol;
     }
 
     unsafe fn is_at(&self, n: usize, c: u8) -> bool {
-        let kind = self.token(n).kind;
-        return (kind == Kind::Symbol || kind == Kind::Open || kind == Kind::Close) && self.character(n) == c;
+        return self.token(n).symbol == c;
     }
 
     // One character. It can be the start of an operator
@@ -73,26 +136,8 @@ impl Parser {
         self.fail(&message);
     }
 
-    // The longest operator at token n, 0 if there is none
     unsafe fn operator_at(&self, n: usize) -> u32 {
-        if self.token(n).kind != Kind::Symbol { return 0; }
-        let a = self.character(n);
-        let mut b: u8 = 0;
-        let mut c: u8 = 0;
-        // The End token is always after a symbol, and it is not a symbol
-        if self.token(n + 1).kind == Kind::Symbol && self.token(n + 1).start == self.token(n).end {
-            b = self.character(n + 1);
-            if self.token(n + 2).kind == Kind::Symbol && self.token(n + 2).start == self.token(n + 1).end { c = self.character(n + 2); }
-        }
-        if a == b && (a == b'<' || a == b'>') { return op(a, b, if c == b'=' { c } else { 0 }); }
-        if a == b'.' && b == b'.' { return op(a, b, if c == b'=' || c == b'.' { c } else { 0 }); }
-        if a == b && (a == b'&' || a == b'|' || a == b':') { return op(a, b, 0); }
-        if a == b'-' && b == b'>' || a == b'=' && b == b'>' { return op(a, b, 0); }
-        let with_equal = match a {
-            b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'&' | b'|' => b == b'=',
-            _ => false,
-        };
-        return op(a, if with_equal { b } else { 0 }, 0);
+        return operator_of(self.token(n));
     }
 
     unsafe fn operator(&self) -> u32 {
@@ -157,12 +202,15 @@ impl Parser {
     // Trees
 
     unsafe fn open(&self, kind: Node) -> u32 {
-        return new_tree(kind, self.token(0).start);
+        let t = new_tree(kind, self.token(0).start);
+        tree(t).token = self.at as u32;
+        return t;
     }
 
     // The part is finished: it ends at the last token
     unsafe fn close(&self, t: u32) -> u32 {
         tree(t).end = self.last;
+        tree(t).token_end = self.used as u32;
         return t;
     }
 
@@ -178,7 +226,7 @@ impl Parser {
     unsafe fn skip_group(&mut self) -> u32 {
         if self.token(0).kind != Kind::Open { self.fail(b"( [ or { expected"); }
         let start = self.at;
-        self.at = self.token(0).value as usize;
+        self.go(self.token(0).value as usize);
         self.next();
         return start as u32;
     }
@@ -223,13 +271,40 @@ impl Parser {
     // Paths
 
     unsafe fn is_path_word_at(&self, n: usize) -> bool {
+        // $crate is a name for the parser
         if self.is_name_at(n) { return true; }
         return self.is_word_at(n, K_SELF) || self.is_word_at(n, K_SELF_TYPE) || self.is_word_at(n, K_SUPER) || self.is_word_at(n, K_CRATE);
     }
 
-    // $crate is one name, made by a macro
+    // The value or the type inside the brackets of a macro
+    unsafe fn part(&mut self) -> u32 {
+        let is_type = is_part(self.token(0), K_TY);
+        self.next();
+        let inside = if is_type { self.type_() } else { self.value() };
+        if self.token(0).kind != Kind::Close || self.token(0).symbol != 0 { self.fail(b"end of the part of a macro expected"); }
+        self.next();
+        return inside;
+    }
+
+    // $type::name, or $type alone if it is a path
+    unsafe fn part_path(&mut self, style: Style) -> u32 {
+        let q = self.open(Node::QualifiedPath);
+        let inside = self.part();
+        if self.operator() != op(b':', b':', 0) {
+            if tree(inside).kind != Node::TypePath { self.fail(b"path expected"); }
+            return tree(inside).first;
+        }
+        self.next();
+        self.next();
+        add_child(q, inside);
+        let path = self.open(Node::Path);
+        self.add_segments(path, style);
+        add_child(q, self.close(path));
+        return self.close(q);
+    }
+
     unsafe fn starts_path(&self) -> bool {
-        return self.is_path_word_at(0) || self.operator() == op(b':', b':', 0) || self.is_qualified();
+        return self.is_path_word_at(0) || is_part(self.token(0), K_TY) || self.operator() == op(b':', b':', 0) || self.is_qualified();
     }
 
     unsafe fn is_qualified(&self) -> bool {
@@ -269,6 +344,7 @@ impl Parser {
     // Path or QualifiedPath
     unsafe fn path(&mut self, style: Style) -> u32 {
         if self.is(b'<') { return self.qualified_path(style); }
+        if is_part(self.token(0), K_TY) { return self.part_path(style); }
         let path = self.open(Node::Path);
         if self.accept_operator(op(b':', b':', 0)) { tree(path).flags = FLAG_GLOBAL; }
         self.add_segments(path, style);
@@ -328,12 +404,12 @@ impl Parser {
 
     // A value where a type is also possible: number, -number or { }
     unsafe fn starts_constant(&self) -> bool {
-        return self.is_literal() || self.is(b'-') || self.is(b'{') || self.is_word(K_CONST) && self.is_at(1, b'{');
+        return self.is_literal() || is_part(self.token(0), K_EXPR) || self.is(b'-') || self.is(b'{') || self.is_word(K_CONST) && self.is_at(1, b'{');
     }
 
     unsafe fn constant_argument(&mut self) -> u32 {
         if self.is(b'-') { return self.unary(); }
-        if self.is(b'{') || self.is_word(K_CONST) { return self.primary(); }
+        if self.is(b'{') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR) { return self.primary(); }
         if self.is_literal() { return self.literal(); }
         let v = self.open(Node::ValuePath);
         add_child(v, self.path(Style::Type));
@@ -431,9 +507,15 @@ impl Parser {
         return self.is_word_at(n, K_FN);
     }
 
+    // $type::name
+    unsafe fn is_part_of_path(&self) -> bool {
+        return operator_of(TOKENS.add(self.visible(self.token(0).value as usize + 1))) == op(b':', b':', 0);
+    }
+
     unsafe fn type_without_plus(&mut self) -> u32 {
         let t = self.open(Node::TypePath);
         if self.is(b'(') { return self.tuple_type(t); }
+        if is_part(self.token(0), K_TY) && !self.is_part_of_path() { return self.part(); }
         if self.accept(b'!') {
             tree(t).kind = Node::TypeNever;
         } else if self.accept(b'*') {

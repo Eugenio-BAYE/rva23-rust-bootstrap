@@ -115,7 +115,7 @@ impl Parser {
             self.expect(b'!');
             let with_brace = self.is(b'{');
             tree(i).other = self.skip_group();
-            if !with_brace { self.expect(b';'); }
+            if !with_brace && !self.is_end() { self.expect(b';'); }
             return self.close(i);
         }
         if self.is_word(K_IMPL) && self.is_at(1, b'(') && self.is_place_word_at(2) {

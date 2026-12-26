@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// The program: a list of crates. It is described in a text file, one word and its
+// values on each line. The lines before the first crate are for all of them:
+//   option unix             like --cfg of rustc
+//   option feature=name
+//   crate name edition file
+//   use name                a crate above that this one can name
+//   env NAME=text           for env!()
+
+struct Crate {
+    name: u32,
+    edition: u32,
+    path: *mut u8,
+    // Definition of its first module
+    root: u32,
+    // Module with the names that are visible everywhere, 0 if there is none
+    prelude: u32,
+}
+
+struct Setting {
+    kind: Subject,
+    // 0 for all the crates
+    owner: u32,
+    name: u32,
+    // Name number of the text after =, 0 if there is none
+    value: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Subject { Option, Use, Env }
+
+static mut CRATES: *mut Crate = 0 as *mut Crate;
+static mut CRATES_COUNT: u32 = 0;
+static mut SETTINGS: *mut Setting = 0 as *mut Setting;
+static mut SETTINGS_COUNT: usize = 0;
+
+unsafe fn crate_<'a>(c: u32) -> &'a mut Crate {
+    return &mut *CRATES.add(c as usize);
+}
+
+unsafe fn find_crate(name: u32) -> u32 {
+    let mut c = CRATES_COUNT;
+    while c > 0 && crate_(c).name != name { c -= 1; }
+    return c;
+}
+
+// A text in TEXTS with 0 at the end, for Linux
+unsafe fn copy_path(text: &[u8]) -> *mut u8 {
+    let start = TEXTS.add(TEXTS_SIZE);
+    let mut i: usize = 0;
+    while i < text.len() {
+        add_text(text[i]);
+        i += 1;
+    }
+    add_text(0);
+    return start;
+}
+
+unsafe fn add_setting(kind: Subject, text: &[u8]) {
+    let mut i: usize = 0;
+    while i < text.len() && text[i] != b'=' { i += 1; }
+    let value = if i < text.len() { name_number(&text[i + 1..]) } else { 0 };
+    *SETTINGS.add(SETTINGS_COUNT) = Setting { kind, owner: CRATES_COUNT, name: name_number(&text[..i]), value };
+    SETTINGS_COUNT += 1;
+}
+
+// 0 if there is none, or its place + 1
+unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
+    let mut i: usize = 0;
+    while i < SETTINGS_COUNT {
+        let s = &*SETTINGS.add(i);
+        if s.kind == kind && s.name == name && (s.owner == owner || s.owner == 0) { return i + 1; }
+        i += 1;
+    }
+    return 0;
+}
+
+unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
+    let mut i: usize = 0;
+    while i < SETTINGS_COUNT {
+        let s = &*SETTINGS.add(i);
+        if s.kind == Subject::Option && s.name == name && s.value == value && (s.owner == owner || s.owner == 0) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn year(text: &[u8]) -> u32 {
+    let mut n: u32 = 0;
+    let mut i: usize = 0;
+    while i < text.len() {
+        n = n * 10 + (text[i] - b'0') as u32;
+        i += 1;
+    }
+    return n;
+}
+
+unsafe fn read_program(path: *mut u8) {
+    let text = read_file(path);
+    let mut at: usize = 0;
+    // Start and end of the words of a line. The last one goes to the end of the line
+    let mut starts: [usize; 4] = [0; 4];
+    let mut ends: [usize; 4] = [0; 4];
+    while at < text.len() {
+        let mut count: usize = 0;
+        while at < text.len() && text[at] != b'\n' {
+            if count < 4 { starts[count] = at; }
+            let is_crate = count > 0 && text[starts[0]] == b'c';
+            while at < text.len() && text[at] != b'\n' && (text[at] != b' ' || count > 0 && !is_crate) { at += 1; }
+            if count < 4 { ends[count] = at; }
+            count += 1;
+            while at < text.len() && text[at] == b' ' { at += 1; }
+        }
+        at += 1;
+        if count == 0 { continue; }
+        let word = &text[starts[0]..ends[0]];
+        if same_text(word, b"crate") && count == 4 {
+            CRATES_COUNT += 1;
+            *crate_(CRATES_COUNT) = Crate { name: name_number(&text[starts[1]..ends[1]]), edition: year(&text[starts[2]..ends[2]]), path: copy_path(&text[starts[3]..ends[3]]), root: 0, prelude: 0 };
+        } else if count != 2 {
+            stop(b"wrong line in the description of the program");
+        } else if same_text(word, b"option") {
+            add_setting(Subject::Option, &text[starts[1]..ends[1]]);
+        } else if same_text(word, b"use") {
+            add_setting(Subject::Use, &text[starts[1]..ends[1]]);
+        } else if same_text(word, b"env") {
+            add_setting(Subject::Env, &text[starts[1]..ends[1]]);
+        } else {
+            stop(b"unknown word in the description of the program");
+        }
+    }
+}

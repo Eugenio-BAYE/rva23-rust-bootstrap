@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Attributes, and the macros that are not made of rules
+
+// Tokens that rust2 writes. Their text is added to file 0
+
+unsafe fn write_source(text: &[u8]) -> u32 {
+    let f = &mut *FILES;
+    let start = f.size;
+    let mut i: usize = 0;
+    while i < text.len() {
+        *f.text.add(f.size) = text[i];
+        f.size += 1;
+        i += 1;
+    }
+    return start as u32;
+}
+
+unsafe fn add_source_token(kind: Kind, start: u32, value: u32) {
+    add_token(Token { kind, symbol: 0, file: 0, context: 0, start, end: (*FILES).size as u32, value });
+}
+
+// Tokens of a small text. $crate is core
+unsafe fn emit(text: &[u8]) {
+    let first = TOKENS_COUNT;
+    let start = write_source(text);
+    let mut lexer = Lexer { file: 0, text: file_text(0), at: start as usize, open: 0 };
+    lexer.all_open();
+    // So that two texts never touch
+    write_source(b" ");
+    let mut to = first;
+    let mut t = first;
+    while t < TOKENS_COUNT {
+        *TOKENS.add(to) = copy_token(t);
+        if is_symbol(t, b'$') && t + 1 < TOKENS_COUNT {
+            *TOKENS.add(to) = crate_token(find_crate(K_CORE));
+            t += 1;
+        }
+        t += 1;
+        to += 1;
+    }
+    TOKENS_COUNT = to;
+}
+
+unsafe fn crate_token(owner: u32) -> Token {
+    return Token { kind: Kind::Name, symbol: 0, file: 0, context: 0, start: 0, end: owner, value: K_DOLLAR_CRATE };
+}
+
+unsafe fn emit_name(name: u32) {
+    let start = write_source(name_text(name));
+    add_source_token(Kind::Name, start, name);
+    write_source(b" ");
+}
+
+unsafe fn emit_crate(owner: u32) {
+    add_token(crate_token(owner));
+}
+
+unsafe fn add_number_token(n: u64, call: u32) {
+    let mut digits: [u8; 20] = [0; 20];
+    let mut at: usize = 20;
+    let mut rest = n;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest = rest / 10;
+        if rest == 0 { break; }
+    }
+    let start = write_source(&digits[at..20]);
+    add_source_token(Kind::Integer, start, 0);
+    write_source(b" ");
+}
+
+// "text" or b"text"
+unsafe fn add_text_token(kind: Kind, text: &[u8]) {
+    let start = write_source(if kind == Kind::Text { b"\"" } else { b"b\"" });
+    let digits = b"0123456789ABCDEF";
+    let mut i: usize = 0;
+    while i < text.len() {
+        let c = text[i];
+        if c == b'"' || c == b'\\' {
+            write_source(b"\\");
+            write_source(&text[i..i + 1]);
+        } else if c == b'\r' || c >= 0x80 && kind == Kind::ByteText {
+            let code = [b'\\', b'x', digits[(c >> 4) as usize], digits[(c & 15) as usize]];
+            write_source(&code);
+        } else {
+            write_source(&text[i..i + 1]);
+        }
+        i += 1;
+    }
+    write_source(b"\"");
+    add_source_token(kind, start, 0);
+    write_source(b" ");
+}
+
+unsafe fn copy_tokens(from: usize, to: usize) {
+    let mut t = from;
+    while t < to {
+        add_token_copy(t);
+        t += 1;
+    }
+}
+
+// Attributes
+
+impl Parser {
+    // all(unix, not(feature = "a"))
+    unsafe fn condition(&mut self, owner: u32) -> bool {
+        let name = self.token(0).value;
+        let kind = self.token(0).kind;
+        if kind != Kind::Name && kind != Kind::RawName { self.fail(b"wrong cfg"); }
+        self.next();
+        if !self.is(b'(') {
+            if name == K_TRUE || name == K_FALSE { return name == K_TRUE; }
+            if !self.accept_operator(op(b'=', 0, 0)) { return has_option(owner, name, 0); }
+            let start = TEXTS_SIZE;
+            let value = name_number(text_value(Kind::Text, token_text(self.token(0))));
+            self.next();
+            return has_option(owner, name, value);
+        }
+        if name == K_VERSION {
+            self.skip_group();
+            return true;
+        }
+        self.next();
+        let mut all = true;
+        let mut any = false;
+        while !self.is(b')') {
+            if self.condition(owner) { any = true; } else { all = false; }
+            if !self.accept(b',') { break; }
+        }
+        self.expect(b')');
+        return match name {
+            K_ALL => all,
+            K_ANY => any,
+            K_NOT => !any,
+            _ => {
+                self.fail(b"unknown cfg");
+                false
+            }
+        };
+    }
+
+    // The inside of an attribute: path, path = value or path( )
+    unsafe fn meta(&mut self) -> u32 {
+        let m = self.open(Node::Attribute);
+        let is_group = self.is_word(K_UNSAFE);
+        if is_group {
+            self.next();
+            self.expect(b'(');
+        }
+        tree(m).other = self.at as u32;
+        self.path(Style::Plain);
+        if self.token(0).kind == Kind::Open {
+            self.skip_group();
+        } else if self.accept_operator(op(b'=', 0, 0)) {
+            self.value();
+        }
+        if is_group { self.expect(b')'); }
+        return self.close(m);
+    }
+}
+
+unsafe fn meta_name(a: u32) -> u32 {
+    let t = tree(a).other as usize;
+    // rustc_diagnostic::x has no meaning here
+    if is_symbol(t + 1, b':') && is_symbol(t + 2, b':') { return 0; }
+    return token(t).value;
+}
+
+// The token after the name of an attribute, 0 if the tree does not have it
+unsafe fn find_attribute(t: u32, name: u32) -> usize {
+    let mut a = tree(t).attributes;
+    while a != 0 {
+        if meta_name(a) == name { return tree(a).other as usize + 1; }
+        a = tree(a).next;
+    }
+    return 0;
+}
+
+// Replace the cfg_attr, and see if all the cfg are true
+unsafe fn is_enabled(t: u32, owner: u32) -> bool {
+    let mut a = tree(t).attributes;
+    let mut before: u32 = 0;
+    while a != 0 {
+        // The brackets of $( #[$m] )* are not a name
+        while is_hidden(token(tree(a).other as usize)) { tree(a).other += 1; }
+        let open = tree(a).other as usize + 1;
+        let name = meta_name(a);
+        if name == K_CFG && is_open(open, b'(') {
+            let mut p = new_parser(open + 1, 2021);
+            if !p.condition(owner) { return false; }
+        }
+        if name == K_TEST || name == K_BENCH || name == K_TEST_CASE { return false; }
+        let after = tree(a).next;
+        if name == K_CFG_ATTR {
+            let mut p = new_parser(open + 1, 2021);
+            let is_true = p.condition(owner);
+            let mut last: u32 = 0;
+            let mut first: u32 = 0;
+            while is_true && p.accept(b',') && !p.is(b')') {
+                let m = p.meta();
+                if first == 0 { first = m; } else { tree(last).next = m; }
+                last = m;
+            }
+            if first == 0 { first = after; } else { tree(last).next = after; }
+            if before == 0 { tree(t).attributes = first; } else { tree(before).next = first; }
+            a = first;
+            continue;
+        }
+        before = a;
+        a = after;
+    }
+    return true;
+}
+
+// Macros
+
+// Like rustc: a . b is a.b
+fn needs_space(a: &Token, b: &Token) -> bool {
+    if a.symbol == b'.' && b.kind != Kind::Symbol { return false; }
+    if (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol { return false; }
+    return a.symbol != b'(' && a.symbol != b'[' && b.symbol != b')' && b.symbol != b']';
+}
+
+// Tokens of a part of the source, as a text
+unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
+    let start = TEXTS_SIZE;
+    let mut before: usize = 0;
+    let mut t = from;
+    while t < to {
+        let x = token(t);
+        let is_part = x.symbol == 0 && (x.kind == Kind::Open || x.kind == Kind::Close);
+        if !is_part {
+            if before != 0 && (token(before).file != x.file || token(before).end != x.start) && needs_space(token(before), x) { add_text(b' '); }
+            add_all_text(if x.kind == Kind::Name { name_text(x.value) } else { token_text(x) });
+            before = t;
+        }
+        t += 1;
+    }
+    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+}
+
+// Token of the source where the first of the calls is
+unsafe fn first_call<'a>(call: u32) -> &'a Token {
+    let mut t = token(call as usize);
+    while t.context != 0 { t = token((*CONTEXTS.add(t.context as usize)).call as usize); }
+    return t;
+}
+
+unsafe fn call_fail(call: u32, message: &[u8]) {
+    let t = first_call(call);
+    fail_at(t.file, t.start as usize, message);
+}
+
+// A path in the folder of a file. The result ends with 0
+unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
+    let path = (*FILES.add(file as usize)).path;
+    let mut size = length(path);
+    while size > 0 && *path.add(size - 1) != b'/' { size -= 1; }
+    let start = TEXTS_SIZE;
+    if name.len() == 0 || name[0] != b'/' { add_all_text(bytes(path, size)); }
+    add_all_text(name);
+    add_text(0);
+    return TEXTS.add(start);
+}
+
+// The value of a literal, as concat!() writes it
+unsafe fn add_literal_text(v: u32, call: u32) {
+    let kind = tree(v).kind;
+    if kind == Node::Paren {
+        add_literal_text(tree(v).first, call);
+        return;
+    }
+    if kind == Node::Unary && tree(v).value == b'-' as u32 {
+        add_text(b'-');
+        add_literal_text(tree(v).first, call);
+        return;
+    }
+    if kind != Node::Literal { call_fail(call, b"concat!() needs literals"); }
+    let t = token(tree(v).value as usize);
+    let text = token_text(t);
+    match t.kind {
+        Kind::Text => { text_value(Kind::Text, text); }
+        Kind::Character => add_character(character_value(text, 1).value),
+        Kind::Integer => {
+            let n = integer_value(text);
+            if n.high != 0 { call_fail(call, b"number too large for concat!()"); }
+            add_number_token(n.low, call);
+            TOKENS_COUNT -= 1;
+            add_all_text(token_text(token(TOKENS_COUNT)));
+        }
+        Kind::Name => add_all_text(name_text(t.value)),
+        Kind::Float => {
+            // Without its type
+            let mut i: usize = 0;
+            while i < text.len() && text[i] != b'f' {
+                if text[i] != b'_' { add_text(text[i]); }
+                i += 1;
+            }
+        }
+        _ => call_fail(call, b"concat!() needs literals"),
+    }
+}
+
+// The first argument of a macro, that can be another macro like concat!()
+unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
+    let mut p = new_parser(open + 1, call_edition(call));
+    let v = p.value();
+    expand_tree(v, module);
+    let start = TEXTS_SIZE;
+    add_literal_text(v, call);
+    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+}
+
+unsafe fn call_edition(call: u32) -> u32 {
+    return (*FILES.add(first_call(call).file as usize)).edition;
+}
+
+unsafe fn add_module_path(module: u32) {
+    let d = definition(real_module(module));
+    if d.parent == 0 {
+        add_all_text(name_text(crate_(d.owner).name));
+        return;
+    }
+    add_module_path(d.parent);
+    add_all_text(b"::");
+    add_all_text(name_text(d.name));
+}
+
+// panic!() depends on the edition of the call
+unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
+    emit_crate(owner);
+    emit(b"::panic::");
+    let is_new = call_edition(call) >= 2021;
+    emit(if is_panic { if is_new { b"panic_2021!" } else { b"panic_2015!" } } else { if is_new { b"unreachable_2021!" } else { b"unreachable_2015!" } });
+}
+
+unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
+    let close = token(open).value as usize;
+    let end = part_end(open + 1, K_EXPR, call_edition(call));
+    let mut message = end;
+    if is_symbol(message, b',') { message += 1; }
+    emit(b"if !");
+    add_part_bracket(Kind::Open, K_EXPR, true);
+    copy_tokens(open + 1, end);
+    add_part_bracket(Kind::Close, K_EXPR, true);
+    emit(b"{");
+    if message < close {
+        emit_panic(owner, true, call);
+        emit(b"(");
+        copy_tokens(message, close);
+        emit(b")");
+    } else {
+        emit_crate(owner);
+        emit(b"::panicking::panic(");
+        let start = TEXTS_SIZE;
+        add_all_text(b"assertion failed: ");
+        tokens_text(open + 1, end);
+        add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        emit(b")");
+    }
+    emit(b"}");
+}
+
+// cfg_select! { unix => { } _ => { } }
+unsafe fn emit_select(open: usize, owner: u32, call: u32) {
+    let mut p = new_parser(open + 1, call_edition(call));
+    while p.token(0).kind != Kind::Close {
+        let is_true = if p.accept_word(K__) { true } else { p.condition(owner) };
+        p.expect_operator(op(b'=', b'>', 0));
+        let start = p.at;
+        if p.is(b'{') {
+            p.skip_group();
+            if is_true {
+                copy_tokens(start + 1, token(start).value as usize);
+                return;
+            }
+        } else {
+            let end = part_end(start, K_EXPR, p.edition);
+            if is_true {
+                copy_tokens(start, end);
+                return;
+            }
+            p.go(end);
+        }
+        p.accept(b',');
+    }
+}
+
+// The new tokens are from first to the end. False if the call has a tree of its own
+unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool {
+    let m = &*MACROS_.add(code as usize);
+    let close = token(open).value as usize;
+    let place = first_call(call);
+    match m.builtin {
+        K_PANIC | K_CORE_PANIC | K_STD_PANIC | K_UNREACHABLE => {
+            emit_panic(m.owner, m.builtin != K_UNREACHABLE, call);
+            copy_tokens(open, close + 1);
+        }
+        K_ASSERT => emit_assert(m.owner, open, call),
+        K_CFG => {
+            let mut p = new_parser(open + 1, 2021);
+            emit(if p.condition(definition(module).owner) { b"true" } else { b"false" });
+        }
+        K_CFG_SELECT => emit_select(open, definition(module).owner, call),
+        K_STRINGIFY => add_text_token(Kind::Text, tokens_text(open + 1, close)),
+        K_CONCAT => {
+            let mut p = new_parser(open + 1, call_edition(call));
+            let start = TEXTS_SIZE;
+            while p.token(0).kind != Kind::Close {
+                let v = p.value();
+                // The macros inside also use TEXTS
+                let before = TEXTS_SIZE;
+                expand_tree(v, module);
+                if TEXTS_SIZE != before {
+                    let text = TEXTS_SIZE;
+                    add_all_text(bytes(TEXTS.add(start), before - start));
+                    add_literal_text(v, call);
+                    let size = TEXTS_SIZE - text;
+                    copy_memory(TEXTS.add(start), TEXTS.add(text), size);
+                    TEXTS_SIZE = start + size;
+                } else {
+                    add_literal_text(v, call);
+                }
+                if !p.accept(b',') { break; }
+            }
+            add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        }
+        K_LINE | K_COLUMN => {
+            let text = file_text(place.file);
+            let mut line: u64 = 1;
+            let mut column: u64 = 1;
+            let mut i: usize = 0;
+            while i < place.start as usize {
+                column += 1;
+                if text[i] == b'\n' {
+                    line += 1;
+                    column = 1;
+                }
+                i += 1;
+            }
+            add_number_token(if m.builtin == K_LINE { line } else { column }, call);
+        }
+        K_FILE => {
+            let path = (*FILES.add(place.file as usize)).path;
+            add_text_token(Kind::Text, bytes(path, length(path)));
+        }
+        K_MODULE_PATH => {
+            let start = TEXTS_SIZE;
+            add_module_path(module);
+            add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        }
+        K_INCLUDE_STR | K_INCLUDE_BYTES => {
+            let text = read_file(path_near(place.file, text_argument(open, module, call)));
+            add_text_token(if m.builtin == K_INCLUDE_STR { Kind::Text } else { Kind::ByteText }, text);
+        }
+        K_ENV | K_OPTION_ENV => {
+            let s = find_setting(Subject::Env, definition(module).owner, name_number(text_argument(open, module, call)));
+            let is_option = m.builtin == K_OPTION_ENV;
+            if is_option {
+                emit_crate(m.owner);
+                emit(if s == 0 { b"::option::Option::None::<&'static str>" } else { b"::option::Option::Some" });
+            }
+            if s == 0 && !is_option { call_fail(call, b"unknown name in env!()"); }
+            if s != 0 {
+                if is_option { emit(b"("); }
+                add_text_token(Kind::Text, name_text((*SETTINGS.add(s - 1)).value));
+                if is_option { emit(b")"); }
+            }
+        }
+        K_COMPILE_ERROR => call_fail(call, text_argument(open, module, call)),
+        K_LOG_SYNTAX | K_TRACE_MACROS => { }
+        K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM | K_NAKED_ASM | K_PATTERN_TYPE => return false,
+        _ => {
+            write(2, name_text(m.builtin));
+            call_fail(call, b"this macro is not possible for now");
+        }
+    }
+    return true;
+}
+
+unsafe fn copy_memory(to: *mut u8, from: *mut u8, size: usize) {
+    let mut i: usize = 0;
+    while i < size {
+        *to.add(i) = *from.add(i);
+        i += 1;
+    }
+}

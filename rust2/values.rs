@@ -61,13 +61,13 @@ impl Parser {
     }
 
     unsafe fn starts_range_end(&self) -> bool {
-        return self.is_literal() || self.is(b'-') || self.is(b'(') || self.starts_path() || self.is_word(K_CONST);
+        return self.is_literal() || is_part(self.token(0), K_EXPR) || self.is(b'-') || self.is(b'(') || self.starts_path() || self.is_word(K_CONST);
     }
 
     // The first or last value of a range
     unsafe fn pattern_value(&mut self) -> u32 {
         if self.is(b'-') { return self.unary(); }
-        if self.is(b'(') || self.is_word(K_CONST) { return self.primary(); }
+        if self.is(b'(') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR) { return self.primary(); }
         if self.is_literal() { return self.literal(); }
         let v = self.open(Node::ValuePath);
         add_child(v, self.path(Style::Value));
@@ -153,7 +153,7 @@ impl Parser {
             add_child(p, self.pattern_without_or());
             return self.close(p);
         }
-        if self.is_literal() || self.is(b'-') || self.is_word(K_CONST) {
+        if self.is_literal() || self.is(b'-') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR) {
             let v = self.pattern_value();
             if self.is_range() { return self.pattern_range(p, v); }
             tree(p).kind = Node::PatternValue;
@@ -182,6 +182,7 @@ impl Parser {
             if self.accept_word(K_MUT) { tree(p).flags |= FLAG_MUT; }
         }
         tree(p).value = self.token(0).value;
+        tree(p).token = self.at as u32;
         if !self.accept_word(K_SELF) { self.name(); }
         add_child(p, if self.accept(b'@') { self.pattern_without_or() } else { self.nothing() });
         return self.close(p);
@@ -198,7 +199,7 @@ impl Parser {
             return self.close(p);
         }
         if self.is_range() {
-            let v = new_tree(Node::ValuePath, start);
+            let v = tree_from(Node::ValuePath, path);
             add_child(v, path);
             return self.pattern_range(p, self.close(v));
         }
@@ -228,7 +229,7 @@ impl Parser {
         if self.token(0).kind != Kind::Integer { return self.name(); }
         let t = self.token(0);
         self.next();
-        return name_number(bytes(self.text.add(t.start as usize), (t.end - t.start) as usize));
+        return name_number(token_text(t));
     }
 
     unsafe fn pattern_field(&mut self, attributes: u32) -> u32 {
@@ -290,7 +291,8 @@ impl Parser {
         }
         self.limits = STATEMENT;
         let mut value: u32 = 0;
-        if self.is_path_word_at(0) || self.operator() == op(b':', b':', 0) {
+        let is_builtin = self.is_word(K_BUILTIN) && self.is_at(1, b'#');
+        if self.is_path_word_at(0) && !is_builtin || self.operator() == op(b':', b':', 0) {
             // m! { } is complete, but m!(a) + 1 is a value
             let path = self.path(Style::Value);
             if self.is(b'!') && self.token(1).kind == Kind::Open {
@@ -298,11 +300,13 @@ impl Parser {
                 let with_brace = self.is(b'{');
                 let group = self.skip_group();
                 let is_value = self.operator() == op(b'.', 0, 0) || self.is(b'?');
-                if with_brace && !is_value || self.is(b';') {
+                if with_brace && !is_value || self.is(b';') || self.is_end() {
                     tree(s).kind = Node::StatementMacro;
                     tree(s).attributes = attributes;
                     tree(s).other = group;
                     add_child(s, path);
+                    // The last value of the macro is not the one of the block
+                    if !with_brace && self.is(b';') { tree(s).flags = FLAG_SEMICOLON; }
                     self.accept(b';');
                     return self.close(s);
                 }
@@ -310,9 +314,9 @@ impl Parser {
             } else {
                 value = self.after_path(path);
             }
-            tree(value).attributes = attributes;
             value = self.after(value);
             value = self.operators(value, 0);
+            tree(value).attributes = attributes;
         } else {
             value = self.first_value(attributes, 0);
         }
@@ -320,7 +324,7 @@ impl Parser {
         tree(s).kind = Node::StatementValue;
         if self.accept(b';') {
             tree(s).kind = Node::StatementSemicolon;
-        } else if !self.is(b'}') && !self.is_complete(value) {
+        } else if !self.is(b'}') && !self.is_end() && !self.is_complete(value) {
             self.fail(b"\";\" or \"}\" expected");
         }
         self.limits = 0;
@@ -328,14 +332,40 @@ impl Parser {
     }
 
     unsafe fn let_statement(&mut self, s: u32) -> u32 {
+        self.let_parts(s);
+        // A macro can end without ;
+        if !self.is_end() { self.expect(b';'); }
+        return self.close(s);
+    }
+
+    unsafe fn let_parts(&mut self, s: u32) {
         self.next();
         self.limits = 0;
         add_child(s, self.pattern());
         add_child(s, if self.accept(b':') { self.type_() } else { self.nothing() });
         add_child(s, if self.accept(b'=') { self.value() } else { self.nothing() });
         add_child(s, if self.accept_word(K_ELSE) { self.block() } else { self.nothing() });
-        self.expect(b';');
+    }
+
+    // $a:stmt, without its ;
+    unsafe fn statement_part(&mut self) -> u32 {
+        let attributes = self.attributes(false);
+        let s = self.open(Node::Let);
+        tree(s).attributes = attributes;
+        if self.is_word(K_LET) {
+            self.let_parts(s);
+        } else if self.starts_item() {
+            tree(s).kind = Node::StatementItem;
+            add_child(s, self.item(attributes, false));
+        } else {
+            tree(s).kind = Node::StatementValue;
+            add_child(s, self.limited_value(STATEMENT));
+        }
         return self.close(s);
+    }
+
+    unsafe fn is_end(&self) -> bool {
+        return self.token(0).kind == Kind::End;
     }
 
     // Values
@@ -393,7 +423,7 @@ impl Parser {
         if self.is_complete(left) { return left; }
         self.limits &= !STATEMENT;
         loop {
-            let v = new_tree(Node::Binary, tree(left).start);
+            let v = tree_from(Node::Binary, left);
             add_child(v, left);
             if self.is_word(K_AS) {
                 if lowest > LEVEL_CAST { return left; }
@@ -490,7 +520,7 @@ impl Parser {
         loop {
             let is_dot = self.operator() == op(b'.', 0, 0);
             if !is_dot && !self.is(b'?') && (self.is_complete(left) || !self.is(b'(') && !self.is(b'[')) { return left; }
-            let v = new_tree(Node::Try, tree(left).start);
+            let v = tree_from(Node::Try, left);
             add_child(v, left);
             if self.accept(b'(') {
                 tree(v).kind = Node::Call;
@@ -541,7 +571,7 @@ impl Parser {
     unsafe fn two_fields(&mut self, v: u32) -> u32 {
         let t = self.token(0);
         let mut dot = t.start;
-        while *self.text.add(dot as usize) != b'.' {
+        while file_text(t.file)[dot as usize] != b'.' {
             dot += 1;
             if dot == t.end { self.fail(b"name of a field expected"); }
         }
@@ -550,7 +580,7 @@ impl Parser {
         tree(v).other = 1;
         tree(v).end = dot;
         self.next();
-        let second = new_tree(Node::TupleField, tree(v).start);
+        let second = tree_from(Node::TupleField, v);
         add_child(second, v);
         if dot + 1 == t.end { return self.member(second); }
         tree(second).value = tree(v).value;
@@ -566,7 +596,7 @@ impl Parser {
     }
 
     unsafe fn macro_value(&mut self, path: u32, group: u32) -> u32 {
-        let m = new_tree(Node::MacroValue, tree(path).start);
+        let m = tree_from(Node::MacroValue, path);
         add_child(m, path);
         tree(m).other = group;
         return self.close(m);
@@ -595,6 +625,10 @@ impl Parser {
         let v = self.open(Node::Paren);
         let t = self.token(0);
         if t.kind == Kind::Lifetime { return self.labeled(v); }
+        if is_part(t, K_EXPR) {
+            add_child(v, self.part());
+            return self.close(v);
+        }
         if self.accept(b'(') {
             let comma = self.add_values(v, b')');
             let is_one = tree(v).first != 0 && tree(v).first == tree(v).last && !comma;
@@ -605,6 +639,16 @@ impl Parser {
         if self.is(b'{') {
             tree(v).kind = Node::BlockValue;
             add_child(v, self.block());
+            return self.close(v);
+        }
+        if self.is_word(K_BUILTIN) && self.is_at(1, b'#') {
+            // builtin # offset_of(type, field)
+            self.next();
+            self.next();
+            tree(v).kind = Node::BuiltinValue;
+            tree(v).value = self.token(0).value;
+            self.next();
+            tree(v).other = self.skip_group();
             return self.close(v);
         }
         if self.is_closure() { return self.closure(v); }
@@ -708,7 +752,6 @@ impl Parser {
                 }
             }
             _ => {
-                self.at -= 1;
                 self.fail(b"value expected");
             }
         }
@@ -794,7 +837,7 @@ impl Parser {
 
     // Path, or Path { field: value, ..base }
     unsafe fn after_path(&mut self, path: u32) -> u32 {
-        let v = new_tree(Node::ValuePath, tree(path).start);
+        let v = tree_from(Node::ValuePath, path);
         add_child(v, path);
         if !self.is(b'{') || self.limits & NO_STRUCT != 0 { return self.close(v); }
         self.next();

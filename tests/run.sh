@@ -101,7 +101,7 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,dump,main}.rs > rust2.rs
+cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,dump,main}.rs > rust2.rs
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
@@ -151,6 +151,7 @@ core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
 if [ -d "$core" ]; then
     check "same tokens as rustc in the sources of core" "$root/tests/lexer.sh" rust2 "$core" "$root/tests/rare_tokens.rs"
     check "same trees as rustc in the sources of core" "$root/tests/trees.sh" rust2 "$core" "$root/tests/rare_syntax.rs"
+    check "same macros as rustc in core" "$root/tests/expand.sh" rust2 core
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi

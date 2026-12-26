@@ -164,8 +164,92 @@ unsafe fn put_parts(t: u32, text: &[u8]) {
     }
 }
 
-unsafe fn put_tree(t: u32, text: &[u8]) {
+unsafe fn put_tree(t: u32, file: u16) {
+    let text = file_text(file);
     if LINES as u64 == 0 { LINES = reserve() as *mut u32; }
     find_lines(text);
     put_parts(t, text);
+}
+
+// Write a tree without places, to compare it with what rustc writes after the
+// macros. The ( ) are not the same there, so they are not written
+
+fn is_silent(kind: Node) -> bool {
+    return match kind { Node::Paren | Node::TypeParen | Node::PatternParen | Node::Items | Node::Nothing | Node::StatementEmpty => true, _ => false };
+}
+
+fn has_operator(kind: Node) -> bool {
+    return match kind { Node::Binary | Node::AssignOperator | Node::Unary | Node::Range | Node::PatternRange => true, _ => false };
+}
+
+unsafe fn is_assembly_call(t: u32) -> bool {
+    if tree(t).kind == Node::Assembly { return true; }
+    if tree(t).kind != Node::MacroValue { return false; }
+    let name = tree(tree(tree(t).first).last).value;
+    return name == K_ASM || name == K_NAKED_ASM;
+}
+
+unsafe fn put_shape(t: u32, depth: u32) {
+    let x = tree(t);
+    let mut inside = depth;
+    if x.kind == Node::TypeMacro { x.kind = Node::TypePattern; }
+    if x.kind == Node::MacroValue || x.kind == Node::StatementMacro || x.kind == Node::MacroItem {
+        // The ones that rustc also keeps
+        let name = tree(tree(if x.kind == Node::MacroItem { child(t, 1) } else { x.first }).last).value;
+        let is_format = name == K_FORMAT_ARGS || name == K_FORMAT_ARGS_NL || name == K_CONST_FORMAT_ARGS;
+        if is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM { x.kind = if is_format { Node::FormatArguments } else { Node::Assembly }; }
+    }
+    if x.kind == Node::Segment && x.value == K_DOLLAR_CRATE { 
+        let owner = token(x.token as usize).end;
+        x.value = if owner == CRATES_COUNT { K_CRATE } else { crate_(owner).name };
+    }
+    // Not the same code as rustc, or added by rustc
+    if x.kind == Node::StatementItem && tree(x.first).kind == Node::Impl && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0 { return; }
+    if x.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 { return; }
+    if x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0 || x.kind == Node::ExternCrate { return; }
+    let is_statement = x.kind == Node::StatementValue || x.kind == Node::StatementSemicolon;
+    let is_assembly = is_statement && is_assembly_call(x.first);
+    if !is_silent(x.kind) && !is_assembly {
+        put_number(depth as u64);
+        put(b" ");
+        put_number(x.kind as u64);
+        put(b" ");
+        if x.kind == Node::Literal {
+            let l = token(x.value as usize);
+            if l.kind == Kind::Integer {
+                let n = integer_value(token_text(l));
+                put_number(n.high);
+                put(b":");
+                put_number(n.low);
+                put(&token_text(l)[n.suffix..]);
+            } else if l.kind == Kind::Text {
+                let start = TEXTS_SIZE;
+                put_text(text_value(l.kind, token_text(l)));
+                TEXTS_SIZE = start;
+            } else {
+                put(token_text(l));
+            }
+        } else if x.value != 0 && x.value <= NAMES_COUNT && x.kind != Node::TupleField && x.kind != Node::QualifiedPath && !has_operator(x.kind) {
+            put(name_text(x.value));
+        } else if x.kind != Node::TupleField {
+            put_number(x.value as u64);
+        }
+        put(b"\n");
+        inside += 1;
+    }
+    if x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern { return; }
+    let mut c = x.first;
+    while c != 0 {
+        put_shape(c, inside);
+        c = tree(c).next;
+    }
+}
+
+// Without spaces, because rustc writes the ones of assert!() in another way
+unsafe fn put_text(text: &[u8]) {
+    let mut i: usize = 0;
+    while i < text.len() {
+        if text[i] != b'\n' && text[i] != b' ' { put_byte(text[i]); }
+        i += 1;
+    }
 }

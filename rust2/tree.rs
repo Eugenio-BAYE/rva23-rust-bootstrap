@@ -28,6 +28,8 @@ enum Node {
     MacroRules, // visibility. other is the token that opens the rules
     MacroItem, // visibility, Path. other is the token that opens the arguments
     Macro, // visibility. macro name, other is the first token after the name
+    Items, // items that a macro made
+    Assembly, // Path of asm! or global_asm!. other is the token that opens the text
 
     Visibility, // Path or nothing for pub(crate), pub(in a::b). None for pub
     UseTree, // Path, UseTree... Flags STAR and LIST, other is the name after as
@@ -74,6 +76,7 @@ enum Node {
     TypeMacro, // Path
     TypeBinder, // Generics, type
     TypeVariadic,
+    TypePattern, // type, pattern. pattern_type!(u32 is 1..)
 
     // Patterns
     PatternAny,
@@ -146,7 +149,9 @@ enum Node {
     Yeet, // value
     Become, // value
     AnyPlace, // _ = value
-    MacroValue, // Path
+    MacroValue, // Path. other is the token that opens the arguments
+    FormatArguments, // text, values... StructField if they have a name
+    BuiltinValue, // builtin # name( ). The value is the name, other the token that opens
 }
 
 const FLAG_MUT: u32 = 1;
@@ -180,9 +185,14 @@ const FLAG_INNER: u32 = 0x1000000;
 const FLAG_FINAL: u32 = 0x2000000;
 // super let: the value lives as long as the block around
 const FLAG_SUPER: u32 = 0x4000000;
+const FLAG_SEMICOLON: u32 = 0x8000000;
 
 struct Tree {
     kind: Node,
+    // First token. For a name, it says which macro wrote it
+    token: u32,
+    // Token after the last one
+    token_end: u32,
     // Place in the file
     start: u32,
     end: u32,
@@ -205,9 +215,17 @@ unsafe fn tree<'a>(t: u32) -> &'a mut Tree {
 }
 
 unsafe fn new_tree(kind: Node, start: u32) -> u32 {
+    if TREES_COUNT as u64 > TABLE_SIZE / 64 { stop(b"too many trees"); }
     TREES_COUNT += 1;
-    *TREES.add(TREES_COUNT as usize) = Tree { kind, start, end: start, value: 0, other: 0, flags: 0, first: 0, last: 0, next: 0, attributes: 0 };
+    *TREES.add(TREES_COUNT as usize) = Tree { kind, token: 0, token_end: 0, start, end: start, value: 0, other: 0, flags: 0, first: 0, last: 0, next: 0, attributes: 0 };
     return TREES_COUNT;
+}
+
+// A tree that starts at the same place as another one
+unsafe fn tree_from(kind: Node, first: u32) -> u32 {
+    let t = new_tree(kind, tree(first).start);
+    tree(t).token = tree(first).token;
+    return t;
 }
 
 unsafe fn add_child(parent: u32, child: u32) {

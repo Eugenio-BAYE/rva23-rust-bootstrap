@@ -5,6 +5,8 @@
 //   rust2 tokens file...   write each token: kind, start, end, and its value
 //   rust2 hash file...     write one number for each file, made from its tokens
 //   rust2 tree edition file...   write each part of the tree, with the names of rustc
+//   rust2 shape edition file     write the tree without places
+//   rust2 expand program         write the tree of the last crate after its macros
 
 fn kind_letter(kind: Kind) -> u8 {
     match kind {
@@ -31,8 +33,8 @@ fn mix(hash: u64, n: u64) -> u64 {
 
 // The value of a token as bytes: a name, a text, 4 bytes for a character, or 16
 // bytes for an integer and then its type
-unsafe fn token_value<'a>(t: &Token, file: &[u8]) -> &'a [u8] {
-    let text = &file[t.start as usize..t.end as usize];
+unsafe fn token_value<'a>(t: &Token) -> &'a [u8] {
+    let text = token_text(t);
     let start = TEXTS_SIZE;
     match t.kind {
         Kind::Name | Kind::RawName | Kind::Lifetime => return name_text(t.value),
@@ -64,14 +66,14 @@ unsafe fn add_number(n: u64, size: u32) {
     }
 }
 
-unsafe fn put_tokens(file: &[u8], with_hash: bool) {
+unsafe fn put_tokens(with_hash: bool) {
     let mut hash: u64 = 0;
     let mut i: usize = 0;
     // Without End
     while i + 1 < TOKENS_COUNT {
-        let t = &*TOKENS.add(i);
+        let t = token(i);
         let texts = TEXTS_SIZE;
-        let value = token_value(t, file);
+        let value = token_value(t);
         TEXTS_SIZE = texts;
         if !with_hash {
             put_byte(kind_letter(t.kind));
@@ -100,6 +102,16 @@ unsafe fn put_tokens(file: &[u8], with_hash: bool) {
     }
 }
 
+unsafe fn load_program(path: *mut u8) {
+    init_expand();
+    read_program(path);
+    let mut c: u32 = 1;
+    while c <= CRATES_COUNT {
+        load_crate(c);
+        c += 1;
+    }
+}
+
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if argc < 3 {
         write(2, b"usage: rust2 tokens|hash file... or rust2 tree edition file...\n");
@@ -110,10 +122,18 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     NAME_FIRST = reserve() as *mut u32;
     TOKENS = reserve() as *mut Token;
     TREES = reserve() as *mut Tree;
+    FILES = reserve() as *mut File;
     init_names();
     let command = bytes(*argv.add(1), length(*argv.add(1)));
     let with_hash = same_text(command, b"hash");
-    let with_tree = same_text(command, b"tree");
+    if same_text(command, b"expand") {
+        load_program(*argv.add(2));
+        put_shape(definition(crate_(CRATES_COUNT).root).tree, 0);
+        flush();
+        return 0;
+    }
+    let with_shape = same_text(command, b"shape");
+    let with_tree = with_shape || same_text(command, b"tree");
     let mut edition: u32 = 0;
     let mut i: usize = 2;
     if with_tree {
@@ -126,15 +146,15 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     while i < argc as usize {
         let path = *argv.add(i);
         TOKENS_COUNT = 0;
-        let text = read_file(path);
-        let mut lexer = Lexer { path, text, at: 0, open: 0 };
-        lexer.all();
+        FILES_COUNT = 0;
+        TREES_COUNT = 0;
+        read_tokens(path, edition);
         if with_tree {
-            TREES_COUNT = 0;
-            let mut parser = Parser { path, text: text.as_ptr() as *mut u8, size: text.len(), at: 0, last: 0, limits: 0, edition };
-            put_tree(parser.file(), text);
+            let mut parser = new_parser(0, edition);
+            let f = parser.file();
+            if with_shape { put_shape(f, 0); } else { put_tree(f, 0); }
         } else {
-            put_tokens(text, with_hash);
+            put_tokens(with_hash);
         }
         i += 1;
     }

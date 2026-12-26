@@ -29,19 +29,94 @@ enum Kind {
 
 struct Token {
     kind: Kind,
+    // The character of a symbol or of a bracket, 0 for the others. Brackets with 0
+    // are not in the source: a macro puts them around a part like $a:expr. Then
+    // start is the kind of the part, like K_EXPR, and end is 1 if the parser must
+    // see them, for a value or a type of more than one token
+    symbol: u8,
+    file: u16,
+    // Macro that wrote this token, 0 if it is in the source. See expand.rs
+    context: u32,
     // Place in the file
     start: u32,
     end: u32,
-    // Number of a name or of a lifetime without ', the character of a symbol, or
-    // for Open and Close, the place of the other one in the tokens
+    // Number of a name or of a lifetime without ', or for Open and Close, the place
+    // of the other one in the tokens
     value: u32,
 }
 
 static mut TOKENS: *mut Token = 0 as *mut Token;
 static mut TOKENS_COUNT: usize = 0;
 
-struct Lexer<'a> {
+// The sources. File 0 has the text that rust2 writes itself, for macros like
+// concat!
+struct File {
     path: *mut u8,
+    text: *mut u8,
+    size: usize,
+    edition: u32,
+}
+
+const FILES_MAX: usize = 65536;
+
+static mut FILES: *mut File = 0 as *mut File;
+static mut FILES_COUNT: usize = 0;
+
+unsafe fn file_text<'a>(file: u16) -> &'a [u8] {
+    let f = &*FILES.add(file as usize);
+    return bytes(f.text, f.size);
+}
+
+unsafe fn token<'a>(t: usize) -> &'a mut Token {
+    return &mut *TOKENS.add(t);
+}
+
+unsafe fn token_text<'a>(t: &Token) -> &'a [u8] {
+    return &file_text(t.file)[t.start as usize..t.end as usize];
+}
+
+unsafe fn add_token(t: Token) {
+    if TOKENS_COUNT as u64 > TABLE_SIZE / 32 { stop(b"too many tokens"); }
+    *TOKENS.add(TOKENS_COUNT) = t;
+    TOKENS_COUNT += 1;
+}
+
+// Read a file, and add its tokens. The result is the first one
+unsafe fn read_tokens(path: *mut u8, edition: u32) -> usize {
+    let text = read_file(path);
+    if FILES_COUNT == FILES_MAX { stop(b"too many files"); }
+    *FILES.add(FILES_COUNT) = File { path, text: text.as_ptr() as *mut u8, size: text.len(), edition };
+    FILES_COUNT += 1;
+    let first = TOKENS_COUNT;
+    let mut lexer = Lexer { file: (FILES_COUNT - 1) as u16, text, at: 0, open: 0 };
+    lexer.skip_first_line();
+    lexer.all();
+    return first;
+}
+
+// Write an error with its place, and stop
+unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
+    let text = file_text(file);
+    let mut line: u64 = 1;
+    let mut i: usize = 0;
+    while i < place && i < text.len() {
+        if text[i] == b'\n' { line += 1; }
+        i += 1;
+    }
+    flush();
+    let path = (*FILES.add(file as usize)).path;
+    put(bytes(path, length(path)));
+    put(b":");
+    put_number(line);
+    put(b": ");
+    put(message);
+    put(b"\n");
+    write(2, &OUTPUT[..OUTPUT_SIZE]);
+    exit(1);
+}
+
+struct Lexer<'a> {
+    file: u16,
     text: &'a [u8],
     at: usize,
     // Last Open token without its Close, + 1. 0 if there is none
@@ -68,21 +143,7 @@ impl<'a> Lexer<'a> {
     }
 
     unsafe fn fail(&self, message: &[u8]) {
-        let mut line: u64 = 1;
-        let mut i: usize = 0;
-        while i < self.at && i < self.text.len() {
-            if self.text[i] == b'\n' { line += 1; }
-            i += 1;
-        }
-        flush();
-        put(bytes(self.path, length(self.path)));
-        put(b":");
-        put_number(line);
-        put(b": ");
-        put(message);
-        put(b"\n");
-        write(2, &OUTPUT[..OUTPUT_SIZE]);
-        exit(1);
+        fail_at(self.file, self.at, message);
     }
 
     // Size of the space at this place, 0 if there is none
@@ -290,8 +351,10 @@ impl<'a> Lexer<'a> {
     unsafe fn bracket(&mut self, c: u8) -> Kind {
         self.at += 1;
         if c == b'(' || c == b'[' || c == b'{' { return Kind::Open; }
+        // In a text of rust2, the brackets are linked later
+        if self.file == 0 && FILES_COUNT > 1 { return Kind::Close; }
         if self.open == 0 { self.fail(b"bracket without start"); }
-        let first = self.text[(*TOKENS.add(self.open - 1)).start as usize];
+        let first = token(self.open - 1).symbol;
         let right = match first { b'(' => b')', b'[' => b']', _ => b'}' };
         if c != right { self.fail(b"wrong bracket"); }
         return Kind::Close;
@@ -328,41 +391,44 @@ impl<'a> Lexer<'a> {
                 let raw = self.text[start + 1] == b'r' && self.at > start + 2 && self.text[start + 2] == b'#';
                 name_number(&self.text[start + (if raw { 3 } else { 1 })..self.at])
             }
-            Kind::Symbol => self.text[start] as u32,
             Kind::Open => {
                 let before = self.open;
                 self.open = TOKENS_COUNT + 1;
                 before as u32
             }
             Kind::Close => {
+                if self.open == 0 { return 0; }
                 let other = self.open - 1;
-                self.open = (*TOKENS.add(other)).value as usize;
-                (*TOKENS.add(other)).value = TOKENS_COUNT as u32;
+                self.open = token(other).value as usize;
+                token(other).value = TOKENS_COUNT as u32;
                 other as u32
             }
             _ => 0,
         }
     }
 
-    // Add all the tokens of the file to TOKENS, then End
     unsafe fn all(&mut self) {
-        self.skip_first_line();
+        self.all_open();
+        if self.open != 0 { self.fail(b"bracket without end"); }
+        add_token(Token { kind: Kind::End, symbol: 0, file: self.file, context: 0, start: self.at as u32, end: self.at as u32, value: 0 });
+    }
+
+    // Add all the tokens of the text to TOKENS. Brackets can be not closed
+    unsafe fn all_open(&mut self) {
         loop {
             self.skip_spaces();
             let start = self.at;
-            let is_end = start >= self.text.len();
-            let kind = if is_end { Kind::End } else { self.token() };
+            if start >= self.text.len() { return; }
+            let kind = self.token();
             match kind {
                 // A type can follow, like after a number
                 Kind::Character | Kind::Byte | Kind::Text | Kind::ByteText | Kind::CText => self.skip_name(),
                 _ => { }
             }
             if self.at > self.text.len() { self.fail(b"text without end"); }
-            if is_end && self.open != 0 { self.fail(b"bracket without end"); }
             let value = self.value(kind, start);
-            *TOKENS.add(TOKENS_COUNT) = Token { kind, start: start as u32, end: self.at as u32, value };
-            TOKENS_COUNT += 1;
-            if is_end { return; }
+            let symbol = match kind { Kind::Symbol | Kind::Open | Kind::Close => self.text[start], _ => 0 };
+            add_token(Token { kind, symbol, file: self.file, context: 0, start: start as u32, end: self.at as u32, value });
         }
     }
 }
