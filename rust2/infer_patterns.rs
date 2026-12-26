@@ -69,7 +69,9 @@ impl Body {
 
     unsafe fn name_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
         let node = tree(pattern);
-        let mut own = if mode == BY_VALUE {
+        // mut a is a copy of its part, also behind a reference
+        let is_value = mode == BY_VALUE || node.flags & FLAG_MUT != 0;
+        let mut own = if is_value {
             t
         } else {
             type_of(Is::Reference, (mode == BY_MUT) as u32, t)

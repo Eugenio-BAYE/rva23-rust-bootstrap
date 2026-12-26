@@ -714,6 +714,9 @@ unsafe fn call_mode(t: u32) -> u32 {
         };
     }
     if type_(known_type).is == Is::Closure {
+        if *IS_ONCE.add(type_(known_type).subject as usize) != 0 {
+            return BY_COPY;
+        }
         // Like what it does with its own variables
         let mut mode = BY_REFERENCE;
         let mut capture_number = *CAPTURE_FIRST.add(type_(known_type).subject as usize);
