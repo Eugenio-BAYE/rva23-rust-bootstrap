@@ -1151,14 +1151,16 @@ impl Machine {
         }
         // An integer that is small becomes 64 bits. There is no function between f16 and
         // an integer, so f16 becomes f32
-        let given = if !from_float && size < 8 {
+        let is_small_integer = !from_float && size < 8;
+        let given = if is_small_integer {
             8
         } else if size == 2 && !to_float {
             4
         } else {
             size
         };
-        let result = if !to_float && to < 8 {
+        let is_small_result = !to_float && to < 8;
+        let result = if is_small_result {
             8
         } else if to == 2 && !from_float {
             4
@@ -1307,9 +1309,9 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
     let mut i: usize = 0;
     while i < count {
         let instruction = &*first.add(i);
-        let mut one: u64 = if instruction.size == 16
-            || instruction.op == Op::Convert && instruction.other & RESULT_SIZE == 16
-        {
+        let is_wide = instruction.size == 16
+            || instruction.op == Op::Convert && instruction.other & RESULT_SIZE == 16;
+        let mut one: u64 = if is_wide {
             80
         } else if instruction.flag & WITH_FLOAT != 0 {
             32

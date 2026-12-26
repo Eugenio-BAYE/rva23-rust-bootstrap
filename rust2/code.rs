@@ -207,7 +207,8 @@ static mut PROGRAM_START: u64 = 0;
 unsafe fn init_program_memory(is_second: bool) {
     let own = &raw mut MEMORY_SIZE as u64;
     let is_mine = own >= FIRST_PROGRAM && own < SECOND_PROGRAM;
-    PROGRAM_START = if is_mine || is_second {
+    let is_smaller_part = is_mine || is_second;
+    PROGRAM_START = if is_smaller_part {
         SECOND_PROGRAM
     } else {
         FIRST_PROGRAM
@@ -840,7 +841,8 @@ unsafe fn compute_step(instruction: &Code, frame: *mut u8) {
 }
 
 fn change_number(how: u8, old: u64, number: u64, size: u64) -> u64 {
-    let is_less = if how == FETCH_MAX || how == FETCH_MIN {
+    let is_max_or_min = how == FETCH_MAX || how == FETCH_MIN;
+    let is_less = if is_max_or_min {
         (with_sign(old, size) as i64) < with_sign(number, size) as i64
     } else {
         old < number

@@ -781,11 +781,8 @@ unsafe fn is_same_use(bound: u32, wanted: u32) -> bool {
     }
     if is_same {
         let one = known_all(wanted);
-        FOUND_USE = if FOUND_USE == 0 || FOUND_USE == one {
-            one
-        } else {
-            MANY
-        };
+        let is_only_use = FOUND_USE == 0 || FOUND_USE == one;
+        FOUND_USE = if is_only_use { one } else { MANY };
     }
     go_back(before);
     return false;
@@ -1125,11 +1122,9 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         if type_(t).is == Is::Parameter {
             return NO;
         }
-        return if meaning == FREEZE_TRAIT && FACTS_TURN == CONCRETE_TURN && layout(t).has_cell {
-            NO
-        } else {
-            YES
-        };
+        let has_cell_inside =
+            meaning == FREEZE_TRAIT && FACTS_TURN == CONCRETE_TURN && layout(t).has_cell;
+        return if has_cell_inside { NO } else { YES };
     }
     if !is_core_trait(meaning) {
         return MAYBE;
@@ -1328,7 +1323,8 @@ unsafe fn search_projection(projection: u32) -> u32 {
     ACTIVE[ACTIVE_COUNT] = projection;
     ACTIVE_COUNT += 1;
     let found = projection_value(projection);
-    let answer = if found == 0 || found == projection {
+    let is_not_known = found == 0 || found == projection;
+    let answer = if is_not_known {
         projection
     } else {
         normal(found)
@@ -1572,12 +1568,8 @@ unsafe fn discriminant_type(t: u32) -> u32 {
     if is_named(type_info, Def::Enum) {
         return primitive(K_ISIZE);
     }
-    return if type_info.is == Is::Variable
+    let is_not_concrete = type_info.is == Is::Variable
         || type_info.is == Is::Parameter
-        || type_info.is == Is::Projection
-    {
-        0
-    } else {
-        primitive(K_U8)
-    };
+        || type_info.is == Is::Projection;
+    return if is_not_concrete { 0 } else { primitive(K_U8) };
 }

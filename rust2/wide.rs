@@ -73,11 +73,8 @@ fn wide_left(left: &Wide, count: u64) -> Wide {
 }
 
 fn wide_right(left: &Wide, count: u64, is_signed: bool) -> Wide {
-    let top = if is_signed && (left.high as i64) < 0 {
-        0xffffffffffffffff
-    } else {
-        0
-    };
+    let is_negative = is_signed && (left.high as i64) < 0;
+    let top = if is_negative { 0xffffffffffffffff } else { 0 };
     if count == 0 {
         return Wide {
             low: left.low,

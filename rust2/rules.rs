@@ -1065,11 +1065,8 @@ unsafe fn finish_tokens(first: usize) {
     } else {
         0
     };
-    let place = if TOKENS_COUNT > first && token_info.symbol != 0 {
-        token_info.end
-    } else {
-        0
-    };
+    let is_after_symbol = TOKENS_COUNT > first && token_info.symbol != 0;
+    let place = if is_after_symbol { token_info.end } else { 0 };
     add_token(Token {
         kind: Kind::End,
         symbol: 0,

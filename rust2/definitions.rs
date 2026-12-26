@@ -337,7 +337,8 @@ unsafe fn macro_module(t: u32) -> u32 {
     while context != 0 {
         let context_info = &*CONTEXTS.add(context as usize);
         let macro_info = &*MACROS_.add(context_info.code as usize);
-        if macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro {
+        let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
+        if is_new_macro {
             return macro_info.module;
         }
         context = context_info.parent;

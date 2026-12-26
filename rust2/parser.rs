@@ -47,10 +47,11 @@ unsafe fn operator_of(t: *mut Token) -> u32 {
     }
     let is_range = first_character == b'.' && second_character == b'.';
     if is_range {
+        let has_three_characters = third_character == b'=' || third_character == b'.';
         return op(
             first_character,
             second_character,
-            if third_character == b'=' || third_character == b'.' {
+            if has_three_characters {
                 third_character
             } else {
                 0

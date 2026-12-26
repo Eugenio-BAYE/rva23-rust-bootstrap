@@ -443,10 +443,12 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
         && *CHANGE.add(v as usize) == 0
         && is_place(v);
     let is_struct = is_named(type_(t), Def::Struct) && repr_of(type_tree(t)).packed == 0;
-    if can_split && node.kind == Node::PatternAny {
+    let is_ignored = can_split && node.kind == Node::PatternAny;
+    if is_ignored {
         return;
     }
-    if can_split && node.kind == Node::PatternParen {
+    let is_only_parentheses = can_split && node.kind == Node::PatternParen;
+    if is_only_parentheses {
         use_pattern(v, node.first);
         return;
     }
@@ -764,7 +766,8 @@ unsafe fn use_assigned(v: u32) {
     let node = tree(v);
     match node.kind {
         Node::Tuple | Node::Array | Node::Call | Node::StructValue | Node::StructField => {
-            let mut current = if node.kind == Node::Call || node.kind == Node::StructValue {
+            let has_parts_inside = node.kind == Node::Call || node.kind == Node::StructValue;
+            let mut current = if has_parts_inside {
                 tree(node.first).next
             } else {
                 node.first

@@ -60,7 +60,8 @@ unsafe fn hidden_context(kind: RibKind, context: u32) -> u32 {
     while outer != 0 {
         let context_info = &*CONTEXTS.add(outer as usize);
         let macro_info = &*MACROS_.add(context_info.code as usize);
-        if macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro {
+        let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
+        if is_new_macro {
             return outer;
         }
         outer = context_info.parent;

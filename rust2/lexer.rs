@@ -249,12 +249,12 @@ impl<'a> Lexer<'a> {
             // U+200E, U+200F, U+2028 and U+2029
             0xE2 => {
                 let character = self.peek(2);
-                if self.peek(1) == 0x80
+                let is_unicode_space = self.peek(1) == 0x80
                     && (character == 0x8E
                         || character == 0x8F
                         || character == 0xA8
-                        || character == 0xA9)
-                {
+                        || character == 0xA9);
+                if is_unicode_space {
                     3
                 } else {
                     0

@@ -1510,11 +1510,8 @@ impl Body {
             return 0;
         }
         let wanted = known(want);
-        return if is_unknown(wanted) || wanted == NEVER {
-            0
-        } else {
-            wanted
-        };
+        let has_no_wish = is_unknown(wanted) || wanted == NEVER;
+        return if has_no_wish { 0 } else { wanted };
     }
 
     unsafe fn match_value(&mut self, v: u32, want: u32) -> u32 {
@@ -1709,7 +1706,9 @@ impl Body {
         let has_last = tree(last).kind != Node::Nothing;
         let is_inclusive = tree(v).value != TWO_DOTS;
         let wanted = if want == 0 { 0 } else { known(want) };
-        let mut t = if wanted != 0 && type_(wanted).is == Is::Named && type_(wanted).count == 1 {
+        let has_wanted_range =
+            wanted != 0 && type_(wanted).is == Is::Named && type_(wanted).count == 1;
+        let mut t = if has_wanted_range {
             part(wanted, FIRST_ARGUMENT)
         } else {
             0
@@ -2738,11 +2737,8 @@ impl Body {
             t = solid(t);
             while type_(t).is == Is::Reference {
                 *DEREFS.add(pattern_tree as usize) += 1;
-                own_mode = if type_(t).subject == 0 || own_mode == BY_REFERENCE {
-                    BY_REFERENCE
-                } else {
-                    BY_MUT
-                };
+                let is_shared = type_(t).subject == 0 || own_mode == BY_REFERENCE;
+                own_mode = if is_shared { BY_REFERENCE } else { BY_MUT };
                 t = solid(part(t, INSIDE_TYPE));
             }
         }
@@ -3245,11 +3241,8 @@ unsafe fn named_field(fields: u32, name: u32, place: u32) -> u32 {
 unsafe fn field_type(t: u32, name: u32, place: u32, module: u32) -> u32 {
     let type_info = type_(t);
     if type_info.is == Is::Tuple {
-        return if name == 0 && place < type_info.count {
-            part(t, place)
-        } else {
-            0
-        };
+        let is_tuple_field = name == 0 && place < type_info.count;
+        return if is_tuple_field { part(t, place) } else { 0 };
     }
     if type_info.is != Is::Named {
         return 0;

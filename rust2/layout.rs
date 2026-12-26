@@ -364,11 +364,8 @@ unsafe fn place_fields(
         most_align: 1,
         most_free: 0,
     };
-    let mut ordered = if repr.is_c || repr.integer != 0 {
-        0
-    } else {
-        count
-    };
+    let has_fixed_tag = repr.is_c || repr.integer != 0;
+    let mut ordered = if has_fixed_tag { 0 } else { count };
     let has_unplaced_last = keep_last && ordered != 0;
     if has_unplaced_last {
         ordered -= 1;
@@ -687,7 +684,8 @@ unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
             let mut i: usize = 0;
             while i < count {
                 let field_layout = layout(part(types, i as u32));
-                let own = if repr.packed != 0 && field_layout.align > repr.packed {
+                let is_align_reduced = repr.packed != 0 && field_layout.align > repr.packed;
+                let own = if is_align_reduced {
                     repr.packed
                 } else {
                     field_layout.align

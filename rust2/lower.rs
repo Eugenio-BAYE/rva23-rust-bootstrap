@@ -122,7 +122,8 @@ unsafe fn is_fixed(v: u32) -> bool {
             if is_variable_path(path) {
                 return false;
             }
-            if path.kind == Node::Path && path.value == MEANS_PARAMETER {
+            let is_parameter = path.kind == Node::Path && path.value == MEANS_PARAMETER;
+            if is_parameter {
                 return true;
             }
             if is_path_to(path, Def::Static) {
@@ -954,7 +955,8 @@ impl Builder {
                 };
                 self.load(&pointer, at);
             }
-            let path = if is_box && needs_drop(inside) {
+            let has_inside_to_drop = is_box && needs_drop(inside);
+            let path = if has_inside_to_drop {
                 self.child_path(slot.path, BOX_INSIDE)
             } else {
                 0
@@ -1077,11 +1079,8 @@ impl Builder {
             return self.behind(&slot, false);
         }
         // Only a closure that is called once can give it away
-        slot.path = if needs_drop(kind) && *IS_ONCE.add(self.closure as usize) != 0 {
-            path
-        } else {
-            0
-        };
+        let is_dropped_here = needs_drop(kind) && *IS_ONCE.add(self.closure as usize) != 0;
+        slot.path = if is_dropped_here { path } else { 0 };
         return slot;
     }
 
@@ -1651,7 +1650,8 @@ impl Builder {
 
     unsafe fn path(&mut self, v: u32, to: u32) {
         let path_tree = tree(tree(v).first);
-        if is_variable_path(path_tree) || is_path_to(path_tree, Def::Static) {
+        let has_a_place = is_variable_path(path_tree) || is_path_to(path_tree, Def::Static);
+        if has_a_place {
             let from = self.place(v, false);
             self.load(&from, to);
             self.move_out(&from);
@@ -4011,7 +4011,8 @@ impl Builder {
             number += 1;
             parameter = tree(parameter).next;
         }
-        self.own_site = if self.closure == 0 && is_tracked(self.item) {
+        let needs_location = self.closure == 0 && is_tracked(self.item);
+        self.own_site = if needs_location {
             self.space(8, 8)
         } else {
             NO_PLACE

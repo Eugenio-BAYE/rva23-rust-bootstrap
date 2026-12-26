@@ -379,7 +379,8 @@ impl Parser {
         self.expect(b'(');
         while !self.is(b')') {
             let attributes = self.attributes(false);
-            let parameter = if tree(list).first == 0 && self.is_self() {
+            let is_self_first = tree(list).first == 0 && self.is_self();
+            let parameter = if is_self_first {
                 self.self_parameter()
             } else {
                 self.parameter(in_trait)

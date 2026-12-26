@@ -212,14 +212,10 @@ impl Parser {
 // unsafe(no_mangle) is no_mangle
 unsafe fn meta_place(left: u32) -> usize {
     let t = tree(left).other as usize;
-    return if token(t).kind == Kind::Name
+    let is_unsafe_list = token(t).kind == Kind::Name
         && token(t).value == K_UNSAFE
-        && token(t + 1).kind == Kind::Open
-    {
-        t + 2
-    } else {
-        t
-    };
+        && token(t + 1).kind == Kind::Open;
+    return if is_unsafe_list { t + 2 } else { t };
 }
 
 unsafe fn meta_name(left: u32) -> u32 {
