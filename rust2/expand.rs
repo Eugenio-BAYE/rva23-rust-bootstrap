@@ -1265,6 +1265,7 @@ unsafe fn load_crate(crate_number: u32) {
 
 unsafe fn init_expand() {
     CRATES = reserve() as *mut Crate;
+    SEEN_CRATES = reserve();
     SETTINGS = reserve() as *mut Setting;
     DEFINITIONS = reserve() as *mut Definition;
     BINDINGS = reserve() as *mut Binding;

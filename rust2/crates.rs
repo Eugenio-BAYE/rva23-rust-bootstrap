@@ -39,6 +39,9 @@ enum Subject {
 
 static mut CRATES: *mut Crate = 0 as *mut Crate;
 static mut CRATES_COUNT: u32 = 0;
+// For two crates, 1 if the first one uses the second one, directly or not
+static mut SEEN_CRATES: *mut u8 = 0 as *mut u8;
+const CRATES_MAX: u32 = 4096;
 static mut SETTINGS: *mut Setting = 0 as *mut Setting;
 static mut SETTINGS_COUNT: usize = 0;
 
@@ -49,6 +52,35 @@ unsafe fn crate_<'a>(number: u32) -> &'a mut Crate {
 unsafe fn find_crate(name: u32) -> u32 {
     let mut number = CRATES_COUNT;
     while number > 0 && crate_(number).name != name {
+        number -= 1;
+    }
+    return number;
+}
+
+unsafe fn seen_crate<'a>(owner: u32, other: u32) -> &'a mut u8 {
+    return &mut *SEEN_CRATES.add((owner * CRATES_MAX + other) as usize);
+}
+
+unsafe fn can_see_crate(owner: u32, other: u32) -> bool {
+    return owner == other || *seen_crate(owner, other) != 0;
+}
+
+// use name: the last crate also sees what this crate sees
+unsafe fn add_seen_crate(name: u32) {
+    let used = find_crate(name);
+    let mut other: u32 = 1;
+    while other <= used {
+        if can_see_crate(used, other) {
+            *seen_crate(CRATES_COUNT, other) = 1;
+        }
+        other += 1;
+    }
+}
+
+// The crate that has a tree
+unsafe fn crate_with_tree(t: u32) -> u32 {
+    let mut number = CRATES_COUNT;
+    while number > 1 && crate_(number).trees >= t {
         number -= 1;
     }
     return number;
@@ -163,6 +195,9 @@ unsafe fn read_program(path: *mut u8) {
         let is_new_crate = same_text(word, b"crate") && count == 4;
         if is_new_crate {
             CRATES_COUNT += 1;
+            if CRATES_COUNT == CRATES_MAX {
+                stop(b"too many crates");
+            }
             *crate_(CRATES_COUNT) = Crate {
                 name: name_number(&text[starts[1]..ends[1]]),
                 edition: year(&text[starts[2]..ends[2]]),
@@ -177,6 +212,12 @@ unsafe fn read_program(path: *mut u8) {
             add_setting(Subject::Option, &text[starts[1]..ends[1]]);
         } else if same_text(word, b"use") {
             add_setting(Subject::Use, &text[starts[1]..ends[1]]);
+            let setting = &*SETTINGS.add(SETTINGS_COUNT - 1);
+            add_seen_crate(if setting.value == 0 {
+                setting.name
+            } else {
+                setting.value
+            });
         } else if same_text(word, b"env") {
             add_setting(Subject::Env, &text[starts[1]..ends[1]]);
         } else {

@@ -261,6 +261,7 @@ unsafe fn need_types(item: u32) {
 
 // Without parameters, only the impls are true
 unsafe fn end_facts() {
+    READING_CRATE = 0;
     FACTS_COUNT = 0;
     UNSIZED_COUNT = 0;
     FACTS_TURN = CONCRETE_TURN;

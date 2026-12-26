@@ -457,6 +457,8 @@ static mut FACTS_TURN: u32 = 1;
 static mut LAST_TURN: u32 = 1;
 // First one that is true now
 static mut FACTS_START: u32 = 0;
+// Crate of the item that is read now, 0 to use the impls of all the crates
+static mut READING_CRATE: u32 = 0;
 
 // Add something that is true in this item, like T: Ord, then what the trait itself asks
 // for, like T: Eq
@@ -496,6 +498,7 @@ unsafe fn add_fact(left: u32, right: u32) {
 // Start to work on an item: its conditions, and the ones of the items around, become the
 // facts
 unsafe fn enter_item(item: u32) {
+    READING_CRATE = crate_with_tree(item);
     FACTS_COUNT = 0;
     UNSIZED_COUNT = 0;
     LAST_TURN += 1;
@@ -539,6 +542,7 @@ unsafe fn enter_item(item: u32) {
 
 struct Impl {
     tree: u32,
+    owner: u32,
     // TraitUse
     of: u32,
     conditions: List,
@@ -587,6 +591,7 @@ unsafe fn collect_impls() {
             TRAIT_IMPLS_COUNT += 1;
             *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl {
                 tree: t,
+                owner: crate_with_tree(t),
                 of,
                 conditions: List {
                     first: 0,
@@ -833,9 +838,18 @@ unsafe fn solve_with_facts(of: u32, t: u32) -> u32 {
     return NO_ANSWER;
 }
 
+// If the item that is read now can use an impl. In core, u32 == _ can only be u32 == u32,
+// even if another crate of the program has impl PartialEq<Value> for u32
+unsafe fn is_impl_seen(number: u32) -> bool {
+    let owner = (*TRAIT_IMPLS.add(number as usize)).owner;
+    return READING_CRATE == 0 || can_see_crate(READING_CRATE, owner);
+}
+
 // Try an impl, then go back to before
 unsafe fn answer_of_impl(number: u32, of: u32, before: usize) -> u32 {
-    if !may_match((*TRAIT_IMPLS.add(number as usize)).of, of) {
+    let cannot_match =
+        !is_impl_seen(number) || !may_match((*TRAIT_IMPLS.add(number as usize)).of, of);
+    if cannot_match {
         return NO;
     }
     let answer = try_impl(number, of);
