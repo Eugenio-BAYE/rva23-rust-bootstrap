@@ -224,10 +224,12 @@ const K_LINK_NAME: u32 = 210;
 const K_TRACK_CALLER: u32 = 211;
 const K_LINKAGE: u32 = 212;
 const K_FNPTR: u32 = 213;
-const K_DOC: u32 = 214;
+const K_PROC_MACRO_DERIVE: u32 = 214;
+const K_PROC_MACRO_ATTRIBUTE: u32 = 215;
+const K_DOC: u32 = 216;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 214] = [
+    let words: [&[u8]; 216] = [
         b"_",
         b"as",
         b"break",
@@ -441,6 +443,8 @@ unsafe fn init_names() {
         b"track_caller",
         b"linkage",
         b"FnPtr",
+        b"proc_macro_derive",
+        b"proc_macro_attribute",
         b"doc",
     ];
     let mut i: usize = 0;

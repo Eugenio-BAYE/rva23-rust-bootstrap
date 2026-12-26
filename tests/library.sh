@@ -7,14 +7,16 @@
 # or the types of all the values and patterns.
 # With programs, it compares the results of the programs in tests/programs, run by
 # rust2 and also built for RVA23. With random, it does this with the random programs of
-# generate_rust.rs. With std, it compares the output of the programs in tests/std. With self, rust2 builds itself, and the result must
-# build the same file again.
+# generate_rust.rs. With std, it compares the output of the programs in tests/std. With
+# outside, it builds the procedural macros in tests/macros, then a program that uses them.
+# With self, rust2 builds itself, and the result must build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
 #        EDITION=2024 tests/library.sh programs rust2 [program...]
 #        tests/library.sh random rust2 first count
 #        tests/library.sh self rust2
 #        tests/library.sh std rust2 [program...]
+#        tests/library.sh outside rust2 [macros...]
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -35,6 +37,9 @@ target="--target riscv64a23-unknown-linux-gnu"
 # The options of rustc that rust2 does not use to make programs: see docs/rust2.md
 not_ours='^option (debug_assertions|ub_checks|overflow_checks|target_thread_local)$'
 [ $# -gt 0 ] || set -- $(cut -d' ' -f1 "$list")
+
+# The description of runtime/ with its places
+fill() { sed "s#LIBRARY#$library#; s#REPOSITORY#$root#; s#PROGRAM#$2#" "$root/runtime/$1"; }
 
 # Description of the program up to a crate, for rust2
 describe() {
@@ -170,7 +175,7 @@ fi
 
 # The programs of tests/std, with std and our C library: same output and same exit code
 compare_std() {
-    { sed '/^crate/,$d' "$1.txt"; sed "s#LIBRARY#$library#; s#REPOSITORY#$root#; s#PROGRAM#$root/tests/std/$1.rs#" "$root/runtime/std.txt"; } > "$1.build"
+    { sed '/^crate/,$d' "$1.txt"; fill std.txt "$root/tests/std/$1.rs"; } > "$1.build"
     # Without unwinding, like rust2
     rustc -A warnings --edition 2021 -C panic=abort -o "$1.rustc" "$root/tests/std/$1.rs"
     mkdir -p "$1.a" "$1.b"
@@ -190,6 +195,27 @@ if [ "$what" = std ]; then
         compare_std "$name" & jobs+=($!)
     done
     for job in "${jobs[@]}"; do wait "$job" || result=1; done
+    exit $result
+fi
+
+# tests/macros/a.rs has macros and use_a.rs uses them: same output as with rustc
+compare_outside() {
+    local macros=$root/tests/macros/$1.rs use=$root/tests/macros/use_$1.rs
+    rustc -A warnings --edition 2021 --crate-type proc-macro --crate-name "$1" -o "lib$1.so" "$macros"
+    rustc -A warnings --edition 2021 --extern "$1=lib$1.so" -o "$1.rustc" "$use" && "./$1.rustc" > "$1.expected"
+    { cat options.txt; fill std.txt | sed '/^crate runtime/,$d'; fill macros.txt "$macros"; } > "$1.txt"
+    { cat options.txt; echo "macros $1=./$1.macros"; fill std.txt "$use" | sed "/^crate start/i use $1"; } > "use_$1.txt"
+    limited qemu-riscv64 "$rust2" build "$1.txt" "$1.macros" 2> "$1.errors" && limited qemu-riscv64 "$rust2" build "use_$1.txt" "$1.program" 2>> "$1.errors" && timeout 60 $rva23 "./$1.program" > "$1.found" 2>> "$1.errors"
+    cmp -s "$1.found" "$1.expected" && echo "same $1" && return
+    echo "WRONG $1: $(diff "$1.found" "$1.expected" | head -5) $(tail -c 300 "$1.errors")"
+    return 1
+}
+
+if [ "$what" = outside ]; then
+    [ -f "$root/tests/macros/$1.rs" ] || set -- $(cd "$root/tests/macros" && ls | grep -v '^use_' | sed 's/\.rs$//')
+    rustc $target --print cfg | sed 's/"//g; s/^/option /' | grep -vE "$not_ours" > options.txt
+    result=0
+    for name; do compare_outside "$name" || result=1; done
     exit $result
 fi
 

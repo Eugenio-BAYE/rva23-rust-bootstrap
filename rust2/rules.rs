@@ -15,6 +15,8 @@ struct Macro {
     owner: u32,
     module: u32,
     first_rule: u32,
+    // Its place in the list of a macro program, see outside.rs
+    number: u32,
 }
 
 struct Rule {

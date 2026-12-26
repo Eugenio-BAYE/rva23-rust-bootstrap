@@ -6,8 +6,9 @@
 //   option unix             like --cfg of rustc
 //   option feature=name
 //   crate name edition file
+//   macros name=program     a crate of procedural macros, already built as a program
 //   use name                a crate above that this one can name
-//   env NAME=text           for env!()
+//   env NAME=text           for env!() and the macro programs
 
 struct Crate {
     name: u32,
@@ -19,6 +20,11 @@ struct Crate {
     prelude: u32,
     // Its trees are after this one, and before the ones of the next crate
     trees: u32,
+    // For a macro program, the file number to talk to it. 0 for a crate that rust2 reads
+    link: u64,
+    is_program: bool,
+    // For a macro program, the crate of the last call
+    last_caller: u32,
 }
 
 struct Setting {
@@ -158,6 +164,37 @@ fn year(text: &[u8]) -> u32 {
     return index;
 }
 
+unsafe fn add_crate(name: &[u8], edition: u32, path: &[u8]) {
+    CRATES_COUNT += 1;
+    if CRATES_COUNT == CRATES_MAX {
+        stop(b"too many crates");
+    }
+    *crate_(CRATES_COUNT) = Crate {
+        name: name_number(name),
+        edition,
+        path: copy_path(path),
+        root: 0,
+        prelude: 0,
+        trees: 0,
+        link: 0,
+        is_program: false,
+        last_caller: 0,
+    };
+}
+
+// name=program
+unsafe fn add_macros_crate(text: &[u8]) {
+    let mut end: usize = 0;
+    while end < text.len() && text[end] != b'=' {
+        end += 1;
+    }
+    if end == text.len() {
+        stop(b"macros name=program expected in the description of the program");
+    }
+    add_crate(&text[..end], 0, &text[end + 1..]);
+    crate_(CRATES_COUNT).is_program = true;
+}
+
 // Read the description of a program: a line for each crate, with its name, its edition and
 // the path of its first file, and lines for its settings
 unsafe fn read_program(path: *mut u8) {
@@ -194,20 +231,16 @@ unsafe fn read_program(path: *mut u8) {
         let word = &text[starts[0]..ends[0]];
         let is_new_crate = same_text(word, b"crate") && count == 4;
         if is_new_crate {
-            CRATES_COUNT += 1;
-            if CRATES_COUNT == CRATES_MAX {
-                stop(b"too many crates");
-            }
-            *crate_(CRATES_COUNT) = Crate {
-                name: name_number(&text[starts[1]..ends[1]]),
-                edition: year(&text[starts[2]..ends[2]]),
-                path: copy_path(&text[starts[3]..ends[3]]),
-                root: 0,
-                prelude: 0,
-                trees: 0,
-            };
+            let edition = year(&text[starts[2]..ends[2]]);
+            add_crate(
+                &text[starts[1]..ends[1]],
+                edition,
+                &text[starts[3]..ends[3]],
+            );
         } else if count != 2 {
             stop(b"wrong line in the description of the program");
+        } else if same_text(word, b"macros") {
+            add_macros_crate(&text[starts[1]..ends[1]]);
         } else if same_text(word, b"option") {
             add_setting(Subject::Option, &text[starts[1]..ends[1]]);
         } else if same_text(word, b"use") {

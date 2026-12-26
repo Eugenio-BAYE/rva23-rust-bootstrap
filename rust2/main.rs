@@ -213,6 +213,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     let is_second = argc > 4 && same_text(argument(argv, 4), b"second");
     init_program_memory(is_second);
     init_tables();
+    ENVIRONMENT = argv.add(argc as usize + 1);
     let command = argument(argv, 1);
     let program = *argv.add(2);
     if same_text(command, b"build") {
@@ -227,6 +228,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         load_program(program, false);
         let root = crate_(CRATES_COUNT).root;
         put_shape(definition(root).tree, 0);
+        put_derived();
         flush();
         return 0;
     }

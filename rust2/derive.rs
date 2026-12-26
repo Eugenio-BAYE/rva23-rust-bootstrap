@@ -468,8 +468,14 @@ impl Derive {
 // Items whose tokens start at first
 unsafe fn read_items(first: usize, module: u32) {
     finish_tokens(first);
-    let mut parser = new_parser(first, 2021);
+    read_items_of(first, module, 2021, 0);
+}
+
+// made_by is the procedural macro that gave the tokens, 0 for the derives of rust2
+unsafe fn read_items_of(first: usize, module: u32, edition: u32, made_by: u32) {
+    let mut parser = new_parser(first, edition);
     let file = parser.file();
+    tree(file).other = made_by;
     collect_items(file, module);
     *DERIVED.add(DERIVED_COUNT) = Later {
         item: file,
@@ -553,29 +559,20 @@ unsafe fn is_packed(item: u32) -> bool {
 // #[derive(a::First, Second)]
 unsafe fn expand_derive(item: u32, module: u32, attribute: u32, is_constant: bool) {
     let open = derive_place(attribute) + 1;
-    let end = token(open).value as usize;
-    let mut place = open + 1;
-    while place < end {
-        // The last name of the path
-        let is_last = place + 1 == end || is_symbol(place + 1, b',');
-        let is_derived_name = token(place).kind == Kind::Name && is_last;
-        if is_derived_name {
-            add_derive(item, module, place, is_constant);
-        }
-        place += 1;
+    let mut parser = new_parser(open + 1, 2021);
+    while !parser.is(b')') {
+        let path = parser.path(Style::Plain);
+        add_derive(item, module, path, is_constant);
+        parser.accept(b',');
     }
 }
 
-unsafe fn add_derive(item: u32, module: u32, place: usize, is_constant: bool) {
-    let name = token(place).value;
+unsafe fn add_derive(item: u32, module: u32, path: u32, is_constant: bool) {
+    let name = tree(tree(path).last).value;
     let is_unknown_derive = derive_path(name).len() == 0;
     if is_unknown_derive {
-        write(2, name_text(name));
-        fail_at(
-            token(place).file,
-            token(place).start as usize,
-            b": this derive is not possible for now",
-        );
+        add_outside_derive(item, module, path);
+        return;
     }
     let derive = Derive {
         item,
@@ -585,6 +582,18 @@ unsafe fn add_derive(item: u32, module: u32, place: usize, is_constant: bool) {
         is_constant,
     };
     derive.add();
+}
+
+// A derive that is not in core is in a macro program
+unsafe fn add_outside_derive(item: u32, module: u32, path: u32) {
+    if expand_outside_derive(item, path, module) {
+        return;
+    }
+    let later = tree_from(Node::LaterDerive, path);
+    add_child(later, new_tree(Node::Nothing, 0));
+    add_child(later, path);
+    tree(later).other = item;
+    add_later(later, module);
 }
 
 // The last name of the path in #[derive(Clone)] or #[::core::prelude::v1::derive(Clone)]

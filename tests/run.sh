@@ -131,7 +131,7 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs > rust2.rs
+cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs > rust2.rs
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
@@ -191,6 +191,7 @@ if [ -d "$core" ]; then
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
     library self & self=$!
     library std & std=$!
+    library outside & outside=$!
     library macros alloc core & macros=$!
     library names alloc core rare_names & names=$!
     library types alloc core & types=$!
@@ -201,10 +202,11 @@ if [ -d "$core" ]; then
     check "same types of values as rustc in core and alloc" wait $values
     check "same results as rustc for the programs" wait $programs
     check "same results as rustc for the programs with std" wait $std
+    check "same results as rustc for a program with procedural macros" wait $outside
     check "same results as rustc for the programs of the edition 2024" wait $new_edition
     check "same results as rustc for $count random programs" wait $random
     check "rust2 builds itself for RVA23, then again to the same file" wait $self
-    cat programs.log std.log new_edition.log random.log self.log macros.log names.log types.log values.log
+    cat programs.log std.log outside.log new_edition.log random.log self.log macros.log names.log types.log values.log
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi

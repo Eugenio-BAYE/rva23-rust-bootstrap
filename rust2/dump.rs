@@ -216,6 +216,23 @@ unsafe fn is_assembly_call(t: u32) -> bool {
     return name == K_ASM || name == K_NAKED_ASM;
 }
 
+// The code of #[automatically_derived] is written too
+static mut SHOWS_DERIVED: bool = false;
+
+// What the derives of macro programs gave, that is not in the tree of the crate
+unsafe fn put_derived() {
+    SHOWS_DERIVED = true;
+    let mut i: usize = 0;
+    while i < DERIVED_COUNT {
+        let file = (*DERIVED.add(i)).item;
+        if tree(file).other != 0 {
+            put_shape(file, 0);
+        }
+        i += 1;
+    }
+    SHOWS_DERIVED = false;
+}
+
 // Write the tree after the macros, to compare it with the one of rustc
 unsafe fn put_shape(t: u32, depth: u32) {
     let node = tree(t);
@@ -259,13 +276,16 @@ unsafe fn put_shape(t: u32, depth: u32) {
         };
     }
     // Not the same code as rustc, or added by rustc
-    let is_derived_impl = node.kind == Node::StatementItem
+    let is_derived_impl = !SHOWS_DERIVED
+        && node.kind == Node::StatementItem
         && tree(node.first).kind == Node::Impl
         && find_attribute(node.first, K_AUTOMATICALLY_DERIVED) != 0;
     if is_derived_impl {
         return;
     }
-    let is_derived = node.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0;
+    let is_derived = !SHOWS_DERIVED
+        && node.kind == Node::Impl
+        && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0;
     if is_derived {
         return;
     }

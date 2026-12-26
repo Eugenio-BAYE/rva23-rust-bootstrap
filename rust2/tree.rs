@@ -34,7 +34,9 @@ enum Node {
     MacroItem,   // visibility, Path. other is the token that opens the arguments
     Macro,       // visibility. macro name, other is the first token after the name
     Items,       // items that a macro made
-    Assembly,    // AssemblyOperand...
+    // visibility, Path. #[derive(path)] of a macro program. other is the type
+    LaterDerive,
+    Assembly, // AssemblyOperand...
     // value... The value is the word at the start, or 0 for the text. other is the
     // token that opens the register or the options, rest is the name
     AssemblyOperand,

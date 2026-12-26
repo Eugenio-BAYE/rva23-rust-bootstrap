@@ -1,0 +1,21 @@
+crate rustc_literal_escaper 2021 LIBRARY/vendor/rustc-literal-escaper-0.0.8/src/lib.rs
+option feature=rustc-dep-of-std
+use core
+use std
+crate proc_macro 2024 LIBRARY/proc_macro/src/lib.rs
+option feature=rustc-dep-of-std
+use core
+use std
+use rustc_literal_escaper
+crate runtime 2024 REPOSITORY/runtime/lib.rs
+use core
+use compiler_builtins
+crate program 2021 PROGRAM
+use std
+use proc_macro
+crate start 2024 REPOSITORY/runtime/macros.rs
+use core
+use std
+use proc_macro
+use program
+use runtime

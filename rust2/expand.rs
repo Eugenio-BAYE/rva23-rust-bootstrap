@@ -33,6 +33,7 @@ unsafe fn new_macro(t: u32, builtin: u32, module: u32) -> u32 {
         owner: definition(module).owner,
         module,
         first_rule: 0,
+        number: 0,
     };
     return MACROS_COUNT;
 }
@@ -94,6 +95,9 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
     if macro_info.builtin == 0 {
         return expand_rules(code, open, call);
     }
+    if macro_info.builtin == K_PROC_MACRO {
+        return expand_outside(meaning, open, call, module);
+    }
     if macro_info.builtin == K_INCLUDE {
         let place = first_call(call);
         let given = text_argument(open, module, call);
@@ -132,11 +136,13 @@ unsafe fn note_call(start: usize, call: u32) {
     }
 }
 
-unsafe fn macro_parser(meaning: u32, first: usize) -> Parser {
+unsafe fn macro_parser(meaning: u32, first: usize, call: u32) -> Parser {
     let macro_info = &*MACROS_.add(definition(meaning).code as usize);
     // A builtin macro copies the tokens of the call
     let edition = if macro_info.builtin == 0 {
         crate_(macro_info.owner).edition
+    } else if macro_info.builtin == K_PROC_MACRO {
+        call_edition(call)
     } else {
         file_edition(token(first).file)
     };
@@ -429,6 +435,12 @@ unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
 
 // Define the names of an item, before the paths of the other items are read
 unsafe fn collect_item(item: u32, module: u32) {
+    if outside_attribute(item) != 0 {
+        if !expand_item(item, module) {
+            add_later(item, module);
+        }
+        return;
+    }
     let visibility = visibility_module(item, module);
     let kind = tree(item).kind;
     let name = tree(item).value;
@@ -436,6 +448,7 @@ unsafe fn collect_item(item: u32, module: u32) {
         Node::Function => {
             let meaning = define(Def::Function, name, module, item);
             bind(module, VALUES, name, meaning, visibility, 0, false);
+            note_macro_function(item);
         }
         Node::Constant => {
             if name != K__ {
@@ -769,6 +782,10 @@ unsafe fn expand_members(t: u32, module: u32) -> bool {
 }
 
 unsafe fn expand_member(item: u32, module: u32) -> bool {
+    let attribute = outside_attribute(item);
+    if attribute != 0 {
+        return expand_outside_attribute(item, attribute, module) && expand_members(item, module);
+    }
     if tree(item).kind == Node::Items {
         return expand_members(item, module);
     }
@@ -781,7 +798,7 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
         return false;
     }
     let first = expand_call(meaning, tree(item).other as usize, tree(path).token, module);
-    let mut parser = macro_parser(meaning, first);
+    let mut parser = macro_parser(meaning, first, tree(path).token);
     let file = parser.file();
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
@@ -791,6 +808,17 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
 
 // A macro that makes items. False if its name has no meaning yet
 unsafe fn expand_item(item: u32, module: u32) -> bool {
+    if tree(item).kind == Node::LaterDerive {
+        return expand_outside_derive(tree(item).other, child(item, MACRO_ITEM_PATH), module);
+    }
+    let attribute = outside_attribute(item);
+    if attribute != 0 {
+        if !expand_outside_attribute(item, attribute, module) {
+            return false;
+        }
+        collect_items(item, module);
+        return true;
+    }
     if tree(item).kind != Node::MacroItem {
         return finish_members(item, module);
     }
@@ -805,7 +833,7 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
         read_assembly(item, tree(item).other as usize, module);
         return true;
     }
-    let mut parser = macro_parser(meaning, first);
+    let mut parser = macro_parser(meaning, first, tree(path).token);
     let file = parser.file();
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
@@ -972,7 +1000,7 @@ unsafe fn expand_value(t: u32, module: u32) {
         }
         return;
     }
-    let mut parser = macro_parser(meaning, first);
+    let mut parser = macro_parser(meaning, first, call);
     let kind = tree(t).kind;
     let mut other: u32 = 0;
     if kind == Node::TypeMacro {
@@ -1143,7 +1171,7 @@ unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32
         expand_tree(v, module);
         return;
     }
-    let mut parser = macro_parser(meaning, first);
+    let mut parser = macro_parser(meaning, first, tree(path).token);
     let list = parser.open(Node::Block);
     while parser.token(0).kind != Kind::End {
         add_child(list, parser.statement());
@@ -1206,8 +1234,14 @@ unsafe fn fail_later() {
 
 // Stop if the macro of an item, or one inside, is not found
 unsafe fn check_macro(item: u32, module: u32) {
+    let attribute = outside_attribute(item);
+    if attribute != 0 {
+        macro_or_fail(attribute_path(attribute), module);
+        return;
+    }
     let kind = tree(item).kind;
-    if kind == Node::MacroItem {
+    let is_macro = kind == Node::MacroItem || kind == Node::LaterDerive;
+    if is_macro {
         macro_or_fail(child(item, MACRO_ITEM_PATH), module);
         return;
     }
@@ -1268,6 +1302,10 @@ unsafe fn find_prelude(number: u32) {
 // can give the name of a macro, so both are repeated until nothing is left
 unsafe fn load_crate(crate_number: u32) {
     let crate_info = crate_(crate_number);
+    if crate_info.is_program {
+        load_macros(crate_number);
+        return;
+    }
     crate_info.trees = TREES_COUNT;
     let first = read_tokens(crate_info.path, crate_info.edition);
     let mut parser = new_parser(first, crate_info.edition);
@@ -1301,6 +1339,7 @@ unsafe fn load_crate(crate_number: u32) {
             fail_later();
         }
     }
+    list_macros(root);
     let mut i: usize = 0;
     while i < BODIES_COUNT {
         let body = &*BODIES.add(i);
@@ -1338,6 +1377,7 @@ unsafe fn init_expand() {
     CONTEXTS = reserve() as *mut Context;
     LATER = reserve() as *mut Later;
     BODIES = reserve() as *mut Later;
+    init_outside();
     init_types();
     init_traits();
     init_infer();

@@ -8,7 +8,7 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in 
 
 ```
 S=$PWD; cd /tmp/chain
-q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs
+q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
@@ -223,7 +223,7 @@ A tree is not a pointer in rust2. It is a number, the place of the tree in one l
 
 ## Step 3: macros and names
 
-`expand.rs` replaces each macro by the code that it makes. `rules.rs` does it for `macro_rules!`, `builtin.rs` for macros such as `format_args!`, and `derive.rs` for `#[derive]`. The example has no macro, but `core` has thousands.
+`expand.rs` replaces each macro by the code that it makes. `rules.rs` does it for `macro_rules!`, `builtin.rs` for macros such as `format_args!`, and `derive.rs` for `#[derive]`. `outside.rs` does it for procedural macros, which are explained below. The example has no macro, but `core` has thousands.
 
 `resolve.rs` then finds what each name means. The `a` of `a.area()` is the parameter of `total`. The `Area` of `A: Area` is the trait of line 6. A name such as `area` after a point is not found here, because it depends on the type of `a`.
 
@@ -335,9 +335,67 @@ Three functions of `runtime/` have no Rust code, because only an instruction can
 
 `runtime/` only has the functions that the tests need. If one is missing, the program stops with the code 101 and writes the name of the function.
 
+## A program with procedural macros
+
+A procedural macro is a Rust function that reads tokens and gives other tokens. The compiler must run this function to continue its work. `serde` and `rustc` itself use many of them.
+
+rust2 cannot run the code of the crate that it reads. So a crate of macros is built first, as a program:
+
+```
+cat > shapes.rs << 'END'
+use proc_macro::{TokenStream, TokenTree};
+
+#[proc_macro_derive(Name)]
+pub fn derive_name(input: TokenStream) -> TokenStream {
+    let mut words = input.into_iter().skip_while(|t| t.to_string() != "struct");
+    let Some(TokenTree::Ident(name)) = words.nth(1) else { panic!("not a struct") };
+    format!("impl {name} {{ const NAME: &'static str = \"{name}\"; }}").parse().unwrap()
+}
+END
+{
+    cat options.txt
+    sed '/^crate runtime/,$d' "$S/runtime/std.txt" | sed "s#LIBRARY#$library#"
+    sed "s#LIBRARY#$library#; s#REPOSITORY#$S#; s#PROGRAM#shapes.rs#" "$S/runtime/macros.txt"
+} > shapes.txt
+timeout 100 qemu-riscv64 ./rust2 build shapes.txt shapes
+```
+
+Then a line `macros name=program` gives this program to rust2. It takes the place of a crate:
+
+```
+cat > circle.rs << 'END'
+#[derive(shapes::Name)]
+struct Circle;
+
+fn main() {
+    println!("{}", Circle::NAME);
+}
+END
+{
+    cat options.txt
+    echo "macros shapes=./shapes"
+    sed "s#LIBRARY#$library#; s#REPOSITORY#$S#; s#PROGRAM#circle.rs#" "$S/runtime/std.txt" |
+        sed '/^crate start/i use shapes'
+} > circle.txt
+timeout 100 qemu-riscv64 ./rust2 build circle.txt circle
+qemu-riscv64 -cpu rva23s64 ./circle
+```
+
+It writes `Circle`. rust2 starts `shapes` itself, so Linux must know how to run a RISC-V program. On a computer that is not RISC-V, the package `qemu-user-binfmt` of Ubuntu does this.
+
+`outside.rs` starts the program once, and keeps it until the end. For each call it sends the tokens and reads the result. Both sides use one socket, which is a link for bytes in both directions. The macros use the crate `proc_macro` of the Rust library, compiled from its source. This crate has a part that asks questions, such as "make a token", and it needs another part that answers. In `rustc` the compiler answers. Here `runtime/macros.rs` answers, in the same program as the macros. It only asks rust2 two things: to cut a text in tokens, and the place of a token in its file.
+
+Each token that rust2 sends has a number. A macro that gives a token back also gives this number, so rust2 still knows where the token was in the source, and which variable it means.
+
+Three things are not like in `rustc`:
+
+- `to_string()` writes `a :: b` where `rustc` writes `a::b`, if the text comes directly from the source.
+- `Span::join` always gives `None`.
+- If a macro panics, rust2 stops at the first one.
+
 ## What rust2 does not do
 
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
-- It does not support `asm!`, `async`, procedural macros, and the recovery after a panic.
+- It does not support `asm!`, `async`, and the recovery after a panic.
 - It does not make fast code.
 - If a `match` has an arm that can never be used, and the arm takes a part of an array, the items of the array can be dropped in another order than with `rustc`. `rustc` gives a warning for such an arm.
