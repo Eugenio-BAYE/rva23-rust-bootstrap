@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+
+# rust0 for RISC-V Linux, RV64I + C. Usage: rust0 input output
+# Compiles a small part of Rust to text for M0. Exit code 1 for a syntax error.
+#   fn name() -> type { return expression; }
+#   expression: number below 2^31, name()
+# The program starts with entry(), its value is the exit code.
+
+# a1: I/O buffer (first byte of the argv[0] string), a2: 1
+# a4: next character, s1: current token, s0: buffer for a word, 1 KiB
+# s4: input fd, s5: output fd
+# Return addresses: t0 getc and putc, t1 puts, ra token and putword,
+# s6 expect, s7 expr
+
+:kw_return
+A0 05 AC C1 BA 03 00 00         # hash of "return"
+
+# Read a character into a4, 0 at the end of the input
+:getc
+rd_a7 !63 addi
+rd_a0 c2_s4 c.mv
+ecall
+rd_a4 c2_a0 c.mv
+rs1_a0 @exit blt                # read error
+cs_a0 )eof c.beqz
+rd_a4 rs1_a1 !0 lbu
+:eof
+rd_t0 c.jr
+
+# Write a5
+:putc
+rs1_a1 rs2_a5 @0 sb
+rd_a7 !64 addi
+rd_a0 c2_s5 c.mv
+ecall
+rs1_a0 @exit blt                # write error
+rd_t0 c.jr
+
+# Write the string that follows the call, then return after it
+:puts
+rd_a5 rs1_t1 !0 lbu
+rd_t1 ci_1 c.addi
+cs_a5 )puts_end c.beqz
+rd_t0 $putc jal
+/puts c.j
+:puts_end
+rd_t1 c.jr
+
+# Write the current word
+:putword
+rd_t2 c2_s0 c.mv
+:putword_loop
+rd_a5 rs1_t2 !0 lbu
+rd_t2 ci_1 c.addi
+cs_a5 )return c.beqz
+rd_t0 $putc jal
+/putword_loop c.j
+
+:comment
+rd_t0 $getc jal
+cs_a4 )token c.beqz
+rd_a5 rs1_a4 !-10 addi
+cs_a5 )comment c.bnez
+# Read a token: a word goes to the buffer and its hash to s1. For any other
+# character, the buffer is empty and s1 is the character, 0 at the end
+:token
+rd_t2 c2_s0 c.mv
+rd_s1 ci_0 c.li
+cs_a4 )no_word c.beqz
+rd_a5 rs1_a4 !-47 addi
+cs_a5 )comment c.beqz           # '/'
+rd_a5 !32 addi
+rs1_a5 rs2_a4 @word blt
+rd_t0 $getc jal
+/token c.j
+:word
+rd_a5 rs1_a4 !-95 addi
+cs_a5 )word_char c.beqz         # '_'
+rd_a5 rs1_a4 !-48 addi
+rd_a5 rs1_a5 !10 sltiu
+cs_a5 )word_char c.bnez         # digit
+rd_a5 rs1_a4 !32 ori
+rd_a5 rs1_a5 !-97 addi
+rd_a5 rs1_a5 !26 sltiu
+cs_a5 )no_word c.beqz           # not a letter
+:word_char
+rs1_t2 rs2_a4 @0 sb
+rd_t2 ci_1 c.addi
+rd_a5 rs1_s1 !7 slli
+rd_s1 c2_a5 c.add
+rd_s1 c2_a4 c.add               # hash = hash * 129 + c
+rd_t0 $getc jal
+/word c.j
+:no_word
+rs1_t2 rs2_zero @0 sb
+rs1_t2 rs2_s0 @return bne
+rd_s1 c2_a4 c.mv
+cs_a4 )return c.beqz
+rd_t0 c2_ra c.mv
+/getc c.j
+:return
+rd_ra c.jr
+
+# Read a token that must be the character a3
+:expect
+rd_ra $token jal
+rs1_s1 rs2_a3 @fail bne
+rd_s6 c.jr
+
+:_start
+rd_a1 ldsp_16 c.ldsp            # input
+rd_a0 !-100 addi                # AT_FDCWD
+rd_a2 ci_0 c.li                 # O_RDONLY
+rd_a7 !56 addi                  # sys_openat
+ecall
+rd_s4 c2_a0 c.mv
+rd_a1 ldsp_24 c.ldsp            # output
+rd_a0 !-100 addi
+rd_a2 !577 addi                 # O_WRONLY|O_CREAT|O_TRUNC
+rd_a3 !384 addi                 # mode 0600
+ecall
+rd_s5 c2_a0 c.mv
+rd_a1 ldsp_8 c.ldsp             # argv[0], as I/O buffer
+rd_a2 ci_1 c.li
+rd_s0 rs1_sp !-1024 addi
+rd_t0 $getc jal
+rd_t1 $puts jal
+" :_start 0A85 $entry EF000000 9308D005 73000000"
+
+:item
+rd_ra $token jal
+rs1_s1 @end beq
+rd_a5 ci_3 c.lui
+rd_a5 rs1_a5 !980 addi
+rs1_s1 rs2_a5 @fail bne         # fn
+rd_ra $token jal
+rd_t1 $puts jal
+" 
+:"
+rd_ra $putword jal
+rd_t1 $puts jal
+" 6111 06E0 "
+rd_a3 !40 addi
+rd_s6 $expect jal               # '('
+rd_a3 !41 addi
+rd_s6 $expect jal               # ')'
+rd_a3 !45 addi
+rd_s6 $expect jal               # '-'
+rd_a3 !62 addi
+rd_s6 $expect jal               # '>'
+rd_ra $token jal                # type
+rd_a3 !123 addi
+rd_s6 $expect jal               # '{'
+:stmt
+rd_ra $token jal
+rd_a5 rs1_s1 !-125 addi
+cs_a5 )item c.beqz              # '}'
+rd_a5 ~kw_return auipc
+rd_a5 rs1_a5 !kw_return ld
+rs1_s1 rs2_a5 @fail bne         # return
+rd_s7 $expr jal
+rd_a3 !59 addi
+rd_s6 $expect jal               # ';'
+rd_t1 $puts jal
+"8260 2101 8280 "
+/stmt c.j
+
+# Compile an expression, its value goes to a0
+:expr
+rd_ra $token jal
+rd_a5 rs1_s0 !0 lbu
+cs_a5 )fail c.beqz
+rd_a5 rs1_a5 !-58 addi
+rs1_a5 @number blt
+rd_t1 $puts jal
+"$"
+rd_ra $putword jal
+rd_t1 $puts jal
+"  EF000000 "
+rd_a3 !40 addi
+rd_s6 $expect jal               # '('
+rd_a3 !41 addi
+rd_s6 $expect jal               # ')'
+rd_s7 c.jr
+:number
+rd_t1 $puts jal
+"~"
+rd_ra $putword jal
+rd_t1 $puts jal
+" 37050000 !"
+rd_ra $putword jal
+rd_t1 $puts jal
+"  1B050500 "
+rd_s7 c.jr
+
+:fail
+rd_a0 ci_1 c.li
+/exit c.j
+:end
+rd_t1 $puts jal
+" 
+:ELF_end
+"
+rd_a0 ci_0 c.li
+:exit
+rd_a7 !93 addi
+ecall
+
+:ELF_end
