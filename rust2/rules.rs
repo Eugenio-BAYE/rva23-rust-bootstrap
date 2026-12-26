@@ -709,7 +709,8 @@ impl Copier {
     unsafe fn context(&self, parent: u32) -> u32 {
         let mut new_context = CONTEXTS_COUNT;
         while new_context >= self.first_context {
-            if (*CONTEXTS.add(new_context as usize)).parent == parent {
+            let is_known = (*CONTEXTS.add(new_context as usize)).parent == parent;
+            if is_known {
                 return new_context;
             }
             new_context -= 1;

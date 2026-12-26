@@ -4,10 +4,10 @@
 // Types. The same type always has the same number, so == compares two types.
 // Lifetimes are not kept: rust2 only reads programs that rustc accepts
 //
-// A type is a kind, two numbers a and b, and a list of parts that are also types. The
+// A type is a kind, two numbers (subject and detail), and a list of parts that are also types. The
 // comments of Is give their meaning for each kind. Example: &mut [u8] is a Reference
-// with a = 1 (mut). Its only part is a Slice, and the only part of the Slice is the
-// Primitive whose a is the name u8.
+// with subject = 1 (mut). Its only part is a Slice, and the only part of the Slice is the
+// Primitive whose subject is the name u8.
 //
 // To make a type: push its parts on STACK, then call new_type with the place where they
 // start. If the same type exists, new_type gives its number again
@@ -15,55 +15,55 @@
 #[derive(Clone, Copy, PartialEq)]
 enum Is {
     Unknown,
-    // a is the name
+    // subject is the name
     Primitive,
     Never,
-    // Struct, union, enum or type of another language. a is its definition, and
+    // Struct, union, enum or type of another language. subject is its definition, and
     // the parts are the arguments
     Named,
-    // One part. a is 1 for mut
+    // One part. subject is 1 for mut
     Reference,
     Pointer,
     Slice,
     // Type and length
     Array,
     Tuple,
-    // Types of the parameters, and of the result at the end. a is 1 for unsafe, b
+    // Types of the parameters, and of the result at the end. subject is 1 for unsafe, detail
     // is the name of the ABI
     FunctionPointer,
-    // The type of a function. a is its tree, or the definition of a Constructor if
-    // b is 1. The parts are the arguments
+    // The type of a function. subject is its tree, or the definition of a Constructor if
+    // detail is 1. The parts are the arguments
     FunctionItem,
-    // a is its tree. The parts are the tuple of its parameters, its result, and the
+    // subject is its tree. The parts are the tuple of its parameters, its result, and the
     // parameters of the function around
     Closure,
     // TraitUse first if it is not only Send and Sync, Equal..., TraitUse...
     Dyn,
-    // Type or constant that is a parameter. a is its place, b its name
+    // Type or constant that is a parameter. subject is its place, detail its name
     Parameter,
-    // <T as Trait>::Name. a is the definition of the name, and the parts are T, the
+    // <T as Trait>::Name. subject is the definition of the name, and the parts are T, the
     // arguments of the trait, and the ones of the name
     Projection,
-    // Result of a function that is only known by its traits. a is the TypeImpl
+    // Result of a function that is only known by its traits. subject is the TypeImpl
     Opaque,
-    // u32 is 1..=9. One part, a is the tree
+    // u32 is 1..=9. One part, subject is the tree
     Pattern,
-    // Trait with its arguments. The first one is Self, but not in Dyn. a is the trait
+    // Trait with its arguments. The first one is Self, but not in Dyn. subject is the trait
     TraitUse,
-    // Name = type, in Dyn. a is the definition of the name
+    // Name = type, in Dyn. subject is the definition of the name
     Equal,
-    // Constants. a and b are the two halves of the value
+    // Constants. subject and detail are the two halves of the value
     Number,
-    // Constant that is not computed yet. a is its tree
+    // Constant that is not computed yet. subject is its tree
     Computation,
-    // Type that is not known yet, see traits.rs. a is its number, b its kind
+    // Type that is not known yet, see traits.rs. subject is its number, detail its kind
     Variable,
 }
 
 struct Type {
     is: Is,
-    a: u32,
-    b: u32,
+    subject: u32,
+    detail: u32,
     // Place of the parts in PARTS
     first: u32,
     count: u32,
@@ -72,6 +72,23 @@ struct Type {
     // HAS_...
     has: u32,
 }
+
+// Number of a part in its type, for part(t, n)
+
+// Of Reference, Pointer, Slice, Array and Pattern
+const INSIDE_TYPE: u32 = 0;
+// Of Array
+const ARRAY_COUNT: u32 = 1;
+// Of Equal
+const EQUAL_TYPE: u32 = 0;
+// Of TraitUse and Projection: T in T: Trait<A>, then A
+const USE_SELF: u32 = 0;
+const USE_ARGUMENT: u32 = 1;
+// Of a signature and of Closure: tuple of the parameters, then the result
+const SIGNATURE_PARAMETERS: u32 = 0;
+const SIGNATURE_RESULT: u32 = 1;
+// Of a list of arguments, like in Range<T>
+const FIRST_ARGUMENT: u32 = 0;
 
 // What a type is or has inside
 const HAS_PARAMETER: u32 = 1;
@@ -158,8 +175,8 @@ unsafe fn new_type(is: Is, number: u32, second: u32, start: usize) -> u32 {
     while t != 0 {
         let type_info = type_(t);
         let is_same = type_info.is == is
-            && type_info.a == number
-            && type_info.b == second
+            && type_info.subject == number
+            && type_info.detail == second
             && type_info.count == count
             && same_parts(type_info.first, start, count);
         if is_same {
@@ -177,8 +194,8 @@ unsafe fn new_type(is: Is, number: u32, second: u32, start: usize) -> u32 {
     TYPES_COUNT += 1;
     *type_(TYPES_COUNT) = Type {
         is,
-        a: number,
-        b: second,
+        subject: number,
+        detail: second,
         first,
         count,
         next: *TYPE_FIRST.add(list),
@@ -201,11 +218,11 @@ unsafe fn same_parts(first: u32, start: usize, count: u32) -> bool {
 
 // If it is a struct, an enum... with a name of this kind
 unsafe fn is_named(t: &Type, kind: Def) -> bool {
-    return t.is == Is::Named && definition(t.a).kind == kind;
+    return t.is == Is::Named && definition(t.subject).kind == kind;
 }
 
 unsafe fn is_box(t: &Type) -> bool {
-    return t.is == Is::Named && is_box_type(t.a);
+    return t.is == Is::Named && is_box_type(t.subject);
 }
 
 unsafe fn simple_type(is: Is, left: u32, second: u32) -> u32 {
@@ -237,7 +254,7 @@ unsafe fn replace(t: u32, arguments: u32) -> u32 {
         return t;
     }
     let is = type_(t).is;
-    let old = type_(t).a;
+    let old = type_(t).subject;
     if is == Is::Parameter {
         return if old < type_(arguments).count {
             part(arguments, old)
@@ -251,7 +268,7 @@ unsafe fn replace(t: u32, arguments: u32) -> u32 {
         push(replace(part(t, i), arguments));
         i += 1;
     }
-    return new_type(is, old, type_(t).b, start);
+    return new_type(is, old, type_(t).detail, start);
 }
 
 // Parameters of the items. An item is known by its tree. In its Generics, other is
@@ -566,12 +583,12 @@ unsafe fn is_after(left: u32, second: u32) -> bool {
     let other_info = type_(second);
     let is_in_order = type_info.is != Is::TraitUse
         || other_info.is != Is::TraitUse
-        || type_info.a <= other_info.a;
+        || type_info.subject <= other_info.subject;
     if is_in_order {
         return false;
     }
-    return tree(definition(type_info.a).tree).flags
-        & tree(definition(other_info.a).tree).flags
+    return tree(definition(type_info.subject).tree).flags
+        & tree(definition(other_info.subject).tree).flags
         & FLAG_AUTO
         != 0;
 }
@@ -652,7 +669,8 @@ unsafe fn trait_name(meaning: u32, name: u32) -> u32 {
     }
     let mut predicate = tree(child(t, TRAIT_WHERE)).first;
     while predicate != 0 {
-        if is_self_path(child(predicate, PREDICATE_TYPE)) {
+        let is_about_self = is_self_path(child(predicate, PREDICATE_TYPE));
+        if is_about_self {
             let found = bounds_name(child(predicate, PREDICATE_BOUNDS), name);
             if found != 0 {
                 return found;
@@ -838,7 +856,7 @@ unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
             let meaning = if of == 0 {
                 0
             } else {
-                trait_name(type_(of).a, tree(after).value)
+                trait_name(type_(of).subject, tree(after).value)
             };
             if meaning != 0 {
                 base = projection(climb(of, meaning), meaning, after, item);
@@ -905,7 +923,12 @@ unsafe fn named_types(base: u32, first: u32, item: u32) -> u32 {
         if of == 0 {
             return UNKNOWN;
         }
-        t = projection(of, trait_name(type_(of).a, tree(step).value), step, item);
+        t = projection(
+            of,
+            trait_name(type_(of).subject, tree(step).value),
+            step,
+            item,
+        );
         step = tree(step).next;
     }
     return t;
@@ -922,14 +945,15 @@ unsafe fn projection(of: u32, meaning: u32, segment: u32, item: u32) -> u32 {
 // From the use of a trait, find the trait that defines d
 unsafe fn climb(of: u32, meaning: u32) -> u32 {
     let wanted = definition(meaning).parent;
-    if type_(of).a == wanted {
+    if type_(of).subject == wanted {
         return of;
     }
-    let t = definition(type_(of).a).tree;
+    let t = definition(type_(of).subject).tree;
     let mut found = climb_bounds(child(t, TRAIT_BOUNDS), of, meaning);
     let mut parameter = tree(child(t, TRAIT_WHERE)).first;
     while parameter != 0 && found == 0 {
-        if is_self_path(child(parameter, PREDICATE_TYPE)) {
+        let is_about_self = is_self_path(child(parameter, PREDICATE_TYPE));
+        if is_about_self {
             found = climb_bounds(child(parameter, PREDICATE_BOUNDS), of, meaning);
         }
         parameter = tree(parameter).next;
@@ -944,7 +968,7 @@ unsafe fn climb_bounds(bounds: u32, of: u32, meaning: u32) -> u32 {
         let is_bound_of_trait =
             path != 0 && trait_name(tree(path).other, definition(meaning).name) == meaning;
         if is_bound_of_trait {
-            let t = definition(type_(of).a).tree;
+            let t = definition(type_(of).subject).tree;
             let next = trait_use(path, simple_type(Is::Parameter, 0, K_SELF_TYPE), t);
             return climb(replace(next, of), meaning);
         }
@@ -966,15 +990,15 @@ unsafe fn find_bound(t: u32, name: u32, item: u32) -> u32 {
     }
     if is == Is::Projection {
         // type Name: Trait
-        let info = definition(type_(t).a);
-        let own = own_projection(type_(t).a);
+        let info = definition(type_(t).subject);
+        let own = own_projection(type_(t).subject);
         let of = bounds_with(child(info.tree, ALIAS_BOUNDS), own, name, info.tree);
         if of != 0 {
             return replace(of, t);
         }
     }
     if is == Is::Opaque {
-        return bounds_with(tree(type_(t).a).first, t, name, item);
+        return bounds_with(tree(type_(t).subject).first, t, name, item);
     }
     return 0;
 }
@@ -1004,8 +1028,8 @@ unsafe fn bounds_with(bounds: u32, t: u32, name: u32, item: u32) -> u32 {
 unsafe fn generics_bound(generics: u32, t: u32, name: u32, item: u32) -> u32 {
     let mut parameter = tree(generics).first;
     while parameter != 0 {
-        let is_bound_of_name =
-            tree(parameter).kind == Node::TypeParameter && tree(parameter).other == type_(t).a;
+        let is_bound_of_name = tree(parameter).kind == Node::TypeParameter
+            && tree(parameter).other == type_(t).subject;
         if is_bound_of_name {
             let of = bounds_with(tree(parameter).first, t, name, item);
             if of != 0 {
@@ -1041,7 +1065,7 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
     }
     let kind = tree(item).kind;
     if type_(t).is == Is::Parameter {
-        let is_self_in_trait = kind == Node::Trait && type_(t).a == 0;
+        let is_self_in_trait = kind == Node::Trait && type_(t).subject == 0;
         if is_self_in_trait {
             let meaning = trait_name(tree(item).other, name);
             if meaning != 0 {
@@ -1054,7 +1078,7 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
         if of != 0 {
             return of;
         }
-        let is_impl_argument = kind == Node::Function && type_(t).b == K_IMPL;
+        let is_impl_argument = kind == Node::Function && type_(t).detail == K_IMPL;
         if is_impl_argument {
             let of = impl_bound(child(item, FUNCTION_PARAMETERS), t, name, item);
             if of != 0 {
@@ -1076,7 +1100,7 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
 }
 
 unsafe fn impl_bound(t: u32, wanted: u32, name: u32, item: u32) -> u32 {
-    let is_wanted = tree(t).kind == Node::TypeImpl && tree(t).value == type_(wanted).a + 1;
+    let is_wanted = tree(t).kind == Node::TypeImpl && tree(t).value == type_(wanted).subject + 1;
     if is_wanted {
         return bounds_with(tree(t).first, wanted, name, item);
     }
@@ -1108,7 +1132,7 @@ unsafe fn can_be(tree_type: u32, t: u32) -> bool {
     if is_short {
         return !is_long;
     }
-    return tree(tree(path).last).value == definition(type_(t).a).name
+    return tree(tree(path).last).value == definition(type_(t).subject).name
         || tree(path).kind == Node::QualifiedPath;
 }
 
@@ -1196,7 +1220,7 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
 }
 
 unsafe fn number_value(t: u32) -> u64 {
-    return type_(t).a as u64 | (type_(t).b as u64) << 32;
+    return type_(t).subject as u64 | (type_(t).detail as u64) << 32;
 }
 
 // Types of the parameters and of the result of a function

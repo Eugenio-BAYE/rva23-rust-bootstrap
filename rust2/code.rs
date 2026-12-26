@@ -7,23 +7,25 @@
 // This code is between Rust and RISC-V. It does not depend on the processor, and it runs
 // in two ways: step() runs one instruction at a time, for the constants of a program and
 // for the tests, and machine.rs changes the same code to RISC-V instructions. The tests
-// compare both. a, b and c are places in the frame if the comment does not say more
+// compare both. `target`, `source` and `other` are places in the frame if the comment
+// does not say more
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
-    // a = the number in b and c
+    // `target` = the number in `source` and `other`
     Number,
-    // a = b, c bytes
+    // `target` = `source`, `other` bytes
     Copy,
-    // a = address of b in the frame
+    // `target` = address of `source` in the frame
     Address,
-    // a = the c bytes at the address in b
+    // `target` = the `other` bytes at the address in `source`
     Load,
-    // The c bytes at the address in a = b
+    // The `other` bytes at the address in `target` = `source`
     Store,
-    // a = b + the number c, for an address
+    // `target` = `source` + the number `other`, for an address
     Move,
-    // a = b op c. With WITH_FLOAT the numbers are floats, with WITH_SIGN they have a sign
+    // `target` = `source` op `other`. With WITH_FLOAT the numbers are floats, with
+    // WITH_SIGN they have a sign
     Add,
     Sub,
     Mul,
@@ -38,11 +40,11 @@ enum Op {
     NotEqual,
     Less,
     LessEqual,
-    // a = 1 if the result does not fit
+    // `target` = 1 if the result does not fit
     AddOverflow,
     SubOverflow,
     MulOverflow,
-    // a = op b
+    // `target` = op `source`
     Not,
     Negate,
     CountOnes,
@@ -50,48 +52,53 @@ enum Op {
     TrailingZeros,
     SwapBytes,
     ReverseBits,
-    // a = b with another size or kind. c is the new size, with TO_SIGNED and TO_FLOAT
+    // `target` = `source` with another size or kind. `other` is the new size, with
+    // TO_SIGNED and TO_FLOAT
     Convert,
-    // Only for floats: square root of b, b without decimals (c is TO_FLOOR...), and
-    // x * y + z with the 3 numbers at b
+    // Only for floats: square root of `source`, `source` without decimals (`other` is
+    // TO_FLOOR...), and x * y + z with the 3 numbers at `source`
     Root,
     Round,
     MulAdd,
-    // a is the number of a label, then the place of the instruction
+    // `target` is the number of a label, then the place of the instruction
     Jump,
-    // Jump if the byte b is 0
+    // Jump if the byte `source` is 0
     JumpIfZero,
-    // a is an instance, or the place of a function pointer. b is in PASSED
+    // `target` is an instance, or the place of a function pointer. `source` is in
+    // PASSED
     Call,
     CallPointer,
-    // a = the address of the instance b
+    // `target` = the address of the instance `source`
     Function,
-    // a = the address of the memory in b and c
+    // `target` = the address of the memory in `source` and `other`
     Memory,
-    // Copy c bytes from the address b to the address a. All are places in the frame
+    // Copy `other` bytes from the address `source` to the address `target`. All are
+    // places in the frame
     CopyMemory,
-    // Write c times the byte b at the address a
+    // Write `other` times the byte `source` at the address `target`
     SetMemory,
-    // a = -1, 0 or 1. b and b + 8 are the addresses, c the place of the size
+    // `target` = -1, 0 or 1. `source` and `source` + 8 are the addresses, `other` the
+    // place of the size
     CompareMemory,
-    // a = 1 when a constant is computed
+    // `target` = 1 when a constant is computed
     IsConstant,
-    // Linux call. a = result, b = place of 7 numbers
+    // Linux call. `target` = result, `source` = place of 7 numbers
     LinuxCall,
-    // a = old value of c.size bytes at the address in b, flag says how c changes it
+    // `target` = old value of `other`.size bytes at the address in `source`, flag says
+    // how `other` changes it
     Atomic,
-    // a = old value at the address in b. If it is the one in c, it becomes the next one
-    // after c
+    // `target` = old value at the address in `source`. If it is the one in `other`, it
+    // becomes the next one after `other`
     CompareExchange,
     Fence,
     Return,
-    // This place is never reached. b and c are the text to print
+    // This place is never reached. `source` and `other` are the text to print
     Stop,
 }
 
 const WITH_SIGN: u8 = 1;
 const WITH_FLOAT: u8 = 2;
-// Part of c with the size of the result, in a conversion
+// Part of `other` with the size of the result, in a conversion
 const RESULT_SIZE: u32 = 255;
 const TO_SIGNED: u32 = 0x100;
 const TO_FLOAT: u32 = 0x200;
@@ -100,9 +107,9 @@ struct Code {
     op: Op,
     size: u8,
     flag: u8,
-    a: u32,
-    b: u32,
-    c: u32,
+    target: u32,
+    source: u32,
+    other: u32,
 }
 
 // Result, then arguments of a call. align is 0 after the last one
@@ -567,8 +574,8 @@ unsafe fn step(running: &mut Running) {
         let instruction = &*running.code;
         running.code = running.code.add(1);
         let size = instruction.size as u64;
-        let left = frame.add(instruction.a as usize);
-        let right = frame.add(instruction.b as usize);
+        let left = frame.add(instruction.target as usize);
+        let right = frame.add(instruction.source as usize);
         let is_signed = instruction.flag & WITH_SIGN != 0;
         let is_wide_unary = size == 16
             && instruction.flag & WITH_FLOAT == 0
@@ -580,11 +587,19 @@ unsafe fn step(running: &mut Running) {
         }
         match instruction.op {
             Op::Number => write_code_number(instruction, frame),
-            Op::Copy => copy_bytes(left, right, instruction.c as u64),
+            Op::Copy => copy_bytes(left, right, instruction.other as u64),
             Op::Address => write_number(left, right as u64, 8),
-            Op::Load => copy_bytes(left, read_number(right, 8) as *mut u8, instruction.c as u64),
-            Op::Store => copy_bytes(read_number(left, 8) as *mut u8, right, instruction.c as u64),
-            Op::Move => write_number(left, read_number(right, 8) + instruction.c as u64, 8),
+            Op::Load => copy_bytes(
+                left,
+                read_number(right, 8) as *mut u8,
+                instruction.other as u64,
+            ),
+            Op::Store => copy_bytes(
+                read_number(left, 8) as *mut u8,
+                right,
+                instruction.other as u64,
+            ),
+            Op::Move => write_number(left, read_number(right, 8) + instruction.other as u64, 8),
             Op::Not => write_number(left, !read_number(right, size), size),
             Op::Negate => {
                 if instruction.flag & WITH_FLOAT != 0 {
@@ -610,31 +625,37 @@ unsafe fn step(running: &mut Running) {
             Op::Jump => {
                 running.code = (*INSTANCES.add(running.instance as usize))
                     .code
-                    .add(instruction.a as usize)
+                    .add(instruction.target as usize)
             }
             Op::JumpIfZero => {
                 if *right == 0 {
                     running.code = (*INSTANCES.add(running.instance as usize))
                         .code
-                        .add(instruction.a as usize);
+                        .add(instruction.target as usize);
                 }
             }
             Op::Call => {
-                begin_call(running, instruction.a, instruction.b);
+                begin_call(running, instruction.target, instruction.source);
                 return;
             }
             Op::CallPointer => {
-                begin_call(running, function_at(read_number(left, 8)), instruction.b);
+                begin_call(
+                    running,
+                    function_at(read_number(left, 8)),
+                    instruction.source,
+                );
                 return;
             }
-            Op::Function => write_number(left, address_of(instruction.b), 8),
-            Op::Memory => {
-                write_number(left, instruction.b as u64 | (instruction.c as u64) << 32, 8)
-            }
+            Op::Function => write_number(left, address_of(instruction.source), 8),
+            Op::Memory => write_number(
+                left,
+                instruction.source as u64 | (instruction.other as u64) << 32,
+                8,
+            ),
             Op::CopyMemory => copy_bytes(
                 read_number(left, 8) as *mut u8,
                 read_number(right, 8) as *mut u8,
-                read_number(frame.add(instruction.c as usize), 8),
+                read_number(frame.add(instruction.other as usize), 8),
             ),
             Op::SetMemory => set_memory_step(instruction, frame),
             Op::CompareMemory => compare_memory_step(instruction, frame),
@@ -649,8 +670,8 @@ unsafe fn step(running: &mut Running) {
                 flush();
                 put_calls();
                 stop(bytes(
-                    (instruction.b as u64 | (instruction.c as u64) << 32) as *mut u8,
-                    instruction.a as usize,
+                    (instruction.source as u64 | (instruction.other as u64) << 32) as *mut u8,
+                    instruction.target as usize,
                 ));
             }
             Op::Atomic => atomic_step(instruction, frame),
@@ -663,10 +684,10 @@ unsafe fn step(running: &mut Running) {
 
 unsafe fn write_code_number(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let target = frame.add(instruction.a as usize);
+    let target = frame.add(instruction.target as usize);
     write_number(
         target,
-        instruction.b as u64 | (instruction.c as u64) << 32,
+        instruction.source as u64 | (instruction.other as u64) << 32,
         if size > 8 { 8 } else { size },
     );
     if size == 16 {
@@ -676,10 +697,10 @@ unsafe fn write_code_number(instruction: &Code, frame: *mut u8) {
 
 unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let is_signed = instruction.flag & WITH_SIGN != 0;
-    let is_with_float = instruction.flag & WITH_FLOAT != 0 || instruction.c & TO_FLOAT != 0;
+    let is_with_float = instruction.flag & WITH_FLOAT != 0 || instruction.other & TO_FLOAT != 0;
     if is_with_float {
         float_convert(instruction, target, source);
         return;
@@ -689,7 +710,7 @@ unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
     } else {
         read_number(source, size)
     };
-    let to = instruction.c as u64 & RESULT_SIZE as u64;
+    let to = instruction.other as u64 & RESULT_SIZE as u64;
     write_number(target, number, if to > 8 { 8 } else { to });
     if to == 16 {
         write_number(
@@ -710,11 +731,11 @@ unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
 }
 
 unsafe fn compare_memory_step(instruction: &Code, frame: *mut u8) {
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let left = read_number(source, 8) as *mut u8;
     let right = read_number(source.add(8), 8) as *mut u8;
-    let count = read_number(frame.add(instruction.c as usize), 8);
+    let count = read_number(frame.add(instruction.other as usize), 8);
     let mut i: usize = 0;
     while i < count as usize && *left.add(i) == *right.add(i) {
         i += 1;
@@ -732,8 +753,8 @@ unsafe fn compare_memory_step(instruction: &Code, frame: *mut u8) {
 }
 
 unsafe fn linux_step(instruction: &Code, frame: *mut u8) {
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let arguments = source as *mut u64;
     write_number(
         target,
@@ -752,8 +773,8 @@ unsafe fn linux_step(instruction: &Code, frame: *mut u8) {
 
 unsafe fn atomic_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let place = read_number(source, 8) as *mut u8;
     let old = read_number(place, size);
     write_number(
@@ -761,7 +782,7 @@ unsafe fn atomic_step(instruction: &Code, frame: *mut u8) {
         change_number(
             instruction.flag,
             old,
-            read_number(frame.add(instruction.c as usize), size),
+            read_number(frame.add(instruction.other as usize), size),
             size,
         ),
         size,
@@ -771,11 +792,11 @@ unsafe fn atomic_step(instruction: &Code, frame: *mut u8) {
 
 unsafe fn compare_exchange_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let place = read_number(source, 8) as *mut u8;
     let old = read_number(place, size);
-    let both = frame.add(instruction.c as usize);
+    let both = frame.add(instruction.other as usize);
     if old == read_number(both, size) {
         copy_bytes(place, both.add(size as usize), size);
     }
@@ -783,10 +804,10 @@ unsafe fn compare_exchange_step(instruction: &Code, frame: *mut u8) {
 }
 
 unsafe fn set_memory_step(instruction: &Code, frame: *mut u8) {
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let to = read_number(target, 8) as *mut u8;
-    let count = read_number(frame.add(instruction.c as usize), 8);
+    let count = read_number(frame.add(instruction.other as usize), 8);
     let mut i: usize = 0;
     while i < count as usize {
         *to.add(i) = *source;
@@ -796,8 +817,8 @@ unsafe fn set_memory_step(instruction: &Code, frame: *mut u8) {
 
 unsafe fn compute_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let target = frame.add(instruction.a as usize);
-    let source = frame.add(instruction.b as usize);
+    let target = frame.add(instruction.target as usize);
+    let source = frame.add(instruction.source as usize);
     let is_signed = instruction.flag & WITH_SIGN != 0;
     if instruction.flag & WITH_FLOAT != 0 {
         float_step(instruction, frame);
@@ -808,7 +829,7 @@ unsafe fn compute_step(instruction: &Code, frame: *mut u8) {
         return;
     }
     let mut left = read_number(source, size);
-    let mut right = read_number(frame.add(instruction.c as usize), size);
+    let mut right = read_number(frame.add(instruction.other as usize), size);
     if is_signed {
         left = with_sign(left, size);
         right = with_sign(right, size);

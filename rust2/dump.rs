@@ -351,7 +351,8 @@ unsafe fn put_names() {
 
 unsafe fn put_name(path: u32) {
     let node = tree(path);
-    if token(tree(node.first).token as usize).kind == Kind::Text {
+    let is_builtin_name = token(tree(node.first).token as usize).kind == Kind::Text;
+    if is_builtin_name {
         put(b"text");
     } else {
         // $crate starts at $
@@ -462,34 +463,38 @@ unsafe fn put_type(t: u32) {
     let type_info = type_(t);
     match type_info.is {
         Is::Unknown => put(b"_"),
-        Is::Primitive => put(name_text(type_info.a)),
+        Is::Primitive => put(name_text(type_info.subject)),
         Is::Never => put(b"!"),
         Is::Named | Is::TraitUse | Is::Projection => {
-            put(name_text(definition(type_info.a).name));
+            put(name_text(definition(type_info.subject).name));
             put_arguments(t);
         }
         Is::Reference => {
-            put(if type_info.a != 0 { b"&mut " } else { b"&" });
-            put_type(part(t, 0));
+            put(if type_info.subject != 0 {
+                b"&mut "
+            } else {
+                b"&"
+            });
+            put_type(part(t, INSIDE_TYPE));
         }
         Is::Pointer => {
-            put(if type_info.a != 0 {
+            put(if type_info.subject != 0 {
                 b"*mut "
             } else {
                 b"*const "
             });
-            put_type(part(t, 0));
+            put_type(part(t, INSIDE_TYPE));
         }
         Is::Slice => {
             put(b"[");
-            put_type(part(t, 0));
+            put_type(part(t, INSIDE_TYPE));
             put(b"]");
         }
         Is::Array => {
             put(b"[");
-            put_type(part(t, 0));
+            put_type(part(t, INSIDE_TYPE));
             put(b"; ");
-            put_type(part(t, 1));
+            put_type(part(t, ARRAY_COUNT));
             put(b"]");
         }
         Is::Tuple => {
@@ -505,10 +510,10 @@ unsafe fn put_type(t: u32) {
         }
         Is::FunctionItem => {
             put(b"fn ");
-            put(name_text(if type_info.b == 1 {
-                definition(type_info.a).name
+            put(name_text(if type_info.detail == 1 {
+                definition(type_info.subject).name
             } else {
-                tree(type_info.a).value
+                tree(type_info.subject).value
             }));
             put_arguments(t);
         }
@@ -522,16 +527,16 @@ unsafe fn put_type(t: u32) {
                 i += 1;
             }
         }
-        Is::Parameter => put(name_text(type_info.b)),
+        Is::Parameter => put(name_text(type_info.detail)),
         Is::Opaque => put(b"opaque"),
         Is::Pattern => {
-            put_type(part(t, 0));
+            put_type(part(t, INSIDE_TYPE));
             put(b" is");
         }
         Is::Equal => {
-            put(name_text(definition(type_info.a).name));
+            put(name_text(definition(type_info.subject).name));
             put(b"=");
-            put_type(part(t, 0));
+            put_type(part(t, EQUAL_TYPE));
         }
         Is::Number => put_number(number_value(t)),
         Is::Computation => put(b"?"),
@@ -558,7 +563,8 @@ unsafe fn put_typed(t: u32, known: u32) {
     if has_opaque(known) {
         return;
     }
-    if token(tree(t).token as usize).file == 0 {
+    let is_made_by_compiler = token(tree(t).token as usize).file == 0;
+    if is_made_by_compiler {
         return;
     }
     put_file_place(tree(t).token, tree(t).start);

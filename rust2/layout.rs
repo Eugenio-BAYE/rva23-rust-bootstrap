@@ -158,7 +158,9 @@ unsafe fn repr_of(item: u32) -> Repr {
                 if is_integer_name(word) {
                     found_repr.integer = word;
                 }
-                if token(i).kind == Kind::Name && same_text(token_text(token(i)), b"C") {
+                let is_word_c =
+                    token(i).kind == Kind::Name && same_text(token_text(token(i)), b"C");
+                if is_word_c {
                     found_repr.is_c = true;
                 }
                 i += if has_number { 4 } else { 1 };
@@ -476,16 +478,20 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
         }
         Is::Array => array_layout(own_layout, t),
         Is::Slice => {
-            own_layout.align = layout(part(t, 0)).align;
+            own_layout.align = layout(part(t, INSIDE_TYPE)).align;
             own_layout.is_unsized = true;
         }
         Is::Dyn => own_layout.is_unsized = true,
         Is::Tuple | Is::Closure => tuple_layout(own_layout, t),
         Is::Pattern => {
-            let inside = layout(part(t, 0));
+            let inside = layout(part(t, INSIDE_TYPE));
             own_layout.size = inside.size;
             own_layout.align = inside.align;
-            set_pattern(own_layout, child(type_info.a, TYPE_PATTERN), inside.size);
+            set_pattern(
+                own_layout,
+                child(type_info.subject, TYPE_PATTERN),
+                inside.size,
+            );
         }
         Is::Named => named_layout(own_layout, t),
         Is::Never => own_layout.is_void = true,
@@ -498,28 +504,32 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
 
 unsafe fn primitive_layout(own_layout: &mut Layout, t: u32) {
     let type_info = type_(t);
-    own_layout.size = primitive_size(type_info.a);
+    own_layout.size = primitive_size(type_info.subject);
     if own_layout.size != 0 {
         own_layout.align = own_layout.size;
     }
-    own_layout.is_unsized = type_info.a == K_STR;
-    if type_info.a == K_BOOL {
+    own_layout.is_unsized = type_info.subject == K_STR;
+    if type_info.subject == K_BOOL {
         set_valid(own_layout, 1, 0, 1);
     }
-    if type_info.a == K_CHAR {
+    if type_info.subject == K_CHAR {
         set_valid(own_layout, 4, 0, LAST_CHARACTER);
     }
 }
 
 unsafe fn pointer_layout(own_layout: &mut Layout, t: u32) {
     let type_info = type_(t);
-    own_layout.size = if extra_of(part(t, 0)) == THIN { 8 } else { 16 };
+    own_layout.size = if extra_of(part(t, INSIDE_TYPE)) == THIN {
+        8
+    } else {
+        16
+    };
     own_layout.align = 8;
     if type_info.is == Is::Reference {
         set_valid(own_layout, 8, 1, 0xffffffffffffffff);
     }
     // The address of a table of methods is never 0
-    let has_table = type_info.is == Is::Pointer && extra_of(part(t, 0)) == TABLE;
+    let has_table = type_info.is == Is::Pointer && extra_of(part(t, INSIDE_TYPE)) == TABLE;
     if has_table {
         set_valid(own_layout, 8, 1, 0xffffffffffffffff);
         own_layout.free_offset = 8;
@@ -527,8 +537,8 @@ unsafe fn pointer_layout(own_layout: &mut Layout, t: u32) {
 }
 
 unsafe fn array_layout(own_layout: &mut Layout, t: u32) {
-    let one = layout(part(t, 0));
-    own_layout.size = one.size * constant_number(part(t, 1));
+    let one = layout(part(t, INSIDE_TYPE));
+    own_layout.size = one.size * constant_number(part(t, ARRAY_COUNT));
     own_layout.align = one.align;
     own_layout.has_cell = one.has_cell;
     if own_layout.size != 0 {
@@ -563,7 +573,7 @@ unsafe fn push_captures(t: u32) {
     let start = STACK_COUNT;
     push_after(t, 2);
     let arguments = new_type(Is::Tuple, 0, 0, start);
-    let mut capture_number = *CAPTURE_FIRST.add(type_(t).a as usize);
+    let mut capture_number = *CAPTURE_FIRST.add(type_(t).subject as usize);
     while capture_number != 0 {
         let capture = &*CAPTURES.add(capture_number as usize);
         let one = concrete(
@@ -656,7 +666,7 @@ unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
 }
 
 unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
-    let meaning = type_(t).a;
+    let meaning = type_(t).subject;
     let item = type_tree(t);
     let start = STACK_COUNT;
     let repr = repr_of(item);
@@ -970,7 +980,8 @@ unsafe fn is_void_variant(v: u32, t: u32) -> bool {
     let mut answer = false;
     let mut i = start;
     while i < STACK_COUNT {
-        if layout(*STACK.add(i)).is_void {
+        let is_part_void = layout(*STACK.add(i)).is_void;
+        if is_part_void {
             answer = true;
         }
         i += 1;
@@ -989,7 +1000,8 @@ unsafe fn is_absent(v: u32, t: u32) -> bool {
     let mut answer = true;
     let mut i = start;
     while i < STACK_COUNT {
-        if layout(*STACK.add(i)).size != 0 {
+        let has_part_size = layout(*STACK.add(i)).size != 0;
+        if has_part_size {
             answer = false;
         }
         i += 1;

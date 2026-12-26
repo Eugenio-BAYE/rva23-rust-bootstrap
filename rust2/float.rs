@@ -585,14 +585,14 @@ fn real_integer(left: &Real, size: u64, is_signed: bool) -> Wide {
 
 unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
     let from = instruction.size as u64;
-    let to = instruction.c as u64 & RESULT_SIZE as u64;
+    let to = instruction.other as u64 & RESULT_SIZE as u64;
     if instruction.flag & WITH_FLOAT != 0 {
         let left_real = read_real(right, from);
-        if instruction.c & TO_FLOAT != 0 {
+        if instruction.other & TO_FLOAT != 0 {
             write_real(left, &left_real, to);
             return;
         }
-        let integer = real_integer(&left_real, to, instruction.c & TO_SIGNED != 0);
+        let integer = real_integer(&left_real, to, instruction.other & TO_SIGNED != 0);
         if to == 16 {
             write_wide(left, &integer);
         } else {
@@ -633,8 +633,8 @@ unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
 
 unsafe fn float_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
-    let left = frame.add(instruction.a as usize);
-    let right = frame.add(instruction.b as usize);
+    let left = frame.add(instruction.target as usize);
+    let right = frame.add(instruction.source as usize);
     let left_real = read_real(right, size);
     let is_missing = size == 16
         && (instruction.op == Op::Mul
@@ -656,7 +656,7 @@ unsafe fn float_step(instruction: &Code, frame: *mut u8) {
             return;
         }
         Op::Round => {
-            write_real(left, &real_round(&left_real, instruction.c), size);
+            write_real(left, &real_round(&left_real, instruction.other), size);
             return;
         }
         Op::MulAdd => {
@@ -670,7 +670,7 @@ unsafe fn float_step(instruction: &Code, frame: *mut u8) {
         }
         _ => {}
     }
-    let right_real = read_real(frame.add(instruction.c as usize), size);
+    let right_real = read_real(frame.add(instruction.other as usize), size);
     if is_test(instruction.op) {
         let order = real_order(&left_real, &right_real);
         *left = match instruction.op {

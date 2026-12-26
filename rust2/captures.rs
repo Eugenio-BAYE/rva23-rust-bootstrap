@@ -188,7 +188,7 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
     while i < count {
         let one = *STEPS_TO.add((steps + i) as usize);
         if one == STEP_DEREF {
-            t = part(t, 0);
+            t = part(t, INSIDE_TYPE);
         } else if type_(t).is == Is::Tuple {
             t = part(t, one);
         } else {
@@ -239,18 +239,25 @@ unsafe fn note_variables(t: u32, closure: u32) {
     }
 }
 
+unsafe fn name_mode(pattern: u32) -> u32 {
+    let borrow = *BORROW.add(pattern as usize);
+    if borrow == 0 {
+        let kind = *TREE_TYPES.add(pattern as usize);
+        return if is_copy(kind) { BY_REFERENCE } else { BY_COPY };
+    }
+    let is_borrowed_mut = type_(known(borrow)).subject != 0;
+    return if is_borrowed_mut {
+        BY_MUT
+    } else {
+        BY_REFERENCE
+    };
+}
+
 // If a pattern takes a value, or a mutable reference: BY_REFERENCE, BY_MUT or BY_COPY
 unsafe fn pattern_mode(pattern: u32) -> u32 {
     let mut mode = BY_REFERENCE;
     if tree(pattern).kind == Node::PatternName {
-        let own = *BORROW.add(pattern as usize);
-        if own != 0 {
-            if type_(known(own)).a != 0 {
-                mode = BY_MUT;
-            }
-        } else if !is_copy(*TREE_TYPES.add(pattern as usize)) {
-            mode = BY_COPY;
-        }
+        mode = name_mode(pattern);
     }
     let mut current = tree(pattern).first;
     while current != 0 {
@@ -360,10 +367,11 @@ unsafe fn use_place(v: u32, mode: u32) {
 // A place that is not a part of the one around
 unsafe fn use_new(v: u32, mode: u32) {
     if *BORROW.add(v as usize) != 0 {
+        let is_borrowed_mut = type_(known(*BORROW.add(v as usize))).subject != 0;
         use_other(
             v,
             *DEREFS.add(v as usize) as u32,
-            if type_(known(*BORROW.add(v as usize))).a != 0 {
+            if is_borrowed_mut {
                 BY_MUT
             } else {
                 BY_REFERENCE
@@ -386,7 +394,7 @@ unsafe fn use_deref(v: u32, t: u32, count: u32, mode: u32) {
     }
     let mut own = mode;
     let only_reads_reference =
-        is_pointer && (type_info.a == 0 || mode == BY_COPY || type_info.is == Is::Pointer);
+        is_pointer && (type_info.subject == 0 || mode == BY_COPY || type_info.is == Is::Pointer);
     if only_reads_reference {
         own = BY_REFERENCE;
     }
@@ -509,7 +517,7 @@ unsafe fn use_part(v: u32, part: u32) {
 unsafe fn use_pattern_in(v: u32, pattern: u32) {
     let t = known(*TREE_TYPES.add(pattern as usize));
     let kind = tree(pattern).kind;
-    let is_enum = type_(t).is == Is::Named && definition(type_(t).a).kind != Def::Struct;
+    let is_enum = type_(t).is == Is::Named && definition(type_(t).subject).kind != Def::Struct;
     let is_used_whole = (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
         && (is_enum || repr_of(type_tree(t)).packed != 0);
     if is_used_whole {
@@ -704,7 +712,7 @@ unsafe fn use_closure(v: u32) {
 unsafe fn call_mode(t: u32) -> u32 {
     let mut known_type = known(t);
     if type_(known_type).is == Is::Reference {
-        return if type_(known_type).a != 0 {
+        return if type_(known_type).subject != 0 {
             BY_MUT
         } else {
             BY_REFERENCE
@@ -713,7 +721,7 @@ unsafe fn call_mode(t: u32) -> u32 {
     if type_(known_type).is == Is::Closure {
         // Like what it does with its own variables
         let mut mode = BY_REFERENCE;
-        let mut capture_number = *CAPTURE_FIRST.add(type_(known_type).a as usize);
+        let mut capture_number = *CAPTURE_FIRST.add(type_(known_type).subject as usize);
         while capture_number != 0 {
             let capture = &*CAPTURES.add(capture_number as usize);
             if capture.mode == BY_MUT {
@@ -726,7 +734,8 @@ unsafe fn call_mode(t: u32) -> u32 {
     let start = STACK_COUNT;
     push(new_variable(ANY));
     known_type = known_all(normal(known_all(known_type)));
-    if is_true(use_of(FN_TRAIT, known_type, *STACK.add(start))) {
+    let can_call_shared = is_true(use_of(FN_TRAIT, known_type, *STACK.add(start)));
+    if can_call_shared {
         STACK_COUNT = start;
         return BY_REFERENCE;
     }

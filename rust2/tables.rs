@@ -24,10 +24,10 @@ unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
     while i < type_(meaning).count {
         let bound = part(meaning, i);
         let is_main = type_(bound).is == Is::TraitUse
-            && tree(definition(type_(bound).a).tree).flags & FLAG_AUTO == 0;
+            && tree(definition(type_(bound).subject).tree).flags & FLAG_AUTO == 0;
         if is_main {
             push_parts(bound);
-            return new_type(Is::TraitUse, type_(bound).a, 0, start);
+            return new_type(Is::TraitUse, type_(bound).subject, 0, start);
         }
         i += 1;
     }
@@ -80,7 +80,8 @@ unsafe fn is_in_table(function: u32) -> bool {
     }
     let mut parameter = tree(child(function, FUNCTION_WHERE)).first;
     while parameter != 0 {
-        if is_self_path(child(parameter, PREDICATE_TYPE)) {
+        let is_about_self = is_self_path(child(parameter, PREDICATE_TYPE));
+        if is_about_self {
             let mut bound = tree(child(parameter, PREDICATE_BOUNDS)).first;
             while bound != 0 {
                 let path = bound_path(bound);
@@ -118,10 +119,10 @@ unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
 }
 
 unsafe fn table_function(t: u32) -> u32 {
-    let function = type_(t).a;
+    let function = type_(t).subject;
     let own = parameter_type(tree(child(function, FUNCTION_PARAMETERS)).first, function);
     // The table has only the address of self
-    let is_self = type_(own).is == Is::Parameter && type_(own).a == 0;
+    let is_self = type_(own).is == Is::Parameter && type_(own).subject == 0;
     if is_self {
         return instance(POINTER_SHIM, t, UNIT);
     }
@@ -131,10 +132,10 @@ unsafe fn table_function(t: u32) -> u32 {
 
 // The trait n that a trait needs, or 0 after the last one
 unsafe fn needed_trait(of: u32, number: u32) -> u32 {
-    if type_(of).a == 0 {
+    if type_(of).subject == 0 {
         return 0;
     }
-    let list = trait_conditions(type_(of).a);
+    let list = trait_conditions(type_(of).subject);
     let first = list.first;
     let count = list.count;
     let mut left = number;
@@ -142,8 +143,8 @@ unsafe fn needed_trait(of: u32, number: u32) -> u32 {
     while i < count {
         let condition = &*CONDITIONS.add((first + i) as usize);
         let is_trait_of_parameter = condition.right == 0
-            && type_(part(condition.left, 0)).is == Is::Parameter
-            && definition(type_(condition.left).a).name != K_SIZED;
+            && type_(part(condition.left, USE_SELF)).is == Is::Parameter
+            && definition(type_(condition.left).subject).name != K_SIZED;
         if is_trait_of_parameter {
             if left == 0 {
                 return finish(replace(condition.left, of));
@@ -160,8 +161,8 @@ unsafe fn table(of: u32) -> u64 {
     if *at != 0 {
         return *at;
     }
-    let meaning = type_(of).a;
-    let t = part(of, 0);
+    let meaning = type_(of).subject;
+    let t = part(of, USE_SELF);
     let functions = if meaning == 0 {
         0
     } else {
@@ -222,10 +223,10 @@ impl Builder {
         if of == wanted {
             return table_at;
         }
-        let functions = if type_(of).a == 0 {
+        let functions = if type_(of).subject == 0 {
             0
         } else {
-            function_number(definition(type_(of).a).tree, 0, 0)
+            function_number(definition(type_(of).subject).tree, 0, 0)
         };
         let mut i: u32 = 0;
         loop {
@@ -244,7 +245,7 @@ impl Builder {
 
     // The arguments are ready. The first one has the address of the value and its table
     unsafe fn call_table(&mut self, t: u32, start: usize, to: u32, result: u32) {
-        let callee = type_(t).a;
+        let callee = type_(t).subject;
         let owner = outside_item(callee);
         let first = STACK_COUNT;
         let mut i: u32 = 0;
@@ -254,7 +255,8 @@ impl Builder {
         }
         let of = new_type(Is::TraitUse, tree(owner).other, 0, first);
         let own = ARGUMENTS[start];
-        let table_at = self.find_table(own + 8, main_trait(part(t, 0), part(t, 0)), of);
+        let own_type = part(t, USE_SELF);
+        let table_at = self.find_table(own + 8, main_trait(own_type, own_type), of);
         let function = self.space(8, 8);
         self.table_word(
             table_at,
@@ -269,8 +271,8 @@ impl Builder {
     // Call dyn Fn. The arguments become a tuple
     unsafe fn call_dyn(&mut self, slot: &Slot, start: usize, to: u32, result: u32) {
         let of = main_trait(slot.kind, slot.kind);
-        let owner = definition(type_(of).a).tree;
-        let is_not_function = type_(of).a == 0 || !is_function_trait(type_(of).a);
+        let owner = definition(type_(of).subject).tree;
+        let is_not_function = type_(of).subject == 0 || !is_function_trait(type_(of).subject);
         if is_not_function {
             fail_type(b"call that is not done: ", slot.kind);
         }
@@ -278,7 +280,7 @@ impl Builder {
         while tree(member).kind != Node::Function {
             member = tree(member).next;
         }
-        let tuple_kind = part(of, 1);
+        let tuple_kind = part(of, USE_ARGUMENT);
         let tuple = self.temporary(tuple_kind);
         let mut i: u32 = 0;
         while i < type_(tuple_kind).count {
@@ -292,7 +294,8 @@ impl Builder {
         ARGUMENTS_COUNT = start;
         let at = self.space(16, 8);
         self.address(slot, at);
-        if definition(type_(of).a).name == K_FNONCE {
+        let is_consumed = definition(type_(of).subject).name == K_FNONCE;
+        if is_consumed {
             self.move_out(slot);
         }
         push_argument(at, type_of(Is::Pointer, 1, slot.kind));
@@ -310,8 +313,8 @@ impl Builder {
     // Function that calls another one, for what has no address of its own
     unsafe fn shim_code(&mut self, t: u32, is_pointer: bool) {
         let signature = finish(function_signature(t));
-        let result = part(signature, 1);
-        let types = part(signature, 0);
+        let result = part(signature, SIGNATURE_RESULT);
+        let types = part(signature, SIGNATURE_PARAMETERS);
         let to = self.temporary(result);
         let start = begin_arguments();
         let mut i: u32 = 0;

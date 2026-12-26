@@ -491,7 +491,8 @@ unsafe fn collect_module(item: u32, module: u32) {
     let meaning = define(Def::Module, name, module, item);
     if tree(item).flags & FLAG_OUTSIDE != 0 {
         read_module(item, meaning, module);
-        if !is_enabled(item, definition(module).owner) {
+        let is_file_disabled = !is_enabled(item, definition(module).owner);
+        if is_file_disabled {
             // The file starts with a cfg that is false
             tree(item).kind = Node::Items;
             tree(item).first = 0;
@@ -821,9 +822,9 @@ unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
     let path = tree(t).first;
     tree(t).kind = Node::FormatArguments;
     // With a new line at the end
-    if (*MACROS_.add(definition(find_macro(path, module)).code as usize)).builtin
-        == K_FORMAT_ARGS_NL
-    {
+    let has_new_line = (*MACROS_.add(definition(find_macro(path, module)).code as usize)).builtin
+        == K_FORMAT_ARGS_NL;
+    if has_new_line {
         tree(t).flags = FLAG_STAR;
     }
     tree(t).first = 0;
@@ -954,7 +955,9 @@ unsafe fn expand_value(t: u32, module: u32) {
 
 unsafe fn expand_type_macro(t: u32, module: u32) {
     let meaning = macro_or_fail(tree(t).first, module);
-    if (*MACROS_.add(definition(meaning).code as usize)).builtin != K_PATTERN_TYPE {
+    let is_other_macro =
+        (*MACROS_.add(definition(meaning).code as usize)).builtin != K_PATTERN_TYPE;
+    if is_other_macro {
         expand_value(t, module);
         return;
     }
@@ -1104,7 +1107,8 @@ unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32
     let mut last: u32 = 0;
     let mut one = tree(list).first;
     while one != 0 {
-        if is_statement_enabled(one, definition(outside).owner) {
+        let is_enabled_here = is_statement_enabled(one, definition(outside).owner);
+        if is_enabled_here {
             last = one;
         }
         one = tree(one).next;

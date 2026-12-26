@@ -129,11 +129,8 @@ impl Derive {
             );
             let is_type_with_bounds = kind == Node::TypeParameter && with_bounds;
             if is_type_with_bounds {
-                emit(if tree(tree(parameter).first).kind == Node::Nothing {
-                    b":"
-                } else {
-                    b"+"
-                });
+                let has_no_bound = tree(tree(parameter).first).kind == Node::Nothing;
+                emit(if has_no_bound { b":" } else { b"+" });
                 emit(derive_path(self.name));
             }
             emit(b",");

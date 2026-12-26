@@ -70,16 +70,18 @@ unsafe fn search_drop(t: u32) -> bool {
     let type_info = type_(t);
     match type_info.is {
         Is::Dyn => return true,
-        Is::Slice => return needs_drop(part(t, 0)),
-        Is::Array => return needs_drop(part(t, 0)) && constant_number(part(t, 1)) != 0,
+        Is::Slice => return needs_drop(part(t, INSIDE_TYPE)),
+        Is::Array => {
+            return needs_drop(part(t, INSIDE_TYPE)) && constant_number(part(t, ARRAY_COUNT)) != 0
+        }
         Is::Named => {
-            if is_core_type(type_info.a, b"ManuallyDrop") {
+            if is_core_type(type_info.subject, b"ManuallyDrop") {
                 return false;
             }
             if has_drop(t) {
                 return true;
             }
-            if definition(type_info.a).kind == Def::Union {
+            if definition(type_info.subject).kind == Def::Union {
                 return false;
             }
         }
@@ -120,7 +122,7 @@ unsafe fn extend(v: u32) {
         }
         Node::Call => {
             let t = type_(known(*TREE_TYPES.add(node.first as usize)));
-            let makes_a_value = t.is == Is::FunctionItem && t.b == 1;
+            let makes_a_value = t.is == Is::FunctionItem && t.detail == 1;
             if makes_a_value {
                 extend_all(tree(node.first).next);
             }
@@ -426,7 +428,7 @@ impl Builder {
             return;
         }
         if type_info.is == Is::Array {
-            let count = constant_number(part(slot.kind, 1)) as u32;
+            let count = constant_number(part(slot.kind, ARRAY_COUNT)) as u32;
             let mut i: u32 = 0;
             while i < count {
                 let one = self.array_part(slot, i);
@@ -464,7 +466,7 @@ impl Builder {
     }
 
     unsafe fn array_part(&mut self, slot: &Slot, number: u32) -> Slot {
-        let one = part(slot.kind, 0);
+        let one = part(slot.kind, INSIDE_TYPE);
         let size = layout(one).size as u32;
         let path = self.child_path(slot.path, number);
         return Slot {
@@ -550,9 +552,9 @@ impl Builder {
         let type_info = type_(t);
         let is_list = type_info.is == Is::Array || type_info.is == Is::Slice;
         if is_list {
-            let one = part(t, 0);
+            let one = part(t, INSIDE_TYPE);
             let length = if type_info.is == Is::Array {
-                self.new_number(constant_number(part(t, 1)))
+                self.new_number(constant_number(part(t, ARRAY_COUNT)))
             } else {
                 slot.extra
             };

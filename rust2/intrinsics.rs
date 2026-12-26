@@ -172,7 +172,7 @@ impl Builder {
         let is_list = type_info.is == Is::Slice || is_primitive(kind, K_STR);
         if is_list {
             let one = if type_info.is == Is::Slice {
-                layout(part(kind, 0)).size
+                layout(part(kind, INSIDE_TYPE)).size
             } else {
                 1
             };
@@ -249,7 +249,7 @@ impl Builder {
         let second = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
         let third = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
         let t = if type_(arguments).count > 0 {
-            part(arguments, 0)
+            part(arguments, FIRST_ARGUMENT)
         } else {
             UNIT
         };
@@ -306,7 +306,8 @@ impl Builder {
         if is_done {
             return;
         }
-        if tree(child(function, FUNCTION_BODY)).kind == Node::Block {
+        let has_body = tree(child(function, FUNCTION_BODY)).kind == Node::Block;
+        if has_body {
             // The arguments are still there
             ARGUMENTS_COUNT = start + count * 2;
             self.call_instance(instance(PLAIN, function, arguments), start, to, result);
@@ -458,7 +459,7 @@ impl Builder {
         let is_offset = same_text(name, b"offset") || same_text(name, b"arith_offset");
         if is_offset {
             let one = if same_text(name, b"offset") {
-                part(t, 0)
+                part(t, INSIDE_TYPE)
             } else {
                 t
             };
@@ -469,7 +470,13 @@ impl Builder {
         }
         if same_text(name, b"slice_get_unchecked") {
             let bytes = self.space(8, 8);
-            self.with_number(Op::Mul, 0, bytes, second, layout(part(result, 0)).size);
+            self.with_number(
+                Op::Mul,
+                0,
+                bytes,
+                second,
+                layout(part(result, INSIDE_TYPE)).size,
+            );
             self.emit(Op::Add, 8, 0, to, first, bytes);
             return true;
         }
@@ -486,7 +493,8 @@ impl Builder {
         }
         if same_text(name, b"aggregate_raw_ptr") {
             self.copy(to, first, 8);
-            if extra_of(part(result, 0)) != THIN {
+            let has_extra = extra_of(part(result, INSIDE_TYPE)) != THIN;
+            if has_extra {
                 self.copy(to + 8, second, 8);
             }
             return true;

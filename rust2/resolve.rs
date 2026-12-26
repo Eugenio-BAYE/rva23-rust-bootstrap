@@ -455,11 +455,8 @@ impl Resolver {
         if info.kind != Def::Constructor {
             return 0;
         }
-        return if tree(variant_fields(info.tree)).flags & FLAG_PAREN == 0 {
-            meaning
-        } else {
-            0
-        };
+        let has_no_function = tree(variant_fields(info.tree)).flags & FLAG_PAREN == 0;
+        return if has_no_function { meaning } else { 0 };
     }
 
     unsafe fn generics(&mut self, list: u32) {

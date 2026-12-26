@@ -239,8 +239,8 @@ unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -
 }
 
 unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
-    let to = frame.add(instruction.a as usize);
-    let left = read_wide(frame.add(instruction.b as usize));
+    let to = frame.add(instruction.target as usize);
+    let left = read_wide(frame.add(instruction.source as usize));
     let is_signed = instruction.flag & WITH_SIGN != 0;
     if instruction.op as u32 >= Op::Not as u32 {
         match instruction.op {
@@ -288,7 +288,7 @@ unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
         }
         return;
     }
-    let right = read_wide(frame.add(instruction.c as usize));
+    let right = read_wide(frame.add(instruction.other as usize));
     let is_equal = left.low == right.low && left.high == right.high;
     match instruction.op {
         Op::Add => write_wide(to, &wide_add(&left, &right)),
