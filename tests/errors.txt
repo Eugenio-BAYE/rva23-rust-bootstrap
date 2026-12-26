@@ -99,3 +99,5 @@ enum K { A(u8) } fn entry() -> u64 { match K::A(1) { K::A(x) => 1, } x }
 fn g(a: &mut u64) { } fn entry() { let mut n = 1u64; let r = &n; g(&mut r); }
 enum K { A(u64) } struct H<'a> { k: &'a mut K } fn f(h: &H) { match h { H { k: K::A(n) } => { let m: &mut u64 = n; } } } fn entry() { }
 fn f(a: &&mut u64) -> &mut u64 { a } fn entry() { }
+fn entry() { let b = 2u8 as bool; }
+fn entry() { let b = true as *mut u8; }

@@ -5,10 +5,23 @@
 // Compiles a part of Rust to an executable. Written in the language of rust0.
 // The source is read several times: names, fields, functions and statics, the
 // types of the numbers, the sizes, then the real code.
-// Limits: overflow is not detected. When let has no type, the type of the items
-// of an array, or behind a reference, must be known at the let. The use of a moved struct is not refused.
-// A match that misses a case is not refused, the program stops there. Rules
-// about mut and about how long a reference is used are not checked.
+// A function cannot be longer than 1 MiB.
+//
+// Wrong programs that are not refused: overflow, division by 0 (the result has all its bits
+// at 1), the use of a moved struct, a match that misses a case (the program stops there), a
+// name used twice for the parameters, the fields of a pattern or the numbers of an enum, and
+// the rules about mut and about how long a reference is used.
+//
+// Correct programs that are refused:
+// - let without a value, a..b in a pattern, a constant in a pattern without its type, and
+//   == between references.
+// - When let has no type, the type of the items of an array, or behind a reference, must be
+//   known at the let.
+// - if c { f() } else { f() }; when f gives a value that nothing uses: write let x = f().
+//
+// Correct program that gives another result: &5 is a place in the frame of the function, so
+// it cannot be used after a loop turn or a return. In Rust it stays until the end.
+//
 // Generated code: RV64IMC, the result is in a0, s0 is the frame. For a struct or
 // an array, a0 is the address of the value. Addresses and places in the frame
 // use overflow.
@@ -1284,13 +1297,28 @@ unsafe fn emit_frame(near: u64, far: u64, place: u64) {
     }
 }
 
+// The addresses are only right when the code is made for the last time
+static mut IS_LAST_TIME: u64 = 0;
+
+// A jump inside a function. It cannot go further than 1 MiB
 unsafe fn emit_jump(register: u64, to: u64) {
     let distance: u64 = to - SIZE as u64;
+    let is_too_far: bool = IS_LAST_TIME == 1 && distance + 0x100000 >= 0x200000;
+    if is_too_far {
+        fail(b"this function is too long\0".as_ptr() as *mut u8);
+    }
     let w: u64 = (distance >> 20 & 1) << 31
         | (distance >> 1 & 0x3FF) << 21
         | (distance >> 11 & 1) << 20
         | (distance >> 12 & 0xFF) << 12;
     emit4(w | register << 7 | 0x6F); // jal
+}
+
+// A function can be anywhere in the file
+unsafe fn emit_call(to: u64) {
+    let distance: u64 = to - SIZE as u64;
+    emit4(rest(distance) | 0x97); // auipc ra
+    emit4(low(distance) | 0x80E7); // jalr ra,ra
 }
 
 // Put an address of the file in a0
@@ -1534,7 +1562,7 @@ unsafe fn call(symbol: usize, already: u64) -> u64 {
         index = index - 1;
         emit_pop(index);
     }
-    emit_jump(1, *SYMBOL_VALUE.add(symbol));
+    emit_call(*SYMBOL_VALUE.add(symbol));
     PLACE = 0;
     // The result is under the stack, nothing used the stack yet
     emit_keep(*SYMBOL_TYPE.add(symbol));
@@ -1839,6 +1867,28 @@ unsafe fn struct_or_path(t: u64) -> u64 {
     return path(t);
 }
 
+// If the value before the next ) is only a place, like *p or a.b[1]. Then &mut (a.b) is the
+// address of a.b and not of a copy
+unsafe fn is_place_until_end() -> bool {
+    let start: usize = TOKEN_START;
+    let mut depth: u64 = 0;
+    let mut is_place: bool = true;
+    while accept(b'*') {}
+    while is_place && (depth > 0 || !is_symbol(b')')) {
+        let is_part: bool = KIND == WORD && VALUE > LAST_KEYWORD || KIND == NUMBER;
+        if is_opening() {
+            depth = depth + 1;
+        } else if is_closing() {
+            depth = depth - 1;
+        } else if depth == 0 && !is_part && !is_symbol(b'.') || KIND == END {
+            is_place = false;
+        }
+        next();
+    }
+    rewind(start);
+    return is_place;
+}
+
 // A value without operator before it: a number, a name, a call, a block or ( )
 unsafe fn primary(want: u64) -> u64 {
     let v: u64 = VALUE;
@@ -1854,7 +1904,12 @@ unsafe fn primary(want: u64) -> u64 {
         return t;
     }
     if accept(b'(') {
-        let t: u64 = expression(ANY_LEVEL, want);
+        let mut t: u64 = UNIT;
+        if is_place_until_end() {
+            t = unary(want);
+        } else {
+            t = expression(ANY_LEVEL, want);
+        }
         expect(b')');
         return t;
     }
@@ -2413,6 +2468,10 @@ unsafe fn check_cast(to: u64, from: u64) {
     if is_impossible {
         fail(b"wrong type\0".as_ptr() as *mut u8);
     }
+    let is_wrong_bool: bool = to == BOOL && from != BOOL || from == BOOL && is_pointer(to);
+    if is_wrong_bool {
+        fail(b"wrong type\0".as_ptr() as *mut u8);
+    }
     let is_wrong_enum: bool = is_enum(to) || is_enum(from) && !is_integer(to);
     if is_wrong_enum {
         fail(b"wrong type\0".as_ptr() as *mut u8);
@@ -2568,6 +2627,7 @@ unsafe fn let_number() -> usize {
 // The type of a let without type can come from the code after it. It is kept in LET_TYPE
 // for the next time that the function is read
 unsafe fn let_statement() {
+    UNKNOWN_LET = 0;
     accept_word(W_MUT);
     let number: usize = let_number();
     let name: u64 = new_name();
@@ -3904,7 +3964,7 @@ unsafe fn emit_start() {
     }
     emit2(0x6502); // c.ldsp a0,0(sp)
     emit2(0x2C); // c.addi4spn a1,sp,8
-    emit_jump(1, *SYMBOL_VALUE.add(main as usize));
+    emit_call(*SYMBOL_VALUE.add(main as usize));
     emit4(0x5D00893); // addi a7,x0,93
     emit4(0x73); // ecall
     *SYMBOL_VALUE.add(*GLOBAL_OF_NAME.add(W_SYSCALL as usize) as usize) = SIZE as u64;
@@ -4053,6 +4113,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     compile();
     compile();
     STATICS_START = SIZE;
+    IS_LAST_TIME = 1;
     compile();
     if SIZE != STATICS_START {
         fail(b"internal error: the size changed\0".as_ptr() as *mut u8);

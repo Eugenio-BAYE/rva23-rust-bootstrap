@@ -81,6 +81,20 @@ while read -r want line; do
 done < "$root/tests/results.txt"
 echo "$(wc -l < "$root/tests/results.txt") programs"
 
+# A call goes further than the 1 MiB that jal can reach
+{
+    echo 'fn entry() -> u64 { last() }'
+    for i in $(seq 40); do
+        echo "fn f$i() { let mut x = 1u64;"
+        yes 'x = x * 3 + 1;' | head -600
+        echo '}'
+    done
+    echo 'fn last() -> u64 { 42 }'
+} > large.rs
+run ./rust1 large.rs large
+run ./large
+[ $? = 42 ] || { echo "WRONG call to a function that is far"; failures=$((failures + 1)); }
+
 echo "== $count random programs"
 run ./rust1 "$root/tests/generate.rs" generate
 one() {
