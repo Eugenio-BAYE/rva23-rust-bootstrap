@@ -5,19 +5,21 @@
 # Compiles a small part of Rust to text for M0. Exit code 1 for a syntax error.
 #   fn name(name: type, ...) -> type { statements }   8 parameters at most
 #   unsafe before fn, mut before a parameter and no -> type are accepted
+#   static mut name: type = number;   or number as type, before its first use
 #   let name: type = value;   let mut name: type = value;
 #   name = value;   *pointer = value;   name(...);   return value;   return;
 #   if value { } else if value { } else { }   while value { }   break;  continue;
 #   types: u64 i64 usize u8 bool, *mut type
 #   values: numbers below 2^31 (capital letters in 0x), true, false, name,
 #   name(value, ...), (value), !value, *pointer, pointer.add(value),
-#   value as type, + - << >> & ^ | == != < > <= >=
+#   value as type, b'c', b"text".as_ptr(), with \n \t \r \0 \\ \' \",
+#   + - << >> & ^ | == != < > <= >=
 #   && ||
 #   syscall(number, 6 values) -> i64 calls Linux
 # The program starts with entry(argc: u64, argv: *mut *mut u8), its value is
 # the exit code. Types are used
 # to choose signed or unsigned code, a wrong one is not reported. Overflow is
-# not detected. Keywords and type names cannot be used as names. The input is
+# not detected. In *pointer = value, the pointer is computed before the value. Keywords and type names cannot be used as names. The input is
 # read twice.
 
 # Generated code: the result is in a0, s0 is the frame. A variable is pushed on
@@ -26,7 +28,8 @@
 # a1: I/O buffer (first byte of the argv[0] string), a2: 1
 # a4: next character, s1 and s8: current token, s0: its text, 4 KiB
 # gp and s3: start and end of the table of names, 16 bytes each: hash, then
-#   place in the frame * 32 + type, the place is 0 for a function
+#   place in the frame * 32 + type, the place is 0 for a function,
+#   8 for a static
 # s4: input fd, s5: output fd, s7: type of the last value, s9: 1 the second time
 # s10: place of the last variable, s2 and s11: for the current statement
 # s6: next label, t3: label of the current loop
@@ -60,6 +63,8 @@ E5 2B 19 DD A5 EA D2 00         # continue
 FB 5B 91 D0 F2 E5 01 00         # syscall
 :name_add
 29 D4 18 00 00 00 00 00         # add
+:name_as_ptr
+89 53 A5 40 2E 03 00 00         # as_ptr
 
 # Operators, 24 bytes each: character, next character or 0, precedence,
 # position and change of the digit for signed numbers, code for a1 op a0 to a0
@@ -185,7 +190,10 @@ rd_t0 c2_ra c.mv
 rs1_s1 rs2_a3 @token beq
 $fail jal
 
-# Write a3 as 4 hexadecimal digits
+# Write a3 as 2 or 4 hexadecimal digits
+:hex_byte
+rd_t2 ci_4 c.li
+/digit c.j
 :hex
 rd_t2 ci_12 c.li
 :digit
@@ -199,6 +207,40 @@ rd_a5 rs1_a5 !58 addi
 rd_t0 $putc jal
 rd_t2 ci_-4 c.addi
 rs1_t2 @digit bge
+rd_ra c.jr
+
+# Write the code that gives the address of the static in the buffer
+:address
+rd_t5 c2_ra c.mv
+rd_t1 $puts jal
+"  ~"
+rd_ra $putword jal
+rd_t1 $puts jal
+" 17050000 !"
+rd_ra $putword jal
+rd_t1 $puts jal
+"  13050500 "
+rd_t5 c.jr
+
+# Read a character of a string into a3
+:character
+rd_a3 c2_a4 c.mv
+rd_a5 rs1_a4 !-92 addi
+cs_a5 )return c.bnez
+rd_t0 $getc jal
+rd_a3 ci_10 c.li
+rd_a5 rs1_a4 !-110 addi
+cs_a5 )return c.beqz            # \n
+rd_a3 ci_9 c.li
+rd_a5 rs1_a4 !-116 addi
+cs_a5 )return c.beqz            # \t
+rd_a3 ci_13 c.li
+rd_a5 rs1_a4 !-114 addi
+cs_a5 )return c.beqz            # \r
+rd_a3 ci_0 c.li
+rd_a5 rs1_a4 !-48 addi
+cs_a5 )return c.beqz            # \0
+rd_a3 c2_a4 c.mv
 rd_ra c.jr
 
 # Find the hash s1 from the last name to the first: a5 = its entry, a3 = value.
@@ -283,6 +325,8 @@ rd_ra $token jal
 
 :item
 rs1_s1 @end beq
+rd_a5 rs1_s8 !-18 addi
+cs_a5 )static c.beqz
 rd_a5 rs1_s8 !-17 addi
 cs_a5 )item_fn c.bnez           # unsafe
 rd_ra $token jal
@@ -336,6 +380,41 @@ rd_ra $block jal
 rd_ra $epilogue jal
 rd_s3 ldsp_0 c.ldsp
 rd_s3 ci_16 c.addi              # only keep the function
+/item c.j
+
+:static
+rd_ra $token jal
+rd_a5 rs1_s8 !-10 addi
+rs1_a5 @fail bne                # mut
+rd_ra $token jal
+rd_s11 c2_s1 c.mv
+rd_t1 $puts jal
+" 
+<
+:"
+rd_ra $putword jal
+rd_ra $token jal
+rd_a3 !58 addi
+rd_ra $expect jal               # ':'
+rd_ra $type jal
+rd_a3 rs1_s7 !256 addi          # place 8, above the frame
+rd_ra $add_name jal
+rd_a3 !61 addi
+rd_ra $expect jal               # '='
+rd_ra $check_number jal
+rd_t1 $puts jal
+"  %"
+rd_ra $putword jal
+rd_t1 $puts jal
+"  %0 "
+rd_ra $token jal
+rd_a5 rs1_s8 !-16 addi
+cs_a5 )static_end c.bnez        # as
+rd_ra $token jal
+rd_ra $type jal
+:static_end
+rd_a3 !59 addi
+rd_ra $expect jal               # ';'
 /item c.j
 
 # Read "name: type", with or without mut: name in s11, type in s2
@@ -410,7 +489,7 @@ rd_ra $expect jal               # '{'
 rd_a5 rs1_s1 !-125 addi
 rs1_a5 @block_end beq           # '}'
 rd_a5 rs1_s8 !-4 addi
-cs_a5 )let c.beqz
+rs1_a5 @let beq
 rd_a5 rs1_s8 !-6 addi
 cs_a5 )return_stmt c.beqz
 rd_a5 rs1_s8 !-11 addi
@@ -430,6 +509,7 @@ rd_s2 rs1_a3 !1032 srai
 rd_s2 ci_3 c.slli
 cs_a5 )call_stmt c.beqz
 rs1_s2 @call_stmt beq           # a function
+rs2_s2 @static_stmt blt
 rd_ra $token jal
 rd_a3 !61 addi
 rd_ra $expect jal               # '='
@@ -444,9 +524,16 @@ rd_t1 $puts jal
 rd_a3 !59 addi
 rd_ra $expect jal               # ';'
 /stmt c.j
+:static_stmt
+rd_s7 rs1_a3 !255 andi
+rd_s7 ci_8 c.addi
+rd_ra $address jal
+rd_ra $token jal
+/pointer_value c.j
 :pointer_stmt
 rd_ra $token jal
 rd_ra $unary jal
+:pointer_value
 rd_s2 rs1_s7 !-11 addi
 rd_ra $push jal
 rd_a3 !61 addi
@@ -690,6 +777,23 @@ rd_t1 $puts jal
 :mask_end
 rd_ra c.jr
 
+# The word must be a number, with capital letters only for M0
+:check_number
+rd_a5 rs1_s0 !0 lbu
+rs1_a5 @fail beq
+rd_a5 rs1_a5 !-58 addi
+rs1_a5 @fail bge
+rd_t2 c2_s0 c.mv
+:number_next
+rd_a5 rs1_t2 !0 lbu
+rd_t2 ci_1 c.addi
+rs1_a5 @return beq
+rd_a5 rs1_a5 !-120 addi
+cs_a5 )number_next c.beqz       # 'x'
+rd_a5 rs1_a5 !49 addi
+rs1_a5 @number_next blt
+/fail c.j
+
 # Compile a value with the ! and * before it
 :unary
 rd_sp ci_-32 c.addi
@@ -755,17 +859,82 @@ rd_a5 rs1_s0 !0 lbu
 rs1_a5 @fail beq
 rd_a5 rs1_a5 !-58 addi
 rs1_a5 @number blt
+rd_a5 rs1_s1 !-98 addi
+cs_a5 )name c.bnez              # 'b'
+rd_a5 rs1_a4 !-34 addi
+cs_a5 )string c.beqz            # '"'
+rd_a5 rs1_a4 !-39 addi
+cs_a5 )char c.beqz              # '\''
+:name
 rd_ra $find jal
 rd_s7 rs1_a3 !255 andi
 cs_a3 ci_8 c.srai
 rd_a3 ci_3 c.slli
-cs_a5 )unknown c.beqz
-cs_a3 )call c.beqz
+rs1_a5 @unknown beq
+rs1_a3 @call beq
+rs2_a3 @static_value blt
 rd_t1 $puts jal
 "  !0x"
 rd_ra $hex jal
 rd_t1 $puts jal
 "  03350400 "
+/value_end c.j
+:static_value
+rd_ra $address jal
+rd_t1 $puts jal
+"  0861 "
+/value_end c.j
+# A string is in the code, a jump puts its address in a0 and goes over it
+:string
+rd_t1 $puts jal
+"  $"
+rd_a3 c2_s6 c.mv
+c2_a3 sdsp_16 c.sdsp
+rd_s6 ci_1 c.addi
+rd_ra $hex jal
+rd_t1 $puts jal
+"  6F050000 "
+:string_next
+rd_t0 $getc jal
+rd_a5 rs1_a4 !-34 addi
+cs_a5 )string_end c.beqz        # '"'
+rs1_a4 @fail beq
+rd_ra $character jal
+rd_ra $hex_byte jal
+/string_next c.j
+:string_end
+rd_t1 $puts jal
+"  <"
+rd_a3 ldsp_16 c.ldsp
+rd_ra $label jal
+rd_t0 $getc jal
+rd_ra $token jal
+rd_a3 !46 addi
+rd_ra $expect jal               # '.'
+rd_a5 ~name_as_ptr auipc
+rd_a5 rs1_a5 !name_as_ptr ld
+rs1_a5 rs2_s1 @fail bne
+rd_ra $token jal
+rd_a3 !40 addi
+rd_ra $expect jal               # '('
+rd_s7 ci_11 c.li
+/close c.j
+:char
+rd_t0 $getc jal
+rd_ra $character jal
+rd_t0 $getc jal
+rd_a5 rs1_a4 !-39 addi
+rs1_a5 @fail bne                # '\''
+rd_t0 $getc jal
+rd_t1 $puts jal
+"  ~0x"
+rd_ra $hex jal
+rd_t1 $puts jal
+" 37050000 !0x"
+rd_ra $hex jal
+rd_t1 $puts jal
+"  1B050500 "
+rd_s7 ci_3 c.li
 /value_end c.j
 :unknown
 rs1_s9 @fail bne
@@ -825,17 +994,7 @@ rd_a3 !41 addi
 rd_ra $expect jal               # ')'
 /method c.j
 :number
-rd_t2 c2_s0 c.mv
-:number_check
-rd_a5 rs1_t2 !0 lbu
-rd_t2 ci_1 c.addi
-cs_a5 )number_ok c.beqz
-rd_a5 rs1_a5 !-120 addi
-cs_a5 )number_check c.beqz      # 'x'
-rd_a5 rs1_a5 !49 addi
-rs1_a5 @number_check blt
-/fail c.j                       # M0 only knows capital letters
-:number_ok
+rd_ra $check_number jal
 rd_s7 ci_0 c.li
 rd_t1 $puts jal
 "  ~"
@@ -878,7 +1037,7 @@ rd_ra c.jr
 :end
 rs1_s9 @finish bne
 rd_s9 ci_1 c.li
-/pass c.j
+$pass jal
 :finish
 rd_t1 $puts jal
 " 
