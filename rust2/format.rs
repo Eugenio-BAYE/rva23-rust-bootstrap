@@ -217,10 +217,10 @@ impl Format<'_> {
 
     // [[fill]align][+|-][#][0][width][.precision][type]
     unsafe fn options(&mut self) {
-        if self.now() == b'}' {
+        if self.now() == 0 {
             return;
         }
-        let character = character_value(self.text, self.at);
+        let character = plain_character(self.text, self.at);
         let has_fill =
             character.end < self.text.len() && align_flag(self.text[character.end]) != NO_ALIGN;
         if has_fill {

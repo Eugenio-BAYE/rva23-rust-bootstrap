@@ -80,6 +80,8 @@ pub fn test() -> u64 {
     )
     .unwrap();
     write!(b, "{} {}", i64::MIN, format_args!("{}{:?}", 1, ())).unwrap();
+    // The character before < > or ^ can be } or \\ too
+    write!(b, "{:}<5}{:\\<5}{:{<5}{:é>4}{:}{: >3}", 1, 2, 3, 4, 5, 6).unwrap();
     let mut h = 0u64;
     for x in &b.d[..b.n] {
         h = h.wrapping_mul(1099511628211) ^ *x as u64;

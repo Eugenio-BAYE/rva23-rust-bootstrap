@@ -103,17 +103,22 @@ unsafe fn unicode_value(text: &[u8], at: usize) -> Escape {
     };
 }
 
-// The character at a place of a text, that can be an escape like \n
-unsafe fn character_value(text: &[u8], at: usize) -> Escape {
+// The character at a place of a text, where \ is a character like the others
+unsafe fn plain_character(text: &[u8], at: usize) -> Escape {
     let byte = text[at];
     if byte >= 0x80 {
         return utf8_value(text, at);
     }
-    if byte != b'\\' {
-        return Escape {
-            value: byte as u32,
-            end: at + 1,
-        };
+    return Escape {
+        value: byte as u32,
+        end: at + 1,
+    };
+}
+
+// The character at a place of a text, that can be an escape like \n
+unsafe fn character_value(text: &[u8], at: usize) -> Escape {
+    if text[at] != b'\\' {
+        return plain_character(text, at);
     }
     let value: u32 = match text[at + 1] {
         b'n' => 10,
