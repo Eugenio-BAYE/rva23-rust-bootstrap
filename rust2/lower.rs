@@ -743,14 +743,20 @@ unsafe fn call_location(t: u32) -> u64 {
     };
     let mut file = tree_file(at);
     let mut place = tree(at).start;
+    let mut place_token = tree(at).token;
     let is_index = IS_INDEX_CALL && tree(t).kind == Node::Index;
     if is_index {
-        let index_token = tree(child(t, INDEX_NUMBER)).token;
-        place = token(index_token as usize - 1).start;
+        place_token = tree(child(t, INDEX_NUMBER)).token - 1;
+        // A macro can write [ with a hidden bracket after it
+        while !is_open(place_token as usize, b'[') {
+            place_token -= 1;
+        }
+        file = token(place_token as usize).file;
+        place = token(place_token as usize).start;
     }
-    let is_made_by_macro = token(tree(at).token as usize).context != 0;
+    let is_made_by_macro = token(place_token as usize).context != 0;
     if is_made_by_macro {
-        let call = first_call(tree(at).token);
+        let call = first_call(place_token);
         file = call.file;
         place = call.start;
     }

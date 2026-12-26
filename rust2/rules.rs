@@ -285,7 +285,7 @@ unsafe fn can_start(t: usize, to: usize, part: u32, edition: u32) -> bool {
     let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
     let parser = new_parser(t, edition);
     return match part {
-        K_TT | K_ITEM | K_STMT | K_META => true,
+        K_TT | K_ITEM | K_STMT => true,
         // It can be empty, but only before these
         K_VIS => {
             is_group
@@ -313,7 +313,7 @@ unsafe fn can_start(t: usize, to: usize, part: u32, edition: u32) -> bool {
                 token_info.symbol == b'{'
             }
         }
-        K_PATH => can_start_path(t, edition),
+        K_PATH | K_META => can_start_path(t, edition),
         K_TY => can_start_type(t, edition),
         K_PAT | K_PAT_PARAM => can_start_pattern(t, part, edition),
         K_EXPR | K_EXPR_2021 => can_start_value(t, part, edition),
@@ -329,12 +329,11 @@ unsafe fn can_start_path(t: usize, edition: u32) -> bool {
     let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
     let parser = new_parser(t, edition);
     if is_group {
-        token_info.start == K_PATH || token_info.start == K_TY
+        token_info.start == K_PATH || token_info.start == K_TY || token_info.start == K_META
     } else {
         token_info.kind == Kind::Name
             || token_info.kind == Kind::RawName
             || parser.operator() == op(b':', b':', 0)
-            || token_info.symbol == b'<'
     }
 }
 

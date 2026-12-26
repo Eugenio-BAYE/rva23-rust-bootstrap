@@ -47,8 +47,37 @@ unsafe fn add_scope(name: u32, meaning: u32) {
     SCOPE = SCOPES_COUNT;
 }
 
+// The crate where a macro with #[macro_export(local_inner_macros)] finds the macros that it
+// calls. 0 if the token is not from such a macro
+unsafe fn inner_macros_crate(t: u32) -> u32 {
+    let context = token(t as usize).context;
+    if context == 0 {
+        return 0;
+    }
+    let code = (*CONTEXTS.add(context as usize)).code;
+    let macro_info = &*MACROS_.add(code as usize);
+    let after_name = find_attribute(macro_info.tree, K_MACRO_EXPORT);
+    let has_option = after_name != 0
+        && is_open(after_name, b'(')
+        && token(after_name + 1).value == K_LOCAL_INNER_MACROS;
+    return if has_option { macro_info.owner } else { 0 };
+}
+
 // The definition of a macro from its path, 0 if it is not found
 unsafe fn find_macro(path: u32, module: u32) -> u32 {
+    let segment = tree(path).first;
+    let is_one_name = segment == tree(path).last;
+    let inner_crate = if is_one_name {
+        inner_macros_crate(tree(segment).token)
+    } else {
+        0
+    };
+    if inner_crate != 0 {
+        let binding = find_binding(crate_(inner_crate).root, MACROS, tree(segment).value);
+        if binding != 0 {
+            return bound_definition(binding);
+        }
+    }
     let first = path_steps(path);
     let meaning = find_path(first, STEPS_COUNT, module, MACROS, SCOPE, false);
     STEPS_COUNT = first;

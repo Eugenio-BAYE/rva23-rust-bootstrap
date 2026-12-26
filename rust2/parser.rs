@@ -434,8 +434,12 @@ impl Parser {
         }
         tree(step).value = self.token(0).value;
         self.next();
+        // In $type << 2, the type ends before <
+        let after = token(self.used);
+        let ends_part = after.kind == Kind::Close && is_hidden(after);
         let mut with_arguments = false;
-        if style == Style::Type {
+        let is_type_that_goes_on = style == Style::Type && !ends_part;
+        if is_type_that_goes_on {
             with_arguments = self.is(b'<') && self.operator() != op(b'<', b'=', 0)
                 || self.is(b'(')
                 || self.operator() == op(b':', b':', 0)

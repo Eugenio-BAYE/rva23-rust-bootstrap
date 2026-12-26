@@ -71,6 +71,22 @@ fn derive_path(name: u32) -> &'static [u8] {
     }
 }
 
+// The token = in T = u8, or the end of a parameter that has no default value
+unsafe fn end_before_default(parameter: u32) -> usize {
+    let default = tree(parameter).last;
+    let has_no_default =
+        tree(parameter).kind == Node::LifetimeParameter || tree(default).kind == Node::Nothing;
+    if has_no_default {
+        return tree(parameter).token_end as usize;
+    }
+    // A hidden bracket can be between = and the default value, if a macro wrote it
+    let mut t = tree(default).token as usize - 1;
+    while !is_symbol(t, b'=') {
+        t -= 1;
+    }
+    return t;
+}
+
 impl Derive {
     // T::Item: Clone is also needed, if a field has this type
     unsafe fn emit_field_bounds(&self, t: u32) {
@@ -116,16 +132,9 @@ impl Derive {
         let mut parameter = tree(generics).first;
         while parameter != 0 {
             let kind = tree(parameter).kind;
-            // Without the default value
-            let last = tree(parameter).last;
-            let with_default = kind != Node::LifetimeParameter && tree(last).kind != Node::Nothing;
             emit_range(
                 tree(parameter).token as usize,
-                if with_default {
-                    tree(last).token as usize - 1
-                } else {
-                    tree(parameter).token_end as usize
-                },
+                end_before_default(parameter),
             );
             let is_type_with_bounds = kind == Node::TypeParameter && with_bounds;
             if is_type_with_bounds {
