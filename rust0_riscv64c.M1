@@ -3,24 +3,28 @@
 
 # rust0 for RISC-V Linux, RV64I + C. Usage: rust0 input output
 # Compiles a small part of Rust to text for M0. Exit code 1 for a syntax error.
-#   fn name() -> type { statements }
+#   fn name() -> type { statements }      without -> type if there is no result
 #   let name: type = value;   let mut name: type = value;
-#   name = value;             return value;
+#   name = value;   name();   return value;   return;
+#   if value { } else if value { } else { }   while value { }   break;  continue;
 #   types: u64 i64 u8 bool
 #   values: numbers below 2^31 (capital letters in 0x), true, false, name,
 #   name(), (value), !value, value as type, + - << >> & ^ | == != < > <= >=
+#   && ||
 # The program starts with entry(), its value is the exit code. Types are used
 # to choose signed or unsigned code, a wrong one is not reported. Overflow is
-# not detected. A function must end with return. The input is read twice.
+# not detected. Keywords and type names cannot be used as names. The input is
+# read twice.
 
 # Generated code: the result is in a0, s0 is the frame. A variable is pushed on
-# the stack at its let, and stays there until the function returns.
+# the stack at its let, and removed at the end of its block. Labels are numbers.
 
 # a1: I/O buffer (first byte of the argv[0] string), a2: 1
 # a4: next character, s1 and s8: current token, s0: its text, 1 KiB
 # s3: end of the table of names (16 bytes each: hash, place in the frame + type)
 # s4: input fd, s5: output fd, s7: type of the last value, s9: 1 the second time
 # s10: place of the last variable, s2 and s11: for the current statement
+# s6: next label, t3: label of the current loop
 # Types: 0 number, 1 u64, 2 i64, 3 u8, 5 bool. Odd types are unsigned
 # Return addresses: t0 getc and putc, t1 puts, ra the others
 
@@ -37,23 +41,30 @@ A0 05 AC C1 BA 03 00 00         # return
 40 DC F4 0E 00 00 00 00         # true
 0B C5 1E A0 06 00 00 00         # false
 D6 E8 1B 00 00 00 00 00         # mut
+4F 35 00 00 00 00 00 00         # if
+A9 FE 07 0D 00 00 00 00         # else
+19 EB 9C B9 07 00 00 00         # while
+85 C6 43 60 06 00 00 00         # break
+E5 2B 19 DD A5 EA D2 00         # continue
 
 # Operators, 24 bytes each: character, next character or 0, precedence,
 # position and change of the digit for signed numbers, code for a1 op a0 to a0
 :operators
-3C 3C 05 00 00 "3395A500" 00000000000000000000  # <<
-3C 3D 01 02 FF "3335B50013451500" 0000  # <=
-3C 00 01 02 FF "33B5A500" 00000000000000000000  # <
-3E 3E 05 06 04 "33D5A500" 00000000000000000000  # >>
-3E 3D 01 02 FF "33B5A50013451500" 0000  # >=
-3E 00 01 02 FF "3335B500" 00000000000000000000  # >
-3D 3D 01 00 00 "3385A54013351500" 0000  # ==
-21 3D 01 00 00 "3385A5403335A000" 0000  # !=
-26 00 04 00 00 "33F5A500" 00000000000000000000  # &
-7C 00 02 00 00 "33E5A500" 00000000000000000000  # |
-5E 00 03 00 00 "33C5A500" 00000000000000000000  # ^
-2B 00 06 00 00 "3385A500" 00000000000000000000  # +
-2D 00 06 00 00 "3385A540" 00000000000000000000  # -
+3C 3C 07 00 00 "3395A500" 00000000000000000000  # <<
+3C 3D 03 02 FF "3335B50013451500" 0000  # <=
+3C 00 03 02 FF "33B5A500" 00000000000000000000  # <
+3E 3E 07 06 04 "33D5A500" 00000000000000000000  # >>
+3E 3D 03 02 FF "33B5A50013451500" 0000  # >=
+3E 00 03 02 FF "3335B500" 00000000000000000000  # >
+3D 3D 03 00 00 "3385A54013351500" 0000  # ==
+21 3D 03 00 00 "3385A5403335A000" 0000  # !=
+26 26 02 00 00 "" 000000000000000000000000000000000000  # &&
+26 00 06 00 00 "33F5A500" 00000000000000000000  # &
+7C 7C 01 00 00 "" 000000000000000000000000000000000000  # ||
+7C 00 04 00 00 "33E5A500" 00000000000000000000  # |
+5E 00 05 00 00 "33C5A500" 00000000000000000000  # ^
+2B 00 08 00 00 "3385A500" 00000000000000000000  # +
+2D 00 08 00 00 "3385A540" 00000000000000000000  # -
 00 00                           # end
 
 # Read a character into a4, 0 at the end of the input
@@ -103,10 +114,10 @@ cs_a4 )token c.beqz
 rd_a5 rs1_a4 !-10 addi
 cs_a5 )comment c.bnez
 # Read a token: a word goes to the buffer, its hash to s1 and its number in the
-# keyword table to s8 (11 if absent). For any other character, the buffer is
+# keyword table to s8 (16 if absent). For any other character, the buffer is
 # empty and s1 is the character, 0 at the end
 :token
-rd_s8 ci_11 c.li
+rd_s8 ci_16 c.li
 rd_t2 c2_s0 c.mv
 rd_s1 ci_0 c.li
 cs_a4 )no_word c.beqz
@@ -142,7 +153,7 @@ rd_a5 rs1_a5 !keywords addi
 rd_s8 ci_-1 c.li
 :keyword
 rd_s8 ci_1 c.addi
-rd_a0 ci_11 c.li
+rd_a0 ci_16 c.li
 rs1_s8 rs2_a0 @return beq
 cd_a0 cs_a5 cld_0 c.ld
 rd_a5 ci_8 c.addi
@@ -230,6 +241,7 @@ ecall
 rd_s5 c2_a0 c.mv
 rd_a1 ldsp_8 c.ldsp             # argv[0], as I/O buffer
 rd_a2 ci_1 c.li
+rd_s6 ci_0 c.li
 rd_t0 $getc jal
 rd_t1 $puts jal
 " :_start 0A85 $entry EF000000 9308D005 73000000"
@@ -251,30 +263,88 @@ rd_a3 !40 addi
 rd_ra $expect jal               # '('
 rd_a3 !41 addi
 rd_ra $expect jal               # ')'
-rd_a3 !45 addi
-rd_ra $expect jal               # '-'
+rd_s7 ci_0 c.li
+rd_a5 rs1_s1 !-45 addi
+cs_a5 )no_result c.bnez         # '-'
+rd_ra $token jal
 rd_a3 !62 addi
 rd_ra $expect jal               # '>'
 rd_ra $type jal
+:no_result
 rd_a3 c2_s7 c.mv
 rd_ra $add_name jal
-c2_s3 sdsp_0 c.sdsp             # the local names end with the function
 rd_s10 ci_0 c.li
+rd_ra $block jal
+rd_ra $epilogue jal
+/item c.j
+
+# Write the code that leaves the function
+:epilogue
+rd_t1 $puts jal
+"  2281 0264 A260 4101 8280 "
+rd_ra c.jr
+
+# Write a jump to the label a3
+:jump
+rd_t1 $puts jal
+"  $"
+rd_t5 c2_ra c.mv
+rd_ra $hex jal
+rd_t1 $puts jal
+"  6F000000 "
+rd_t5 c.jr
+
+# Write the label a3
+:label
+rd_t1 $puts jal
+"  :"
+rd_t5 c2_ra c.mv
+rd_ra $hex jal
+rd_t1 $puts jal
+"
+"
+rd_t5 c.jr
+
+# Write the code that removes the variables after the place s10 from the stack
+:drop
+rd_t1 $puts jal
+"  !0x"
+rd_a3 c2_s10 c.mv
+rd_t5 c2_ra c.mv
+rd_ra $hex jal
+rd_t1 $puts jal
+"  13010400 "
+rd_t5 c.jr
+
+# Compile { statements }, the names inside end with it
+:block
+rd_sp ci_-32 c.addi
+c2_ra sdsp_0 c.sdsp
+c2_s3 sdsp_8 c.sdsp
+c2_s10 sdsp_16 c.sdsp
 rd_a3 !123 addi
 rd_ra $expect jal               # '{'
-
 :stmt
-rd_a5 rs1_s8 !-6 addi
-cs_a5 )return_stmt c.beqz
+rd_a5 rs1_s1 !-125 addi
+rs1_a5 @block_end beq           # '}'
 rd_a5 rs1_s8 !-4 addi
 cs_a5 )let c.beqz
-rd_a5 rs1_s1 !-125 addi
-cs_a5 )fn_end c.beqz            # '}'
+rd_a5 rs1_s8 !-6 addi
+cs_a5 )return_stmt c.beqz
+rd_a5 rs1_s8 !-11 addi
+cs_a5 )if_stmt c.beqz
+rd_a5 rs1_s8 !-13 addi
+cs_a5 )while_stmt c.beqz
+rd_a3 c2_t3 c.mv
+rd_a5 rs1_s8 !-15 addi
+cs_a5 )jump_stmt c.beqz         # continue
+rd_a3 ci_1 c.addi
+rd_a5 rs1_s8 !-14 addi
+cs_a5 )jump_stmt c.beqz         # break
 rd_ra $find jal
-rs1_a5 @fail beq
-rd_a5 rs1_a3 !-8 andi
-rs1_a5 @fail beq                # a function
-rd_s2 c2_a5 c.mv
+rd_s2 rs1_a3 !-8 andi
+cs_a5 )call_stmt c.beqz
+rs1_s2 @call_stmt beq           # a function
 rd_ra $token jal
 rd_a3 !61 addi
 rd_ra $expect jal               # '='
@@ -289,11 +359,23 @@ rd_t1 $puts jal
 rd_a3 !59 addi
 rd_ra $expect jal               # ';'
 /stmt c.j
+:call_stmt
+rd_ra $expr jal
+/semicolon c.j
+:jump_stmt
+rd_ra $jump jal
+rd_ra $token jal
+/semicolon c.j
+:if_stmt
+rd_ra $if jal
+/stmt c.j
 :return_stmt
 rd_ra $token jal
+rd_a5 rs1_s1 !-59 addi
+cs_a5 )return_code c.beqz       # ';'
 rd_ra $expr jal
-rd_t1 $puts jal
-"  2281 0264 A260 4101 8280 "
+:return_code
+rd_ra $epilogue jal
 /semicolon c.j
 :let
 rd_ra $token jal
@@ -315,10 +397,78 @@ rd_s10 ci_-8 c.addi
 rd_a3 rs1_s10 rs2_s2 add        # place in the frame + type
 rd_ra $add_name jal
 /semicolon c.j
-:fn_end
-rd_s3 ldsp_0 c.ldsp
+# t3: label of the current loop, the next label is its end
+:while_stmt
+c2_t3 sdsp_24 c.sdsp
+rd_t3 c2_s6 c.mv
+rd_s6 ci_2 c.addi
+rd_a3 c2_t3 c.mv
+rd_ra $label jal
+rd_ra $drop jal
+rd_ra $condition jal
+rd_a3 rs1_t3 !1 addi
+rd_ra $jump jal
+rd_ra $block jal
+rd_a3 c2_t3 c.mv
+rd_ra $jump jal
+rd_a3 rs1_t3 !1 addi
+rd_ra $label jal
+rd_ra $drop jal
+rd_t3 ldsp_24 c.ldsp
+/stmt c.j
+:block_end
+rd_ra ldsp_0 c.ldsp
+rd_s3 ldsp_8 c.ldsp
+rd_a5 ldsp_16 c.ldsp
+c16_32 c.addi16sp
+rs1_a5 rs2_s10 @token beq
+rd_s10 c2_a5 c.mv
+rd_s2 c2_ra c.mv
+rd_ra $drop jal
+rd_ra c2_s2 c.mv
+/token c.j
+
+# Compile a condition and the test that skips the next jump if it is true
+:condition
+rd_s2 c2_ra c.mv
 rd_ra $token jal
-/item c.j
+rd_ra $expr jal
+rd_t1 $puts jal
+"  19E1 "
+rd_s2 c.jr
+
+# Compile an if, with the else that follows
+:if
+rd_sp ci_-16 c.addi
+c2_ra sdsp_0 c.sdsp
+rd_ra $condition jal
+rd_a3 c2_s6 c.mv
+c2_s6 sdsp_8 c.sdsp
+rd_s6 ci_2 c.addi
+rd_ra $jump jal
+rd_ra $block jal
+rd_a3 ldsp_8 c.ldsp
+rd_a5 rs1_s8 !-12 addi
+cs_a5 )if_end c.bnez            # else
+rd_a3 ci_1 c.addi
+rd_ra $jump jal
+rd_a3 ldsp_8 c.ldsp
+rd_ra $label jal
+rd_ra $token jal
+rd_a5 rs1_s8 !-11 addi
+cs_a5 )else_if c.beqz
+rd_ra $block jal
+/else_end c.j
+:else_if
+rd_ra $if jal
+:else_end
+rd_a3 ldsp_8 c.ldsp
+rd_a3 ci_1 c.addi
+:if_end
+rd_ra $label jal
+rd_ra ldsp_0 c.ldsp
+rd_sp ci_16 c.addi
+rd_ra c.jr
 
 # Write the code that saves a0 on the stack
 :push
@@ -366,6 +516,10 @@ rd_t0 $getc jal
 c2_t4 sdsp_16 c.sdsp
 c2_s7 sdsp_24 c.sdsp
 rd_ra $token jal
+rd_t4 ldsp_16 c.ldsp
+rd_a3 rs1_t4 !2 lbu
+rd_a5 ci_2 c.li
+rs1_a5 rs2_a3 @logic bge
 rd_ra $push jal
 rd_t4 ldsp_16 c.ldsp
 rd_a3 rs1_t4 !2 lbu
@@ -375,7 +529,7 @@ rd_t1 $puts jal
 rd_t4 ldsp_16 c.ldsp
 rd_a3 rs1_t4 !2 lbu
 rd_t5 ldsp_24 c.ldsp
-rd_a5 ci_5 c.li
+rd_a5 ci_7 c.li
 rs1_a3 rs2_a5 @op_typed beq     # a shift has the type on its left
 rs1_t5 @op_typed bne
 rd_t5 c2_s7 c.mv                # a number takes the type of the other side
@@ -399,13 +553,35 @@ rd_t2 ci_1 c.addi
 /op_code c.j
 :op_type
 rd_a3 rs1_t4 !2 lbu
-rd_a3 ci_-1 c.addi
+rd_a3 ci_-3 c.addi
 cs_a3 )op_value c.bnez
 rd_s7 ci_5 c.li                 # a comparison gives a bool
 :op_value
 rd_a3 ci_-4 c.addi
 cs_a3 )binary_next c.bnez
 rd_ra $mask jal                 # << can go over 8 bits
+/binary_next c.j
+# && and ||: the value on the left decides if the other one is needed
+:logic
+rd_a3 ci_-1 c.addi
+cs_a3 )logic_or c.beqz
+rd_t1 $puts jal
+"  19E1 "
+/logic_jump c.j
+:logic_or
+rd_t1 $puts jal
+"  19C1 "
+:logic_jump
+rd_a3 c2_s6 c.mv
+c2_s6 sdsp_24 c.sdsp
+rd_s6 ci_1 c.addi
+rd_ra $jump jal
+rd_t4 ldsp_16 c.ldsp
+rd_a3 rs1_t4 !2 lbu
+rd_ra $binary jal
+rd_a3 ldsp_24 c.ldsp
+rd_ra $label jal
+rd_s7 ci_5 c.li
 /binary_next c.j
 :binary_end
 rd_ra ldsp_0 c.ldsp
@@ -464,7 +640,7 @@ rd_t1 $puts jal
 "  0145 "
 /value_end c.j
 :not_false
-rd_a5 ci_11 c.li
+rd_a5 ci_16 c.li
 rs1_s8 rs2_a5 @fail bne
 rd_a5 rs1_s0 !0 lbu
 cs_a5 )fail c.beqz
