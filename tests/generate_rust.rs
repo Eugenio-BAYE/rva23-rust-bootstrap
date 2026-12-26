@@ -18,6 +18,8 @@ enum Type {
     Char,
     Float(u32),
     Text,
+    // It writes in LOG when it is dropped
+    Loud,
     Tuple(Vec<Type>),
     Array(Box<Type>, u64),
     Maybe(Box<Type>),
@@ -46,6 +48,8 @@ struct Program {
     functions: Vec<Function>,
     structs: Vec<Vec<Type>>,
     enums: Vec<Vec<Vec<Type>>>,
+    // If ? can be written here
+    is_in_try: bool,
 }
 
 use Type::*;
@@ -68,7 +72,7 @@ impl Program {
     }
 
     fn some_type(&mut self, depth: u32) -> Type {
-        let simple = if depth == 0 { 8 } else { 18 };
+        let simple = if depth == 0 { 8 } else { 20 };
         match self.random(simple) {
             0..=4 => Integer(self.random(12) as usize),
             5 => Bool,
@@ -91,6 +95,7 @@ impl Program {
                 Struct(self.random(self.structs.len() as u64) as usize)
             }
             17 if !self.enums.is_empty() => Enum(self.random(self.enums.len() as u64) as usize),
+            18 | 19 => Loud,
             _ => Integer(self.random(12) as usize),
         }
     }
@@ -102,6 +107,7 @@ impl Program {
             Char => "char".to_string(),
             Float(n) => format!("f{n}"),
             Text => "String".to_string(),
+            Loud => "Loud".to_string(),
             Tuple(all) => format!("({},)", self.write_types(all)),
             Array(of, count) => format!("[{}; {count}]", self.write_type(of)),
             Maybe(of) => format!("Option<{}>", self.write_type(of)),
@@ -168,6 +174,7 @@ impl Program {
                 "String::from({})",
                 ["\"\"", "\"abc\"", "\"é\\\"\"", "\"longer text\""][self.random(4) as usize]
             ),
+            Loud => format!("Loud({})", self.random(100)),
             _ => self.make(t, 0),
         }
     }
@@ -226,7 +233,87 @@ impl Program {
         }
     }
 
+    // A value in a closure
+    fn inner_value(&mut self, t: &Type, depth: u32) -> String {
+        let outside = std::mem::replace(&mut self.is_in_try, false);
+        let text = self.value(t, depth);
+        self.is_in_try = outside;
+        text
+    }
+
+    // Two references in the branches of a let, or a value that can stop in the middle
+    fn rare_value(&mut self, t: &Type, depth: u32) -> String {
+        let kind = self.write_type(t);
+        match self.random(6) {
+            0 => format!(
+                "{{ let x = if {} {{ &{} }} else {{ let _n = Loud(1); &{} }}; let _n = Loud(2); x.clone() }}",
+                self.value(&Bool, depth),
+                self.value(t, depth),
+                self.value(t, depth)
+            ),
+            1 => format!(
+                "{{ let x: &{kind} = match {} {{ 0..=20 => &{}, 21..=99 => {{ let y = {}; &y.clone() }} _ => &{} }}; x.clone() }}",
+                self.value(&Integer(0), depth),
+                self.value(t, depth),
+                self.value(t, depth),
+                self.value(t, depth)
+            ),
+            2 => {
+                let outside = std::mem::replace(&mut self.is_in_try, true);
+                let inside = self.make(t, depth);
+                self.is_in_try = outside;
+                format!(
+                    "(|| -> Option<{kind}> {{ Some({inside}) }})().unwrap_or({})",
+                    self.value(t, depth)
+                )
+            }
+            3 => {
+                // The closure owns a and b, and it uses only them
+                let other = self.some_type(1);
+                let given = self.value(t, depth);
+                let other_given = self.value(&other, depth);
+                let use_other = ["b.mix(h);", "drop(b);", ""][self.random(3) as usize];
+                format!("{{ let (a, b, c) = ({given}, {other_given}, Loud(3)); once(move || {{ let _c = &c; {use_other} a }}) }}")
+            }
+            4 => {
+                let from = self.some_type(1);
+                let given = self.value(&from, depth);
+                let from_kind = self.write_type(&from);
+                let name = self.name();
+                self.variables.push(Variable {
+                    name: name.clone(),
+                    kind: from,
+                    is_mut: false,
+                });
+                let body = self.inner_value(t, depth);
+                self.variables.pop();
+                format!("{{ let a = {given}; let mut f: Box<dyn FnMut({from_kind}) -> {kind}> = Box::new(|{name}| {body}); f(a) }}")
+            }
+            _ => {
+                let of = self.some_type(1);
+                let (first, second) = (self.value(&of, depth), self.value(&of, depth));
+                let name = self.name();
+                self.variables.push(Variable {
+                    name: name.clone(),
+                    kind: of,
+                    is_mut: false,
+                });
+                let test = self.value(&Bool, depth.min(1));
+                let found = self.value(t, depth);
+                self.variables.pop();
+                format!(
+                    "(match (Some({first}), ({second}, Loud(4))) {{ (Some({name}), _) | (_, ({name}, _)) if {test} => {found}, _ => {} }})",
+                    self.value(t, depth)
+                )
+            }
+        }
+    }
+
     fn value(&mut self, t: &Type, depth: u32) -> String {
+        if self.is_in_try && self.one_in(6) {
+            let maybe = Maybe(Box::new(t.clone()));
+            return format!("{}?", self.value(&maybe, depth.min(1)));
+        }
         if depth == 0 {
             if let Some(v) = self.variable(t, false) {
                 return format!("{v}.clone()");
@@ -234,7 +321,7 @@ impl Program {
             return self.literal(t);
         }
         let next = depth - 1;
-        match self.random(16) {
+        match self.random(18) {
             0 | 1 => {
                 if let Some(v) = self.variable(t, false) {
                     return format!("{v}.clone()");
@@ -278,7 +365,7 @@ impl Program {
                     kind: from,
                     is_mut: false,
                 });
-                let body = self.value(t, next);
+                let body = self.inner_value(t, next);
                 self.variables.pop();
                 return format!("{{ let a = {given}; (|{name}: {kind}| {body})(a) }}");
             }
@@ -308,6 +395,7 @@ impl Program {
                     self.value(t, next)
                 );
             }
+            13 | 14 => return self.rare_value(t, next),
             _ => {}
         }
         match t {
@@ -348,7 +436,7 @@ impl Program {
                     is_mut: false,
                 });
                 let is_map = self.one_in(2);
-                let body = self.value(if is_map { of } else { t }, next);
+                let body = self.inner_value(if is_map { of } else { t }, next);
                 self.variables.pop();
                 format!(
                     "{given}.{}(|{name}| {body})",
@@ -363,7 +451,7 @@ impl Program {
                     kind: (**of).clone(),
                     is_mut: false,
                 });
-                let body = self.value(of, next);
+                let body = self.inner_value(of, next);
                 self.variables.pop();
                 let how = ["", ".rev()", ".skip(1)", ".take(2)"][self.random(4) as usize];
                 format!("{given}.into_iter(){how}.map(|{name}| {body}).collect::<Vec<_>>()")
@@ -452,9 +540,9 @@ impl Program {
                     kind: t.clone(),
                     is_mut: false,
                 });
-                let test = self.value(&Bool, depth.min(1));
+                let test = self.inner_value(&Bool, depth.min(1));
                 self.variables.pop();
-                format!("{list}.into_iter().filter(|{name}| {test}).fold({}, |a, b| a.wrapping_mul(31).wrapping_add(b))", self.value(&t, 0))
+                format!("{list}.into_iter().filter(|{name}| {test}).fold({}, |a, b| a.wrapping_mul(31).wrapping_add(b))", self.literal(&t))
             }
             15 => {
                 let of = self.some_type(1);
@@ -530,6 +618,18 @@ impl Program {
 
     // A pattern for a type. The names that it makes become variables. A pattern that can
     // fail is only written if it is wanted
+    fn has_loud(&self, t: &Type) -> bool {
+        match t {
+            Loud => true,
+            Tuple(all) => all.iter().any(|x| self.has_loud(x)),
+            Array(of, _) | Maybe(of) | List(of) | Boxed(of) => self.has_loud(of),
+            Pair(a, b) => self.has_loud(a) || self.has_loud(b),
+            Struct(n) => self.structs[*n].iter().any(|x| self.has_loud(x)),
+            Enum(n) => self.enums[*n].iter().flatten().any(|x| self.has_loud(x)),
+            _ => false,
+        }
+    }
+
     fn pattern(&mut self, t: &Type, depth: u32, can_fail: bool) -> String {
         if depth > 0 {
             match t {
@@ -556,7 +656,9 @@ impl Program {
                         self.pattern(&field, depth - 1, can_fail)
                     );
                 }
-                Array(of, count) if *count > 1 => {
+                // If an arm of a match can never be used, rust2 can drop the items of an
+                // array in another order than rustc
+                Array(of, count) if *count > 1 && !(can_fail && self.has_loud(of)) => {
                     let first = self.pattern(of, depth - 1, can_fail);
                     return if self.one_in(2) {
                         format!("[{first}, ..]")
@@ -645,7 +747,7 @@ impl Program {
 
     fn statement(&mut self, depth: u32) -> String {
         let next = depth.saturating_sub(1);
-        match self.random(12) {
+        match self.random(13) {
             0 | 1 => {
                 let t = self.some_type(2);
                 if let Some(v) = self.variable(&t, true) {
@@ -728,6 +830,17 @@ impl Program {
                     let (a, b) = (self.value(&t, next), self.value(&t, next));
                     let name = self.name();
                     return format!("{{ let (a, b) = ({a}, {b}); let mut {name} = |x| {{ {v} = {v}.wrapping_mul(7) ^ x; {v} }}; {name}(a); let r = twice(&mut {name}, b); r.mix(h); }} ");
+                }
+            }
+            10 => {
+                let (t, other) = (self.some_type(2), self.some_type(1));
+                if let Some(v) = self.variable(&t, true) {
+                    let (value, skipped) = (self.value(&t, next), self.value(&other, next));
+                    return if self.one_in(2) {
+                        format!("({v}, ..) = ({value}, {skipped}); ")
+                    } else {
+                        format!("(.., {v}, _) = ({skipped}, {value}, 1u8); ")
+                    };
                 }
             }
             9 => {
@@ -849,7 +962,7 @@ impl Program {
                 "sizes::<{of}>().mix(h); sizes::<Option<Option<{of}>>>().mix(h);\n    "
             );
         }
-        let _ = writeln!(text, "pub fn test() -> u64 {{\n    let hash = Cell::new(1u64);\n    let h = &hash;\n    {{\n    {body}}}\n    hash.get()\n}}");
+        let _ = writeln!(text, "pub fn test() -> u64 {{\n    let hash = Cell::new(1u64);\n    let h = &hash;\n    {{\n    {body}}}\n    hash.get() ^ log()\n}}");
         text
     }
 }
@@ -877,6 +990,14 @@ impl<A: Mix, B: Mix, C: Mix> Mix for (A, B, C) { fn mix(&self, h: &Cell<u64>) { 
 pub struct Pair<A, B> { a: A, b: B }
 impl<A, B> Pair<A, B> { fn swap(self) -> Pair<B, A> { Pair { a: self.b, b: self.a } } }
 impl<A: Mix, B: Mix> Mix for Pair<A, B> { fn mix(&self, h: &Cell<u64>) { self.b.mix(h); self.a.mix(h) } fn size(&self) -> usize { self.a.size() * 3 + self.b.size() } }
+static mut LOG: u64 = 0;
+fn note(x: u64) { unsafe { LOG = (LOG.rotate_left(7) ^ x).wrapping_mul(0x9e3779b97f4a7c15) } }
+fn log() -> u64 { unsafe { LOG } }
+#[derive(Clone, Debug, PartialEq, PartialOrd)]
+pub struct Loud(u64);
+impl Drop for Loud { fn drop(&mut self) { note(self.0) } }
+impl Mix for Loud { fn mix(&self, h: &Cell<u64>) { self.0.mix(h) } }
+fn once<T>(f: impl FnOnce() -> T) -> T { let r = f(); note(200); r }
 struct Noise<'a>(&'a Cell<u64>, u64);
 impl Drop for Noise<'_> { fn drop(&mut self) { self.1.mix(self.0) } }
 trait Real: Sized { fn to_floor(self) -> Self; fn to_ceil(self) -> Self; fn to_trunc(self) -> Self; fn to_round(self) -> Self; fn to_sqrt(self) -> Self; fn fused(self, a: Self, b: Self) -> Self; }
@@ -909,6 +1030,7 @@ fn main() {
             functions: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
+            is_in_try: false,
         };
         println!("mod p{n} {{\n{}}}", program.program());
     }
