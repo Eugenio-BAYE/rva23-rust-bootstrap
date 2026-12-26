@@ -11,7 +11,7 @@ rustup component add rust-src
 tests/run.sh 40
 ```
 
-The test needs one to two minutes on a computer with 16 cores. The last line must be `ALL OK`. The number is the count of random programs. A second number chooses other programs: `tests/run.sh 40 5000` starts at the program 5000. The same number always gives the same program.
+The test needs about two minutes on a computer with 16 cores. The last line must be `ALL OK`. The number is the count of random programs. A second number chooses other programs: `tests/run.sh 40 5000` starts at the program 5000. The same number always gives the same program.
 
 `rustc` is not a part of the chain. It is only there to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
 
