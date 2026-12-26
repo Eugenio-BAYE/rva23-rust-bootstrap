@@ -2039,39 +2039,7 @@ impl Body {
         let x = tree(p);
         let segment = x.last;
         if x.kind == Node::QualifiedPath {
-            let path = tree(x.last);
-            let base = self.type_in(x.first);
-            let name = path.last;
-            if x.value == 0 {
-                return self.member_value(base, name, tree(v).other);
-            }
-            if path.rest != 0 {
-                // <T as Trait>::Name::function
-                let mut s = path.first;
-                while tree(s).next != name {
-                    s = tree(s).next;
-                }
-                tree(s).next = 0;
-                path.rest -= 1;
-                path.last = s;
-                let t = self.settled_path(p);
-                tree(s).next = name;
-                path.rest += 1;
-                path.last = name;
-                return self.member_value(t, name, tree(v).other);
-            }
-            let mut s = path.first;
-            let mut n = x.value;
-            while n > 1 {
-                s = tree(s).next;
-                n -= 1;
-            }
-            let d = definition(path.other);
-            let start = STACK_COUNT;
-            push(base);
-            push_arguments(definition(d.parent).tree, s, start, false, self.item);
-            let outside = settle(fresh(new_type(Is::Tuple, 0, 0, start)));
-            return self.member_type(d.tree, outside, name);
+            return self.qualified_value(v);
         }
         if x.value == MEANS_VARIABLE {
             return *VARIABLE_TYPES.add(x.other as usize);
@@ -2089,34 +2057,7 @@ impl Body {
             return self.constructor_value(b, t);
         }
         if x.rest > 0 {
-            if x.rest == 1 {
-                let fields = self.struct_path(p);
-                // Self::Variant
-                let t = STRUCT_TYPE;
-                if fields != 0
-                    && type_(t).is == Is::Named
-                    && definition(type_(t).a).kind == Def::Enum
-                {
-                    let b = find_binding(type_(t).a, VALUES, tree(segment).value);
-                    if b != 0 {
-                        return self.constructor_value((*BINDINGS.add(b as usize)).definition, t);
-                    }
-                }
-            }
-            let mut s = x.first;
-            while tree(s).next != segment {
-                s = tree(s).next;
-            }
-            tree(s).next = 0;
-            tree(p).last = s;
-            tree(p).rest -= 1;
-            IN_VALUE = true;
-            let t = self.settled_path(p);
-            IN_VALUE = false;
-            tree(s).next = segment;
-            tree(p).last = segment;
-            tree(p).rest += 1;
-            return self.member_value(t, segment, tree(v).other);
+            return self.member_of_path(v);
         }
         let d = definition(x.other);
         match d.kind {
@@ -2136,6 +2077,77 @@ impl Body {
             Def::TraitFunction | Def::TraitConstant => return self.trait_member_path(v),
             _ => return new_variable(ANY),
         }
+    }
+
+    // <T>::name or <T as Trait>::name
+    unsafe fn qualified_value(&mut self, v: u32) -> u32 {
+        let p = tree(v).first;
+        let x = tree(p);
+        let path = tree(x.last);
+        let base = self.type_in(x.first);
+        let name = path.last;
+        if x.value == 0 {
+            return self.member_value(base, name, tree(v).other);
+        }
+        if path.rest != 0 {
+            // <T as Trait>::Name::function
+            let mut s = path.first;
+            while tree(s).next != name {
+                s = tree(s).next;
+            }
+            tree(s).next = 0;
+            path.rest -= 1;
+            path.last = s;
+            let t = self.settled_path(p);
+            tree(s).next = name;
+            path.rest += 1;
+            path.last = name;
+            return self.member_value(t, name, tree(v).other);
+        }
+        let mut s = path.first;
+        let mut n = x.value;
+        while n > 1 {
+            s = tree(s).next;
+            n -= 1;
+        }
+        let d = definition(path.other);
+        let start = STACK_COUNT;
+        push(base);
+        push_arguments(definition(d.parent).tree, s, start, false, self.item);
+        let outside = settle(fresh(new_type(Is::Tuple, 0, 0, start)));
+        return self.member_type(d.tree, outside, name);
+    }
+
+    // Type::name, where only the first steps of the path are resolved
+    unsafe fn member_of_path(&mut self, v: u32) -> u32 {
+        let p = tree(v).first;
+        let x = tree(p);
+        let segment = x.last;
+        if x.rest == 1 {
+            let fields = self.struct_path(p);
+            // Self::Variant
+            let t = STRUCT_TYPE;
+            if fields != 0 && type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Enum {
+                let b = find_binding(type_(t).a, VALUES, tree(segment).value);
+                if b != 0 {
+                    return self.constructor_value((*BINDINGS.add(b as usize)).definition, t);
+                }
+            }
+        }
+        let mut s = x.first;
+        while tree(s).next != segment {
+            s = tree(s).next;
+        }
+        tree(s).next = 0;
+        tree(p).last = s;
+        tree(p).rest -= 1;
+        IN_VALUE = true;
+        let t = self.settled_path(p);
+        IN_VALUE = false;
+        tree(s).next = segment;
+        tree(p).last = segment;
+        tree(p).rest += 1;
+        return self.member_value(t, segment, tree(v).other);
     }
 
     unsafe fn constructor_path(&mut self, v: u32) -> u32 {

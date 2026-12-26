@@ -3625,6 +3625,52 @@ unsafe fn pattern_changes(p: u32) -> bool {
     return false;
 }
 
+impl Builder {
+    unsafe fn start_again(&mut self) {
+        self.has_new_flag = false;
+        self.count = 0;
+        self.top = 0;
+        self.highest = 0;
+        self.labels_count = 0;
+        self.forget_variables();
+    }
+
+    unsafe fn forget_roots(&mut self) {
+        while self.used_roots_count > 0 {
+            self.used_roots_count -= 1;
+            *self
+                .roots
+                .add(*self.used_roots.add(self.used_roots_count) as usize) = 0;
+        }
+    }
+
+    // Copy the code, with the places of the labels, and the flags at their place
+    unsafe fn finish_code(&self, to: *mut Code, flags: u32) {
+        let mut i: usize = 0;
+        while i < self.count {
+            let c = &mut *self.code.add(i);
+            if c.op == Op::Jump || c.op == Op::JumpIfZero {
+                c.a = *self.labels.add(c.a as usize);
+            }
+            if c.op == Op::Number && c.a >= FLAG_START {
+                c.a = c.a - FLAG_START + flags;
+            }
+            if c.op == Op::JumpIfZero && c.b >= FLAG_START {
+                c.b = c.b - FLAG_START + flags;
+            }
+            *to.add(i) = Code {
+                op: c.op,
+                size: c.size,
+                flag: c.flag,
+                a: c.a,
+                b: c.b,
+                c: c.c,
+            };
+            i += 1;
+        }
+    }
+}
+
 // The lists of a function that is made are in one area, at these places. The code is
 // the first one
 const VARIABLES_PLACE: usize = 0x40000000;
@@ -3697,12 +3743,7 @@ unsafe fn make_code(n: u32) {
     b.instance_code(i.kind, i.item);
     if b.has_new_flag {
         // Now the parts that are moved are known from the start
-        b.has_new_flag = false;
-        b.count = 0;
-        b.top = 0;
-        b.highest = 0;
-        b.labels_count = 0;
-        b.forget_variables();
+        b.start_again();
         b.instance_code(i.kind, i.item);
         if b.has_new_flag {
             stop(b"the code of a function changes");
@@ -3711,36 +3752,11 @@ unsafe fn make_code(n: u32) {
     b.highest = round_up(b.highest as u64, 8) as u32;
     let flags = b.highest;
     b.highest += b.flags_count;
-    // Labels to places of instructions
     let code = ALL_CODE.add(ALL_CODE_COUNT);
-    let mut j: usize = 0;
-    while j < b.count {
-        let c = &mut *b.code.add(j);
-        if c.op == Op::Jump || c.op == Op::JumpIfZero {
-            c.a = *b.labels.add(c.a as usize);
-        }
-        if c.op == Op::Number && c.a >= FLAG_START {
-            c.a = c.a - FLAG_START + flags;
-        }
-        if c.op == Op::JumpIfZero && c.b >= FLAG_START {
-            c.b = c.b - FLAG_START + flags;
-        }
-        *code.add(j) = Code {
-            op: c.op,
-            size: c.size,
-            flag: c.flag,
-            a: c.a,
-            b: c.b,
-            c: c.c,
-        };
-        j += 1;
-    }
+    b.finish_code(code, flags);
     ALL_CODE_COUNT += b.count;
     b.forget_variables();
-    while b.used_roots_count > 0 {
-        b.used_roots_count -= 1;
-        *b.roots.add(*b.used_roots.add(b.used_roots_count) as usize) = 0;
-    }
+    b.forget_roots();
     i.code = code;
     i.code_count = b.count as u32;
     i.frame = b.highest;

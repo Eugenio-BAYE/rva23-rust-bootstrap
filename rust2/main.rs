@@ -122,6 +122,76 @@ unsafe fn load_program(path: *mut u8, with_names: bool) {
     }
 }
 
+unsafe fn init_tables() {
+    TEXTS = reserve_large();
+    NAMES = reserve() as *mut Name;
+    NAME_FIRST = reserve() as *mut u32;
+    TOKENS = reserve_large() as *mut Token;
+    TREES = reserve_large() as *mut Tree;
+    FILES = reserve() as *mut File;
+    init_names();
+}
+
+unsafe fn argument<'a>(argv: *mut *mut u8, i: usize) -> &'a [u8] {
+    let text = *argv.add(i);
+    return bytes(text, length(text));
+}
+
+// 2021 for b"2021"
+unsafe fn edition_number(text: &[u8]) -> u32 {
+    if text.len() != 4 {
+        stop(b"wrong edition");
+    }
+    return 2000 + (text[2] - b'0') as u32 * 10 + (text[3] - b'0') as u32;
+}
+
+unsafe fn put_file_tokens(path: *mut u8, with_hash: bool) {
+    TOKENS_COUNT = 0;
+    FILES_COUNT = 0;
+    read_tokens(path, 0);
+    put_tokens(with_hash);
+}
+
+unsafe fn put_file_tree(path: *mut u8, edition: u32, with_shape: bool) {
+    TOKENS_COUNT = 0;
+    FILES_COUNT = 0;
+    TREES_COUNT = 0;
+    read_tokens(path, edition);
+    let mut parser = new_parser(0, edition);
+    let f = parser.file();
+    if with_shape {
+        put_shape(f, 0);
+    } else {
+        put_tree(f, 0);
+    }
+}
+
+// The commands for a program whose bodies are read. False if it is another command
+unsafe fn program_command(command: &[u8], program: *mut u8) -> bool {
+    let has_output = same_text(command, b"types")
+        || same_text(command, b"sizes")
+        || same_text(command, b"values")
+        || same_text(command, b"names")
+        || same_text(command, b"run");
+    if !has_output && !same_text(command, b"resolve") {
+        return false;
+    }
+    load_program(program, true);
+    if same_text(command, b"types") {
+        put_signatures();
+    } else if same_text(command, b"sizes") {
+        put_sizes();
+    } else if same_text(command, b"values") {
+        put_values();
+    } else if same_text(command, b"names") {
+        put_names();
+    } else if same_text(command, b"run") {
+        put_run();
+    }
+    return true;
+}
+
+// rust2 build program.txt output second: at the other place
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if argc < 3 {
         write(
@@ -130,99 +200,46 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         );
         return 2;
     }
-    // rust2 build program.txt output second: at the other place
-    init_program_memory(
-        argc > 4 && same_text(bytes(*argv.add(4), length(*argv.add(4))), b"second"),
-    );
-    TEXTS = reserve_large();
-    NAMES = reserve() as *mut Name;
-    NAME_FIRST = reserve() as *mut u32;
-    TOKENS = reserve_large() as *mut Token;
-    TREES = reserve_large() as *mut Tree;
-    FILES = reserve() as *mut File;
-    init_names();
-    let command = bytes(*argv.add(1), length(*argv.add(1)));
-    let with_hash = same_text(command, b"hash");
-    if same_text(command, b"expand") {
-        load_program(*argv.add(2), false);
-        put_shape(definition(crate_(CRATES_COUNT).root).tree, 0);
-        flush();
-        return 0;
-    }
-    if same_text(command, b"resolve") {
-        load_program(*argv.add(2), true);
-        return 0;
-    }
-    if same_text(command, b"types") {
-        load_program(*argv.add(2), true);
-        put_signatures();
-        flush();
-        return 0;
-    }
-    if same_text(command, b"sizes") {
-        load_program(*argv.add(2), true);
-        put_sizes();
-        flush();
-        return 0;
-    }
-    if same_text(command, b"run") {
-        load_program(*argv.add(2), true);
-        put_run();
-        flush();
-        return 0;
-    }
+    init_program_memory(argc > 4 && same_text(argument(argv, 4), b"second"));
+    init_tables();
+    let command = argument(argv, 1);
+    let program = *argv.add(2);
     if same_text(command, b"build") {
         if argc < 4 {
             stop(b"usage: rust2 build program.txt output");
         }
-        load_program(*argv.add(2), true);
+        load_program(program, true);
         build(*argv.add(3));
         return 0;
     }
-    if same_text(command, b"values") {
-        load_program(*argv.add(2), true);
-        put_values();
+    if same_text(command, b"expand") {
+        load_program(program, false);
+        put_shape(definition(crate_(CRATES_COUNT).root).tree, 0);
         flush();
         return 0;
     }
-    if same_text(command, b"names") {
-        load_program(*argv.add(2), true);
-        put_names();
+    if program_command(command, program) {
         flush();
         return 0;
     }
     let with_shape = same_text(command, b"shape");
-    let with_tree = with_shape || same_text(command, b"tree");
-    let mut edition: u32 = 0;
-    let mut i: usize = 2;
-    if with_tree {
-        let year = *argv.add(2);
-        while *year.add(edition as usize) != 0 {
-            edition += 1;
+    if with_shape || same_text(command, b"tree") {
+        let edition = edition_number(argument(argv, 2));
+        let mut i: usize = 3;
+        while i < argc as usize {
+            put_file_tree(*argv.add(i), edition, with_shape);
+            i += 1;
         }
-        if edition != 4 {
-            stop(b"wrong edition");
-        }
-        edition = 2000 + (*year.add(2) - b'0') as u32 * 10 + (*year.add(3) - b'0') as u32;
-        i = 3;
+        flush();
+        return 0;
     }
+    let with_hash = same_text(command, b"hash");
+    if !with_hash && !same_text(command, b"tokens") {
+        stop(b"unknown command");
+    }
+    let mut i: usize = 2;
     while i < argc as usize {
-        let path = *argv.add(i);
-        TOKENS_COUNT = 0;
-        FILES_COUNT = 0;
-        TREES_COUNT = 0;
-        read_tokens(path, edition);
-        if with_tree {
-            let mut parser = new_parser(0, edition);
-            let f = parser.file();
-            if with_shape {
-                put_shape(f, 0);
-            } else {
-                put_tree(f, 0);
-            }
-        } else {
-            put_tokens(with_hash);
-        }
+        put_file_tokens(*argv.add(i), with_hash);
         i += 1;
     }
     flush();
