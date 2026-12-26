@@ -514,7 +514,10 @@ static mut SIZE: usize = 0;
 static mut CODE_MAX: usize = 0x2000000;
 static mut STATICS_START: usize = 0;
 static mut LABELS: usize = 0;
+// Places found the last time, and places found now. A part can be compiled again
+// at another place, so the places are only used the next time
 static mut LABEL_PLACE: *mut u64 = 0 as *mut u64;
+static mut LABEL_NEXT: *mut u64 = 0 as *mut u64;
 
 unsafe fn emit_byte(b: u8) {
     if SIZE >= CODE_MAX { fail(b"program too big\0".as_ptr() as *mut u8); }
@@ -611,7 +614,7 @@ unsafe fn new_label() -> usize {
 }
 
 unsafe fn set_label(l: usize) {
-    *LABEL_PLACE.add(l) = SIZE as u64;
+    *LABEL_NEXT.add(l) = SIZE as u64;
 }
 
 unsafe fn emit_goto(l: usize) {
@@ -1242,6 +1245,9 @@ unsafe fn emit_header() {
 }
 
 unsafe fn compile() {
+    let places: *mut u64 = LABEL_PLACE;
+    LABEL_PLACE = LABEL_NEXT;
+    LABEL_NEXT = places;
     SIZE = 0;
     LABELS = 0;
     emit_header();
@@ -1291,6 +1297,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     init_names();
     init_tables();
     LABEL_PLACE = alloc_words(0x40000);
+    LABEL_NEXT = alloc_words(0x40000);
     CODE = alloc(CODE_MAX);
     add_syscall();
     items(true);
