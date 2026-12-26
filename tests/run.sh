@@ -38,15 +38,6 @@ for tool in hex0 hex1 hex2 catm M0 rust0; do
     check "$tool is the file of the repository" cmp -s $tool "$root/${tool}_riscv64c"
 done
 
-echo "== rust1"
-check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.M1
-small ./M0 rust1.M1 rust1.x
-small ./catm rust1.hex2 "$root/elf_riscv64c.hex2" rust1.x
-small ./hex2 rust1.hex2 rust1_a
-timeout 60 qemu-riscv64 ./rust1_a "$root/rust1.rs" rust1
-run ./rust1 "$root/rust1.rs" rust1_c
-check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
-
 # reference source output: compile a program for rust1 with rustc
 reference() {
     { echo '#![allow(warnings, arithmetic_overflow)]'; cat "$1" "$root/tests/host.rs"; echo "$3"; } > "$2.host.rs"
@@ -58,9 +49,19 @@ arguments='fn main() {
     a.push(std::ptr::null_mut());
     std::process::exit(unsafe { entry(n, a.as_mut_ptr()) } as i32)
 }'
+echo "== rust1"
+check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.M1
+small ./M0 rust1.M1 rust1.x
+small ./catm rust1.hex2 "$root/elf_riscv64c.hex2" rust1.x
+small ./hex2 rust1.hex2 rust1_a
+# Slow with qemu, because rust0 puts variables and code in the same pages. The
+# other tests use the rust1 made by rustc, and both are compared at the end
+timeout 300 qemu-riscv64 ./rust1_a "$root/rust1.rs" rust1_b &
+slow=$!
 reference "$root/rust1.rs" rust1_host "$arguments"
-./rust1_host "$root/rust1.rs" rust1_d
-check "rust1 made by rustc gives the same file" cmp -s rust1 rust1_d
+./rust1_host "$root/rust1.rs" rust1
+run ./rust1 "$root/rust1.rs" rust1_c
+check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
 
 echo "== Wrong programs"
 while IFS= read -r line; do
@@ -74,7 +75,7 @@ echo "== Programs with a known result"
 while read -r want line; do
     printf '%s' "$line" > right.rs
     rm -f right
-    run ./rust1 right.rs right && run ./right
+    { run ./rust1 right.rs right && run ./right; } 2> /dev/null
     got=$?
     [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
 done < "$root/tests/results.txt"
@@ -98,5 +99,9 @@ grep WRONG results | head -20
 good=$(grep -c '^ok' results)
 echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
+
+echo "== rust1 made by rust0"
+wait $slow
+check "same file as the rust1 of the tests above" cmp -s rust1 rust1_b
 
 if [ $failures = 0 ]; then echo "ALL OK"; else echo "$failures WRONG"; exit 1; fi
