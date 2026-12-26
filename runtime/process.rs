@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// The process: its arguments, its end, its signals and the time.
+
+use crate::{linux, linux_result};
+
+const LINUX_EXIT_GROUP: u64 = 94;
+const LINUX_CLOCK_GETTIME: u64 = 113;
+const LINUX_KILL: u64 = 129;
+const LINUX_SIGALTSTACK: u64 = 132;
+const LINUX_RT_SIGACTION: u64 = 134;
+const LINUX_GETPID: u64 = 172;
+const LINUX_PPOLL: u64 = 73;
+
+const SIGNAL_ABORT: u64 = 6;
+// What a shell shows for a process that SIGNAL_ABORT stopped
+const ABORT_CODE: i32 = 134;
+const SIGNAL_ERROR: usize = usize::MAX;
+// Size of the list of signals for Linux
+const SIGNALS_SIZE: u64 = 8;
+
+const PAGE_SIZE_NAME: i32 = 30;
+const PAGE_SIZE: i64 = 4096;
+const ERROR_WRONG_ARGUMENT: i32 = 22;
+
+// The variables such as PATH=/bin, then 0. std reads and changes this list
+#[no_mangle]
+pub static mut environ: *mut *mut u8 = core::ptr::null_mut();
+// Pairs of numbers that Linux gives after the variables, for getauxval
+static mut START_VALUES: *const [u64; 2] = core::ptr::null();
+
+// arguments has count texts, 0, the variables, 0, then the pairs of numbers
+pub unsafe fn start(count: usize, arguments: *mut *mut u8) {
+    unsafe {
+        environ = arguments.add(count + 1);
+        let mut end = environ;
+        while !(*end).is_null() {
+            end = end.add(1);
+        }
+        START_VALUES = end.add(1) as *const [u64; 2];
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn getauxval(name: u64) -> u64 {
+    let mut pair = unsafe { START_VALUES };
+    loop {
+        let [this_name, value] = unsafe { *pair };
+        let is_last = this_name == 0;
+        if is_last || this_name == name {
+            return value;
+        }
+        pair = unsafe { pair.add(1) };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
+    let mut variable = unsafe { environ };
+    while unsafe { !(*variable).is_null() } {
+        let mut text = unsafe { *variable };
+        let mut wanted = name;
+        while unsafe { *wanted != 0 && *wanted == *text } {
+            text = unsafe { text.add(1) };
+            wanted = unsafe { wanted.add(1) };
+        }
+        let is_found = unsafe { *wanted == 0 && *text == b'=' };
+        if is_found {
+            return unsafe { text.add(1) };
+        }
+        variable = unsafe { variable.add(1) };
+    }
+    core::ptr::null_mut()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sysconf(name: i32) -> i64 {
+    if name == PAGE_SIZE_NAME {
+        return PAGE_SIZE;
+    }
+    unsafe { *crate::__errno_location() = ERROR_WRONG_ARGUMENT }
+    -1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn syscall(
+    number: i64,
+    first: i64,
+    second: i64,
+    third: i64,
+    fourth: i64,
+    fifth: i64,
+    sixth: i64,
+) -> i64 {
+    let arguments = [first, second, third, fourth, fifth, sixth].map(|x| x as u64);
+    unsafe { linux_result(linux(number as u64, arguments)) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn getpid() -> i32 {
+    unsafe { linux(LINUX_GETPID, [0; 6]) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn _exit(code: i32) -> ! {
+    loop {
+        unsafe { linux(LINUX_EXIT_GROUP, [code as u64, 0, 0, 0, 0, 0]) };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn exit(code: i32) -> ! {
+    unsafe { _exit(code) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn abort() -> ! {
+    unsafe {
+        linux(LINUX_KILL, [getpid() as u64, SIGNAL_ABORT, 0, 0, 0, 0]);
+        _exit(ABORT_CODE)
+    }
+}
+
+// Wait for a signal
+#[no_mangle]
+pub unsafe extern "C" fn pause() -> i32 {
+    unsafe { linux_result(linux(LINUX_PPOLL, [0; 6])) as i32 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clock_gettime(clock: i32, to: *mut u8) -> i32 {
+    let arguments = [clock as u64, to as u64, 0, 0, 0, 0];
+    unsafe { linux_result(linux(LINUX_CLOCK_GETTIME, arguments)) as i32 }
+}
+
+// What to do for a signal: the struct of C, then the one of Linux
+#[repr(C)]
+pub struct SignalAction {
+    handler: usize,
+    blocked: [u64; 16],
+    flags: i32,
+    restorer: usize,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct LinuxSignalAction {
+    handler: usize,
+    flags: u64,
+    blocked: u64,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sigaction(
+    signal: i32,
+    action: *const SignalAction,
+    old: *mut SignalAction,
+) -> i32 {
+    let mut new_action = LinuxSignalAction::default();
+    let mut old_action = LinuxSignalAction::default();
+    let mut new_address = 0;
+    if let Some(given) = unsafe { action.as_ref() } {
+        new_action.handler = given.handler;
+        new_action.flags = given.flags as u64;
+        new_action.blocked = given.blocked[0];
+        new_address = &raw const new_action as u64;
+    }
+    let old_address = &raw mut old_action as u64;
+    let arguments = [signal as u64, new_address, old_address, SIGNALS_SIZE, 0, 0];
+    let result = unsafe { linux_result(linux(LINUX_RT_SIGACTION, arguments)) as i32 };
+    if let Some(given) = unsafe { old.as_mut() } {
+        given.handler = old_action.handler;
+        given.flags = old_action.flags as i32;
+        given.blocked = [0; 16];
+        given.blocked[0] = old_action.blocked;
+    }
+    result
+}
+
+// The result is the old handler
+#[no_mangle]
+pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
+    let action = SignalAction {
+        handler,
+        blocked: [0; 16],
+        flags: 0,
+        restorer: 0,
+    };
+    let mut old = SignalAction {
+        handler: 0,
+        blocked: [0; 16],
+        flags: 0,
+        restorer: 0,
+    };
+    if unsafe { sigaction(signal, &action, &mut old) } == -1 {
+        return SIGNAL_ERROR;
+    }
+    old.handler
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sigaltstack(stack: *const u8, old: *mut u8) -> i32 {
+    let arguments = [stack as u64, old as u64, 0, 0, 0, 0];
+    unsafe { linux_result(linux(LINUX_SIGALTSTACK, arguments)) as i32 }
+}
+
+// The names of functions for the text of a panic are not known: there is no function in the
+// list
+const END_OF_STACK: i32 = 5;
+
+#[no_mangle]
+pub unsafe extern "C" fn _Unwind_Backtrace(_visit: usize, _data: *mut u8) -> i32 {
+    END_OF_STACK
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn _Unwind_GetIP(_context: *mut u8) -> usize {
+    0
+}
