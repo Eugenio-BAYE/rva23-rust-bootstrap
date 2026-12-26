@@ -93,7 +93,7 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
     }
     let macro_info = &*MACROS_.add(code as usize);
     if macro_info.builtin == 0 {
-        return expand_rules(code, open, call);
+        return expand_rules(code, open, call, 0);
     }
     if macro_info.builtin == K_PROC_MACRO {
         return expand_outside(meaning, open, call, module);

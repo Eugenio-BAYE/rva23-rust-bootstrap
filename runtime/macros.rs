@@ -85,9 +85,13 @@ pub unsafe fn entry(count: u64, arguments: *mut *mut u8) -> u64 {
 fn main() {
     let mut names = Message::default();
     names.number(program::PROC_MACROS.len() as u32);
-    for (kind, name, _) in program::PROC_MACROS {
+    for (kind, name, attributes, _) in program::PROC_MACROS {
         names.number(*kind as u32);
         names.text(name);
+        names.number(attributes.len() as u32);
+        for attribute in *attributes {
+            names.text(attribute);
+        }
     }
     names.send();
     while let Some(mut call) = Answer::receive() {
@@ -108,7 +112,7 @@ fn run(call: &mut Answer) -> Tokens {
         // SAFETY: this program has only one thread between two calls
         unsafe { std::env::set_var(name, call.text()) };
     }
-    let client: Client = program::PROC_MACROS[call.number() as usize].2;
+    let client: Client = program::PROC_MACROS[call.number() as usize].3;
     let has_two_inputs = call.number() == 2;
     let first = call.tokens();
     let result = if has_two_inputs {

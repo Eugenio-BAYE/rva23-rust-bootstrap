@@ -138,6 +138,9 @@ unsafe fn init_tables() {
     TOKENS = reserve_large() as *mut Token;
     TREES = reserve_large() as *mut Tree;
     FILES = reserve() as *mut File;
+    FILE_LINES = reserve() as *mut *mut u32;
+    FILE_LINES_COUNT = reserve() as *mut u32;
+    LINE_STARTS = reserve() as *mut u32;
     init_names();
 }
 

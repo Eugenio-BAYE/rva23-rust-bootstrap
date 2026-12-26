@@ -14,6 +14,20 @@ struct Point {
     y: [u8; 2],
 }
 
+// The parts that a rule finds are between hidden brackets
+macro_rules! with_fields {
+    ($(#[$attribute:meta])* $visible:vis struct $name:ident { $inner:vis $field:ident: $t:ty }) => {
+        $(#[$attribute])*
+        $visible struct $name { $inner $field: $t }
+    };
+}
+
+with_fields! {
+    /// One field
+    #[derive(Fields)]
+    pub struct Single { pub only: u8 }
+}
+
 #[repeat(3)]
 fn seven() -> u32 {
     7
@@ -52,6 +66,7 @@ fn main() {
     make_variables!(shown);
     println!("{hidden} {shown}");
     println!("{:?}", Point::FIELDS);
+    println!("{:?} {}", Single::FIELDS, Single { only: 4 }.only);
     let point = Point { x: 1, y: [2, 3] };
     println!("{:?}", point.clone());
     println!("{} {}", seven(), seven_repeated());

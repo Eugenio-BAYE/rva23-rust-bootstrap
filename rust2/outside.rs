@@ -65,6 +65,26 @@ static mut ANSWER_AT: usize = 0;
 static mut ATTRIBUTE_MACROS: *mut u32 = 0 as *mut u32;
 static mut ATTRIBUTE_MACROS_COUNT: usize = 0;
 
+// #[proc_macro_derive(derive, attributes(name))]: this derive reads #[name], that is not a
+// macro after it
+struct Helper {
+    derive: u32,
+    name: u32,
+}
+
+static mut HELPERS: *mut Helper = 0 as *mut Helper;
+static mut HELPERS_COUNT: usize = 0;
+
+// The text in file 0 that each call gave, for the errors
+struct MadeText {
+    start: usize,
+    end: usize,
+    call: u32,
+}
+
+static mut MADE_TEXTS: *mut MadeText = 0 as *mut MadeText;
+static mut MADE_TEXTS_COUNT: usize = 0;
+
 // Functions of this crate that are macros, for list_macros
 static mut MACRO_FUNCTIONS: *mut u32 = 0 as *mut u32;
 static mut MACRO_FUNCTIONS_COUNT: usize = 0;
@@ -73,6 +93,8 @@ unsafe fn init_outside() {
     MESSAGE = reserve();
     ANSWER = reserve();
     ATTRIBUTE_MACROS = reserve() as *mut u32;
+    HELPERS = reserve() as *mut Helper;
+    MADE_TEXTS = reserve() as *mut MadeText;
     MACRO_FUNCTIONS = reserve() as *mut u32;
 }
 
@@ -210,6 +232,13 @@ unsafe fn answer_text<'a>() -> &'a [u8] {
     return text;
 }
 
+// A name keeps its text, and the next message is written over this one
+unsafe fn answer_name() -> u32 {
+    let start = TEXTS_SIZE;
+    add_all_text(answer_text());
+    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+}
+
 // Send tokens
 
 // A symbol that touches the next one, like the first one of ->
@@ -248,11 +277,30 @@ unsafe fn send_token(t: usize, place: u32) {
     }
 }
 
+// What $a:vis found is between brackets without text
+unsafe fn is_hidden_bracket(t: usize, kind: Kind) -> bool {
+    return token(t).kind == kind && token(t).symbol == 0;
+}
+
+// An item can start or end inside hidden brackets, then only one of the two is in its tokens
+unsafe fn is_hidden_bracket_without_other(t: usize, from: usize, to: usize) -> bool {
+    let is_hidden = is_hidden_bracket(t, Kind::Open) || is_hidden_bracket(t, Kind::Close);
+    if !is_hidden {
+        return false;
+    }
+    let other = token(t).value as usize;
+    return other < from || other >= to;
+}
+
 // The result is the count of tokens
 unsafe fn send_part(from: usize, to: usize) -> u32 {
     let mut count: u32 = 0;
     let mut t = from;
     while t < to {
+        if is_hidden_bracket_without_other(t, from, to) {
+            t += 1;
+            continue;
+        }
         if token(t).kind == Kind::Doc {
             count += send_doc(t);
         } else {
@@ -278,10 +326,18 @@ unsafe fn send_doc(comment: usize) -> u32 {
     return (end - first) as u32;
 }
 
+// //! text is about the file or the module, not about the next item
+unsafe fn is_doc_of_next(t: usize) -> bool {
+    if token(t).kind != Kind::Doc {
+        return false;
+    }
+    return token_text(token(t))[2] != b'!';
+}
+
 // The comments just before an attribute, an item or a field
 unsafe fn send_docs_before(place: usize) -> u32 {
     let mut first = place;
-    while token(first - 1).kind == Kind::Doc {
+    while is_doc_of_next(first - 1) {
         first -= 1;
     }
     return send_part(first, place);
@@ -331,8 +387,11 @@ unsafe fn send_attribute(attribute: u32) -> u32 {
     let first = tree(attribute).other as usize;
     let before = token(first - 1);
     let is_whole = before.kind == Kind::Open && before.symbol == b'[';
+    // What $a:meta found is between brackets without text
+    let is_found_by_rule = before.kind == Kind::Open && before.symbol == 0;
+    let has_brackets = is_whole || is_found_by_rule;
     // The one of a cfg_attr ends before a comma
-    let end = if is_whole {
+    let end = if has_brackets {
         before.value as usize
     } else {
         tree(attribute).token_end as usize
@@ -343,8 +402,10 @@ unsafe fn send_attribute(attribute: u32) -> u32 {
     } else {
         0
     };
+    // Macros of rustc read the column of #
+    let hash = if is_whole { first - 2 } else { first };
     return comments
-        + send_symbol(b"#", first)
+        + send_symbol(b"#", hash)
         + send_bracket(SENT_OPEN, b"[", first)
         + send_part(first, end)
         + send_bracket(SENT_CLOSE, b"]", first);
@@ -356,21 +417,41 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
     let mut count = send_part(open, open + 1);
     let mut member = first;
     while member != 0 {
-        count += send_attributes(member) + send_docs_before(tree(member).token as usize);
+        count += send_attributes(member) + send_docs_before(first_token(member));
         count += send_type(member) + send_symbol(b",", close);
         member = tree(member).next;
     }
     return count + send_part(close, close + 1);
 }
 
+// The first token of an item or a field, with the hidden brackets around its start
+unsafe fn first_token(t: u32) -> usize {
+    let mut from = tree(t).token as usize;
+    let to = tree(t).token_end as usize;
+    while is_hidden_bracket(from - 1, Kind::Open) && token(from - 1).value as usize <= to {
+        from -= 1;
+    }
+    return from;
+}
+
+// The token after an item or a field, and after the hidden brackets around its end
+unsafe fn token_after(t: u32) -> usize {
+    let from = first_token(t);
+    let mut to = tree(t).token_end as usize;
+    while is_hidden_bracket(to, Kind::Close) && token(to).value as usize >= from {
+        to += 1;
+    }
+    return to;
+}
+
 // A type or a variant, without its attributes
 unsafe fn send_type(t: u32) -> u32 {
-    let from = tree(t).token as usize;
-    let to = tree(t).token_end as usize;
+    let from = first_token(t);
+    let to = token_after(t);
     let mut open: usize = 0;
     let mut first: u32 = 0;
     if tree(t).kind == Node::Enum {
-        open = token(to - 1).value as usize;
+        open = token(tree(t).token_end as usize - 1).value as usize;
         first = child(t, FIRST_VARIANT);
     } else if tree(t).kind != Node::Field {
         let fields = variant_fields(t);
@@ -568,6 +649,7 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
         }
     }
     let context_inside = new_context(code, call);
+    let start = (*FILES).size;
     let first = TOKENS_COUNT;
     let count = answer_number();
     let mut i: u32 = 0;
@@ -576,6 +658,12 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
         i += 1;
     }
     finish_tokens(first);
+    *MADE_TEXTS.add(MADE_TEXTS_COUNT) = MadeText {
+        start,
+        end: (*FILES).size,
+        call,
+    };
+    MADE_TEXTS_COUNT += 1;
     return first;
 }
 
@@ -591,6 +679,25 @@ unsafe fn expand_outside(meaning: u32, open: usize, call: u32, module: u32) -> u
     return finish_call(meaning, call);
 }
 
+// The tokens of a type between two brackets, for a macro_rules with a derive() rule. They are
+// without its attributes. The result is the place of the first bracket
+unsafe fn copy_item(item: u32) -> usize {
+    let first = TOKENS_COUNT;
+    emit(b"(");
+    let from = tree(item).token as usize;
+    let to = tree(item).token_end as usize;
+    let mut t = from;
+    while t < to {
+        if !is_hidden_bracket_without_other(t, from, to) {
+            add_token_copy(t);
+        }
+        t += 1;
+    }
+    emit(b")");
+    finish_tokens(first);
+    return first;
+}
+
 // #[derive(name)]: the result is added after the type. False if the name has no meaning yet
 unsafe fn expand_outside_derive(item: u32, path: u32, module: u32) -> bool {
     let meaning = find_macro(path, module);
@@ -598,18 +705,68 @@ unsafe fn expand_outside_derive(item: u32, path: u32, module: u32) -> bool {
         return false;
     }
     let call = tree(path).token;
+    let edition = call_edition(call);
+    let code = definition(meaning).code;
+    if (*MACROS_.add(code as usize)).builtin == 0 {
+        let first = expand_rules(code, copy_item(item), call, K_DERIVE);
+        read_items_of(first, module, edition, meaning);
+        return true;
+    }
     if !is_outside_macro(meaning, K_PROC_MACRO_DERIVE) {
         call_fail(call, b"this macro is not for derive");
     }
     start_call(meaning, 1, module);
     let start = MESSAGE_SIZE;
     send_number(0);
-    let comments = send_attributes(item) + send_docs_before(tree(item).token as usize);
+    let comments = send_attributes(item) + send_docs_before(first_token(item));
     let count = comments + send_type(item);
     write_number_at(start, count);
     let first = finish_call(meaning, call);
-    read_items_of(first, module, call_edition(call), meaning);
+    read_items_of(first, module, edition, meaning);
     return true;
+}
+
+unsafe fn is_attribute_macro(name: u32) -> bool {
+    let mut i: usize = 0;
+    while i < ATTRIBUTE_MACROS_COUNT {
+        if *ATTRIBUTE_MACROS.add(i) == name {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+unsafe fn is_helper(derive: u32, name: u32) -> bool {
+    let mut i: usize = 0;
+    while i < HELPERS_COUNT {
+        let helper = &*HELPERS.add(i);
+        let is_found = helper.derive == derive && helper.name == name;
+        if is_found {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+// If a derive before this attribute reads it
+unsafe fn is_read_by_derive(item: u32, attribute: u32, name: u32) -> bool {
+    let mut before = tree(item).attributes;
+    while before != attribute {
+        if derive_name(before) == K_DERIVE {
+            let open = derive_place(before) + 1;
+            let mut t = open;
+            while t < token(open).value as usize {
+                if is_helper(token(t).value, name) {
+                    return true;
+                }
+                t += 1;
+            }
+        }
+        before = tree(before).next;
+    }
+    return false;
 }
 
 // The first attribute that has the name of an attribute macro, 0 if there is none
@@ -617,12 +774,9 @@ unsafe fn outside_attribute(item: u32) -> u32 {
     let mut attribute = tree(item).attributes;
     while attribute != 0 {
         let name = derive_name(attribute);
-        let mut i: usize = 0;
-        while i < ATTRIBUTE_MACROS_COUNT {
-            if *ATTRIBUTE_MACROS.add(i) == name {
-                return attribute;
-            }
-            i += 1;
+        let is_macro = is_attribute_macro(name) && !is_read_by_derive(item, attribute, name);
+        if is_macro {
+            return attribute;
         }
         attribute = tree(attribute).next;
     }
@@ -715,11 +869,17 @@ unsafe fn load_macros(crate_number: u32) {
     let mut i: u32 = 0;
     while i < count {
         let kind = answer_number();
-        // A name keeps its text, and the next answer is written over this one
-        let start = TEXTS_SIZE;
-        add_all_text(answer_text());
-        let name = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        let name = answer_name();
         add_outside_macro(root, i, kind, name);
+        let mut helpers = answer_number();
+        while helpers > 0 {
+            *HELPERS.add(HELPERS_COUNT) = Helper {
+                derive: name,
+                name: answer_name(),
+            };
+            HELPERS_COUNT += 1;
+            helpers -= 1;
+        }
         i += 1;
     }
 }
@@ -759,13 +919,13 @@ unsafe fn note_macro_function(item: u32) {
 }
 
 // In a crate that defines macros, write the list that runtime/macros.rs reads: the kind, the
-// name and the function of each one
+// name, the attributes that a derive reads, and the function of each one
 unsafe fn list_macros(root: u32) {
     if MACRO_FUNCTIONS_COUNT == 0 {
         return;
     }
     let first = TOKENS_COUNT;
-    emit(b"pub static PROC_MACROS: &[(u8, &str, ::proc_macro::bridge::client::Client)] = &[");
+    emit(b"pub static PROC_MACROS: &[(u8, &str, &[&str], ::proc_macro::bridge::client::Client)] = &[");
     let mut i: usize = 0;
     while i < MACRO_FUNCTIONS_COUNT {
         emit_macro(*MACRO_FUNCTIONS.add(i));
@@ -796,7 +956,11 @@ unsafe fn emit_macro(item: u32) {
     add_number_token(kind as u64, 0);
     emit(b",");
     add_text_token(Kind::Text, name_text(name));
-    emit(b", ::proc_macro::bridge::client::Client::");
+    emit(b", &[");
+    if derive != 0 {
+        emit_helpers(derive);
+    }
+    emit(b"], ::proc_macro::bridge::client::Client::");
     // An attribute reads two lists of tokens
     emit(if is_attribute {
         b"expand2("
@@ -805,4 +969,34 @@ unsafe fn emit_macro(item: u32) {
     });
     copy_name(item);
     emit(b")),");
+}
+
+// a, b in (Name, attributes(a, b))
+unsafe fn emit_helpers(open: usize) {
+    let end = token(open).value as usize;
+    let mut t = open + 2;
+    while t < end && !is_open(t, b'(') {
+        t += 1;
+    }
+    while t < end {
+        if token(t).kind == Kind::Name {
+            add_text_token(Kind::Text, name_text(token(t).value));
+            emit(b",");
+        }
+        t += 1;
+    }
+}
+
+// The call that gave this place of file 0, 0 if it is not from a macro program
+unsafe fn call_of_made_text(place: usize) -> u32 {
+    let mut i: usize = 0;
+    while i < MADE_TEXTS_COUNT {
+        let made = &*MADE_TEXTS.add(i);
+        let is_inside = made.start <= place && place < made.end;
+        if is_inside {
+            return made.call;
+        }
+        i += 1;
+    }
+    return 0;
 }

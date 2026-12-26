@@ -24,6 +24,8 @@ struct Rule {
     // Token that opens the body
     body: u32,
     next: u32,
+    // K_DERIVE for the rule derive() ( ), 0 for a normal one
+    word: u32,
 }
 
 // The pattern of a rule is a list of places. Many threads can be at different
@@ -155,6 +157,7 @@ unsafe fn add_rule(macro_number: u32, last: u32, from: usize, to: usize, body: u
         first: LOCATIONS_COUNT + 1,
         body: body as u32,
         next: 0,
+        word: 0,
     };
     compile_pattern(from, to);
     add_location(Place::Finish, 0, 0, 0);
@@ -185,21 +188,21 @@ unsafe fn compile_macro(macro_number: u32) {
             at += 1;
             continue;
         }
-        // attr() and derive() rules are for attributes
-        let is_call = token(at).kind == Kind::Open;
+        // A rule for an attribute starts with attr() or derive()
+        let mut word = 0;
         while token(at).kind != Kind::Open {
+            word = token(at).value;
             at += 1;
         }
         let mut open = at;
-        if !is_call {
+        if word != 0 {
             open = token(at).value as usize + 1;
         }
         let close = token(open).value as usize;
         // =>
         let body = close + 3;
-        if is_call {
-            last = add_rule(macro_number, last, open + 1, close, body);
-        }
+        last = add_rule(macro_number, last, open + 1, close, body);
+        (*RULES.add(last as usize)).word = word;
         at = token(body).value as usize + 1;
         let is_separator = is_symbol(at, b';') || is_symbol(at, b',');
         if is_separator {
@@ -767,6 +770,18 @@ impl Copier {
         return CONTEXTS_COUNT;
     }
 
+    // The crate of $crate. If another macro wrote this macro, it is the crate of the first one
+    unsafe fn own_crate(&self, crate_name: &Token) -> u32 {
+        let mut code = self.code;
+        let mut context = crate_name.context;
+        while context != 0 {
+            let context_info = &*CONTEXTS.add(context as usize);
+            code = context_info.code;
+            context = context_info.parent;
+        }
+        return (*MACROS_.add(code as usize)).owner;
+    }
+
     // What $name is in the current repetition, 0 if it is not a part of the rule
     unsafe fn find(&self, name: u32) -> u32 {
         let mut location_number = (*RULES.add(self.rule as usize)).first;
@@ -982,7 +997,7 @@ impl Copier {
                     file: next.file,
                     context: self.context(0),
                     start: next.start,
-                    end: (*MACROS_.add(self.code as usize)).owner,
+                    end: self.own_crate(next),
                     value: K_DOLLAR_CRATE,
                 });
                 t += 2;
@@ -1192,7 +1207,8 @@ fn longest_hashes(text: &[u8]) -> usize {
 }
 
 // open is the bracket of the call. The result is the first new token
-unsafe fn expand_rules(code: u32, open: usize, call: u32) -> usize {
+// The word is K_DERIVE for #[derive(name)], and 0 for name!()
+unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
     let macro_info = &mut *MACROS_.add(code as usize);
     if macro_info.first_rule == 0 {
         compile_macro(code);
@@ -1209,6 +1225,10 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32) -> usize {
     let edition = crate_(macro_info.owner).edition;
     let mut rule = macro_info.first_rule;
     while rule != 0 {
+        if (*RULES.add(rule as usize)).word != word {
+            rule = (*RULES.add(rule as usize)).next;
+            continue;
+        }
         let last = match_rule(rule, from, to, edition);
         if last != 0 {
             read_events(rule, last);

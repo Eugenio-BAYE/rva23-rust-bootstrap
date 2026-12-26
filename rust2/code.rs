@@ -267,9 +267,6 @@ unsafe fn init_code() {
     FILE_NAMES = reserve() as *mut u64;
     CALL_PLACES = reserve() as *mut u64;
     TRACKED = reserve();
-    FILE_LINES = reserve() as *mut *mut u32;
-    FILE_LINES_COUNT = reserve() as *mut u32;
-    LINE_STARTS = reserve() as *mut u32;
     INSTANCES = reserve() as *mut Instance;
     INSTANCE_FIRST = reserve() as *mut u32;
     FUNCTION_STUBS = reserve() as *mut u32;

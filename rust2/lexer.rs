@@ -111,9 +111,8 @@ unsafe fn read_tokens(path: *mut u8, edition: u32) -> usize {
     return first;
 }
 
-// Write an error with its place, and stop
-unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
-    let text = file_text(file);
+// Line of a place in a text, from 1
+unsafe fn line_in_text(text: &[u8], place: usize) -> u64 {
     let mut line: u64 = 1;
     let mut i: usize = 0;
     while i < place && i < text.len() {
@@ -122,11 +121,35 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
         }
         i += 1;
     }
+    return line;
+}
+
+// The place in the source of a call whose code has an error
+unsafe fn put_call(call: u32) {
+    let t = first_call(call);
+    put(b"in the code of the macro at ");
+    put(text_of_path((*FILES.add(t.file as usize)).path));
+    put(b":");
+    put_number(line_in_text(file_text(t.file), t.start as usize));
+    put(b"\n");
+}
+
+// Write an error with its place, and stop
+unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
+    let text = file_text(file);
     flush();
+    let call = if file == 0 {
+        call_of_made_text(place)
+    } else {
+        0
+    };
+    if call != 0 {
+        put_call(call);
+    }
     let path = (*FILES.add(file as usize)).path;
     put(text_of_path(path));
     put(b":");
-    put_number(line);
+    put_number(line_in_text(text, place));
     put(b": ");
     put(message);
     put(b"\n");
