@@ -92,6 +92,10 @@ unsafe fn last_value(block_tree: u32) -> u32 {
     return last;
 }
 
+unsafe fn is_super_let(statement: u32) -> bool {
+    return tree(statement).kind == Node::Let && tree(statement).flags & FLAG_SUPER != 0;
+}
+
 impl Builder {
     // Write the value v in the frame, with its last type
     unsafe fn value(&mut self, v: u32, to: u32) {
@@ -1069,12 +1073,14 @@ impl Builder {
 
     // With keeps, the temporaries of the last value live as long as the ones around the block
     unsafe fn block(&mut self, block_tree: u32, to: u32, keeps: bool) {
+        // They live longer than the block, so they are before its scope
+        let first = self.super_lets(block_tree);
         let top = self.top;
         let mark = self.owned_count;
         let outside = self.enter_scope();
         let last = last_value(block_tree);
         let mut last_mark = NO_MARK;
-        let mut statement = tree(block_tree).first;
+        let mut statement = first;
         while statement != 0 {
             if statement != last {
                 self.statement(statement);
@@ -1104,9 +1110,44 @@ impl Builder {
         }
     }
 
+    // The super let at the start of a block: pin!(v) is { super let p = v; &mut p }, and p
+    // lives as long as the value of the block. Returns the next statement
+    unsafe fn super_lets(&mut self, block_tree: u32) -> u32 {
+        let mut statement = tree(block_tree).first;
+        while is_super_let(statement) {
+            let path = tree(statement).first;
+            let v = child(statement, LET_VALUE);
+            let is_only_a_name = tree(path).kind == Node::PatternName
+                && tree(tree(path).first).kind == Node::Nothing
+                && tree(v).kind != Node::Nothing;
+            if !is_only_a_name {
+                self.stop_here(b"super let with a pattern is not done");
+                return 0;
+            }
+            let mark = self.owned_count;
+            extend(v);
+            let kind = self.final_kind(v);
+            let at = self.temporary(kind);
+            self.value(v, at);
+            let is_in_let = *IS_EXTENDED.add(block_tree as usize) != 0;
+            *IS_EXTENDED.add(path as usize) = is_in_let as u8;
+            if !is_in_let {
+                self.end_with_statement(mark);
+            }
+            self.set_variable_place(path, at);
+            self.temporary_place(path, at, kind);
+            statement = tree(statement).next;
+        }
+        return statement;
+    }
+
     // A let, or a value that is not used
     unsafe fn statement(&mut self, statement: u32) {
         let kind = tree(statement).kind;
+        if is_super_let(statement) {
+            self.stop_here(b"super let after another statement is not done");
+            return;
+        }
         if kind == Node::Let {
             let kept = self.kept_top;
             let extended = self.depths.extended;

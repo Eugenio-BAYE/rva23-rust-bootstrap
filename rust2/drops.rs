@@ -193,6 +193,8 @@ unsafe fn extend_all(first: u32) {
 }
 
 unsafe fn extend_last(block: u32) {
+    // For its super let
+    *IS_EXTENDED.add(block as usize) = 1;
     let statement = tree(block).last;
     let ends_with_value = statement != 0 && tree(statement).kind == Node::StatementValue;
     if ends_with_value {
@@ -505,6 +507,19 @@ impl Builder {
                 self.drop_owned(i);
                 self.forget_owned(i, i + 1);
             }
+        }
+    }
+
+    // The values after mark that would live as long as a let around end with the statement
+    unsafe fn end_with_statement(&mut self, mark: usize) {
+        let mut i = mark;
+        while i < self.owned_count {
+            let owned = &mut *self.owned.add(i);
+            if owned.role == Role::Extended {
+                owned.role = Role::Temporary;
+                owned.depth = self.depths.temporaries;
+            }
+            i += 1;
         }
     }
 
