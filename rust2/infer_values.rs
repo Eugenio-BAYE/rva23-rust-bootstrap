@@ -84,9 +84,107 @@ impl Body {
             self.value(child(v, RIGHT_VALUE), 0);
             return UNIT;
         }
+        if self.has_rest_place(node.first) {
+            let whole = self.value(child(v, RIGHT_VALUE), 0);
+            self.places_type(node.first, whole);
+            return UNIT;
+        }
         let t = self.value(node.first, 0);
         self.value_as(child(v, RIGHT_VALUE), t);
         return UNIT;
+    }
+
+    // If .. is in the places at the left of =, like in (a, .., b) = t
+    unsafe fn has_rest_place(&self, v: u32) -> bool {
+        let node = tree(v);
+        let is_list = node.kind == Node::Tuple
+            || node.kind == Node::Array
+            || node.kind == Node::Call
+            || node.kind == Node::Paren;
+        if !is_list {
+            return false;
+        }
+        let mut current = node.first;
+        while current != 0 {
+            if is_rest_place(current) || self.has_rest_place(current) {
+                return true;
+            }
+            current = tree(current).next;
+        }
+        return false;
+    }
+
+    // Give the type t to the places at the left of =
+    unsafe fn places_type(&mut self, v: u32, t: u32) {
+        let node = tree(v);
+        match node.kind {
+            Node::AnyPlace => {}
+            Node::Paren => self.places_type(node.first, t),
+            Node::Tuple => {
+                let whole = solid(t);
+                if type_(whole).is != Is::Tuple {
+                    wrong_type(v, t, 0);
+                    return;
+                }
+                self.parts_type(node.first, whole, 0, type_(whole).count);
+            }
+            Node::Array => {
+                let whole = solid(t);
+                if type_(whole).is != Is::Array {
+                    wrong_type(v, t, 0);
+                    return;
+                }
+                self.items_type(node.first, part(whole, INSIDE_TYPE));
+            }
+            Node::Call => {
+                let constructor = self.value(node.first, 0);
+                let is_constructor =
+                    type_(constructor).is == Is::FunctionItem && type_(constructor).detail == 1;
+                if !is_constructor {
+                    wrong_type(v, t, 0);
+                    return;
+                }
+                let fields = fields_of(type_(constructor).subject);
+                let own = constructor_type(type_(constructor).subject, constructor);
+                unify(own, t);
+                self.parts_type(tree(node.first).next, own, fields, fields_count(fields));
+            }
+            _ => {
+                let own = self.value(v, 0);
+                unify(own, t);
+            }
+        }
+    }
+
+    unsafe fn items_type(&mut self, first: u32, item: u32) {
+        let mut current = first;
+        while current != 0 {
+            if !is_rest_place(current) {
+                self.places_type(current, item);
+            }
+            current = tree(current).next;
+        }
+    }
+
+    // The same for the places of a tuple, or of the fields of a struct if fields is not 0
+    unsafe fn parts_type(&mut self, first: u32, whole: u32, fields: u32, total: u32) {
+        let count = places_count(first);
+        let mut index: u32 = 0;
+        let mut current = first;
+        while current != 0 {
+            if is_rest_place(current) {
+                index = total - (count - index);
+            } else {
+                let t = if fields == 0 {
+                    part(whole, index)
+                } else {
+                    settle(type_of_field(named_field(fields, 0, index), whole))
+                };
+                self.places_type(current, t);
+                index += 1;
+            }
+            current = tree(current).next;
+        }
     }
 
     unsafe fn reference_type(&mut self, v: u32, want: u32) -> u32 {

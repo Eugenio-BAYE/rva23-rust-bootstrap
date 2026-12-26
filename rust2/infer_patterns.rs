@@ -7,6 +7,16 @@
 // With BY_VALUE, a name has the type of its part. If the value is behind a & and the pattern
 // does not say it, the names are references: BY_REFERENCE for &, BY_MUT for &mut.
 
+unsafe fn fields_count(fields: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut field = tree(fields).first;
+    while field != 0 {
+        count += 1;
+        field = tree(field).next;
+    }
+    return count;
+}
+
 impl Body {
     // a..b, where a and b can be Nothing
     unsafe fn range_pattern(&mut self, first: u32, t: u32) {
@@ -287,12 +297,7 @@ impl Body {
 
     // The fields can be in another order than in the struct
     unsafe fn pattern_fields(&mut self, pattern: u32, fields: u32, own: u32, mode: u32) {
-        let mut total: u32 = 0;
-        let mut field = tree(fields).first;
-        while field != 0 {
-            total += 1;
-            field = tree(field).next;
-        }
+        let total = fields_count(fields);
         let mut count: u32 = 0;
         let mut current = tree(tree(pattern).first).next;
         while current != 0 {

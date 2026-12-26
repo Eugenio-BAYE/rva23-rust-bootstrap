@@ -426,6 +426,14 @@ unsafe fn member_of_impl(found: u32, of: u32, function: u32) -> u32 {
 }
 
 // Number of the places in a list, without ..
+// .. in the places at the left of =
+unsafe fn is_rest_place(v: u32) -> bool {
+    let is_range = tree(v).kind == Node::Range;
+    return is_range
+        && tree(tree(v).first).kind == Node::Nothing
+        && tree(child(v, RANGE_LAST)).kind == Node::Nothing;
+}
+
 unsafe fn places_count(first: u32) -> u32 {
     let mut count: u32 = 0;
     let mut current = first;

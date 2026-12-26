@@ -234,6 +234,12 @@ impl Builder {
         if tree(v).kind == Node::Nothing {
             return;
         }
+        let part_slot = self.value_part(number, from, kind);
+        self.assign(v, part_slot.at, part_slot.kind);
+    }
+
+    // Field or item of the value at from
+    unsafe fn value_part(&self, number: u32, from: u32, kind: u32) -> Slot {
         if type_(kind).is == Is::Array {
             let item = part(kind, INSIDE_TYPE);
             let offset = number as u64 * layout(item).size;
@@ -288,7 +294,13 @@ impl Builder {
         while current != 0 {
             let node = tree(current);
             if node.kind == Node::Range {
-                index = total - (count - index);
+                // The parts that .. skips have no new owner
+                let next_index = total - (count - index);
+                while index < next_index {
+                    let unused = self.value_part(index, from, kind);
+                    self.drop_place(&unused);
+                    index += 1;
+                }
             } else if node.kind == Node::StructField {
                 let place = field_place_number(fields, node.value);
                 self.assign_part(node.first, place, from, kind);

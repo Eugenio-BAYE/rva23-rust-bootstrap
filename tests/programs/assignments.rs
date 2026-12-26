@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Several places at the left of =
+#![no_std]
+struct Four(u64, u8, u64, u64);
+struct Pair {
+    left: u64,
+    right: u64,
+}
+static mut DROPS: u64 = 0;
+struct Loud(u64);
+impl Drop for Loud {
+    fn drop(&mut self) {
+        unsafe { DROPS = DROPS * 10 + self.0 }
+    }
+}
+pub fn test() -> u64 {
+    let (mut a, mut b, mut c) = (1u64, 2u64, 3u64);
+    (a, b) = (b, a);
+    let mut s = a * 10 + b;
+    (a, .., b) = (4, 'x', "y", 5);
+    s = s * 31 + a * 10 + b;
+    (.., c) = (6u8, c + 7);
+    (.., b, _) = (0, 8, 9);
+    s = s * 31 + a + b * 10 + c * 100;
+    [a, .., b] = [1, 2, 3, 4];
+    [.., c, _] = [5, 6, 7];
+    [a, b, ..] = [b, a];
+    s = s * 31 + a * 100 + b * 10 + c;
+    Four(a, ..) = Four(1, 2, 3, 4);
+    Four(.., b, _) = Four(5, 6, 7, 8);
+    Pair { right: c, .. } = Pair { left: 2, right: 3 };
+    s = s * 31 + a * 100 + b * 10 + c;
+    let mut list = [0u64; 3];
+    ((list[0], ..), [.., list[2]]) = ((3, 'x'), [1, 2]);
+    (list[1], ..) = (list[0] + list[2], Loud(1), Loud(2));
+    (_, ..) = (Loud(3), Loud(4));
+    (..) = (1, 2);
+    for x in list {
+        s = s * 31 + x;
+    }
+    s * 10000 + unsafe { DROPS }
+}
