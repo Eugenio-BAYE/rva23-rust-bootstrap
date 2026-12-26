@@ -1603,6 +1603,9 @@ unsafe fn metadata(t: u32) -> u32 {
     if has_length {
         return primitive(K_USIZE);
     }
+    if type_info.is == Is::Dyn {
+        return named(core_item(b"ptr", b"DynMetadata"), t);
+    }
     let is_not_known = type_info.is == Is::Variable
         || type_info.is == Is::Projection
         || type_info.is == Is::Opaque;

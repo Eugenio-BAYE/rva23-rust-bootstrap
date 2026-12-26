@@ -22,6 +22,14 @@ unsafe fn can_see_member(member: &Member, module: u32) -> bool {
     return !is_known || is_visible(visibility_module(member.tree, own_module), module);
 }
 
+// A dyn Trait, or a struct that ends with one like RefCell<dyn Trait>, is only behind a
+// pointer
+unsafe fn can_be_argument(t: u32) -> bool {
+    let known_type = known(t);
+    let is_struct = is_named(type_(known_type), Def::Struct);
+    return has_size(known_type) && (!is_struct || metadata(known_type) == UNIT);
+}
+
 impl Body {
     // The types of the parameters come from the source, or from the type that the call
     // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
@@ -165,7 +173,7 @@ impl Body {
     // An argument whose parameter has the type t. hoped is t, if the result is what we want
     unsafe fn argument(&mut self, v: u32, t: u32, hoped: u32) {
         let mut hope = self.solid_want(hoped);
-        let is_hope_unsized = hope != 0 && !has_size(hope);
+        let is_hope_unsized = hope != 0 && !can_be_argument(hope);
         // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
         // parameters are the same
         let is_hint_for_closure = is_hope_unsized && tree(v).kind == Node::Closure;

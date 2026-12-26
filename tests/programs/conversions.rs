@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 #![no_std]
+#![feature(ptr_metadata)]
 extern crate alloc;
+use alloc::rc::Rc;
 use alloc::{
     alloc::{GlobalAlloc, Layout},
     boxed::Box,
     string::String,
 };
-use core::fmt::Debug;
+use core::{cell::RefCell, fmt::Debug};
 
 struct Bump;
 static mut HEAP: [u64; 1000] = [0; 1000];
@@ -71,6 +73,22 @@ impl<I> Size for Items<I> {
         4
     }
 }
+trait Both: T + Debug {}
+impl Both for i32 {}
+// The type of the value is not the type that the call expects: RefCell<dyn Debug> has no
+// known size
+fn inside_cell() -> usize {
+    let shared: Rc<RefCell<dyn Debug>> = Rc::new(RefCell::new(5u8));
+    let text = alloc::format!("{:?}", shared.borrow());
+    text.len()
+}
+fn to_parent(value: &dyn Both) -> u64 {
+    let parent: &dyn T = value;
+    parent.n()
+}
+fn size_from_table(value: &dyn Debug) -> usize {
+    core::ptr::metadata(value).size_of()
+}
 pub fn test() -> u64 {
     let wide = E8::A as i128 as u128;
     let mut s = (wide >> 64) as u64 ^ (U::A as i128 >> 64) as u64 ^ E8::B as u64;
@@ -88,5 +106,7 @@ pub fn test() -> u64 {
     s = s * 31 + alloc::format!("{d:?}").len() as u64;
     let t: Box<dyn T> = Box::new(4);
     s = s * 31 + t.n();
+    s = s * 31 + inside_cell() as u64 + to_parent(&6) * 3;
+    s = s * 31 + size_from_table(&7u16) as u64;
     s * 31 + (i64::MIN / 7) as u64 + (-9i8 / -1) as u64
 }
