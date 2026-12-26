@@ -398,4 +398,6 @@ Three things are not like in `rustc`:
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
 - It does not support `asm!`, `async`, and the recovery after a panic.
 - It does not make fast code.
+- With `type X = impl Trait`, the function that gives the real type must use the same names for its type parameters as `X`.
+- With `impl X<{ length }>`, rust2 only computes simple lengths, such as `2 + 2` or `size_of::<u32>()`. For another one, it stops with an error.
 - If a `match` has an arm that can never be used, and the arm takes a part of an array, the items of the array can be dropped in another order than with `rustc`. `rustc` gives a warning for such an arm.
