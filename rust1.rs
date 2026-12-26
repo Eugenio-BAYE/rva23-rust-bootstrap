@@ -334,6 +334,37 @@ unsafe fn hex_value(character: u8) -> u64 {
     return 0;
 }
 
+// The type after a number, like u8 in 1u8
+unsafe fn read_suffix() {
+    let start: usize = POSITION;
+    while is_word(current()) {
+        POSITION = POSITION + 1;
+    }
+    let word: u64 = name_number(SOURCE.add(start), POSITION - start);
+    let is_other_word: bool = word < FIRST_TYPE || word >= FIRST_TYPE + 10;
+    if is_other_word {
+        fail(b"wrong digit\0".as_ptr() as *mut u8);
+    }
+    SUFFIX = word - FIRST_TYPE + 1;
+}
+
+unsafe fn add_digit(hex: bool) {
+    let digit: u64 = hex_value(current());
+    let old: u64 = VALUE;
+    if hex {
+        VALUE = (VALUE << 4) + digit;
+    } else {
+        if digit > 9 {
+            fail(b"wrong digit\0".as_ptr() as *mut u8);
+        }
+        VALUE = times10(VALUE) + digit;
+    }
+    let is_too_large: bool = old >> 61 != 0 || hex && old >> 60 != 0 || VALUE < old << 3;
+    if is_too_large {
+        fail(b"number too big\0".as_ptr() as *mut u8);
+    }
+}
+
 unsafe fn read_number() {
     KIND = NUMBER;
     VALUE = 0;
@@ -345,33 +376,11 @@ unsafe fn read_number() {
     while is_word(current()) {
         let has_type: bool = current() == b'u' || current() == b'i';
         if has_type {
-            let start: usize = POSITION;
-            while is_word(current()) {
-                POSITION = POSITION + 1;
-            }
-            let word: u64 = name_number(SOURCE.add(start), POSITION - start);
-            let is_other_word: bool = word < FIRST_TYPE || word >= FIRST_TYPE + 10;
-            if is_other_word {
-                fail(b"wrong digit\0".as_ptr() as *mut u8);
-            }
-            SUFFIX = word - FIRST_TYPE + 1;
+            read_suffix();
             return;
         }
         if current() != b'_' {
-            let digit: u64 = hex_value(current());
-            let old: u64 = VALUE;
-            if hex {
-                VALUE = (VALUE << 4) + digit;
-            } else {
-                if digit > 9 {
-                    fail(b"wrong digit\0".as_ptr() as *mut u8);
-                }
-                VALUE = times10(VALUE) + digit;
-            }
-            let is_too_large: bool = old >> 61 != 0 || hex && old >> 60 != 0 || VALUE < old << 3;
-            if is_too_large {
-                fail(b"number too big\0".as_ptr() as *mut u8);
-            }
+            add_digit(hex);
         }
         POSITION = POSITION + 1;
     }
@@ -1733,10 +1742,7 @@ unsafe fn first_item(want: u64) -> u64 {
     if is_item_known {
         return t;
     }
-    SIZE = size;
-    LABELS = labels;
-    DEPTH = depth;
-    rewind(start);
+    compile_again(start, size, labels, depth);
     return expression(ANY_LEVEL, I32);
 }
 
@@ -1793,10 +1799,7 @@ unsafe fn array_value(want: u64) -> u64 {
         item = convert(item, expression(ANY_LEVEL, item));
         count = count + 1;
     }
-    SIZE = size;
-    LABELS = labels;
-    DEPTH = depth;
-    rewind(start);
+    compile_again(start, size, labels, depth);
     let t: u64 = array_of(item, count);
     let place: u64 = reserve(size_of(t));
     let mut i: u64 = 0;
@@ -2122,10 +2125,7 @@ unsafe fn address_value(want: u64) -> u64 {
     let mut t: u64 = unary(inside);
     let is_type_missing: bool = t == INTEGER && UNKNOWN_LET == 0;
     if is_type_missing {
-        SIZE = size;
-        LABELS = labels;
-        DEPTH = depth;
-        rewind(start);
+        compile_again(start, size, labels, depth);
         t = unary(I32);
     }
     if t == UNIT {
@@ -2384,10 +2384,7 @@ unsafe fn operand(want: u64) -> u64 {
         rewind(end);
         return t;
     }
-    SIZE = size;
-    LABELS = labels;
-    DEPTH = depth;
-    rewind(start);
+    compile_again(start, size, labels, depth);
     t = unary(useful);
     load(t);
     return t;
@@ -2422,6 +2419,51 @@ unsafe fn check_cast(to: u64, from: u64) {
     }
 }
 
+// Go back to a place in the source, and forget what was compiled after it
+unsafe fn compile_again(start: usize, size: usize, labels: usize, depth: u64) {
+    SIZE = size;
+    LABELS = labels;
+    DEPTH = depth;
+    rewind(start);
+}
+
+// && and ||: the right side runs only if the left side does not give the result
+unsafe fn logical_operator(level: u64, left: u64) {
+    let label: usize = new_label();
+    if level == OR_LEVEL {
+        emit_goto_if_true(label);
+    } else {
+        emit_goto_if_false(label);
+    }
+    same_type(BOOL, left);
+    same_type(BOOL, expression(level, BOOL));
+    set_label(label);
+}
+
+// The other operators: the left value is in a1, the right one in a0
+unsafe fn binary_operator(level: u64, op: u64, left: u64, right: u64) -> u64 {
+    if level == SHIFT_LEVEL {
+        if !is_integer(right) {
+            fail(b"wrong type\0".as_ptr() as *mut u8);
+        }
+        emit_operator(op, left);
+        return left;
+    }
+    let t: u64 = same_type(left, right);
+    if level != COMPARE_LEVEL {
+        emit_operator(op, t);
+        return t;
+    }
+    let is_wrong_for_enum: bool = is_enum(t) && op != two(b'=', b'=') && op != two(b'!', b'=');
+    let cannot_compare: bool = t == UNIT || is_large(t) || is_reference(t);
+    let is_wrong: bool = is_wrong_for_enum || cannot_compare;
+    if is_wrong {
+        fail(b"wrong type\0".as_ptr() as *mut u8);
+    }
+    emit_compare(op, t);
+    return BOOL;
+}
+
 // Compile a value, only with the operators of a precedence above min
 unsafe fn expression(min: u64, want: u64) -> u64 {
     let start: usize = TOKEN_START;
@@ -2441,15 +2483,7 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
         OPERATORS = OPERATORS + 1;
         next();
         if level <= AND_LEVEL {
-            let label: usize = new_label();
-            if level == OR_LEVEL {
-                emit_goto_if_true(label);
-            } else {
-                emit_goto_if_false(label);
-            }
-            same_type(BOOL, t);
-            same_type(BOOL, expression(level, BOOL));
-            set_label(label);
+            logical_operator(level, t);
         } else {
             emit_push();
             let mut right_want: u64 = t;
@@ -2461,44 +2495,17 @@ unsafe fn expression(min: u64, want: u64) -> u64 {
                 level != SHIFT_LEVEL && t == INTEGER && right != INTEGER && is_integer(right);
             if takes_right_type {
                 // The numbers on the left take the type of the right side
-                SIZE = size;
-                LABELS = labels;
-                DEPTH = depth;
-                rewind(start);
+                compile_again(start, size, labels, depth);
                 return expression(min, right);
             }
             let are_types_missing: bool =
                 level == COMPARE_LEVEL && t == INTEGER && right == INTEGER && UNKNOWN_LET == 0;
             if are_types_missing {
-                SIZE = size;
-                LABELS = labels;
-                DEPTH = depth;
-                rewind(start);
+                compile_again(start, size, labels, depth);
                 return expression(min, I32);
             }
             emit_pop(1);
-            if level == SHIFT_LEVEL {
-                if !is_integer(right) {
-                    fail(b"wrong type\0".as_ptr() as *mut u8);
-                }
-            } else {
-                t = same_type(t, right);
-            }
-            if level == COMPARE_LEVEL {
-                let is_wrong_for_enum: bool =
-                    is_enum(t) && op != two(b'=', b'=') && op != two(b'!', b'=');
-                if is_wrong_for_enum {
-                    fail(b"wrong type\0".as_ptr() as *mut u8);
-                }
-                let cannot_compare: bool = t == UNIT || is_large(t) || is_reference(t);
-                if cannot_compare {
-                    fail(b"wrong type\0".as_ptr() as *mut u8);
-                }
-                emit_compare(op, t);
-                t = BOOL;
-            } else {
-                emit_operator(op, t);
-            }
+            t = binary_operator(level, op, t, right);
         }
     }
     PLACE = 0;
@@ -2843,10 +2850,7 @@ unsafe fn if_value(want: u64) -> u64 {
     let must_read_again: bool = first == INTEGER && t != INTEGER && t != want;
     if must_read_again {
         // The numbers of the first part take the type of the second one
-        SIZE = size;
-        LABELS = labels;
-        DEPTH = depth;
-        rewind(start);
+        compile_again(start, size, labels, depth);
         return if_value(t);
     }
     return t;
@@ -2969,10 +2973,7 @@ unsafe fn match_value(want: u64) -> u64 {
     release(frame, total);
     let must_read_again: bool = again && total != INTEGER && total != want;
     if must_read_again {
-        SIZE = size;
-        LABELS = labels;
-        DEPTH = depth;
-        rewind(start);
+        compile_again(start, size, labels, depth);
         return match_value(total);
     }
     return total;
