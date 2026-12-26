@@ -105,7 +105,8 @@ unsafe fn note_call(start: usize, call: u32) {
     let mut t = start;
     while t < TOKENS_COUNT {
         let x = token(t);
-        if x.file == 0 && x.context == 0 {
+        let is_made_by_macro = x.file == 0 && x.context == 0;
+        if is_made_by_macro {
             x.context = CONTEXTS_COUNT;
         }
         t += 1;
@@ -192,7 +193,8 @@ unsafe fn add_use(u: u32, before: usize, end: usize, module: u32, visibility: u3
         return;
     }
     let mut name = (*STEPS.add(STEPS_COUNT - 1)).name;
-    if name == K_SELF && STEPS_COUNT > first + 1 {
+    let is_self_in_braces = name == K_SELF && STEPS_COUNT > first + 1;
+    if is_self_in_braces {
         name = (*STEPS.add(STEPS_COUNT - 2)).name;
     }
     if tree(u).other != 0 {
@@ -211,7 +213,8 @@ unsafe fn collect_items(parent: u32, module: u32) {
     let mut last: u32 = 0;
     while item != 0 {
         let next = tree(item).next;
-        if is_item(tree(item).kind) && !is_enabled(item, definition(module).owner) {
+        let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
+        if is_disabled {
             if last == 0 {
                 tree(parent).first = next;
             } else {
@@ -240,7 +243,8 @@ unsafe fn file_folder(path: *mut u8) -> u32 {
         start -= 1;
     }
     let name = bytes(path.add(start), size - start);
-    if same_text(name, b"mod.rs") || start == 0 {
+    let owns_folder = same_text(name, b"mod.rs") || start == 0;
+    if owns_folder {
         return name_number(bytes(path, start));
     }
     // .rs becomes /
@@ -536,7 +540,8 @@ unsafe fn use_macros(root: u32) {
     let mut b = *INSIDE.add(root as usize);
     while b != 0 {
         let x = &*BINDINGS.add(b as usize);
-        if x.space == MACROS && x.visibility == 0 {
+        let is_visible_macro = x.space == MACROS && x.visibility == 0;
+        if is_visible_macro {
             add_scope(x.name, x.definition);
         }
         b = x.after;
@@ -626,7 +631,8 @@ unsafe fn remove_disabled(t: u32, owner: u32) {
     let mut last: u32 = 0;
     while c != 0 {
         let next = tree(c).next;
-        if tree(c).attributes != 0 && !is_enabled(c, owner) {
+        let is_disabled = tree(c).attributes != 0 && !is_enabled(c, owner);
+        if is_disabled {
             if last == 0 {
                 tree(t).first = next;
             } else {
@@ -692,7 +698,8 @@ unsafe fn expand_members(t: u32, module: u32) {
     let mut last: u32 = 0;
     while item != 0 {
         let next = tree(item).next;
-        if is_item(tree(item).kind) && !is_enabled(item, definition(module).owner) {
+        let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
+        if is_disabled {
             if last == 0 {
                 tree(t).first = next;
             } else {
@@ -846,7 +853,8 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
 impl Parser {
     unsafe fn assembly_operand(&mut self) -> u32 {
         let o = self.open(Node::AssemblyOperand);
-        if self.operator_at(1) == op(b'=', 0, 0) && self.token(0).kind != Kind::Text {
+        let has_name = self.operator_at(1) == op(b'=', 0, 0) && self.token(0).kind != Kind::Text;
+        if has_name {
             tree(o).rest = self.token(0).value;
             self.next();
             self.next();
@@ -946,7 +954,8 @@ unsafe fn expand_children(t: u32, module: u32) {
     let owner = definition(module).owner;
     while c != 0 {
         let next = tree(c).next;
-        if tree(c).attributes != 0 && !is_enabled(c, owner) {
+        let is_disabled = tree(c).attributes != 0 && !is_enabled(c, owner);
+        if is_disabled {
             if last == 0 {
                 tree(t).first = next;
             } else {
@@ -1003,7 +1012,8 @@ unsafe fn add_statements(b: u32, first: u32, outside: u32) {
 
 // The attributes of a statement can be on its value
 unsafe fn is_statement_enabled(s: u32, owner: u32) -> bool {
-    if tree(s).attributes != 0 && !is_enabled(s, owner) {
+    let is_disabled = tree(s).attributes != 0 && !is_enabled(s, owner);
+    if is_disabled {
         return false;
     }
     let inside = tree(s).first;
@@ -1078,7 +1088,8 @@ unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32
         }
         one = tree(one).next;
     }
-    if is_finished && last != 0 {
+    let is_last_a_value = is_finished && last != 0;
+    if is_last_a_value {
         if tree(last).kind == Node::StatementValue {
             tree(last).kind = Node::StatementSemicolon;
         }
@@ -1126,7 +1137,8 @@ unsafe fn find_prelude(c: u32) {
         return;
     }
     let mut root = extern_crate(c, K_STD);
-    if root == 0 || find_attribute(definition(x.root).tree, K_NO_STD) != 0 {
+    let has_no_std = root == 0 || find_attribute(definition(x.root).tree, K_NO_STD) != 0;
+    if has_no_std {
         root = extern_crate(c, K_CORE);
     }
     if root == 0 {

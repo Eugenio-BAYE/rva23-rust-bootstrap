@@ -157,7 +157,8 @@ unsafe fn add_members(list: u32, owner: u32) {
         if kind == Node::Items {
             add_members(m, owner);
         }
-        if kind == Node::Function || kind == Node::Constant {
+        let is_member = kind == Node::Function || kind == Node::Constant;
+        if is_member {
             MEMBERS_COUNT += 1;
             let first = MEMBER_FIRST.add(tree(m).value as usize);
             *MEMBERS.add(MEMBERS_COUNT as usize) = Member {
@@ -268,7 +269,8 @@ unsafe fn find_steps(v: u32, from: u32, to: u32) -> bool {
         if !is_same {
             go_back(before);
         }
-        if is_same || can_lose_size(t, part(to_type, 0)) {
+        let is_reached = is_same || can_lose_size(t, part(to_type, 0));
+        if is_reached {
             *DEREFS.add(v as usize) = steps;
             *BORROW.add(v as usize) = type_of(other_info.is, other_info.a, t);
             if !is_same {
@@ -312,10 +314,12 @@ unsafe fn end_casts() {
         let from = known((*CASTS.add(i)).left);
         let to = known((*CASTS.add(i)).right);
         let before = TRAIL_COUNT;
-        if type_(to).has & HAS_VARIABLE != 0 && !can_become(from, to) {
+        let has_failed_try = type_(to).has & HAS_VARIABLE != 0 && !can_become(from, to);
+        if has_failed_try {
             go_back(before);
             // *const T as *const _
-            if type_(to).is == Is::Pointer && type_(from).count == 1 {
+            let can_give_type = type_(to).is == Is::Pointer && type_(from).count == 1;
+            if can_give_type {
                 unify(part(from, 0), part(to, 0));
             }
         }
@@ -448,46 +452,62 @@ unsafe fn settle(t: u32) -> u32 {
     return v;
 }
 
+const TURNS_MAX: u32 = 50;
+
 // Use what is known now, until nothing changes
 unsafe fn work() {
     let mut turns: u32 = 0;
     loop {
-        let mut changed = false;
+        let mut has_changed = false;
         let mut i = WAITS_START;
         while i < WAITS_COUNT {
             let w = &mut *WAITS.add(i);
-            if !w.is_done {
-                let before = TRAIL_COUNT;
-                if w.right == 0 {
-                    let of = known_all(w.left);
-                    let answer = solve(of);
-                    if answer != MAYBE || type_(of).has & HAS_VARIABLE == 0 {
-                        w.is_done = true;
-                    }
-                } else {
-                    let left = known_all(normal(known_all(w.left)));
-                    if type_(left).is != Is::Projection || type_(left).has & HAS_VARIABLE == 0 {
-                        unify(settle(left), w.right);
-                        w.is_done = true;
-                    }
-                }
-                if w.is_done || TRAIL_COUNT != before {
-                    changed = true;
-                }
-            }
             i += 1;
+            if w.is_done {
+                continue;
+            }
+            let before = TRAIL_COUNT;
+            w.is_done = if w.right == 0 {
+                try_trait(w.left)
+            } else {
+                try_equal(w.left, w.right)
+            };
+            let has_learned = w.is_done || TRAIL_COUNT != before;
+            if has_learned {
+                has_changed = true;
+            }
         }
         turns += 1;
-        if !changed || turns > 50 {
+        let is_finished = !has_changed || turns > TURNS_MAX;
+        if is_finished {
             return;
         }
     }
 }
 
+// Ask again if T: Trait is true. False if it must still wait
+unsafe fn try_trait(wanted: u32) -> bool {
+    let of = known_all(wanted);
+    let answer = solve(of);
+    return answer != MAYBE || type_(of).has & HAS_VARIABLE == 0;
+}
+
+// <T as Trait>::Name = right. False if it must still wait
+unsafe fn try_equal(projection: u32, right: u32) -> bool {
+    let left = known_all(normal(known_all(projection)));
+    let is_projection_known =
+        type_(left).is != Is::Projection || type_(left).has & HAS_VARIABLE == 0;
+    if is_projection_known {
+        unify(settle(left), right);
+    }
+    return is_projection_known;
+}
+
 // The type, after some work if it is a variable
 unsafe fn solid(t: u32) -> u32 {
     let k = known(t);
-    if type_(k).is != Is::Variable || type_(k).b != ANY {
+    let is_solid = !is_unknown(k);
+    if is_solid {
         return k;
     }
     work();
@@ -549,7 +569,7 @@ unsafe fn has_size(t: u32) -> bool {
 // Type of the last field, inside the structs
 unsafe fn last_part(t: u32) -> u32 {
     let k = known(t);
-    if type_(k).is != Is::Named || definition(type_(k).a).kind != Def::Struct {
+    if !is_named(type_(k), Def::Struct) {
         return k;
     }
     let f = tree(child(type_tree(k), 3)).last;
@@ -587,12 +607,14 @@ unsafe fn deref(t: u32) -> u32 {
 unsafe fn can_become(from: u32, to: u32) -> bool {
     let from_type = known(from);
     let to_type = known(to);
-    if from_type == to_type || from_type == NEVER {
+    let is_already_right = from_type == to_type || from_type == NEVER;
+    if is_already_right {
         return true;
     }
     let from_info = type_(from_type);
     let to_info = type_(to_type);
-    if from_info.is == Is::Variable || to_info.is == Is::Variable {
+    let has_variable = from_info.is == Is::Variable || to_info.is == Is::Variable;
+    if has_variable {
         return unify(from_type, to_type);
     }
     let before = TRAIL_COUNT;
@@ -634,7 +656,9 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         let first = settle(function_signature(from_type));
         return unify(first, function_signature(to_type));
     }
-    if from_info.is == Is::FunctionPointer && to_info.is == Is::FunctionPointer {
+    let are_function_pointers =
+        from_info.is == Is::FunctionPointer && to_info.is == Is::FunctionPointer;
+    if are_function_pointers {
         return unify(function_signature(from_type), function_signature(to_type));
     }
     if unify(from_type, to_type) {
@@ -666,10 +690,12 @@ unsafe fn can_lose_size(from: u32, to: u32) -> bool {
     let to_type = known(to);
     let from_info = type_(from_type);
     let to_info = type_(to_type);
-    if to_info.is == Is::Slice && from_info.is == Is::Array {
+    let is_array_to_slice = to_info.is == Is::Slice && from_info.is == Is::Array;
+    if is_array_to_slice {
         return unify(part(from_type, 0), part(to_type, 0));
     }
-    if to_info.is == Is::Dyn && from_info.is != Is::Variable {
+    let is_to_dyn = to_info.is == Is::Dyn && from_info.is != Is::Variable;
+    if is_to_dyn {
         // The closure can learn its types from the trait
         let mut i: u32 = 0;
         while i < to_info.count && from_info.is != Is::Dyn {
@@ -996,7 +1022,8 @@ impl Body {
         let start = STACK_COUNT;
         let one = self.element_wanted(want);
         let mut t = self.value(x.first, one);
-        if one != 0 && can_become(t, one) {
+        let has_wanted_type = one != 0 && can_become(t, one);
+        if has_wanted_type {
             aim(x.first, t, one);
             t = one;
         }
@@ -1161,15 +1188,12 @@ impl Body {
             return 0;
         }
         let k = known(want);
-        if type_(k).is != Is::Array && type_(k).is != Is::Slice {
+        let has_no_element = type_(k).is != Is::Array && type_(k).is != Is::Slice;
+        if has_no_element {
             return 0;
         }
         let one = known(part(k, 0));
-        return if type_(one).is == Is::Variable && type_(one).b == ANY {
-            0
-        } else {
-            one
-        };
+        return if is_unknown(one) { 0 } else { one };
     }
 
     unsafe fn literal_type(&self, place: u32, want: u32) -> u32 {
@@ -1190,10 +1214,12 @@ impl Body {
                     return wanted;
                 }
                 // 0 as *const T, 65 as char
-                if wanted != 0 && type_(wanted).is == Is::Pointer {
+                let is_address = wanted != 0 && type_(wanted).is == Is::Pointer;
+                if is_address {
                     return primitive(K_USIZE);
                 }
-                if wanted != 0 && is_primitive(wanted, K_CHAR) {
+                let is_character = wanted != 0 && is_primitive(wanted, K_CHAR);
+                if is_character {
                     return primitive(K_U8);
                 }
                 return new_variable(INTEGER);
@@ -1230,6 +1256,25 @@ impl Body {
 
     // Blocks
 
+    // The value at the end of a block
+    unsafe fn last_value(&mut self, v: u32, want: u32) -> u32 {
+        let mut result = self.value(v, want);
+        let hope = self.solid_want(want);
+        let before = TRAIL_COUNT;
+        if hope != 0 {
+            if can_become(result, hope) {
+                aim(v, result, hope);
+                result = hope;
+            } else {
+                go_back(before);
+            }
+        }
+        if known(result) == NEVER {
+            result = self.lost_type();
+        }
+        return result;
+    }
+
     unsafe fn block(&mut self, block_tree: u32, want: u32) -> u32 {
         let module = self.module;
         if tree(block_tree).other != 0 {
@@ -1250,20 +1295,7 @@ impl Body {
                 }
                 Node::StatementValue => {
                     if self.is_last(step) {
-                        result = self.value(tree(step).first, want);
-                        let hope = self.solid_want(want);
-                        let before = TRAIL_COUNT;
-                        if hope != 0 {
-                            if can_become(result, hope) {
-                                aim(tree(step).first, result, hope);
-                                result = hope;
-                            } else {
-                                go_back(before);
-                            }
-                        }
-                        if known(result) == NEVER {
-                            result = self.lost_type();
-                        }
+                        result = self.last_value(tree(step).first, want);
                         has_value = true;
                     } else {
                         self.value_as(tree(step).first, UNIT);
@@ -1273,7 +1305,8 @@ impl Body {
             }
             step = tree(step).next;
         }
-        if !has_value && IS_LOST {
+        let never_ends = !has_value && IS_LOST;
+        if never_ends {
             result = NEVER;
         }
         IS_LOST = IS_LOST || was_lost;
@@ -1365,11 +1398,7 @@ impl Body {
             return 0;
         }
         let k = known(want);
-        return if type_(k).is == Is::Variable && type_(k).b == ANY || k == NEVER {
-            0
-        } else {
-            k
-        };
+        return if is_unknown(k) || k == NEVER { 0 } else { k };
     }
 
     unsafe fn match_value(&mut self, v: u32, want: u32) -> u32 {
@@ -1451,7 +1480,8 @@ impl Body {
     unsafe fn binary(&mut self, v: u32, want: u32) -> u32 {
         let o = tree(v).value;
         let boolean = primitive(K_BOOL);
-        if o == op(b'&', b'&', 0) || o == op(b'|', b'|', 0) {
+        let is_and_or_or = o == op(b'&', b'&', 0) || o == op(b'|', b'|', 0);
+        if is_and_or_or {
             self.value_as(tree(v).first, boolean);
             let was_lost = IS_LOST;
             self.value_as(child(v, 1), boolean);
@@ -1501,7 +1531,8 @@ impl Body {
                 || is_primitive(right_type, K_BOOL)
                 || is_primitive(right_type, K_CHAR));
         if is_plain_operation {
-            if is_shift || unify(left, right_type) {
+            let is_right_accepted = is_shift || unify(left, right_type);
+            if is_right_accepted {
                 return answer;
             }
         }
@@ -1539,7 +1570,8 @@ impl Body {
         let c = tree(v).value as u8;
         if c == b'*' {
             let t = solid(self.value(tree(v).first, 0));
-            if type_(t).is == Is::Pointer || type_(t).is == Is::Reference {
+            let has_target = type_(t).is == Is::Pointer || type_(t).is == Is::Reference;
+            if has_target {
                 return part(t, 0);
             }
             return name_type(C_DEREF, b"Target", t, 0);
@@ -1612,8 +1644,10 @@ impl Body {
         let mut steps: u32 = 0;
         while t != 0 && steps < 12 {
             let x = type_(t);
-            if x.is == Is::Array || x.is == Is::Slice {
-                if is_numeric(i) || type_(i).is == Is::Variable {
+            let is_list = x.is == Is::Array || x.is == Is::Slice;
+            if is_list {
+                let is_position = is_numeric(i) || type_(i).is == Is::Variable;
+                if is_position {
                     let before = TRAIL_COUNT;
                     if unify(i, primitive(K_USIZE)) {
                         *DEREFS.add(tree(v).first as usize) = steps as u8;
@@ -1628,7 +1662,8 @@ impl Body {
             if answer == NO {
                 go_back(before);
             }
-            if answer != NO && type_(t).is != Is::Reference {
+            let is_found = answer != NO && type_(t).is != Is::Reference;
+            if is_found {
                 *DEREFS.add(tree(v).first as usize) = steps as u8;
                 return name_type(C_INDEX, b"Output", t, i);
             }
@@ -1700,7 +1735,8 @@ impl Body {
         }
         IN_VALUE = true;
         // Self::Variant
-        if x.kind == Node::Path && x.rest == 1 {
+        let has_one_step = x.kind == Node::Path && x.rest == 1;
+        if has_one_step {
             let name = tree(x.last).value;
             let before = tree(path).rest;
             let mut s = x.first;
@@ -1713,7 +1749,7 @@ impl Body {
             let t = settle(fresh(path_type(path, self.item)));
             tree(s).next = next;
             tree(path).rest = before;
-            if type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Enum {
+            if is_named(type_(t), Def::Enum) {
                 let b = find_binding(type_(t).a, TYPES, name);
                 if b != 0 {
                     IN_VALUE = false;
@@ -1874,7 +1910,9 @@ impl Body {
             let mut i: u32 = 0;
             while i < type_info.count {
                 let parameter = part(want, i);
-                if type_(parameter).is == Is::TraitUse && type_(parameter).count == 1 {
+                let has_parameters =
+                    type_(parameter).is == Is::TraitUse && type_(parameter).count == 1;
+                if has_parameters {
                     types = part(parameter, 0);
                 }
                 if type_(parameter).is == Is::Equal {
@@ -1906,12 +1944,14 @@ impl Body {
             let mut i = first;
             while i < CONDITIONS_COUNT {
                 let condition = &*CONDITIONS.add(i as usize);
-                if condition.right == 0 && is_function_trait(type_(condition.left).a) {
+                let gives_parameters =
+                    condition.right == 0 && is_function_trait(type_(condition.left).a);
+                if gives_parameters {
                     types = settle(part(condition.left, 1));
                 }
-                if condition.right != 0
-                    && is_function_trait(definition(type_(condition.left).a).parent)
-                {
+                let gives_result = condition.right != 0
+                    && is_function_trait(definition(type_(condition.left).a).parent);
+                if gives_result {
                     result = settle(condition.right);
                 }
                 i += 1;
@@ -1972,13 +2012,33 @@ impl Body {
         return new_variable(ANY);
     }
 
+    // An argument whose parameter has the type t. hoped is t, if the result is what we want
+    unsafe fn argument(&mut self, v: u32, t: u32, hoped: u32) {
+        let mut hope = self.solid_want(hoped);
+        let is_hope_unsized = hope != 0 && !has_size(hope);
+        if is_hope_unsized {
+            hope = 0;
+        }
+        let own = self.value(v, if hope == 0 { t } else { hope });
+        self.prepare(own);
+        let before = TRAIL_COUNT;
+        let does_not_fit = hope == 0 || !can_become(own, hope) || !unify(hope, t);
+        if does_not_fit {
+            go_back(before);
+            self.become_type(v, own, t);
+        } else {
+            aim(v, own, hope);
+        }
+    }
+
     // The arguments must have the types of the signature, after the ones to skip
     unsafe fn arguments(&mut self, first: u32, signature: u32, skip: u32, want: u32) -> u32 {
         let types = known(part(signature, 0));
         let result = part(signature, 1);
         // If the result is what we want, what are the arguments?
         let mut hopes = types;
-        if want != 0 && type_(known(want)).is != Is::Variable {
+        let wants_known_type = want != 0 && type_(known(want)).is != Is::Variable;
+        if wants_known_type {
             let before = TRAIL_COUNT;
             if unify(result, want) {
                 hopes = known_all(types);
@@ -1997,21 +2057,7 @@ impl Body {
                         work();
                     }
                     if number < type_(types).count {
-                        let one = part(types, number);
-                        let mut hope = self.solid_want(part(hopes, number));
-                        if hope != 0 && !has_size(hope) {
-                            hope = 0;
-                        }
-                        let t = self.value(argument, if hope == 0 { one } else { hope });
-                        self.prepare(t);
-                        let before = TRAIL_COUNT;
-                        let does_not_fit = hope == 0 || !can_become(t, hope) || !unify(hope, one);
-                        if does_not_fit {
-                            go_back(before);
-                            self.become_type(argument, t, one);
-                        } else {
-                            aim(argument, t, hope);
-                        }
+                        self.argument(argument, part(types, number), part(hopes, number));
                     } else {
                         self.value(argument, 0);
                     }
@@ -2100,10 +2146,12 @@ impl Body {
         if node.value == MEANS_VARIABLE {
             return *VARIABLE_TYPES.add(node.other as usize);
         }
-        if node.value == MEANS_PARAMETER && node.rest == 0 {
+        let is_constant_parameter = node.value == MEANS_PARAMETER && node.rest == 0;
+        if is_constant_parameter {
             return type_from(tree(node.other).first, self.item);
         }
-        if node.value == MEANS_SELF && node.rest == 0 {
+        let is_self_constructor = node.value == MEANS_SELF && node.rest == 0;
+        if is_self_constructor {
             // Self is the function that makes a struct
             let t = self.settled_path(path);
             if type_(t).is != Is::Named {
@@ -2183,8 +2231,7 @@ impl Body {
             let fields = self.struct_path(p);
             // Self::Variant
             let t = STRUCT_TYPE;
-            let can_be_variant =
-                fields != 0 && type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Enum;
+            let can_be_variant = fields != 0 && is_named(type_(t), Def::Enum);
             if can_be_variant {
                 let b = find_binding(type_(t).a, VALUES, tree(segment).value);
                 if b != 0 {
@@ -2329,13 +2376,15 @@ impl Body {
                 let has_self = tree(member.tree).kind == Node::Function
                     && tree(tree(child(member.tree, 2)).first).kind == Node::SelfParameter;
                 let can_use = !is_method || has_self;
+                let is_stable = ALLOWS_UNSTABLE
+                    || is_stable_for(member.tree, crate_(definition(module).owner).root);
                 let is_tried_now = can_use
-                    && (ALLOWS_UNSTABLE
-                        || is_stable_for(member.tree, crate_(definition(module).owner).root))
-                    && (pass == 0 && (!is_trait || has_bounds)
-                        || pass > 0
-                            && is_trait
-                            && self.is_in_scope(tree(member.owner).other, module));
+                    && is_stable
+                    && if pass == 0 {
+                        !is_trait || has_bounds
+                    } else {
+                        is_trait && self.is_in_scope(tree(member.owner).other, module)
+                    };
                 if is_tried_now {
                     let waits = WAITS_COUNT;
                     let answer = self.try_member(member.owner, member.tree, t, is_method);
@@ -2343,12 +2392,11 @@ impl Body {
                     let is_bound = is_trait && FOUND_BOUND && is_rigid(MEMBER_SELF);
                     go_back(before);
                     let is_possible = answer != NO && (pass > 0 || !is_trait || is_bound);
-                    if is_possible {
-                        let is_better = best == 0 || best_answer == MAYBE && answer == YES;
-                        if is_better {
-                            best = number;
-                            best_answer = answer;
-                        }
+                    let is_better =
+                        is_possible && (best == 0 || best_answer == MAYBE && answer == YES);
+                    if is_better {
+                        best = number;
+                        best_answer = answer;
                     }
                 }
                 number = member.next;
@@ -2356,7 +2404,9 @@ impl Body {
             if best != 0 {
                 let member = &*MEMBERS.add(best as usize);
                 self.try_member(member.owner, member.tree, t, is_method);
-                if best_answer == MAYBE && tree(member.owner).kind == Node::Trait {
+                let is_only_type_sure =
+                    best_answer == MAYBE && tree(member.owner).kind == Node::Trait;
+                if is_only_type_sure {
                     // Only the type is sure, not the arguments of the trait
                     go_back(before);
                     self.unify_member(member.owner, member.tree, t, is_method);
@@ -2401,7 +2451,7 @@ impl Body {
         let arguments = MEMBER_ARGUMENTS;
         let own = MEMBER_SELF;
         if tree(owner).kind == Node::Trait {
-            if type_(known(own)).is == Is::Variable && type_(known(own)).b == ANY {
+            if is_unknown(known(own)) {
                 return NO;
             }
             let start = STACK_COUNT;
@@ -2420,7 +2470,8 @@ impl Body {
         let mut i: u32 = 0;
         while i < count {
             let c = &*CONDITIONS.add((first + i) as usize);
-            if c.right == 0 && solve(replace(c.left, arguments)) == NO {
+            let is_condition_false = c.right == 0 && solve(replace(c.left, arguments)) == NO;
+            if is_condition_false {
                 return NO;
             }
             i += 1;
@@ -2431,7 +2482,8 @@ impl Body {
     unsafe fn is_in_scope(&self, meaning: u32, module: u32) -> bool {
         let owner = outside_item(self.item);
         if owner != 0 {
-            if tree(owner).kind == Node::Trait && tree(owner).other == meaning {
+            let is_own_trait = tree(owner).kind == Node::Trait && tree(owner).other == meaning;
+            if is_own_trait {
                 return true;
             }
             let of = if tree(owner).kind == Node::Impl {
@@ -2439,7 +2491,8 @@ impl Body {
             } else {
                 0
             };
-            if of != 0 && type_(of).a == meaning {
+            let is_trait_of_impl = of != 0 && type_(of).a == meaning;
+            if is_trait_of_impl {
                 return true;
             }
         }
@@ -2536,7 +2589,7 @@ impl Body {
     }
 
     unsafe fn find_method(&self, t: u32, name: u32, module: u32) -> u32 {
-        if type_(t).is == Is::Variable && type_(t).b == ANY {
+        if is_unknown(t) {
             return 0;
         }
         METHOD_BORROW = 0;
@@ -2556,7 +2609,8 @@ impl Body {
             return found;
         }
         METHOD_BORROW = 0;
-        if type_(t).is == Is::Pointer && type_(t).a != 0 {
+        let is_mut_pointer = type_(t).is == Is::Pointer && type_(t).a != 0;
+        if is_mut_pointer {
             METHOD_CHANGE = type_of(Is::Pointer, 0, part(t, 0));
             found = self.find_method_of(METHOD_CHANGE, name, module);
         }
@@ -2694,7 +2748,9 @@ impl Body {
         let mut c = x.first;
         while c != 0 {
             // name @ ..
-            if tree(c).kind == Node::PatternName && tree(tree(c).first).kind == Node::PatternRest {
+            let is_named_rest =
+                tree(c).kind == Node::PatternName && tree(tree(c).first).kind == Node::PatternRest;
+            if is_named_rest {
                 self.pattern(c, rest, m);
             } else {
                 if tree(c).kind != Node::PatternRest {
@@ -2714,7 +2770,8 @@ impl Body {
             let v = new_tree(Node::ValuePath, x.start);
             tree(v).first = x.first;
             let f = self.path_value(v);
-            if type_(f).is == Is::FunctionItem && type_(f).b == 1 {
+            let is_constructor = type_(f).is == Is::FunctionItem && type_(f).b == 1;
+            if is_constructor {
                 fields = variant_fields(definition(type_(f).a).tree);
                 STRUCT_TYPE = constructor_type(type_(f).a, f);
             } else {
@@ -2822,7 +2879,8 @@ impl Body {
             }
             c = tree(c).next;
         }
-        if type_(k).is == Is::Variable && !has_rest {
+        let is_all_unknown = type_(k).is == Is::Variable && !has_rest;
+        if is_all_unknown {
             unify(k, new_arguments(count));
         }
         let own = known(k);
@@ -2925,7 +2983,8 @@ unsafe fn is_stable_for(m: u32, root: u32) -> bool {
     if is_in_crate {
         return true;
     }
-    if place == 0 || token(place + 1).value != K_FEATURE {
+    let is_always_stable = place == 0 || token(place + 1).value != K_FEATURE;
+    if is_always_stable {
         return true;
     }
     let name = text_value(token(place + 3).kind, token_text(token(place + 3)));
@@ -2995,7 +3054,8 @@ fn operator_trait(o: u32) -> usize {
     if o == op(b'>', b'>', 0) {
         return C_SHR;
     }
-    if o == op(b'=', b'=', 0) || o == op(b'!', b'=', 0) {
+    let is_equality = o == op(b'=', b'=', 0) || o == op(b'!', b'=', 0);
+    if is_equality {
         return C_PARTIAL_EQ;
     }
     return C_PARTIAL_ORD;
@@ -3061,7 +3121,8 @@ unsafe fn named_field(fields: u32, name: u32, place: u32) -> u32 {
         wanted = integer_value(name_text(name)).low as u32;
     }
     while f != 0 {
-        if name == 0 || is_place {
+        let is_place_wanted = name == 0 || is_place;
+        if is_place_wanted {
             if n == wanted {
                 return f;
             }
@@ -3090,7 +3151,8 @@ unsafe fn field_type(t: u32, name: u32, place: u32, module: u32) -> u32 {
         return 0;
     }
     let d = definition(x.a);
-    if d.kind != Def::Struct && d.kind != Def::Union {
+    let has_no_fields = d.kind != Def::Struct && d.kind != Def::Union;
+    if has_no_fields {
         return 0;
     }
     let f = named_field(child(d.tree, 3), name, place);
@@ -3157,7 +3219,8 @@ unsafe fn infer_function(f: u32, module: u32) {
 
 // Module of the names in a value, or 0
 unsafe fn module_inside(v: u32) -> u32 {
-    if tree(v).kind == Node::ValuePath || tree(v).kind == Node::MethodCall {
+    let has_module = tree(v).kind == Node::ValuePath || tree(v).kind == Node::MethodCall;
+    if has_module {
         return tree(v).other;
     }
     let mut c = tree(v).first;

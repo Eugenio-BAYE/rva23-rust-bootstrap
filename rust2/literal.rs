@@ -27,7 +27,8 @@ unsafe fn integer_value(text: &[u8]) -> Integer {
         suffix: 0,
     };
     let mut base: u64 = 10;
-    if text.len() > 2 && text[0] == b'0' {
+    let has_base = text.len() > 2 && text[0] == b'0';
+    if has_base {
         base = match text[1] {
             b'x' => 16,
             b'o' => 8,
@@ -178,7 +179,8 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
     let mut i = first + 1;
     while i < end {
         let c = text[i];
-        if c == b'\r' && text[i + 1] == b'\n' {
+        let is_windows_line = c == b'\r' && text[i + 1] == b'\n';
+        if is_windows_line {
             // The end of a line is always one byte
             i += 1;
         } else if is_raw || c != b'\\' {

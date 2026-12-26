@@ -737,7 +737,8 @@ impl Machine {
     }
 
     unsafe fn wide_test(&self, op: Op, is_signed: bool) {
-        if op == Op::Equal || op == Op::NotEqual {
+        let is_equality = op == Op::Equal || op == Op::NotEqual;
+        if is_equality {
             put_r(XOR, A0, A0, A2);
             put_r(XOR, A1, A1, A3);
             put_r(OR, A0, A0, A1);
@@ -843,7 +844,8 @@ impl Machine {
         if instruction.op == Op::Rem {
             return self.float_rest(instruction);
         }
-        if instruction.op == Op::MulAdd && size == 2 {
+        let is_small_multiply_add = instruction.op == Op::MulAdd && size == 2;
+        if is_small_multiply_add {
             return self.small_multiply_add(instruction);
         }
         self.read_float(A0, instruction.b, size);
@@ -989,10 +991,12 @@ impl Machine {
             self.convert_with_call(instruction, size, to);
             return;
         }
-        if from_float && to_float {
+        let is_float_to_float = from_float && to_float;
+        if is_float_to_float {
             self.read_float(A0, instruction.b, size);
             // From and to f32, except for f64
-            if size == 8 && to != 8 {
+            let is_from_double = size == 8 && to != 8;
+            if is_from_double {
                 put_r(
                     FLOAT_TO_FLOAT | if to == 2 { DOUBLE * 2 } else { 0 },
                     A0,
@@ -1000,10 +1004,12 @@ impl Machine {
                     1,
                 );
             }
-            if size != 8 && to == 8 {
+            let is_to_double = size != 8 && to == 8;
+            if is_to_double {
                 put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
             }
-            if size == 8 && to == 2 {
+            let is_double_to_small = size == 8 && to == 2;
+            if is_double_to_small {
                 self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(instruction.a));
             } else {
                 self.write_float(A0, instruction.a, to);
@@ -1128,12 +1134,14 @@ impl Machine {
         name[index + 2] = size_letter(result, to_float);
         name[index + 3] = if to_float { b'f' } else { b'i' };
         index += 4;
-        if from_float && to_float {
+        let has_two_floats = from_float && to_float;
+        if has_two_floats {
             name[index] = b'2';
             index += 1;
         }
         let at = round_up(result, given) as i64;
-        if given != size && from_float {
+        let needs_larger_float = given != size && from_float;
+        if needs_larger_float {
             self.read_float(A0, instruction.b, size);
             put_s(FLOAT_STORE | 2 << 12, A0, SP, at);
         } else if given != size {
@@ -1143,12 +1151,14 @@ impl Machine {
             self.copy_any(SP, at, SP, self.at(instruction.b), size);
         }
         self.call_symbol(&name[..index]);
-        if result != to && to_float {
+        let needs_smaller_float = result != to && to_float;
+        if needs_smaller_float {
             put_i(FLOAT_LOAD | 2 << 12, A0, SP, 0);
             self.write_float(A0, instruction.a, to);
             return;
         }
-        if !to_float && to < 8 {
+        let needs_limit = !to_float && to < 8;
+        if needs_limit {
             self.limit_code(to, is_signed);
         }
         self.copy_any(SP, self.at(instruction.a), SP, 0, to);
@@ -1268,7 +1278,8 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
         } else {
             0
         };
-        if c.op == Op::Call || c.op == Op::CallPointer {
+        let is_call = c.op == Op::Call || c.op == Op::CallPointer;
+        if is_call {
             let mut p = c.b as usize;
             one = (*PASSED.add(p)).size as u64;
             p += 1;
@@ -1320,7 +1331,8 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     while place < machine.jumps_count {
         let jump = &*JUMPS.add(place);
         let distance = *places.add(jump.to as usize) as i64 - jump.at as i64;
-        if distance >= LONGEST_JUMP || distance < -LONGEST_JUMP {
+        let is_too_far = distance >= LONGEST_JUMP || distance < -LONGEST_JUMP;
+        if is_too_far {
             stop(b"a function is too long");
         }
         *text_word(jump.at as usize) |= jump_bits(distance);

@@ -104,10 +104,19 @@ unsafe fn is_open(t: usize, c: u8) -> bool {
     return token(t).kind == Kind::Open && token(t).symbol == c;
 }
 
+// $name:kind
+unsafe fn is_named_part(t: usize) -> bool {
+    return is_symbol(t, b'$')
+        && token(t + 1).kind == Kind::Name
+        && is_symbol(t + 2, b':')
+        && token(t + 3).kind == Kind::Name;
+}
+
 unsafe fn compile_pattern(from: usize, to: usize) {
     let mut t = from;
     while t < to {
-        if is_symbol(t, b'$') && is_open(t + 1, b'(') {
+        let opens_repetition = is_symbol(t, b'$') && is_open(t + 1, b'(');
+        if opens_repetition {
             let close = token(t + 1).value as usize;
             let mut operator = close + 1;
             let start = add_location(Place::Repeat, 0, 0, 0);
@@ -120,11 +129,7 @@ unsafe fn compile_pattern(from: usize, to: usize) {
             location(start).other = end + 1;
             location(start).operator = token(operator).symbol;
             t = operator + 1;
-        } else if is_symbol(t, b'$')
-            && token(t + 1).kind == Kind::Name
-            && is_symbol(t + 2, b':')
-            && token(t + 3).kind == Kind::Name
-        {
+        } else if is_named_part(t) {
             add_location(Place::Part, 0, token(t + 1).value, token(t + 3).value);
             t += 4;
         } else {
@@ -160,7 +165,8 @@ unsafe fn add_rule(m: u32, last: u32, from: usize, to: usize, body: usize) -> u3
 unsafe fn compile_macro(m: u32) {
     let t = tree((*MACROS_.add(m as usize)).tree);
     let mut at = t.other as usize;
-    if t.kind == Node::Macro && is_open(at, b'(') {
+    let has_only_one_rule = t.kind == Node::Macro && is_open(at, b'(');
+    if has_only_one_rule {
         // macro name(pattern) { body }
         let close = token(at).value as usize;
         add_rule(m, 0, at + 1, close, close + 1);
@@ -186,7 +192,8 @@ unsafe fn compile_macro(m: u32) {
             last = add_rule(m, last, open + 1, close, body);
         }
         at = token(body).value as usize + 1;
-        if is_symbol(at, b';') || is_symbol(at, b',') {
+        let is_separator = is_symbol(at, b';') || is_symbol(at, b',');
+        if is_separator {
             at += 1;
         }
     }
@@ -245,7 +252,8 @@ unsafe fn add_thread_next(l: u32, event: u32) {
 unsafe fn same_token(a: usize, b: usize) -> bool {
     let x = token(a);
     let y = token(b);
-    if x.kind != y.kind || x.symbol != y.symbol {
+    let is_other_kind = x.kind != y.kind || x.symbol != y.symbol;
+    if is_other_kind {
         return false;
     }
     return match x.kind {
@@ -398,7 +406,8 @@ unsafe fn can_start_value(t: usize, part: u32, edition: u32) -> bool {
             && x.start != K_VIS
             && x.start != K_PAT
     } else {
-        if x.kind == Kind::Name && x.value == K_LET {
+        let is_let = x.kind == Kind::Name && x.value == K_LET;
+        if is_let {
             return false;
         }
         let is_new =
@@ -429,7 +438,8 @@ unsafe fn part_end(t: usize, part: u32, edition: u32) -> usize {
             t + token_size(t)
         };
     }
-    if part == K_IDENT || part == K_LIFETIME {
+    let is_always_one_token = part == K_IDENT || part == K_LIFETIME;
+    if is_always_one_token {
         return t + 1;
     }
     let mut parser = new_parser(t, edition);
@@ -486,7 +496,8 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
             let location_info = location(location_number);
             match location_info.place {
                 Place::Token => {
-                    if t < to && same_token(location_info.token as usize, t) {
+                    let is_same_as_call = t < to && same_token(location_info.token as usize, t);
+                    if is_same_as_call {
                         add_thread_next(location_number + 1, event);
                     }
                 }
@@ -506,8 +517,11 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
                 Place::Again => {
                     let start = location(location_info.other);
                     add_thread(start.other, add_event(event, location_number, 0, 0));
-                    if location_info.token != 0 {
-                        if t < to && same_token(location_info.token as usize, t) {
+                    let has_separator = location_info.token != 0;
+                    let is_separator_found =
+                        has_separator && t < to && same_token(location_info.token as usize, t);
+                    if has_separator {
+                        if is_separator_found {
                             add_thread_next(location_info.other + 1, event);
                         }
                     } else if start.operator != b'?' {
@@ -524,10 +538,11 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
         if t == to {
             return finished;
         }
-        if waiting == 0 && THREADS_NEXT_COUNT == 0 {
+        let has_no_match = waiting == 0 && THREADS_NEXT_COUNT == 0;
+        if has_no_match {
             return 0;
         }
-        let is_only_one = waiting > 0 && THREADS_NEXT_COUNT == 0 && waiting == 1;
+        let is_only_one = waiting == 1 && THREADS_NEXT_COUNT == 0;
         if is_only_one {
             let end = part_end(t, location(part).other, edition);
             THREADS_COUNT = 0;
@@ -594,6 +609,19 @@ unsafe fn add_found(l: u32, is_list: bool, start: u32, end: u32) -> u32 {
     return f;
 }
 
+// Start or end of a repetition, for a part that is inside
+unsafe fn read_repeat(part_number: u32, is_start: bool, has_turn: bool) {
+    let part = location(part_number);
+    if !is_start {
+        part.current = found(part.current).parent;
+        return;
+    }
+    let list = add_found(part_number, true, 0, 0);
+    if has_turn {
+        part.current = list;
+    }
+}
+
 // From the events to what each part found
 unsafe fn read_events(rule: u32, last: u32) {
     FOUNDS_COUNT = 0;
@@ -636,14 +664,7 @@ unsafe fn read_events(rule: u32, last: u32) {
         let end = location(part_number).other;
         while part_number < end {
             if location(part_number).place == Place::Part {
-                if is_start {
-                    let list = add_found(part_number, true, 0, 0);
-                    if event_info.start == 1 {
-                        location(part_number).current = list;
-                    }
-                } else {
-                    location(part_number).current = found(location(part_number).current).parent;
-                }
+                read_repeat(part_number, is_start, event_info.start == 1);
             }
             part_number += 1;
         }
@@ -696,7 +717,8 @@ impl Copier {
     unsafe fn find(&self, name: u32) -> u32 {
         let mut l = (*RULES.add(self.rule as usize)).first;
         while location(l).place != Place::Finish {
-            if location(l).place == Place::Part && location(l).name == name {
+            let is_found = location(l).place == Place::Part && location(l).name == name;
+            if is_found {
                 return l;
             }
             l += 1;
@@ -802,7 +824,8 @@ impl Copier {
         if word == K_IGNORE {
             return;
         }
-        if word == K_INDEX || word == K_LEN {
+        let is_level = word == K_INDEX || word == K_LEN;
+        if is_level {
             // The number is how many levels to go outside
             let mut level = self.level - 1;
             if first < end {
@@ -944,7 +967,8 @@ impl Copier {
         }
         let mut n: u32 = 0;
         while n < count {
-            if n > 0 && with_separator {
+            let needs_separator = n > 0 && with_separator;
+            if needs_separator {
                 self.copy(separator, operator);
             }
             self.turns[level] = n;

@@ -180,7 +180,8 @@ unsafe fn program_command(command: &[u8], program: *mut u8) -> bool {
         || same_text(command, b"values")
         || same_text(command, b"names")
         || same_text(command, b"run");
-    if !has_output && !same_text(command, b"resolve") {
+    let is_other_command = !has_output && !same_text(command, b"resolve");
+    if is_other_command {
         return false;
     }
     load_program(program, true);
@@ -230,7 +231,8 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         return 0;
     }
     let with_shape = same_text(command, b"shape");
-    if with_shape || same_text(command, b"tree") {
+    let is_tree_command = with_shape || same_text(command, b"tree");
+    if is_tree_command {
         let edition = edition_number(argument(argv, 2));
         let mut i: usize = 3;
         while i < argc as usize {
@@ -241,7 +243,8 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         return 0;
     }
     let with_hash = same_text(command, b"hash");
-    if !with_hash && !same_text(command, b"tokens") {
+    let is_unknown = !with_hash && !same_text(command, b"tokens");
+    if is_unknown {
         stop(b"unknown command");
     }
     let mut i: usize = 2;

@@ -170,13 +170,13 @@ unsafe fn use_variable(variable: u32, mode: u32) {
         }
         add_capture(closure, variable, own, steps, count);
         // The copy that the closure inside takes only reads the variable
-        if own == BY_COPY
+        let only_reads = own == BY_COPY
             && is_copy(place_type(
                 *VARIABLE_TYPES.add(variable as usize),
                 steps,
                 count,
-            ))
-        {
+            ));
+        if only_reads {
             own = BY_REFERENCE;
         }
     }
@@ -305,9 +305,7 @@ unsafe fn field_step(t: u32, v: u32) -> u32 {
     if x.is == Is::Tuple {
         return tuple_field_number(v);
     }
-    let cannot_be_split = x.is != Is::Named
-        || definition(x.a).kind != Def::Struct
-        || repr_of(type_tree(t)).packed != 0;
+    let cannot_be_split = !is_named(x, Def::Struct) || repr_of(type_tree(t)).packed != 0;
     if cannot_be_split {
         return STEP_END;
     }
@@ -348,7 +346,7 @@ unsafe fn use_place(v: u32, mode: u32) {
         }
         Node::ValuePath => {
             let p = tree(x.first);
-            if p.kind == Node::Path && p.value == MEANS_VARIABLE {
+            if is_variable_path(p) {
                 use_variable(p.other, mode);
             }
         }
@@ -377,7 +375,7 @@ unsafe fn use_new(v: u32, mode: u32) {
 unsafe fn use_deref(v: u32, t: u32, count: u32, mode: u32) {
     let x = type_(t);
     let is_pointer = x.is == Is::Reference || x.is == Is::Pointer;
-    let is_function_call = !is_pointer && !(x.is == Is::Named && is_box_type(x.a));
+    let is_function_call = !is_pointer && !(is_box(x));
     if is_function_call {
         // A function gives the reference
         use_other(v, count, if mode == BY_COPY { BY_REFERENCE } else { mode });
@@ -432,9 +430,7 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
         && *BORROW.add(v as usize) == 0
         && *CHANGE.add(v as usize) == 0
         && is_place(v);
-    let is_struct = type_(t).is == Is::Named
-        && definition(type_(t).a).kind == Def::Struct
-        && repr_of(type_tree(t)).packed == 0;
+    let is_struct = is_named(type_(t), Def::Struct) && repr_of(type_tree(t)).packed == 0;
     if can_split && node.kind == Node::PatternAny {
         return;
     }
@@ -463,7 +459,8 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
     let mut index: u32 = 0;
     let mut current = first;
     while current != 0 {
-        if is_list && tree(current).kind == Node::PatternRest {
+        let skips_fields = is_list && tree(current).kind == Node::PatternRest;
+        if skips_fields {
             index = total - (count - index);
         } else if is_list || tree(current).kind == Node::PatternField {
             if INNER_COUNT == STEPS_MAX {
@@ -548,17 +545,11 @@ unsafe fn use_value(v: u32) {
     if has_no_value {
         return;
     }
-    if *BORROW.add(v as usize) != 0 || *DEREFS.add(v as usize) != 0 {
-        use_new(
-            v,
-            if *BORROW.add(v as usize) == 0
-                && is_copy(type_after(v, *DEREFS.add(v as usize) as u32))
-            {
-                BY_REFERENCE
-            } else {
-                BY_COPY
-            },
-        );
+    let is_used_by_reference = *BORROW.add(v as usize) != 0 || *DEREFS.add(v as usize) != 0;
+    if is_used_by_reference {
+        let can_be_read =
+            *BORROW.add(v as usize) == 0 && is_copy(type_after(v, *DEREFS.add(v as usize) as u32));
+        use_new(v, if can_be_read { BY_REFERENCE } else { BY_COPY });
         return;
     }
     use_plain_value(v);
@@ -682,7 +673,8 @@ unsafe fn use_call(v: u32) {
     // The trait of the call is not known here: a closure can change its variables
     let t = known(*TREE_TYPES.add(x.first as usize));
     let is = type_(t).is;
-    if is == Is::FunctionItem || is == Is::FunctionPointer {
+    let is_plain_function = is == Is::FunctionItem || is == Is::FunctionPointer;
+    if is_plain_function {
         use_value(x.first);
     } else {
         use_new(x.first, call_mode(t));

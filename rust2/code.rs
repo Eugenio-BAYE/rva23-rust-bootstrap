@@ -265,7 +265,8 @@ unsafe fn init_code() {
 }
 
 unsafe fn copy_bytes(to: *mut u8, from: *mut u8, size: u64) {
-    if size == 8 && (to as u64 | from as u64) & 7 == 0 {
+    let is_aligned_word = size == 8 && (to as u64 | from as u64) & 7 == 0;
+    if is_aligned_word {
         *(to as *mut u64) = *(from as *mut u64);
         return;
     }
@@ -369,7 +370,8 @@ unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool
             if size < 8 {
                 return with_sign(product, size) != product;
             }
-            if signed_left == 0 || signed_right == 0 {
+            let has_zero = signed_left == 0 || signed_right == 0;
+            if has_zero {
                 return false;
             }
             if signed_left == -1 {
@@ -673,7 +675,8 @@ unsafe fn convert_step(c: &Code, frame: *mut u8) {
     let a = frame.add(c.a as usize);
     let b = frame.add(c.b as usize);
     let is_signed = c.flag & WITH_SIGN != 0;
-    if c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0 {
+    let is_with_float = c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0;
+    if is_with_float {
         float_convert(c, a, b);
         return;
     }
@@ -690,7 +693,8 @@ unsafe fn convert_step(c: &Code, frame: *mut u8) {
             if size == 16 {
                 read_number(b.add(8), 8)
             } else {
-                if is_signed && (n as i64) < 0 {
+                let is_below_zero = is_signed && (n as i64) < 0;
+                if is_below_zero {
                     !0
                 } else {
                     0
@@ -884,7 +888,8 @@ unsafe fn instance_name<'a>(n: u32) -> &'a [u8] {
     if i.kind == DROP {
         return b"drop";
     }
-    if i.kind == SHIM || i.kind == POINTER_SHIM {
+    let is_shim = i.kind == SHIM || i.kind == POINTER_SHIM;
+    if is_shim {
         return b"shim";
     }
     return if i.kind == CLOSURE {

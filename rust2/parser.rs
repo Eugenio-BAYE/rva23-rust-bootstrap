@@ -36,7 +36,8 @@ unsafe fn operator_of(t: *mut Token) -> u32 {
     if is_shift {
         return op(a, b, if c == b'=' { c } else { 0 });
     }
-    if a == b'.' && b == b'.' {
+    let is_range = a == b'.' && b == b'.';
+    if is_range {
         return op(a, b, if c == b'=' || c == b'.' { c } else { 0 });
     }
     let is_double = a == b && (a == b'&' || a == b'|' || a == b':');
@@ -206,6 +207,12 @@ impl Parser {
         self.fail(b"operator expected");
     }
 
+    // Number of the name at a place, or 0 if it is not a name
+    unsafe fn word_at(&self, n: usize) -> u32 {
+        let t = self.token(n);
+        return if t.kind == Kind::Name { t.value } else { 0 };
+    }
+
     unsafe fn is_word_at(&self, n: usize, word: u32) -> bool {
         return self.token(n).kind == Kind::Name && self.token(n).value == word;
     }
@@ -357,7 +364,8 @@ impl Parser {
         let is_type = is_part(self.token(0), K_TY);
         self.next();
         let inside = if is_type { self.type_() } else { self.value() };
-        if self.token(0).kind != Kind::Close || self.token(0).symbol != 0 {
+        let is_not_finished = self.token(0).kind != Kind::Close || self.token(0).symbol != 0;
+        if is_not_finished {
             self.fail(b"end of the part of a macro expected");
         }
         self.next();
@@ -547,7 +555,8 @@ impl Parser {
     }
 
     unsafe fn generic_argument(&mut self) -> u32 {
-        if self.token(0).kind == Kind::Lifetime && !self.is_at(1, b'+') {
+        let is_lifetime = self.token(0).kind == Kind::Lifetime && !self.is_at(1, b'+');
+        if is_lifetime {
             return self.lifetime();
         }
         if self.starts_constant() {
@@ -556,11 +565,13 @@ impl Parser {
         let start = self.token(0).start;
         let t = self.type_();
         let is_equal = self.operator() == op(b'=', 0, 0);
-        if !is_equal && self.operator() != op(b':', 0, 0) {
+        let is_only_type = !is_equal && self.operator() != op(b':', 0, 0);
+        if is_only_type {
             return t;
         }
         // It was not a type, but the name of a type of a trait
-        if tree(t).kind != Node::TypePath || tree(tree(t).first).kind != Node::Path {
+        let has_no_name = tree(t).kind != Node::TypePath || tree(tree(t).first).kind != Node::Path;
+        if has_no_name {
             self.fail(b"\",\" expected");
         }
         let s = tree(tree(t).first).first;
@@ -654,7 +665,8 @@ impl Parser {
 
     unsafe fn is_function_type(&self) -> bool {
         let mut n: usize = 0;
-        if self.is_word_at(n, K_UNSAFE) || self.is_word_at(n, K_SAFE) {
+        let has_safety_word = self.is_word_at(n, K_UNSAFE) || self.is_word_at(n, K_SAFE);
+        if has_safety_word {
             n += 1;
         }
         if self.is_word_at(n, K_EXTERN) {
@@ -677,7 +689,8 @@ impl Parser {
         if self.is(b'(') {
             return self.tuple_type(t);
         }
-        if is_part(self.token(0), K_TY) && !self.is_part_of_path() {
+        let is_macro_part = is_part(self.token(0), K_TY) && !self.is_part_of_path();
+        if is_macro_part {
             return self.part();
         }
         if self.accept(b'!') {
@@ -859,7 +872,8 @@ impl Parser {
     // Bounds and generics
 
     unsafe fn starts_bound(&self) -> bool {
-        if self.token(0).kind == Kind::Lifetime || self.starts_path() {
+        let can_be_bound = self.token(0).kind == Kind::Lifetime || self.starts_path();
+        if can_be_bound {
             return true;
         }
         if self.is(b'[') {
@@ -1022,17 +1036,20 @@ impl Parser {
         return self.close(list);
     }
 
+    unsafe fn ends_where(&self) -> bool {
+        return self.is(b'{')
+            || self.is(b';')
+            || self.operator() == op(b'=', 0, 0)
+            || self.token(0).kind == Kind::End;
+    }
+
     unsafe fn where_clause(&mut self) -> u32 {
         if !self.is_word(K_WHERE) {
             return self.nothing();
         }
         let list = self.open(Node::Where);
         self.next();
-        while !self.is(b'{')
-            && !self.is(b';')
-            && self.operator() != op(b'=', 0, 0)
-            && self.token(0).kind != Kind::End
-        {
+        while !self.ends_where() {
             let attributes = self.attributes(false);
             let p = self.open(Node::Predicate);
             tree(p).attributes = attributes;

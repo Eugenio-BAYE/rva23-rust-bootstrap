@@ -73,10 +73,14 @@ fn derive_path(name: u32) -> &'static [u8] {
 impl Derive {
     // T::Item: Clone is also needed, if a field has this type
     unsafe fn emit_field_bounds(&self, t: u32) {
-        if tree(t).kind == Node::TypePath && tree(tree(t).first).kind == Node::Path {
+        let is_plain_path =
+            tree(t).kind == Node::TypePath && tree(tree(t).first).kind == Node::Path;
+        if is_plain_path {
             let path = tree(t).first;
             let first = tree(path).first;
-            if tree(first).next != 0 && self.is_parameter(tree(first).value) {
+            let starts_with_parameter =
+                tree(first).next != 0 && self.is_parameter(tree(first).value);
+            if starts_with_parameter {
                 emit_tree(t);
                 emit(b":");
                 emit(derive_path(self.name));
@@ -94,7 +98,8 @@ impl Derive {
     unsafe fn is_parameter(&self, name: u32) -> bool {
         let mut p = tree(child(self.item, 1)).first;
         while p != 0 {
-            if tree(p).kind == Node::TypeParameter && tree(p).value == name {
+            let is_found = tree(p).kind == Node::TypeParameter && tree(p).value == name;
+            if is_found {
                 return true;
             }
             p = tree(p).next;
@@ -120,7 +125,8 @@ impl Derive {
                     tree(parameter).token_end as usize
                 },
             );
-            if kind == Node::TypeParameter && with_bounds {
+            let is_type_with_bounds = kind == Node::TypeParameter && with_bounds;
+            if is_type_with_bounds {
                 emit(if tree(tree(parameter).first).kind == Node::Nothing {
                     b":"
                 } else {
@@ -520,7 +526,8 @@ unsafe fn is_packed(item: u32) -> bool {
     }
     let mut t = open;
     while t < token(open).value as usize {
-        if token(t).value == K_PACKED && token(t).kind == Kind::Name {
+        let is_packed_word = token(t).value == K_PACKED && token(t).kind == Kind::Name;
+        if is_packed_word {
             return true;
         }
         t += 1;
@@ -532,14 +539,16 @@ unsafe fn expand_derives(item: u32, module: u32) {
     let mut a = tree(item).attributes;
     while a != 0 {
         let word = meta_name(a);
-        if word == K_DERIVE || word == K_DERIVE_CONST {
+        let is_derive = word == K_DERIVE || word == K_DERIVE_CONST;
+        if is_derive {
             let open = tree(a).other as usize + 1;
             let end = token(open).value as usize;
             let mut t = open + 1;
             while t < end {
                 // The last name of the path
                 let is_last = t + 1 == end || is_symbol(t + 1, b',');
-                if token(t).kind == Kind::Name && is_last {
+                let is_derived_name = token(t).kind == Kind::Name && is_last;
+                if is_derived_name {
                     let name = token(t).value;
                     if derive_path(name).len() == 0 {
                         write(2, name_text(name));

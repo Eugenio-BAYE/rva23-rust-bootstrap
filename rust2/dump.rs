@@ -246,7 +246,8 @@ unsafe fn put_shape(t: u32, depth: u32) {
             };
         }
     }
-    if node.kind == Node::Segment && node.value == K_DOLLAR_CRATE {
+    let is_crate_name = node.kind == Node::Segment && node.value == K_DOLLAR_CRATE;
+    if is_crate_name {
         let owner = token(node.token as usize).end;
         node.value = if owner == CRATES_COUNT {
             K_CRATE
@@ -261,7 +262,8 @@ unsafe fn put_shape(t: u32, depth: u32) {
     if is_derived_impl {
         return;
     }
-    if node.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 {
+    let is_derived = node.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0;
+    if is_derived {
         return;
     }
     let is_added_by_compiler = node.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
@@ -271,11 +273,17 @@ unsafe fn put_shape(t: u32, depth: u32) {
     }
     let is_statement = node.kind == Node::StatementValue || node.kind == Node::StatementSemicolon;
     let is_assembly = is_statement && is_assembly_call(node.first);
-    if !is_silent(node.kind) && !is_assembly {
+    let is_written = !is_silent(node.kind) && !is_assembly;
+    if is_written {
         put_number(depth as u64);
         put(b" ");
         put_number(node.kind as u64);
         put(b" ");
+        let has_name = node.value != 0
+            && node.value <= NAMES_COUNT
+            && node.kind != Node::TupleField
+            && node.kind != Node::QualifiedPath
+            && !has_operator(node.kind);
         if node.kind == Node::Literal {
             let label = token(node.value as usize);
             if label.kind == Kind::Integer {
@@ -291,12 +299,7 @@ unsafe fn put_shape(t: u32, depth: u32) {
             } else {
                 put(token_text(label));
             }
-        } else if node.value != 0
-            && node.value <= NAMES_COUNT
-            && node.kind != Node::TupleField
-            && node.kind != Node::QualifiedPath
-            && !has_operator(node.kind)
-        {
+        } else if has_name {
             put(name_text(node.value));
         } else if node.kind != Node::TupleField {
             put_number(node.value as u64);
@@ -321,7 +324,8 @@ unsafe fn put_shape(t: u32, depth: u32) {
 unsafe fn put_text(text: &[u8]) {
     let mut i: usize = 0;
     while i < text.len() {
-        if text[i] != b'\n' && text[i] != b' ' {
+        let is_visible_byte = text[i] != b'\n' && text[i] != b' ';
+        if is_visible_byte {
             put_byte(text[i]);
         }
         i += 1;
@@ -593,7 +597,8 @@ fn is_pattern(kind: Node) -> bool {
 // Types of the values and of the patterns inside a tree
 unsafe fn put_value_types(t: u32) {
     // The function that a method call uses is at its name
-    if tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0 {
+    let is_method_found = tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0;
+    if is_method_found {
         let step = child(t, 1);
         let name = token(tree(step).token as usize);
         if name.file != 0 {
@@ -606,7 +611,8 @@ unsafe fn put_value_types(t: u32) {
         }
     }
     let kind = tree(t).kind;
-    if is_item(kind) || kind == Node::Nothing {
+    let has_no_type = is_item(kind) || kind == Node::Nothing;
+    if has_no_type {
         return;
     }
     let found = *TREE_TYPES.add(t as usize);
@@ -614,7 +620,8 @@ unsafe fn put_value_types(t: u32) {
     if has_type {
         put_typed(t, known_all(normal(known_all(found))));
         // After each change
-        if *DEREFS.add(t as usize) != 0 && !is_pattern(kind) {
+        let has_deref = *DEREFS.add(t as usize) != 0 && !is_pattern(kind);
+        if has_deref {
             let mut inside = known_all(normal(known_all(found)));
             let mut i = *DEREFS.add(t as usize);
             while i > 0 {
@@ -623,7 +630,8 @@ unsafe fn put_value_types(t: u32) {
                 i -= 1;
             }
         }
-        if *BORROW.add(t as usize) != 0 && !is_pattern(kind) {
+        let has_borrow = *BORROW.add(t as usize) != 0 && !is_pattern(kind);
+        if has_borrow {
             put_typed(t, known_all(normal(known_all(*BORROW.add(t as usize)))));
         }
         if *CHANGE.add(t as usize) != 0 {

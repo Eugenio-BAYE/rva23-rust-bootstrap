@@ -135,7 +135,8 @@ unsafe fn smallest(a: u32, b: u32) -> u32 {
     if a == 0 {
         return b;
     }
-    if b == 0 || is_inside(a, b) {
+    let is_first_smaller = b == 0 || is_inside(a, b);
+    if is_first_smaller {
         return a;
     }
     return b;
@@ -154,7 +155,8 @@ unsafe fn bind(
     let old = find_binding(module, space, name);
     if old != 0 {
         let binding_info = &mut *BINDINGS.add(old as usize);
-        if is_star && !binding_info.is_star {
+        let is_hidden = is_star && !binding_info.is_star;
+        if is_hidden {
             return false;
         }
         let is_hidden_by_other =
@@ -162,11 +164,12 @@ unsafe fn bind(
         if is_hidden_by_other {
             return false;
         }
-        if binding_info.definition == meaning && binding_info.is_star == is_star {
+        let is_same_meaning = binding_info.definition == meaning && binding_info.is_star == is_star;
+        if is_same_meaning {
             // The same thing by two ways: the largest visibility
-            if binding_info.visibility == visibility
-                || smallest(binding_info.visibility, visibility) == visibility
-            {
+            let is_large_enough = binding_info.visibility == visibility
+                || smallest(binding_info.visibility, visibility) == visibility;
+            if is_large_enough {
                 return false;
             }
             binding_info.visibility = visibility;
@@ -303,7 +306,8 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
                 (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
             if is_macro_of_core {
                 let binding = find_binding(crate_(crate_number).root, MACROS, name);
-                if binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0 {
+                let is_exported = binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0;
+                if is_exported {
                     return (*BINDINGS.add(binding as usize)).definition;
                 }
             }
@@ -441,14 +445,16 @@ static mut IMPORTS_DONE: u32 = 0;
 
 unsafe fn resolve_star(n: u32, i: &Import) -> bool {
     let d = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-    if d == 0 || d == i.module {
+    let has_nothing_new = d == 0 || d == i.module;
+    if has_nothing_new {
         return false;
     }
     let mut changed = false;
     let mut b = *INSIDE.add(d as usize);
     while b != 0 {
         let x = &*BINDINGS.add(b as usize);
-        if x.name != K__ && is_visible(x.visibility, i.module) {
+        let can_be_imported = x.name != K__ && is_visible(x.visibility, i.module);
+        if can_be_imported {
             if bind(
                 i.module,
                 x.space,
@@ -493,7 +499,8 @@ unsafe fn resolve_import(n: u32) -> bool {
             let is_other = old != 0
                 && !(*BINDINGS.add(old as usize)).is_star
                 && (*BINDINGS.add(old as usize)).import != n;
-            if !is_other && bind(i.module, space, i.name, d, i.visibility, n, false) {
+            let is_new = !is_other && bind(i.module, space, i.name, d, i.visibility, n, false);
+            if is_new {
                 changed = true;
             }
         }

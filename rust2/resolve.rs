@@ -105,8 +105,50 @@ unsafe fn is_path_to(path: &Tree, kind: Def) -> bool {
         && definition(path.other).kind == kind;
 }
 
+unsafe fn is_variable_path(path: &Tree) -> bool {
+    return path.kind == Node::Path && path.value == MEANS_VARIABLE;
+}
+
 unsafe fn is_parameter_path(path: &Tree) -> bool {
     return path.kind == Node::Path && path.value == MEANS_PARAMETER && path.rest == 0;
+}
+
+unsafe fn is_format_align(c: u8) -> bool {
+    return c == b'<' || c == b'^' || c == b'>';
+}
+
+// Size in bytes of the character that starts with c
+fn character_size(c: u8) -> usize {
+    return if c >= 0xF0 {
+        4
+    } else if c >= 0xE0 {
+        3
+    } else if c >= 0xC0 {
+        2
+    } else {
+        1
+    };
+}
+
+// In {name:*<+#0width$}, the place after *<+#0
+unsafe fn skip_format_flags(text: &[u8], from: usize) -> usize {
+    let mut i = from;
+    // The character before < ^ > fills the empty places
+    let size = character_size(text[i]);
+    if is_format_align(text[i + size]) {
+        i += size;
+    }
+    while is_format_align(text[i]) || text[i] == b'+' || text[i] == b'-' || text[i] == b'#' {
+        i += 1;
+    }
+    // 0width$ is 0 and the variable width
+    let is_zero_fill = text[i] == b'0' && text[i + 1] != b'$';
+    return if is_zero_fill { i + 1 } else { i };
+}
+
+// If names can be directly inside, like in Enum::Variant
+fn has_names(kind: Def) -> bool {
+    return kind == Def::Module || kind == Def::Enum || kind == Def::Trait;
 }
 
 impl Resolver {
@@ -215,9 +257,9 @@ impl Resolver {
             } else {
                 tree(tree(first).next).value
             };
-            if rest == 0
-                || find_binding(meaning, if rest == 1 { space } else { TYPES }, second) == 0
-            {
+            let is_only_primitive = rest == 0
+                || find_binding(meaning, if rest == 1 { space } else { TYPES }, second) == 0;
+            if is_only_primitive {
                 meaning = PRIMITIVES[(name - K_BOOL) as usize];
             }
         }
@@ -227,7 +269,7 @@ impl Resolver {
             let kind = definition(meaning).kind;
             if word == K_SUPER {
                 meaning = real_module(definition(real_module(meaning)).parent);
-            } else if kind == Def::Module || kind == Def::Enum || kind == Def::Trait {
+            } else if has_names(kind) {
                 let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
                 if binding == 0 {
                     if kind == Def::Module {
@@ -285,7 +327,8 @@ impl Resolver {
             let after_space = if rest == 1 { space } else { TYPES };
             let after_name = if rest == 0 { 0 } else { tree(after).value };
             let binding = find_binding(tree(path).other, after_space, after_name);
-            if tree(path).value == MEANS_DEFINITION && binding != 0 {
+            let is_after_found = tree(path).value == MEANS_DEFINITION && binding != 0;
+            if is_after_found {
                 tree(path).other = (*BINDINGS.add(binding as usize)).definition;
                 rest -= 1;
             }
@@ -349,7 +392,9 @@ impl Resolver {
         let x = tree(p);
         let inside = x.first;
         let name = x.value;
-        if x.flags & (FLAG_MUT | FLAG_REF) == 0 && tree(inside).kind == Node::Nothing {
+        let can_be_constant =
+            x.flags & (FLAG_MUT | FLAG_REF) == 0 && tree(inside).kind == Node::Nothing;
+        if can_be_constant {
             let d = self.find_constant(name, x.token);
             if d != 0 {
                 let path = tree_from(Node::Path, p);
@@ -387,7 +432,8 @@ impl Resolver {
     unsafe fn find_constant(&self, name: u32, t: u32) -> u32 {
         let r = self.find_rib(name, t, VALUES);
         let mut d: u32 = 0;
-        if r != 0 && (*RIBS.add(r - 1)).kind == RibKind::Block {
+        let is_in_block = r != 0 && (*RIBS.add(r - 1)).kind == RibKind::Block;
+        if is_in_block {
             d = (*BINDINGS.add(find_binding((*RIBS.add(r - 1)).tree, VALUES, name) as usize))
                 .definition;
         } else {
@@ -400,7 +446,8 @@ impl Resolver {
             return 0;
         }
         let x = definition(d);
-        if x.kind == Def::Constant || x.kind == Def::Static {
+        let is_constant = x.kind == Def::Constant || x.kind == Def::Static;
+        if is_constant {
             return d;
         }
         if x.kind != Def::Constructor {
@@ -496,7 +543,8 @@ impl Resolver {
     }
 
     unsafe fn item_children(&mut self, i: u32) {
-        if tree(i).kind == Node::Constant || tree(i).kind == Node::Static {
+        let is_constant_item = tree(i).kind == Node::Constant || tree(i).kind == Node::Static;
+        if is_constant_item {
             tree(i).other = self.module;
         }
         let mut c = tree(i).first;
@@ -673,36 +721,7 @@ impl Resolver {
                 }
                 is_first = false;
                 if text[i] == b':' {
-                    i += 1;
-                    // The character before < ^ > fills the empty places
-                    let size: usize = if text[i] >= 0xF0 {
-                        4
-                    } else if text[i] >= 0xE0 {
-                        3
-                    } else if text[i] >= 0xC0 {
-                        2
-                    } else {
-                        1
-                    };
-                    let is_align_with_fill =
-                        text[i + size] == b'<' || text[i + size] == b'^' || text[i + size] == b'>';
-                    if is_align_with_fill {
-                        i += size;
-                    }
-                    while i < text.len()
-                        && (text[i] == b'<'
-                            || text[i] == b'^'
-                            || text[i] == b'>'
-                            || text[i] == b'+'
-                            || text[i] == b'-'
-                            || text[i] == b'#')
-                    {
-                        i += 1;
-                    }
-                    // 0width$ is 0 and the variable width
-                    if text[i] == b'0' && text[i + 1] != b'$' {
-                        i += 1;
-                    }
+                    i = skip_format_flags(text, i + 1);
                 } else if text[i] != b'}' && i == start {
                     i += 1;
                 } else if text[i] == b'$' {
@@ -716,7 +735,8 @@ impl Resolver {
     unsafe fn capture(&mut self, t: u32, name: u32, place: u32) {
         let mut a = tree(t).first;
         while a != 0 {
-            if tree(a).kind == Node::StructField && tree(a).value == name {
+            let is_captured = tree(a).kind == Node::StructField && tree(a).value == name;
+            if is_captured {
                 return;
             }
             a = tree(a).next;

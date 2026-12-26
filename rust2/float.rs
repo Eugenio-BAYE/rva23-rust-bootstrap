@@ -222,10 +222,12 @@ fn spread(r: &Real) -> Real {
 
 // The numbers have 113 bits at most
 fn real_add(left: &Real, right: &Real) -> Real {
-    if left.class == Class::NotNumber || right.class == Class::NotNumber {
+    let has_no_number = left.class == Class::NotNumber || right.class == Class::NotNumber;
+    if has_no_number {
         return special(Class::NotNumber, false);
     }
-    if left.class == Class::Infinite || right.class == Class::Infinite {
+    let has_infinite = left.class == Class::Infinite || right.class == Class::Infinite;
+    if has_infinite {
         let is_wrong = left.class == right.class && left.is_negative != right.is_negative;
         return special(
             if is_wrong {
@@ -240,7 +242,8 @@ fn real_add(left: &Real, right: &Real) -> Real {
             },
         );
     }
-    if left.class == Class::Zero && right.class == Class::Zero {
+    let are_both_zero = left.class == Class::Zero && right.class == Class::Zero;
+    if are_both_zero {
         return special(Class::Zero, left.is_negative && right.is_negative);
     }
     if left.class == Class::Zero {
@@ -276,7 +279,8 @@ fn real_add(left: &Real, right: &Real) -> Real {
         Wide { low: 0, high: 0 }
     };
     // The last bit says that something was lost
-    if back.low != small.number.low || back.high != small.number.high {
+    let lost_bits = back.low != small.number.low || back.high != small.number.high;
+    if lost_bits {
         other.low |= 1;
     }
     if left.is_negative == right.is_negative {
@@ -305,10 +309,12 @@ fn real_add(left: &Real, right: &Real) -> Real {
 // The numbers have 64 bits at most
 fn real_multiply(a: &Real, b: &Real) -> Real {
     let is_negative = a.is_negative != b.is_negative;
-    if a.class == Class::NotNumber || b.class == Class::NotNumber {
+    let has_no_number = a.class == Class::NotNumber || b.class == Class::NotNumber;
+    if has_no_number {
         return special(Class::NotNumber, false);
     }
-    if a.class == Class::Infinite || b.class == Class::Infinite {
+    let has_infinite = a.class == Class::Infinite || b.class == Class::Infinite;
+    if has_infinite {
         let is_wrong = a.class == Class::Zero || b.class == Class::Zero;
         return special(
             if is_wrong {
@@ -319,7 +325,8 @@ fn real_multiply(a: &Real, b: &Real) -> Real {
             is_negative,
         );
     }
-    if a.class == Class::Zero || b.class == Class::Zero {
+    let has_zero = a.class == Class::Zero || b.class == Class::Zero;
+    if has_zero {
         return special(Class::Zero, is_negative);
     }
     return new_real(
@@ -338,10 +345,12 @@ fn real_divide(a: &Real, b: &Real) -> Real {
     if has_no_result {
         return special(Class::NotNumber, false);
     }
-    if a.class == Class::Infinite || b.class == Class::Zero {
+    let is_result_infinite = a.class == Class::Infinite || b.class == Class::Zero;
+    if is_result_infinite {
         return special(Class::Infinite, is_negative);
     }
-    if a.class == Class::Zero || b.class == Class::Infinite {
+    let is_result_zero = a.class == Class::Zero || b.class == Class::Infinite;
+    if is_result_zero {
         return special(Class::Zero, is_negative);
     }
     let x = spread(a);
@@ -394,7 +403,8 @@ fn real_root(a: &Real) -> Real {
     if a.class == Class::Zero {
         return special(Class::Zero, a.is_negative);
     }
-    if a.class == Class::NotNumber || a.is_negative {
+    let has_no_root = a.class == Class::NotNumber || a.is_negative;
+    if has_no_root {
         return special(Class::NotNumber, false);
     }
     if a.class == Class::Infinite {
@@ -440,7 +450,8 @@ const TO_NEAREST: u32 = 4;
 // To a number without decimals
 fn real_round(a: &Real, how: u32) -> Real {
     let copy = new_real(a.class, a.is_negative, wide_left(&a.number, 0), a.exponent);
-    if a.class != Class::Finite || a.exponent >= 0 {
+    let is_already_round = a.class != Class::Finite || a.exponent >= 0;
+    if is_already_round {
         return copy;
     }
     let n = (0 - a.exponent) as u64;
@@ -480,7 +491,8 @@ fn real_round(a: &Real, how: u32) -> Real {
 
 // -1, 0, 1, or 2 if one is not a number
 fn real_order(a: &Real, b: &Real) -> i32 {
-    if a.class == Class::NotNumber || b.class == Class::NotNumber {
+    let has_no_order = a.class == Class::NotNumber || b.class == Class::NotNumber;
+    if has_no_order {
         return 2;
     }
     let are_same_infinite =
@@ -534,9 +546,9 @@ fn real_integer(left: &Real, size: u64, is_signed: bool) -> Wide {
     if left_real.class == Class::Zero {
         return zero;
     }
-    if left_real.class == Class::Infinite
-        || left_real.exponent + wide_bits(&left_real.number) as i64 > bits as i64
-    {
+    let is_too_large = left_real.class == Class::Infinite
+        || left_real.exponent + wide_bits(&left_real.number) as i64 > bits as i64;
+    if is_too_large {
         return if left.is_negative {
             wide_add(
                 &wide_negate(&largest),
@@ -759,7 +771,8 @@ impl Long {
         while i > 0 && self.word(i - 1) == other.word(i - 1) {
             i -= 1;
         }
-        if i > 0 && self.word(i - 1) < other.word(i - 1) {
+        let is_smaller = i > 0 && self.word(i - 1) < other.word(i - 1);
+        if is_smaller {
             return false;
         }
         let mut borrow: u64 = 0;
@@ -796,7 +809,8 @@ unsafe fn float_value(text: &[u8]) -> Real {
     if has_exponent {
         i += 1;
         let is_negative = text[i] == b'-';
-        if is_negative || text[i] == b'+' {
+        let has_sign = is_negative || text[i] == b'+';
+        if has_sign {
             i += 1;
         }
         let mut index: i64 = 0;

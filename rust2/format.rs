@@ -117,7 +117,8 @@ impl Format<'_> {
     fn character(&mut self) -> u8 {
         let c = self.now();
         self.at += 1;
-        if c == b'{' && !self.accept(b'{') {
+        let starts_placeholder = c == b'{' && !self.accept(b'{');
+        if starts_placeholder {
             return 0;
         }
         if c == b'}' {
@@ -139,7 +140,8 @@ impl Format<'_> {
         let mut n: u32 = 0;
         let mut c = tree(tree(self.tree).first).next;
         while c != 0 {
-            if tree(c).kind == Node::StructField && tree(c).value == name {
+            let is_found = tree(c).kind == Node::StructField && tree(c).value == name;
+            if is_found {
                 return n;
             }
             n += 1;
@@ -219,7 +221,9 @@ impl Format<'_> {
             return;
         }
         let character = character_value(self.text, self.at);
-        if character.end < self.text.len() && align_flag(self.text[character.end]) != NO_ALIGN {
+        let has_fill =
+            character.end < self.text.len() && align_flag(self.text[character.end]) != NO_ALIGN;
+        if has_fill {
             self.fill = character.value;
             self.at = character.end;
         }
@@ -238,7 +242,8 @@ impl Format<'_> {
         }
         // 0$ is the value 0
         let is_value = self.at + 1 < self.text.len() && self.text[self.at + 1] == b'$';
-        if !is_value && self.accept(b'0') {
+        let fills_with_zeros = !is_value && self.accept(b'0');
+        if fills_with_zeros {
             self.flags |= ZERO_BIT;
         }
         self.is_width_value = self.is_named_count();
@@ -370,7 +375,9 @@ unsafe fn core_method(name: &[u8]) -> u32 {
     let mut n = *MEMBER_FIRST.add(name_number(name) as usize);
     while n != 0 {
         let m = &*MEMBERS.add(n as usize);
-        if tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE)) {
+        let is_method_of_core =
+            tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE));
+        if is_method_of_core {
             return m.tree;
         }
         n = m.next;

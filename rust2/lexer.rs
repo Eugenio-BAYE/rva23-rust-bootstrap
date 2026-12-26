@@ -266,7 +266,8 @@ impl<'a> Lexer<'a> {
             if self.at >= self.text.len() {
                 self.fail(b"comment without end");
             }
-            if self.peek(0) == b'/' && self.peek(1) == b'*' {
+            let opens_comment = self.peek(0) == b'/' && self.peek(1) == b'*';
+            if opens_comment {
                 depth += 1;
                 self.at += 2;
             } else if self.peek(0) == b'*' && self.peek(1) == b'/' {
@@ -305,7 +306,8 @@ impl<'a> Lexer<'a> {
         if has_byte_order_mark {
             self.at = 3;
         }
-        if self.peek(0) != b'#' || self.peek(1) != b'!' {
+        let has_no_script_line = self.peek(0) != b'#' || self.peek(1) != b'!';
+        if has_no_script_line {
             return;
         }
         let start = self.at;
@@ -386,11 +388,13 @@ impl<'a> Lexer<'a> {
 
     // True if e is followed by a number
     fn is_exponent(&self) -> bool {
-        if self.peek(0) != b'e' && self.peek(0) != b'E' {
+        let has_no_exponent = self.peek(0) != b'e' && self.peek(0) != b'E';
+        if has_no_exponent {
             return false;
         }
         let mut n: usize = 1;
-        if self.peek(1) == b'+' || self.peek(1) == b'-' {
+        let has_sign = self.peek(1) == b'+' || self.peek(1) == b'-';
+        if has_sign {
             n = 2;
         }
         while self.peek(n) == b'_' {
@@ -446,7 +450,8 @@ impl<'a> Lexer<'a> {
             self.skip_text(b'\'');
             return Kind::Character;
         }
-        if self.peek(0) == b'r' && self.peek(1) == b'#' {
+        let is_raw = self.peek(0) == b'r' && self.peek(1) == b'#';
+        if is_raw {
             self.at += 2;
         }
         if !starts_name(self.peek(0)) {
@@ -460,7 +465,8 @@ impl<'a> Lexer<'a> {
     unsafe fn word(&mut self) -> Kind {
         let first = self.peek(0);
         let second = self.peek(1);
-        if first == b'r' && self.is_raw_text(1) {
+        let is_raw_text = first == b'r' && self.is_raw_text(1);
+        if is_raw_text {
             self.at += 1;
             self.skip_raw_text();
             return Kind::Text;
@@ -471,12 +477,14 @@ impl<'a> Lexer<'a> {
             self.skip_name();
             return Kind::RawName;
         }
-        if first == b'b' && second == b'\'' {
+        let is_byte = first == b'b' && second == b'\'';
+        if is_byte {
             self.at += 2;
             self.skip_text(b'\'');
             return Kind::Byte;
         }
-        if first == b'b' || first == b'c' {
+        let can_be_text = first == b'b' || first == b'c';
+        if can_be_text {
             let kind = if first == b'b' {
                 Kind::ByteText
             } else {
@@ -487,7 +495,8 @@ impl<'a> Lexer<'a> {
                 self.skip_text(b'"');
                 return kind;
             }
-            if second == b'r' && self.is_raw_text(2) {
+            let is_raw_bytes = second == b'r' && self.is_raw_text(2);
+            if is_raw_bytes {
                 self.at += 2;
                 self.skip_raw_text();
                 return kind;
@@ -506,7 +515,8 @@ impl<'a> Lexer<'a> {
             return Kind::Open;
         }
         // In a text of rust2, the brackets are linked later
-        if self.file == 0 && FILES_COUNT > 1 {
+        let is_outside_file = self.file == 0 && FILES_COUNT > 1;
+        if is_outside_file {
             return Kind::Close;
         }
         if self.open == 0 {

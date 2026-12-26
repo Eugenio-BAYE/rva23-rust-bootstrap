@@ -91,19 +91,21 @@ const TABLE: u32 = 2;
 // What a pointer to this type has more than an address
 unsafe fn extra_of(t: u32) -> u32 {
     let x = type_(t);
-    if x.is == Is::Slice || is_primitive(t, K_STR) {
+    let has_length = x.is == Is::Slice || is_primitive(t, K_STR);
+    if has_length {
         return LENGTH;
     }
     if x.is == Is::Dyn {
         return TABLE;
     }
-    if x.is == Is::Named && definition(x.a).kind == Def::Struct {
+    if is_named(x, Def::Struct) {
         let last = tree(child(type_tree(t), 3)).last;
         if last != 0 {
             return extra_of(concrete(type_from(child(last, 1), type_tree(t)), t));
         }
     }
-    if x.is == Is::Tuple && x.count > 0 {
+    let has_last_part = x.is == Is::Tuple && x.count > 0;
+    if has_last_part {
         return extra_of(part(t, x.count - 1));
     }
     return THIN;
@@ -146,7 +148,8 @@ unsafe fn repr_of(item: u32) -> Repr {
                 if word == K_PACKED {
                     r.packed = n;
                 }
-                if word == K_ALIGN && n > r.align {
+                let is_larger_align = word == K_ALIGN && n > r.align;
+                if is_larger_align {
                     r.align = n;
                 }
                 if is_integer_name(word) {
@@ -357,14 +360,16 @@ unsafe fn place_fields(
     } else {
         count
     };
-    if keep_last && ordered != 0 {
+    let has_unplaced_last = keep_last && ordered != 0;
+    if has_unplaced_last {
         ordered -= 1;
     }
     // The layouts inside can add fields too
     let mut i: usize = 0;
     while i < count {
         let field_layout = layout(*STACK.add(start + i));
-        if i < ordered || !keep_last {
+        let can_be_first = i < ordered || !keep_last;
+        if can_be_first {
             operator.most_align = higher_of(operator.most_align, field_layout.align);
             operator.most_free = higher_of(operator.most_free, field_layout.free_count);
         }
@@ -389,7 +394,8 @@ unsafe fn place_fields(
         if after > 0 {
             operator.is_end = true;
             place_ordered(start, count, ordered, &operator);
-            if PLACED_FREE_OFFSET <= before || PLACED_FREE_OFFSET <= after {
+            let is_free_place_good = PLACED_FREE_OFFSET <= before || PLACED_FREE_OFFSET <= after;
+            if is_free_place_good {
                 operator.is_end = false;
                 place_ordered(start, count, ordered, &operator);
             }
@@ -506,7 +512,8 @@ unsafe fn pointer_layout(l: &mut Layout, t: u32) {
         set_valid(l, 8, 1, 0xffffffffffffffff);
     }
     // The address of a table of methods is never 0
-    if x.is == Is::Pointer && extra_of(part(t, 0)) == TABLE {
+    let has_table = x.is == Is::Pointer && extra_of(part(t, 0)) == TABLE;
+    if has_table {
         set_valid(l, 8, 1, 0xffffffffffffffff);
         l.free_offset = 8;
     }
@@ -629,7 +636,8 @@ unsafe fn pattern_number(v: u32) -> u64 {
     if x.kind == Node::Unary {
         return 0 - pattern_number(x.first);
     }
-    if x.kind == Node::Literal && token(x.value as usize).kind == Kind::Character {
+    let is_character = x.kind == Node::Literal && token(x.value as usize).kind == Kind::Character;
+    if is_character {
         return character_value(token_text(token(x.value as usize)), 1).value as u64;
     }
     return constant_number(constant_from(v, 0));
@@ -684,7 +692,8 @@ unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
         if is_core_type(meaning, b"UnsafeCell") {
             own_layout.has_cell = true;
         }
-        if is_core_type(meaning, b"UnsafeCell") || kind == Def::Union {
+        let hides_free_values = is_core_type(meaning, b"UnsafeCell") || kind == Def::Union;
+        if hides_free_values {
             own_layout.free_count = 0;
         }
     }
@@ -696,6 +705,18 @@ unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
     }
 }
 
+// ?Sized
+unsafe fn has_unsized_bound(bounds: u32) -> bool {
+    let mut bound = tree(bounds).first;
+    while bound != 0 {
+        if can_lack_size(bound) {
+            return true;
+        }
+        bound = tree(bound).next;
+    }
+    return false;
+}
+
 // S<[T; 3]> can become S<[T]>, so the fields must have the same places
 unsafe fn has_unsized_parameter(item: u32) -> bool {
     let last = tree(child(item, 3)).last;
@@ -703,18 +724,15 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
         return false;
     }
     let is = type_(type_from(child(last, 1), item)).is;
-    if is == Is::Slice || is == Is::Dyn {
+    let is_unsized_type = is == Is::Slice || is == Is::Dyn;
+    if is_unsized_type {
         return true;
     }
     let mut parameter = tree(child(item, 1)).first;
     while parameter != 0 {
         if tree(parameter).kind == Node::TypeParameter {
-            let mut bound = tree(tree(parameter).first).first;
-            while bound != 0 {
-                if can_lack_size(bound) {
-                    return true;
-                }
-                bound = tree(bound).next;
+            if has_unsized_bound(tree(parameter).first) {
+                return true;
             }
         }
         parameter = tree(parameter).next;
@@ -724,12 +742,8 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
         if tree(clause).kind == Node::Where {
             parameter = tree(clause).first;
             while parameter != 0 {
-                let mut bound = tree(child(parameter, 2)).first;
-                while bound != 0 {
-                    if can_lack_size(bound) {
-                        return true;
-                    }
-                    bound = tree(bound).next;
+                if has_unsized_bound(child(parameter, 2)) {
+                    return true;
                 }
                 parameter = tree(parameter).next;
             }
@@ -799,7 +813,8 @@ unsafe fn variants_summary(t: u32, r: &Repr) -> VariantsSummary {
             s.real_count += 1;
             s.real_variant = s.count;
         }
-        if r.is_c || !is_void_variant(v, t) {
+        let can_exist = r.is_c || !is_void_variant(v, t);
+        if can_exist {
             s.is_void = false;
             s.lowest = lower_of(s.lowest, next ^ flip);
             s.highest = higher_of(s.highest, next ^ flip);
@@ -840,7 +855,8 @@ unsafe fn enum_layout(l: &mut Layout, t: u32, r: &Repr) {
         return;
     }
     let is_normal = r.integer == 0 && !r.is_c;
-    if is_normal && s.real_count < 2 {
+    let has_one_variant = is_normal && s.real_count < 2;
+    if has_one_variant {
         l.data_variant = s.real_variant;
         one_variant_layout(l, list, t, r);
         l.is_void = s.is_void;
@@ -856,7 +872,8 @@ unsafe fn enum_layout(l: &mut Layout, t: u32, r: &Repr) {
     FIELDS_COUNT = fields;
     tag_layout(l, list, t, r, &s);
     let is_tag_better = l.size < free_size || l.size == free_size && l.free_count >= free_count;
-    if has_free && !is_tag_better {
+    let is_free_layout_better = has_free && !is_tag_better;
+    if is_free_layout_better {
         SHAPES_COUNT = shapes;
         FIELDS_COUNT = fields;
         free_layout(l, list, t, r);
@@ -885,7 +902,8 @@ unsafe fn smallest_tag(r: &Repr, s: &VariantsSummary) -> u64 {
     if r.is_c {
         return 4;
     }
-    if is_unsigned_repr(r) || (s.lowest as i64) >= 0 {
+    let is_never_negative = is_unsigned_repr(r) || (s.lowest as i64) >= 0;
+    if is_never_negative {
         return number_size(s.highest);
     }
     return number_size(higher_of(!s.lowest * 2, s.highest * 2));
@@ -1015,7 +1033,8 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -
     index = 0;
     v = list;
     while v != 0 {
-        if index != data && !is_absent(v, t) {
+        let is_other_variant = index != data && !is_absent(v, t);
+        if is_other_variant {
             if first == NO_VARIANT {
                 first = index;
             }
@@ -1034,7 +1053,8 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -
     v = list;
     while v != 0 {
         place_variant(own_layout, v, t, 0, 0, repr);
-        if index != data && PLACED_SIZE > own_layout.free_offset {
+        let reaches_free_place = index != data && PLACED_SIZE > own_layout.free_offset;
+        if reaches_free_place {
             let forward = round_up(own_layout.free_offset + own_layout.free_size, PLACED_ALIGN);
             if forward + PLACED_SIZE > own_layout.size {
                 return false;

@@ -120,7 +120,8 @@ fn wide_divide(a: &Wide, b: &Wide, rest: &mut Wide) -> Wide {
         rest.low = next.low | bit;
         rest.high = next.high;
         out = wide_left(&out, 1);
-        if is_large || !wide_less(rest, b, false) {
+        let can_subtract = is_large || !wide_less(rest, b, false);
+        if can_subtract {
             let less = wide_add(rest, &wide_negate(b));
             rest.low = less.low;
             rest.high = less.high;
@@ -161,12 +162,13 @@ fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
                 high: right.high,
             }
         };
-        if left_size.high != 0 && right_size.high != 0 {
+        let is_too_large = left_size.high != 0 && right_size.high != 0;
+        if is_too_large {
             return true;
         }
-        if high_product(left_size.high, right_size.low) != 0
-            || high_product(left_size.low, right_size.high) != 0
-        {
+        let has_high_part = high_product(left_size.high, right_size.low) != 0
+            || high_product(left_size.low, right_size.high) != 0;
+        if has_high_part {
             return true;
         }
         let middle = left_size.high * right_size.low + left_size.low * right_size.high;
@@ -174,7 +176,8 @@ fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
         if high < middle {
             return true;
         }
-        if !is_signed || high >> 63 == 0 {
+        let is_right_sign = !is_signed || high >> 63 == 0;
+        if is_right_sign {
             return false;
         }
         // Only the smallest number fits

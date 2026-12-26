@@ -157,7 +157,8 @@ unsafe fn read_program(path: *mut u8) {
             continue;
         }
         let word = &text[starts[0]..ends[0]];
-        if same_text(word, b"crate") && count == 4 {
+        let is_new_crate = same_text(word, b"crate") && count == 4;
+        if is_new_crate {
             CRATES_COUNT += 1;
             *crate_(CRATES_COUNT) = Crate {
                 name: name_number(&text[starts[1]..ends[1]]),

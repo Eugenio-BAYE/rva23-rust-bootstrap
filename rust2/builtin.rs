@@ -46,7 +46,8 @@ unsafe fn emit(text: &[u8]) {
     let mut t = first;
     while t < TOKENS_COUNT {
         *TOKENS.add(to) = copy_token(t);
-        if is_symbol(t, b'$') && t + 1 < TOKENS_COUNT {
+        let is_crate_name = is_symbol(t, b'$') && t + 1 < TOKENS_COUNT;
+        if is_crate_name {
             *TOKENS.add(to) = crate_token(find_crate(K_CORE));
             t += 1;
         }
@@ -102,7 +103,8 @@ unsafe fn add_text_token(kind: Kind, text: &[u8]) {
     let mut i: usize = 0;
     while i < text.len() {
         let c = text[i];
-        if c == b'"' || c == b'\\' {
+        let needs_backslash = c == b'"' || c == b'\\';
+        if needs_backslash {
             write_source(b"\\");
             write_source(&text[i..i + 1]);
         } else if c == b'\r' || c >= 0x80 && kind == Kind::ByteText {
@@ -138,12 +140,14 @@ impl Parser {
     unsafe fn condition(&mut self, owner: u32) -> bool {
         let name = self.token(0).value;
         let kind = self.token(0).kind;
-        if kind != Kind::Name && kind != Kind::RawName {
+        let is_not_a_name = kind != Kind::Name && kind != Kind::RawName;
+        if is_not_a_name {
             self.fail(b"wrong cfg");
         }
         self.next();
         if !self.is(b'(') {
-            if name == K_TRUE || name == K_FALSE {
+            let is_written_boolean = name == K_TRUE || name == K_FALSE;
+            if is_written_boolean {
                 return name == K_TRUE;
             }
             if !self.accept_operator(op(b'=', 0, 0)) {
@@ -221,7 +225,8 @@ unsafe fn meta_place(a: u32) -> usize {
 unsafe fn meta_name(a: u32) -> u32 {
     let t = tree(a).other as usize;
     // rustc_diagnostic::x has no meaning here
-    if is_symbol(t + 1, b':') && is_symbol(t + 2, b':') {
+    let is_long_path = is_symbol(t + 1, b':') && is_symbol(t + 2, b':');
+    if is_long_path {
         return 0;
     }
     return token(meta_place(a)).value;
@@ -250,7 +255,8 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
         }
         let open = tree(attribute).other as usize + 1;
         let name = meta_name(attribute);
-        if name == K_CFG && is_open(open, b'(') {
+        let has_condition = name == K_CFG && is_open(open, b'(');
+        if has_condition {
             let mut parser = new_parser(open + 1, 2021);
             if !parser.condition(owner) {
                 return false;
@@ -298,7 +304,8 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
 
 // Like rustc: a . b is a.b
 fn needs_space(a: &Token, b: &Token) -> bool {
-    if a.symbol == b'.' && b.kind != Kind::Symbol {
+    let is_before_name = a.symbol == b'.' && b.kind != Kind::Symbol;
+    if is_before_name {
         return false;
     }
     let is_after_sign =
@@ -358,7 +365,8 @@ unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
         size -= 1;
     }
     let start = TEXTS_SIZE;
-    if name.len() == 0 || name[0] != b'/' {
+    let is_relative = name.len() == 0 || name[0] != b'/';
+    if is_relative {
         add_all_text(bytes(path, size));
     }
     add_all_text(name);
@@ -373,7 +381,8 @@ unsafe fn add_literal_text(v: u32, call: u32) {
         add_literal_text(tree(v).first, call);
         return;
     }
-    if kind == Node::Unary && tree(v).value == b'-' as u32 {
+    let is_negative = kind == Node::Unary && tree(v).value == b'-' as u32;
+    if is_negative {
         add_text(b'-');
         add_literal_text(tree(v).first, call);
         return;
@@ -634,7 +643,8 @@ unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
             b"::option::Option::Some"
         });
     }
-    if s == 0 && !is_option {
+    let is_missing = s == 0 && !is_option;
+    if is_missing {
         call_fail(call, b"unknown name in env!()");
     }
     if s != 0 {

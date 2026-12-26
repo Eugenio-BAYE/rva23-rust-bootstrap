@@ -23,7 +23,9 @@ unsafe fn main_trait(d: u32, t: u32) -> u32 {
     let mut i: u32 = 0;
     while i < type_(d).count {
         let p = part(d, i);
-        if type_(p).is == Is::TraitUse && tree(definition(type_(p).a).tree).flags & FLAG_AUTO == 0 {
+        let is_main =
+            type_(p).is == Is::TraitUse && tree(definition(type_(p).a).tree).flags & FLAG_AUTO == 0;
+        if is_main {
             push_parts(p);
             return new_type(Is::TraitUse, type_(p).a, 0, start);
         }
@@ -70,7 +72,9 @@ unsafe fn is_inside_items(t: u32, f: u32) -> bool {
 // A function that dyn Trait can have: with self, without types to choose, and without
 // where Self: Sized
 unsafe fn is_in_table(f: u32) -> bool {
-    if has_own_code(f) || parameters_count(f) > parameters_count(outside_item(f)) {
+    let has_own_parameters =
+        has_own_code(f) || parameters_count(f) > parameters_count(outside_item(f));
+    if has_own_parameters {
         return false;
     }
     let mut p = tree(child(f, 4)).first;
@@ -79,7 +83,8 @@ unsafe fn is_in_table(f: u32) -> bool {
             let mut b = tree(child(p, 2)).first;
             while b != 0 {
                 let path = bound_path(b);
-                if path != 0 && definition(tree(path).other).name == K_SIZED {
+                let needs_size = path != 0 && definition(tree(path).other).name == K_SIZED;
+                if needs_size {
                     return false;
                 }
                 b = tree(b).next;
@@ -115,7 +120,8 @@ unsafe fn table_function(t: u32) -> u32 {
     let f = type_(t).a;
     let own = parameter_type(tree(child(f, 2)).first, f);
     // The table has only the address of self
-    if type_(own).is == Is::Parameter && type_(own).a == 0 {
+    let is_self = type_(own).is == Is::Parameter && type_(own).a == 0;
+    if is_self {
         return instance(POINTER_SHIM, t, UNIT);
     }
     choose_function(t);
@@ -263,7 +269,8 @@ impl Builder {
     unsafe fn call_dyn(&mut self, p: &Slot, start: usize, to: u32, result: u32) {
         let of = main_trait(p.kind, p.kind);
         let owner = definition(type_(of).a).tree;
-        if type_(of).a == 0 || !is_function_trait(type_(of).a) {
+        let is_not_function = type_(of).a == 0 || !is_function_trait(type_(of).a);
+        if is_not_function {
             fail_type(b"call that is not done: ", p.kind);
         }
         let mut f = tree(owner).first;
@@ -304,8 +311,9 @@ impl Builder {
         let mut i: u32 = 0;
         while i < type_(types).count {
             let one = part(types, i);
+            let is_pointer_self = i == 0 && is_pointer;
             push_argument(
-                if i == 0 && is_pointer {
+                if is_pointer_self {
                     self.space(8, 8)
                 } else {
                     self.temporary(one)

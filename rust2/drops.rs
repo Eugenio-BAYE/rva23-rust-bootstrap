@@ -120,7 +120,8 @@ unsafe fn extend(v: u32) {
         }
         Node::Call => {
             let t = type_(known(*TREE_TYPES.add(node.first as usize)));
-            if t.is == Is::FunctionItem && t.b == 1 {
+            let makes_a_value = t.is == Is::FunctionItem && t.b == 1;
+            if makes_a_value {
                 extend_all(tree(node.first).next);
             }
         }
@@ -157,7 +158,8 @@ unsafe fn extend_all(first: u32) {
 
 unsafe fn extend_last(b: u32) {
     let s = tree(b).last;
-    if s != 0 && tree(s).kind == Node::StatementValue {
+    let ends_with_value = s != 0 && tree(s).kind == Node::StatementValue;
+    if ends_with_value {
         extend(tree(s).first);
     }
 }
@@ -179,12 +181,14 @@ unsafe fn extend_place(v: u32) {
 
 // If a pattern takes the values themselves
 unsafe fn has_reference(p: u32) -> bool {
-    if tree(p).kind == Node::PatternName && tree(p).flags & FLAG_REF != 0 {
+    let takes_reference = tree(p).kind == Node::PatternName && tree(p).flags & FLAG_REF != 0;
+    if takes_reference {
         return true;
     }
     let mut c = tree(p).first;
     while c != 0 {
-        if is_pattern(tree(c).kind) && has_reference(c) {
+        let has_one_inside = is_pattern(tree(c).kind) && has_reference(c);
+        if has_one_inside {
             return true;
         }
         c = tree(c).next;
@@ -285,7 +289,8 @@ impl Builder {
     }
 
     unsafe fn move_out(&mut self, p: &Slot) {
-        if p.path == 0 || !needs_drop(p.kind) {
+        let stays_here = p.path == 0 || !needs_drop(p.kind);
+        if stays_here {
             return;
         }
         let flag = self.flag_for(p.path);
@@ -413,7 +418,7 @@ impl Builder {
 
     unsafe fn drop_parts(&mut self, slot: &Slot) {
         let type_info = type_(slot.kind);
-        if type_info.is == Is::Named && is_box_type(type_info.a) {
+        if is_box(type_info) {
             let inside = self.behind(slot, true);
             self.drop_tracked(&inside);
             self.free_box(slot);
@@ -430,7 +435,7 @@ impl Builder {
             return;
         }
         let end = self.new_label();
-        let count = if type_info.is == Is::Named && definition(type_info.a).kind == Def::Enum {
+        let count = if is_named(type_info, Def::Enum) {
             layout(slot.kind).count
         } else {
             1
@@ -536,7 +541,8 @@ impl Builder {
             is_virtual: false,
         };
         let type_info = type_(t);
-        if type_info.is == Is::Array || type_info.is == Is::Slice {
+        let is_list = type_info.is == Is::Array || type_info.is == Is::Slice;
+        if is_list {
             let one = part(t, 0);
             let length = if type_info.is == Is::Array {
                 self.new_number(constant_number(part(t, 1)))
@@ -557,7 +563,7 @@ impl Builder {
             self.label(end);
             return;
         }
-        if type_info.is == Is::Named && is_box_type(type_info.a) {
+        if is_box(type_info) {
             let inside = self.behind(&slot, true);
             self.drop_place(&inside);
             self.free_box(&slot);
@@ -566,7 +572,7 @@ impl Builder {
         if has_drop(t) {
             self.call_drop(&slot);
         }
-        if type_info.is == Is::Named && definition(type_info.a).kind == Def::Union {
+        if is_named(type_info, Def::Union) {
             return;
         }
         self.drop_parts(&slot);

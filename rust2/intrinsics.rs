@@ -169,7 +169,8 @@ impl Builder {
             self.table_word(extra, TABLE_ALIGN_WORD, align);
             return;
         }
-        if type_info.is == Is::Slice || is_primitive(kind, K_STR) {
+        let is_list = type_info.is == Is::Slice || is_primitive(kind, K_STR);
+        if is_list {
             let one = if type_info.is == Is::Slice {
                 layout(part(kind, 0)).size
             } else {
@@ -272,7 +273,8 @@ impl Builder {
         let operation = operation_of(name);
         if operation != NO_OPERATION {
             let mut count_at = second;
-            if operation == Op::ShiftLeft || operation == Op::ShiftRight {
+            let is_shift = operation == Op::ShiftLeft || operation == Op::ShiftRight;
+            if is_shift {
                 count_at = self.space(16, 16);
                 self.number(count_at, 0, 16);
                 self.copy(count_at, second, 1);
@@ -336,7 +338,8 @@ impl Builder {
 
     unsafe fn atomic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) {
         // The fences only have an order
-        if same_text(name, b"fence") || same_text(name, b"singlethreadfence") {
+        let is_fence = same_text(name, b"fence") || same_text(name, b"singlethreadfence");
+        if is_fence {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
             return;
         }
@@ -402,21 +405,23 @@ impl Builder {
             self.store(&slot, second);
             return true;
         }
-        if same_text(name, b"copy") || same_text(name, b"copy_nonoverlapping") {
+        let is_copy_call = same_text(name, b"copy") || same_text(name, b"copy_nonoverlapping");
+        if is_copy_call {
             let bytes = self.space(8, 8);
             self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
             self.emit(Op::CopyMemory, 0, 0, second, first, bytes);
             return true;
         }
-        if same_text(name, b"volatile_copy_memory")
-            || same_text(name, b"volatile_copy_nonoverlapping_memory")
-        {
+        let is_volatile_copy = same_text(name, b"volatile_copy_memory")
+            || same_text(name, b"volatile_copy_nonoverlapping_memory");
+        if is_volatile_copy {
             let bytes = self.space(8, 8);
             self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
             self.emit(Op::CopyMemory, 0, 0, first, second, bytes);
             return true;
         }
-        if same_text(name, b"write_bytes") || same_text(name, b"volatile_set_memory") {
+        let is_fill = same_text(name, b"write_bytes") || same_text(name, b"volatile_set_memory");
+        if is_fill {
             let bytes = self.space(8, 8);
             self.with_number(Op::Mul, 0, bytes, third, layout(t).size);
             self.emit(Op::SetMemory, 0, 0, first, second, bytes);
@@ -441,7 +446,8 @@ impl Builder {
             self.emit(Op::Equal, 4, 0, to, answer, zero);
             return true;
         }
-        if same_text(name, b"offset") || same_text(name, b"arith_offset") {
+        let is_offset = same_text(name, b"offset") || same_text(name, b"arith_offset");
+        if is_offset {
             let one = if same_text(name, b"offset") {
                 part(t, 0)
             } else {
@@ -458,7 +464,9 @@ impl Builder {
             self.emit(Op::Add, 8, 0, to, first, bytes);
             return true;
         }
-        if same_text(name, b"ptr_offset_from") || same_text(name, b"ptr_offset_from_unsigned") {
+        let is_distance =
+            same_text(name, b"ptr_offset_from") || same_text(name, b"ptr_offset_from_unsigned");
+        if is_distance {
             self.emit(Op::Sub, 8, 0, to, first, second);
             self.with_number(Op::Div, WITH_SIGN, to, to, layout(t).size);
             return true;
@@ -538,7 +546,8 @@ impl Builder {
         to: u32,
         result: u32,
     ) -> bool {
-        if same_text(name, b"size_of") || same_text(name, b"align_of") {
+        let is_size_or_align = same_text(name, b"size_of") || same_text(name, b"align_of");
+        if is_size_or_align {
             let own_layout = layout(t);
             let number = if same_text(name, b"size_of") {
                 own_layout.size
@@ -558,7 +567,8 @@ impl Builder {
             self.value_size(t, value_place + 8, other, to);
             return true;
         }
-        if same_text(name, b"vtable_size") || same_text(name, b"vtable_align") {
+        let is_from_table = same_text(name, b"vtable_size") || same_text(name, b"vtable_align");
+        if is_from_table {
             self.table_word(
                 value_place,
                 if same_text(name, b"vtable_size") {

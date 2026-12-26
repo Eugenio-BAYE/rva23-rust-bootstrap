@@ -5,16 +5,18 @@
 // in a file, a block, a trait, an impl and an extern block
 
 impl Parser {
+    // Words before the fn of a function
+    unsafe fn is_function_word(&self, n: usize) -> bool {
+        return match self.word_at(n) {
+            K_CONST | K_ASYNC | K_UNSAFE | K_SAFE | K_GEN | K_FINAL => true,
+            _ => false,
+        };
+    }
+
     unsafe fn starts_function(&self, from: usize) -> bool {
         let mut n = from;
         loop {
-            if self.is_word_at(n, K_CONST)
-                || self.is_word_at(n, K_ASYNC)
-                || self.is_word_at(n, K_UNSAFE)
-                || self.is_word_at(n, K_SAFE)
-                || self.is_word_at(n, K_GEN)
-                || self.is_word_at(n, K_FINAL)
-            {
+            if self.is_function_word(n) {
                 n += 1;
             } else if self.is_word_at(n, K_EXTERN) {
                 n += 1;
@@ -159,7 +161,8 @@ impl Parser {
             self.expect(b'!');
             let with_brace = self.is(b'{');
             tree(i).other = self.skip_group();
-            if !with_brace && !self.is_end() {
+            let needs_semicolon = !with_brace && !self.is_end();
+            if needs_semicolon {
                 self.expect(b';');
             }
             return self.close(i);
@@ -472,7 +475,8 @@ impl Parser {
     unsafe fn parameter(&mut self, in_trait: bool) -> u32 {
         let p = self.open(Node::Parameter);
         let mut with_name = self.operator() != op(b'.', b'.', b'.');
-        if in_trait && self.edition < 2018 {
+        let can_lack_name = in_trait && self.edition < 2018;
+        if can_lack_name {
             let mut n: usize = 0;
             while self.is_at(n, b'&') || self.is_word_at(n, K_MUT) {
                 n += 1;
@@ -515,7 +519,8 @@ impl Parser {
     unsafe fn fields(&mut self) -> u32 {
         let list = self.open(Node::Fields);
         let with_brace = self.is(b'{');
-        if !with_brace && !self.is(b'(') {
+        let has_no_fields = !with_brace && !self.is(b'(');
+        if has_no_fields {
             tree(list).end = tree(list).start;
             return list;
         }
@@ -612,7 +617,8 @@ impl Parser {
         if self.accept_word(K_CONST) {
             tree(i).flags |= FLAG_CONST;
         }
-        if self.is(b'!') && !self.is_at(1, b'{') {
+        let is_negative_impl = self.is(b'!') && !self.is_at(1, b'{');
+        if is_negative_impl {
             self.next();
             tree(i).flags |= FLAG_NOT;
         }
@@ -640,7 +646,8 @@ impl Parser {
         if self.accept_operator(op(b':', b':', 0)) {
             tree(path).flags = FLAG_GLOBAL;
         }
-        if !self.is(b'{') && !self.is(b'*') {
+        let has_path = !self.is(b'{') && !self.is(b'*');
+        if has_path {
             self.add_segments(path, Style::Plain);
             add_child(u, self.close(path));
             if self.accept_word(K_AS) {
