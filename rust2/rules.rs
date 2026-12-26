@@ -137,7 +137,8 @@ unsafe fn compile_pattern(from: usize, to: usize) {
         } else {
             let is_part = token(t).symbol == 0
                 && (token(t).kind == Kind::Open || token(t).kind == Kind::Close);
-            if !is_part {
+            let is_compared = !is_part && token(t).kind != Kind::Doc;
+            if is_compared {
                 add_location(Place::Token, t as u32, 0, 0);
             }
             t += token_size(t);
@@ -178,6 +179,10 @@ unsafe fn compile_macro(macro_number: u32) {
     at += 1;
     let mut last: u32 = 0;
     while at < end {
+        if token(at).kind == Kind::Doc {
+            at += 1;
+            continue;
+        }
         // attr() and derive() rules are for attributes
         let is_call = token(at).kind == Kind::Open;
         while token(at).kind != Kind::Open {
@@ -1110,14 +1115,95 @@ unsafe fn finish_tokens(first: usize) {
     });
 }
 
+unsafe fn has_docs(from: usize, to: usize) -> bool {
+    let mut t = from;
+    while t < to && token(t).kind != Kind::Doc {
+        t += 1;
+    }
+    return t < to;
+}
+
+// Copy tokens, with #[doc = "text"] in place of /// text
+unsafe fn copy_with_docs(from: usize, to: usize) {
+    let mut t = from;
+    while t < to {
+        if token(t).kind == Kind::Doc {
+            emit_doc(token_text(token(t)));
+        } else {
+            add_token_copy(t);
+        }
+        t += 1;
+    }
+}
+
+// The text is between r"" with enough # to have any character
+unsafe fn emit_doc(comment: &[u8]) {
+    let is_inside = comment[2] == b'!';
+    let is_block = comment[1] == b'*';
+    let end = if is_block {
+        comment.len() - 2
+    } else {
+        comment.len()
+    };
+    let text = &comment[3..end];
+    let hashes = longest_hashes(text) + 1;
+    let first = write_source(if is_inside {
+        b"#![doc = r"
+    } else {
+        b"#[doc = r"
+    });
+    write_hashes(hashes);
+    write_source(b"\"");
+    write_source(text);
+    write_source(b"\"");
+    write_hashes(hashes);
+    write_source(b"] ");
+    let mut lexer = Lexer {
+        file: 0,
+        text: file_text(0),
+        at: first as usize,
+        open: 0,
+    };
+    lexer.all_open();
+}
+
+unsafe fn write_hashes(count: usize) {
+    let mut i: usize = 0;
+    while i < count {
+        write_source(b"#");
+        i += 1;
+    }
+}
+
+fn longest_hashes(text: &[u8]) -> usize {
+    let mut longest: usize = 0;
+    let mut count: usize = 0;
+    let mut i: usize = 0;
+    while i < text.len() {
+        count = if text[i] == b'#' { count + 1 } else { 0 };
+        if count > longest {
+            longest = count;
+        }
+        i += 1;
+    }
+    return longest;
+}
+
 // open is the bracket of the call. The result is the first new token
 unsafe fn expand_rules(code: u32, open: usize, call: u32) -> usize {
     let macro_info = &mut *MACROS_.add(code as usize);
     if macro_info.first_rule == 0 {
         compile_macro(code);
     }
-    let from = open + 1;
-    let to = token(open).value as usize;
+    let mut from = open + 1;
+    let mut to = token(open).value as usize;
+    if has_docs(from, to) {
+        let start = TOKENS_COUNT;
+        copy_with_docs(from, to);
+        from = start;
+        to = TOKENS_COUNT;
+        finish_tokens(from);
+    }
     let edition = crate_(macro_info.owner).edition;
     let mut rule = macro_info.first_rule;
     while rule != 0 {

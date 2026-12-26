@@ -31,7 +31,7 @@ fn kind_letter(kind: Kind) -> u8 {
         Kind::Symbol => b's',
         Kind::Open => b'(',
         Kind::Close => b')',
-        Kind::End => b'e',
+        Kind::Doc | Kind::End => b'e',
     }
 }
 
@@ -80,6 +80,10 @@ unsafe fn put_tokens(with_hash: bool) {
     // Without End
     while i + 1 < TOKENS_COUNT {
         let t = token(i);
+        if t.kind == Kind::Doc {
+            i += 1;
+            continue;
+        }
         let texts = TEXTS_SIZE;
         let value = token_value(t);
         TEXTS_SIZE = texts;

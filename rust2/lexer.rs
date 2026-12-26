@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// Cut a source file in tokens. Comments and spaces are removed. A symbol is
+// Cut a source file in tokens. Spaces and comments are removed, except the comments that a
+// macro can see. A symbol is
 // always one character: for "<<=", the parser looks if the tokens touch.
 
 #[derive(Clone, Copy, PartialEq)]
@@ -24,6 +25,8 @@ enum Kind {
     // ( [ { and ) ] }
     Open,
     Close,
+    // A comment like /// or //!. Only macros can see it, as #[doc = "text"]
+    Doc,
     End,
 }
 
@@ -287,11 +290,36 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    // ///, //!, /** or /*!, but not ////, /*** or /**/
+    fn is_doc_comment(&self) -> bool {
+        let second = self.peek(1);
+        let third = self.peek(2);
+        let is_comment = self.peek(0) == b'/' && (second == b'/' || second == b'*');
+        if !is_comment {
+            return false;
+        }
+        let is_empty = second == b'*' && self.peek(3) == b'/';
+        return third == b'!' || third == second && self.peek(3) != second && !is_empty;
+    }
+
+    unsafe fn doc_comment(&mut self) -> Kind {
+        if self.peek(1) == b'*' {
+            self.skip_comment();
+            return Kind::Doc;
+        }
+        while self.at < self.text.len() && self.peek(0) != b'\n' {
+            self.at += 1;
+        }
+        return Kind::Doc;
+    }
+
     unsafe fn skip_spaces(&mut self) {
         loop {
             let space = self.space_size();
             if space > 0 {
                 self.at += space;
+            } else if self.is_doc_comment() {
+                return;
             } else if self.peek(0) == b'/' && self.peek(1) == b'/' {
                 while self.at < self.text.len() && self.peek(0) != b'\n' {
                     self.at += 1;
@@ -546,6 +574,9 @@ impl<'a> Lexer<'a> {
         }
         if starts_name(character) {
             return self.word();
+        }
+        if self.is_doc_comment() {
+            return self.doc_comment();
         }
         match character {
             b'\'' => self.quote(),

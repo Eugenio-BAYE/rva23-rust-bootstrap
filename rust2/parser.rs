@@ -111,7 +111,8 @@ fn op(left: u8, second: u8, third: u8) -> u32 {
 }
 
 fn is_hidden(t: &Token) -> bool {
-    return t.symbol == 0 && (t.kind == Kind::Open || t.kind == Kind::Close) && t.end == 0;
+    let is_bracket = t.kind == Kind::Open || t.kind == Kind::Close;
+    return t.symbol == 0 && is_bracket && t.end == 0 || t.kind == Kind::Doc;
 }
 
 unsafe fn new_parser(first: usize, edition: u32) -> Parser {

@@ -224,9 +224,10 @@ const K_LINK_NAME: u32 = 210;
 const K_TRACK_CALLER: u32 = 211;
 const K_LINKAGE: u32 = 212;
 const K_FNPTR: u32 = 213;
+const K_DOC: u32 = 214;
 
 unsafe fn init_names() {
-    let words: [&[u8]; 213] = [
+    let words: [&[u8]; 214] = [
         b"_",
         b"as",
         b"break",
@@ -440,6 +441,7 @@ unsafe fn init_names() {
         b"track_caller",
         b"linkage",
         b"FnPtr",
+        b"doc",
     ];
     let mut i: usize = 0;
     while i < words.len() {
