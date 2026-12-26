@@ -13,6 +13,14 @@
 // an array, a0 is the address of the value. Addresses and places in the frame
 // use overflow.
 
+// Numbers of the Linux calls for RISC-V. A static is a constant here: rust0 has no const
+
+static mut LINUX_OPEN: u64 = 56;
+static mut LINUX_READ: u64 = 63;
+static mut LINUX_WRITE: u64 = 64;
+static mut LINUX_EXIT: u64 = 93;
+static mut LINUX_MMAP: u64 = 222;
+
 // Memory
 
 static mut HEAP: *mut u8 = 0 as *mut u8;
@@ -41,7 +49,7 @@ unsafe fn length(text: *mut u8) -> usize {
 }
 
 unsafe fn print(text: *mut u8) {
-    syscall(64, 2, text as u64, length(text) as u64, 0, 0, 0);
+    syscall(LINUX_WRITE, 2, text as u64, length(text) as u64, 0, 0, 0);
 }
 
 unsafe fn times10(number: u64) -> u64 {
@@ -76,7 +84,7 @@ unsafe fn print_number(number: u64) {
 }
 
 unsafe fn exit(code: u64) {
-    syscall(93, code, 0, 0, 0, 0, 0);
+    syscall(LINUX_EXIT, code, 0, 0, 0, 0, 0);
 }
 
 static mut TOKEN_START: usize = 0;
@@ -422,6 +430,7 @@ unsafe fn two(first: u8, second: u8) -> u64 {
     return first as u64 | (second as u64) << 8;
 }
 
+// If two characters make one symbol, like => or +=
 unsafe fn is_pair(first: u8, second: u8) -> bool {
     let is_arrow_of_match: bool = first == b'=' && second == b'>';
     if is_arrow_of_match {
@@ -452,6 +461,8 @@ unsafe fn is_pair(first: u8, second: u8) -> bool {
     return first == second && (first == b'&' || first == b'|' || first == b'<' || first == b'>');
 }
 
+// Read the next token of the source: KIND, VALUE and SUFFIX describe it. A symbol of two
+// or three characters has the first one in the low byte of VALUE
 unsafe fn next() {
     skip_spaces();
     TOKEN_START = POSITION;
@@ -1124,6 +1135,7 @@ unsafe fn accept_lifetimes() {
     expect(b'>');
 }
 
+// u8, *mut T, &T, &[T], [T; 3], Self or the name of a struct or of an enum
 unsafe fn read_type() -> u64 {
     if accept(b'[') {
         return array_end(read_type());
@@ -1618,6 +1630,7 @@ unsafe fn struct_value(t: u64) -> u64 {
     return t;
 }
 
+// { a: 1, b: 2 } for the struct t, written at a place of the frame
 unsafe fn struct_fields(t: u64, place: u64) {
     let first: u64 = *TYPE_FIELDS.add(t as usize);
     let count: u64 = *TYPE_COUNT.add(t as usize);
@@ -1826,6 +1839,7 @@ unsafe fn struct_or_path(t: u64) -> u64 {
     return path(t);
 }
 
+// A value without operator before it: a number, a name, a call, a block or ( )
 unsafe fn primary(want: u64) -> u64 {
     let v: u64 = VALUE;
     let suffix: u64 = SUFFIX;
@@ -2147,6 +2161,7 @@ unsafe fn address_value(want: u64) -> u64 {
     return pointer_type(kind, t);
 }
 
+// * & ! and - before a value
 unsafe fn unary(want: u64) -> u64 {
     if accept(b'*') {
         let pointer: u64 = unary(INTEGER);
@@ -2199,6 +2214,8 @@ unsafe fn unary(want: u64) -> u64 {
     return postfix(want);
 }
 
+// Level of the operator that is the current token, or ANY_LEVEL if it is not one. A
+// higher level is done first: * before +
 unsafe fn precedence() -> u64 {
     if KIND != SYMBOL {
         return ANY_LEVEL;
@@ -2390,6 +2407,7 @@ unsafe fn operand(want: u64) -> u64 {
     return t;
 }
 
+// Stop if a value of the type from cannot have "as to"
 unsafe fn check_cast(to: u64, from: u64) {
     let is_impossible: bool = to == UNIT || from == UNIT || is_large(to) || is_large(from);
     if is_impossible {
@@ -2547,6 +2565,8 @@ unsafe fn let_number() -> usize {
     return number;
 }
 
+// The type of a let without type can come from the code after it. It is kept in LET_TYPE
+// for the next time that the function is read
 unsafe fn let_statement() {
     accept_word(W_MUT);
     let number: usize = let_number();
@@ -2739,6 +2759,8 @@ unsafe fn release(frame: u64, t: u64) {
     }
 }
 
+// The type of a block is the type of its last value, UNIT without one, and NEVER if the
+// code does not reach the end
 unsafe fn block(want: u64) -> u64 {
     let mut result: u64 = UNIT;
     let mut leaves: bool = false;
@@ -2813,6 +2835,7 @@ unsafe fn condition(label: usize) {
     rewind(end);
 }
 
+// want is the type that the code around needs, INTEGER if it is not known
 unsafe fn if_value(want: u64) -> u64 {
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
@@ -2856,6 +2879,7 @@ unsafe fn if_value(want: u64) -> u64 {
     return t;
 }
 
+// while and loop. The type of a loop without condition and without break is NEVER
 unsafe fn loop_value(with_condition: bool) -> u64 {
     let old_start: usize = LOOP_START;
     let old_end: usize = LOOP_END;
@@ -2919,6 +2943,8 @@ unsafe fn load_subject(place: u64, offset: u64, t: u64) {
     load(t);
 }
 
+// Each arm is: test the patterns, go to the next arm if they are wrong, write the value, go
+// to the end
 unsafe fn match_value(want: u64) -> u64 {
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
@@ -3286,6 +3312,17 @@ unsafe fn skip_to(character: u8) {
 // Steps for the items: names of structs and constants, fields, functions and
 // statics, then the code
 
+// The items are read once for each of these steps
+
+// Names of the structs and of the enums
+static mut READ_NAMES: u64 = 0;
+// Their fields and their variants
+static mut READ_FIELDS: u64 = 1;
+// Types of the functions, values of the statics
+static mut READ_FUNCTIONS: u64 = 2;
+// Code of the functions. This step is done several times, see compile
+static mut WRITE_CODE: u64 = 3;
+
 unsafe fn emit_save(register: u64) {
     let place: u64 = reserve(8);
     emit4((place >> 5 & 127) << 25 | (register + 10) << 20 | 0x43023 | (place & 31) << 7);
@@ -3307,6 +3344,60 @@ unsafe fn copy_large_parameters() {
     }
 }
 
+// self, &self, &mut self or name: Type. The result is true for the first three
+unsafe fn read_parameter(step: u64, number: u64) -> bool {
+    let mut parameter: u64 = W_SELF;
+    let mut t: u64 = OWNER;
+    let is_self_by_reference: bool = number == 0 && OWNER != 0 && accept(b'&');
+    if is_self_by_reference {
+        accept_lifetime();
+        if accept_word(W_MUT) {
+            t = pointer_type(REF_MUT, OWNER);
+        } else {
+            t = pointer_type(REF, OWNER);
+        }
+        if !accept_word(W_SELF) {
+            fail(b"self expected\0".as_ptr() as *mut u8);
+        }
+    } else {
+        accept_word(W_MUT);
+        parameter = new_name();
+        let is_plain_parameter: bool = number > 0 || OWNER == 0 || parameter != W_SELF;
+        if is_plain_parameter {
+            expect(b':');
+            t = read_type();
+        }
+    }
+    if number == 8 {
+        fail(b"too many parameters\0".as_ptr() as *mut u8);
+    }
+    if step == READ_FUNCTIONS {
+        add_parameter(t);
+    } else {
+        emit_save(number);
+        add_symbol(parameter, LOCAL, t, FRAME);
+    }
+    return parameter == W_SELF;
+}
+
+// The start and the parameters are already done
+unsafe fn function_code(symbol: usize) {
+    copy_large_parameters();
+    LOOP_START = 0;
+    DEPTH = 0;
+    let t: u64 = block(RESULT);
+    let is_result_missing: bool = t == UNIT && RESULT != UNIT;
+    if is_result_missing {
+        fail(b"return missing in the function before this line\0".as_ptr() as *mut u8);
+    }
+    if t != NEVER {
+        convert(RESULT, t);
+    }
+    emit_return();
+    *SYMBOL_FRAME.add(symbol) = FRAME_SIZE;
+}
+
+// Read a function. A step before READ_FUNCTIONS only goes over it
 unsafe fn function(step: u64) {
     let name: u64 = new_name();
     let first: u64 = PARAMETERS;
@@ -3316,14 +3407,14 @@ unsafe fn function(step: u64) {
     if OWNER != 0 {
         symbol = find_method(OWNER, name);
     }
-    if step < 2 {
+    if step < READ_FUNCTIONS {
         skip_to(b'{');
         skip_block();
         return;
     }
     FRAME = 0;
     FRAME_SIZE = 0;
-    if step == 3 {
+    if step == WRITE_CODE {
         *SYMBOL_VALUE.add(symbol) = SIZE as u64;
         emit2(0x1141); // c.addi sp,-16
         emit2(0xE406); // c.sdsp ra,8(sp)
@@ -3334,39 +3425,8 @@ unsafe fn function(step: u64) {
     accept_lifetimes();
     expect(b'(');
     while !is_symbol(b')') {
-        let mut parameter: u64 = W_SELF;
-        let mut t: u64 = OWNER;
-        let is_self_by_reference: bool = parameters == 0 && OWNER != 0 && accept(b'&');
-        if is_self_by_reference {
-            accept_lifetime();
-            if accept_word(W_MUT) {
-                t = pointer_type(REF_MUT, OWNER);
-            } else {
-                t = pointer_type(REF, OWNER);
-            }
-            if !accept_word(W_SELF) {
-                fail(b"self expected\0".as_ptr() as *mut u8);
-            }
-        } else {
-            accept_word(W_MUT);
-            parameter = new_name();
-            let is_plain_parameter: bool = parameters > 0 || OWNER == 0 || parameter != W_SELF;
-            if is_plain_parameter {
-                expect(b':');
-                t = read_type();
-            }
-        }
-        if parameter == W_SELF {
+        if read_parameter(step, parameters) {
             with_self = 1;
-        }
-        if parameters == 8 {
-            fail(b"too many parameters\0".as_ptr() as *mut u8);
-        }
-        if step == 2 {
-            add_parameter(t);
-        } else {
-            emit_save(parameters);
-            add_symbol(parameter, LOCAL, t, FRAME);
         }
         parameters = parameters + 1;
         if !accept(b',') {
@@ -3380,37 +3440,25 @@ unsafe fn function(step: u64) {
         next();
         RESULT = read_type();
     }
-    if step == 2 {
-        let mut new: usize = 0;
-        if OWNER == 0 {
-            new = add_global(name, FUNCTION, RESULT, 0);
-        } else {
-            new = add_method_symbol(name, RESULT);
-        }
-        *SYMBOL_SELF.add(new) = with_self;
-        *SYMBOL_PARAMETERS.add(new) = first;
-        *SYMBOL_COUNT.add(new) = parameters;
-        skip_block();
-    } else {
-        copy_large_parameters();
-        LOOP_START = 0;
-        DEPTH = 0;
-        let t: u64 = block(RESULT);
-        let is_result_missing: bool = t == UNIT && RESULT != UNIT;
-        if is_result_missing {
-            fail(b"return missing in the function before this line\0".as_ptr() as *mut u8);
-        }
-        if t != NEVER {
-            convert(RESULT, t);
-        }
-        emit_return();
-        *SYMBOL_FRAME.add(symbol) = FRAME_SIZE;
+    if step == WRITE_CODE {
+        function_code(symbol);
+        return;
     }
+    let mut new: usize = 0;
+    if OWNER == 0 {
+        new = add_global(name, FUNCTION, RESULT, 0);
+    } else {
+        new = add_method_symbol(name, RESULT);
+    }
+    *SYMBOL_SELF.add(new) = with_self;
+    *SYMBOL_PARAMETERS.add(new) = first;
+    *SYMBOL_COUNT.add(new) = parameters;
+    skip_block();
 }
 
 unsafe fn impl_item(step: u64) {
     accept_lifetimes();
-    if step < 2 {
+    if step < READ_FUNCTIONS {
         skip_to(b'{');
         skip_block();
         return;
@@ -3437,13 +3485,13 @@ unsafe fn impl_item(step: u64) {
 unsafe fn struct_item(step: u64) {
     let name: u64 = new_name();
     accept_lifetimes();
-    if step == 0 {
+    if step == READ_NAMES {
         let t: u64 = new_type();
         // Not 0: the type is a struct
         *TYPE_FIELDS.add(t as usize) = 1;
         add_global(name, STRUCT, t, 0);
     }
-    if step != 1 {
+    if step != READ_FIELDS {
         skip_block();
         return;
     }
@@ -3478,16 +3526,17 @@ unsafe fn read_tuple(t: u64) {
     *TYPE_COUNT.add(t as usize) = FIELDS - first;
 }
 
+// A variant without a number has the one before it, plus 1
 unsafe fn enum_item(step: u64) {
     let name: u64 = new_name();
     accept_lifetimes();
-    if step == 0 {
+    if step == READ_NAMES {
         let t: u64 = new_type();
         // Not 0: the type is an enum
         *TYPE_VARIANTS.add(t as usize) = 1;
         add_global(name, STRUCT, t, 0);
     }
-    if step != 1 {
+    if step != READ_FIELDS {
         skip_block();
         return;
     }
@@ -3580,6 +3629,7 @@ unsafe fn static_bytes(v: u64, size: u64, place: u64) {
     }
 }
 
+// Write a number, a character or a bool in the bytes of the statics
 unsafe fn static_number(t: u64, place: u64) {
     let negative: bool = accept(b'-');
     let mut value: u64 = VALUE;
@@ -3616,6 +3666,7 @@ unsafe fn static_number(t: u64, place: u64) {
     static_bytes(value, size_of(t), place);
 }
 
+// [1, 2, 3] or [0; 3]. For the second form, the value is read again for each item
 unsafe fn static_array(t: u64, place: u64) {
     let item: u64 = item_type(t);
     let count: u64 = *TYPE_COUNT.add(t as usize);
@@ -3662,6 +3713,7 @@ unsafe fn static_struct(t: u64, place: u64) {
     static_fields(t, place);
 }
 
+// The number of the variant is in the first 8 bytes, its fields are at their own places
 unsafe fn static_enum(t: u64, place: u64) {
     if read_type() != t {
         fail(b"wrong type\0".as_ptr() as *mut u8);
@@ -3746,7 +3798,7 @@ unsafe fn static_value(t: u64, place: u64) {
 }
 
 unsafe fn static_item(step: u64) {
-    if step != 2 {
+    if step != READ_FUNCTIONS {
         skip_to(b';');
         next();
         return;
@@ -3770,12 +3822,12 @@ unsafe fn static_item(step: u64) {
 
 unsafe fn constant_item(step: u64) {
     let name: u64 = new_name();
-    if step == 0 {
+    if step == READ_NAMES {
         skip_to(b'=');
         next();
         add_global(name, CONSTANT, UNIT, TOKEN_START as u64);
     }
-    if step < 2 {
+    if step < READ_FUNCTIONS {
         skip_to(b';');
         next();
         return;
@@ -3784,7 +3836,7 @@ unsafe fn constant_item(step: u64) {
     let t: u64 = read_type();
     *SYMBOL_TYPE.add(*GLOBAL_OF_NAME.add(name as usize) as usize) = t;
     expect(b'=');
-    if step == 2 {
+    if step == READ_FUNCTIONS {
         skip_to(b';');
     } else {
         // Only to find errors
@@ -3795,6 +3847,7 @@ unsafe fn constant_item(step: u64) {
     expect(b';');
 }
 
+// Read the whole source once for a step
 unsafe fn items(step: u64) {
     rewind(0);
     while KIND != END {
@@ -3904,7 +3957,7 @@ unsafe fn compile() {
     CHANGED = 0;
     emit_header();
     emit_start();
-    items(3);
+    items(WRITE_CODE);
     while SIZE & 7 != 0 {
         emit_byte(0);
     }
@@ -3912,7 +3965,7 @@ unsafe fn compile() {
 
 unsafe fn open(path: *mut u8, flags: u64) -> u64 {
     // openat, from the current directory, with the mode 0700
-    let fd: i64 = syscall(56, (0 - 100) as u64, path as u64, flags, 448, 0, 0);
+    let fd: i64 = syscall(LINUX_OPEN, (0 - 100) as u64, path as u64, flags, 448, 0, 0);
     if fd < 0 {
         fail(b"cannot open a file\0".as_ptr() as *mut u8);
     }
@@ -3926,7 +3979,7 @@ unsafe fn read_source(path: *mut u8) {
     SOURCE = alloc(0x1000000);
     while read_now > 0 {
         read_now = syscall(
-            63,
+            LINUX_READ,
             fd,
             SOURCE.add(size) as u64,
             0xFFFFF0 - size as u64,
@@ -3948,7 +4001,15 @@ unsafe fn write_output(path: *mut u8) {
     let fd: u64 = open(path, 577); // O_WRONLY|O_CREAT|O_TRUNC
     let mut done: usize = 0;
     while done < SIZE {
-        let written: i64 = syscall(64, fd, CODE.add(done) as u64, (SIZE - done) as u64, 0, 0, 0);
+        let written: i64 = syscall(
+            LINUX_WRITE,
+            fd,
+            CODE.add(done) as u64,
+            (SIZE - done) as u64,
+            0,
+            0,
+            0,
+        );
         if written <= 0 {
             fail(b"cannot write the output\0".as_ptr() as *mut u8);
         }
@@ -3956,9 +4017,11 @@ unsafe fn write_output(path: *mut u8) {
     }
 }
 
+// The functions are compiled until no type of a let changes. Then the sizes of the frames
+// and the places of the labels are known one time later, so the code is made again
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     // mmap of 128 MiB: read and write, private, without a file, not counted in advance
-    HEAP = syscall(222, 0, 0x8000000, 3, 0x4022, (0 - 1) as u64, 0) as *mut u8;
+    HEAP = syscall(LINUX_MMAP, 0, 0x8000000, 3, 0x4022, (0 - 1) as u64, 0) as *mut u8;
     if argc != 3 {
         print(b"usage: rust1 input output\n\0".as_ptr() as *mut u8);
         return 2;
@@ -3970,10 +4033,10 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     LABEL_NEXT = alloc_words(0x40000);
     CODE = alloc(CODE_MAX);
     add_syscall();
-    items(0);
-    items(1);
+    items(READ_NAMES);
+    items(READ_FIELDS);
     measure_types();
-    items(2);
+    items(READ_FUNCTIONS);
     compile();
     while CHANGED != 0 {
         compile();
