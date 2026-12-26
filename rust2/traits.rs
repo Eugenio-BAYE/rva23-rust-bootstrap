@@ -146,8 +146,6 @@ unsafe fn can_set(v: u32, t: u32) -> bool {
         };
 }
 
-// Make two types equal. If it is not possible, some variables can have a value:
-// use go_back
 // Function that is read now: inside it, its impl Trait can be any type
 static mut DEFINING: u32 = 0;
 // The variable that holds this type, by TypeImpl tree

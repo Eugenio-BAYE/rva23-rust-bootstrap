@@ -1086,7 +1086,6 @@ unsafe fn is_function_trait(meaning: u32) -> bool {
     return is_core_trait(meaning) && (name == K_FN_TRAIT || name == K_FNMUT || name == K_FNONCE);
 }
 
-// A type that only has the traits of its conditions
 // If a bound can be about this type or one of its parts
 unsafe fn has_rigid(t: u32) -> bool {
     if is_rigid(t) {
@@ -1103,6 +1102,7 @@ unsafe fn has_rigid(t: u32) -> bool {
     return false;
 }
 
+// A type that only has the traits of its conditions
 unsafe fn is_rigid(t: u32) -> bool {
     let is = type_(known(t)).is;
     return is == Is::Parameter || is == Is::Projection || is == Is::Opaque || is == Is::Dyn;

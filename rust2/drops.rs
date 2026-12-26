@@ -187,7 +187,7 @@ unsafe fn extend_place(v: u32) {
     extend(v);
 }
 
-// If a pattern takes the values themselves
+// If a pattern has a name with ref
 unsafe fn has_reference(pattern: u32) -> bool {
     let takes_reference =
         tree(pattern).kind == Node::PatternName && tree(pattern).flags & FLAG_REF != 0;

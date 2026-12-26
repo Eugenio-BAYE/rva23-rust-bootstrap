@@ -913,7 +913,7 @@ impl Body {
 
     // Structs
 
-    // Fields of the struct or of the variant of a Path. The type is in ANSWER
+    // Fields of the struct or of the variant of a Path. The type is in STRUCT_TYPE
     unsafe fn struct_path(&mut self, path: u32) -> u32 {
         let node = tree(path);
         let is_enum_variant = is_path_to(node, Def::Variant);
