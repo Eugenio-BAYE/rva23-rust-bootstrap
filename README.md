@@ -27,8 +27,8 @@ The files of `rust2/` follow the path of a program:
 
 1. Text to tree: `lexer`, `parser`, `items`, `values`, `tree`.
 2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `definitions`, `resolve`.
-3. Types: `types`, `traits`, `infer`, `captures`, `layout`.
-4. Intermediate code: `lower`, `drops`, `tables`, `format`, `intrinsics`, `code`.
+3. Types: `types`, `traits`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`, `layout`.
+4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
 5. RISC-V program: `machine`, `riscv`, `elf`.
 
 `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
