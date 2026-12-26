@@ -241,6 +241,29 @@ unsafe fn find_attribute(t: u32, name: u32) -> usize {
     return 0;
 }
 
+// a, b in #[cfg_attr(condition, a, b)], then the attribute after it. Only this last one if
+// the condition is false
+unsafe fn attributes_of_cfg_attr(open: usize, owner: u32, after: u32) -> u32 {
+    let mut parser = new_parser(open + 1, 2021);
+    let is_true = parser.condition(owner);
+    let mut first: u32 = 0;
+    let mut last: u32 = 0;
+    while is_true && parser.accept(b',') && !parser.is(b')') {
+        let meta = parser.meta();
+        if first == 0 {
+            first = meta;
+        } else {
+            tree(last).next = meta;
+        }
+        last = meta;
+    }
+    if first == 0 {
+        return after;
+    }
+    tree(last).next = after;
+    return first;
+}
+
 // Replace the cfg_attr, and see if all the cfg are true
 unsafe fn is_enabled(t: u32, owner: u32) -> bool {
     let mut attribute = tree(t).attributes;
@@ -265,24 +288,7 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
         }
         let after = tree(attribute).next;
         if name == K_CFG_ATTR {
-            let mut parser = new_parser(open + 1, 2021);
-            let is_true = parser.condition(owner);
-            let mut last: u32 = 0;
-            let mut first: u32 = 0;
-            while is_true && parser.accept(b',') && !parser.is(b')') {
-                let meta = parser.meta();
-                if first == 0 {
-                    first = meta;
-                } else {
-                    tree(last).next = meta;
-                }
-                last = meta;
-            }
-            if first == 0 {
-                first = after;
-            } else {
-                tree(last).next = after;
-            }
+            let first = attributes_of_cfg_attr(open, owner, after);
             if before == 0 {
                 tree(t).attributes = first;
             } else {
@@ -375,6 +381,29 @@ unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
     return TEXTS.add(start);
 }
 
+// 0x10 as 16
+unsafe fn add_integer_text(text: &[u8], call: u32) {
+    let number_info = integer_value(text);
+    if number_info.high != 0 {
+        call_fail(call, b"number too large for concat!()");
+    }
+    add_number_token(number_info.low, call);
+    TOKENS_COUNT -= 1;
+    let last_text = token_text(token(TOKENS_COUNT));
+    add_all_text(last_text);
+}
+
+// Without its type
+unsafe fn add_float_text(text: &[u8]) {
+    let mut i: usize = 0;
+    while i < text.len() && text[i] != b'f' {
+        if text[i] != b'_' {
+            add_text(text[i]);
+        }
+        i += 1;
+    }
+}
+
 // The value of a literal, as concat!() writes it
 unsafe fn add_literal_text(v: u32, call: u32) {
     let kind = tree(v).kind;
@@ -398,27 +427,9 @@ unsafe fn add_literal_text(v: u32, call: u32) {
             text_value(Kind::Text, text);
         }
         Kind::Character => add_character(character_value(text, 1).value),
-        Kind::Integer => {
-            let number_info = integer_value(text);
-            if number_info.high != 0 {
-                call_fail(call, b"number too large for concat!()");
-            }
-            add_number_token(number_info.low, call);
-            TOKENS_COUNT -= 1;
-            let last_text = token_text(token(TOKENS_COUNT));
-            add_all_text(last_text);
-        }
+        Kind::Integer => add_integer_text(text, call),
         Kind::Name => add_all_text(name_text(t.value)),
-        Kind::Float => {
-            // Without its type
-            let mut i: usize = 0;
-            while i < text.len() && text[i] != b'f' {
-                if text[i] != b'_' {
-                    add_text(text[i]);
-                }
-                i += 1;
-            }
-        }
+        Kind::Float => add_float_text(text),
         _ => call_fail(call, b"concat!() needs literals"),
     }
 }

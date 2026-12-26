@@ -357,6 +357,31 @@ impl Derive {
         emit(b"} }");
     }
 
+    unsafe fn emit_field_compare(&self, index: u32) {
+        let is_partial = self.name == K_DERIVE_PARTIAL_ORD;
+        if self.name == K_DERIVE_PARTIAL_EQ {
+            emit(b"*");
+            self.emit_field(b"x", index);
+            emit(b"== *");
+            self.emit_field(b"y", index);
+            emit(b"&&");
+            return;
+        }
+        emit(if is_partial {
+            b"match $crate::cmp::PartialOrd::partial_cmp("
+        } else {
+            b"match $crate::cmp::Ord::cmp("
+        });
+        self.emit_field(b"x", index);
+        emit(b",");
+        self.emit_field(b"y", index);
+        emit(if is_partial {
+            b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>"
+        } else {
+            b") { $crate::cmp::Ordering::Equal =>"
+        });
+    }
+
     // PartialEq, PartialOrd and Ord: compare the fields in their order
     unsafe fn emit_compare(&self) {
         let is_equal = self.name == K_DERIVE_PARTIAL_EQ;
@@ -377,27 +402,7 @@ impl Derive {
             let mut field = tree(variant_fields(v)).first;
             let mut index: u32 = 0;
             while field != 0 {
-                if is_equal {
-                    emit(b"*");
-                    self.emit_field(b"x", index);
-                    emit(b"== *");
-                    self.emit_field(b"y", index);
-                    emit(b"&&");
-                } else {
-                    emit(if is_partial {
-                        b"match $crate::cmp::PartialOrd::partial_cmp("
-                    } else {
-                        b"match $crate::cmp::Ord::cmp("
-                    });
-                    self.emit_field(b"x", index);
-                    emit(b",");
-                    self.emit_field(b"y", index);
-                    emit(if is_partial {
-                        b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>"
-                    } else {
-                        b") { $crate::cmp::Ordering::Equal =>"
-                    });
-                }
+                self.emit_field_compare(index);
                 field = tree(field).next;
                 index += 1;
             }

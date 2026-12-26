@@ -66,27 +66,48 @@ struct Escape {
     end: usize,
 }
 
+unsafe fn utf8_value(text: &[u8], at: usize) -> Escape {
+    let byte = text[at];
+    let size: usize = if byte >= 0xF0 {
+        4
+    } else if byte >= 0xE0 {
+        3
+    } else {
+        2
+    };
+    let mut value = byte as u32 & (0x7F >> size);
+    let mut i: usize = 1;
+    while i < size {
+        value = value << 6 | text[at + i] as u32 & 0x3F;
+        i += 1;
+    }
+    return Escape {
+        value,
+        end: at + size,
+    };
+}
+
+// \u{1F600}
+unsafe fn unicode_value(text: &[u8], at: usize) -> Escape {
+    let mut index: u32 = 0;
+    let mut i = at + 3;
+    while text[i] != b'}' {
+        if text[i] != b'_' {
+            index = index * 16 + digit(text[i]) as u32;
+        }
+        i += 1;
+    }
+    return Escape {
+        value: index,
+        end: i + 1,
+    };
+}
+
 // The character at a place of a text, that can be an escape like \n
 unsafe fn character_value(text: &[u8], at: usize) -> Escape {
     let byte = text[at];
     if byte >= 0x80 {
-        let size: usize = if byte >= 0xF0 {
-            4
-        } else if byte >= 0xE0 {
-            3
-        } else {
-            2
-        };
-        let mut value = byte as u32 & (0x7F >> size);
-        let mut i: usize = 1;
-        while i < size {
-            value = value << 6 | text[at + i] as u32 & 0x3F;
-            i += 1;
-        }
-        return Escape {
-            value,
-            end: at + size,
-        };
+        return utf8_value(text, at);
     }
     if byte != b'\\' {
         return Escape {
@@ -106,19 +127,7 @@ unsafe fn character_value(text: &[u8], at: usize) -> Escape {
             }
         }
         b'u' => {
-            // \u{1F600}
-            let mut index: u32 = 0;
-            let mut i = at + 3;
-            while text[i] != b'}' {
-                if text[i] != b'_' {
-                    index = index * 16 + digit(text[i]) as u32;
-                }
-                i += 1;
-            }
-            return Escape {
-                value: index,
-                end: i + 1,
-            };
+            return unicode_value(text, at);
         }
         b'\\' | b'\'' | b'"' => text[at + 1] as u32,
         _ => {

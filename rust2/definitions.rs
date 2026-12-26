@@ -273,6 +273,38 @@ unsafe fn find_scope(scope: u32, name: u32) -> u32 {
 
 static mut PRIMITIVES: [u32; 32] = [0; 32];
 
+// In a module, and before in the blocks that are around the use
+unsafe fn find_around(name: u32, module: u32, space: u32) -> u32 {
+    let mut around = module;
+    loop {
+        let binding = find_binding(around, space, name);
+        let is_finished = binding != 0 || definition(around).kind == Def::Module;
+        if is_finished {
+            return binding;
+        }
+        around = definition(around).parent;
+    }
+}
+
+// Find one of the macros with macro_export of core and std
+unsafe fn find_exported_macro(name: u32, owner: u32) -> u32 {
+    let mut crate_number: u32 = 1;
+    while crate_number < owner {
+        let word = crate_(crate_number).name;
+        let is_macro_of_core =
+            (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
+        if is_macro_of_core {
+            let binding = find_binding(crate_(crate_number).root, MACROS, name);
+            let is_exported = binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0;
+            if is_exported {
+                return binding;
+            }
+        }
+        crate_number += 1;
+    }
+    return 0;
+}
+
 // A name alone, or the first one of a path
 unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     if space == MACROS {
@@ -281,16 +313,9 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
             return code;
         }
     }
-    let mut around = module;
-    loop {
-        let binding = find_binding(around, space, name);
-        if binding != 0 {
-            return bound_definition(binding);
-        }
-        if definition(around).kind == Def::Module {
-            break;
-        }
-        around = definition(around).parent;
+    let near = find_around(name, module, space);
+    if near != 0 {
+        return bound_definition(near);
     }
     let owner = definition(module).owner;
     if space == TYPES {
@@ -300,20 +325,9 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
         }
     }
     if space == MACROS {
-        // The macros with macro_export of core and std
-        let mut crate_number: u32 = 1;
-        while crate_number < owner {
-            let word = crate_(crate_number).name;
-            let is_macro_of_core =
-                (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
-            if is_macro_of_core {
-                let binding = find_binding(crate_(crate_number).root, MACROS, name);
-                let is_exported = binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0;
-                if is_exported {
-                    return bound_definition(binding);
-                }
-            }
-            crate_number += 1;
+        let binding = find_exported_macro(name, owner);
+        if binding != 0 {
+            return bound_definition(binding);
         }
     }
     let prelude = crate_(owner).prelude;

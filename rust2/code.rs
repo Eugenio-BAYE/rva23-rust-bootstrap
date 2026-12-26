@@ -426,31 +426,33 @@ unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool
     };
 }
 
+unsafe fn divide(op: Op, left: u64, right: u64, is_signed: bool) -> u64 {
+    if right == 0 {
+        stop(b"division by 0");
+    }
+    if !is_signed {
+        return if op == Op::Div {
+            left / right
+        } else {
+            left % right
+        };
+    }
+    if right as i64 == -1 {
+        return if op == Op::Div { 0 - left } else { 0 };
+    }
+    return if op == Op::Div {
+        (left as i64 / right as i64) as u64
+    } else {
+        (left as i64 % right as i64) as u64
+    };
+}
+
 unsafe fn compute(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> u64 {
     match op {
         Op::Add => return left + right,
         Op::Sub => return left - right,
         Op::Mul => return left * right,
-        Op::Div | Op::Rem => {
-            if right == 0 {
-                stop(b"division by 0");
-            }
-            if !is_signed {
-                return if op == Op::Div {
-                    left / right
-                } else {
-                    left % right
-                };
-            }
-            if right as i64 == -1 {
-                return if op == Op::Div { 0 - left } else { 0 };
-            }
-            return if op == Op::Div {
-                (left as i64 / right as i64) as u64
-            } else {
-                (left as i64 % right as i64) as u64
-            };
-        }
+        Op::Div | Op::Rem => return divide(op, left, right, is_signed),
         Op::And => return left & right,
         Op::Or => return left | right,
         Op::Xor => return left ^ right,
@@ -569,6 +571,27 @@ unsafe fn begin_call(running: &Running, instance: u32, passed: u32) {
     );
 }
 
+unsafe fn negate_step(instruction: &Code, frame: *mut u8) {
+    if instruction.flag & WITH_FLOAT != 0 {
+        float_step(instruction, frame);
+        return;
+    }
+    let size = instruction.size as u64;
+    let number = read_number(frame.add(instruction.source as usize), size);
+    write_number(frame.add(instruction.target as usize), 0 - number, size);
+}
+
+unsafe fn jump(running: &mut Running, target: u32) {
+    let first = (*INSTANCES.add(running.instance as usize)).code;
+    running.code = first.add(target as usize);
+}
+
+unsafe fn jump_if_zero(running: &mut Running, value: u8, target: u32) {
+    if value == 0 {
+        jump(running, target);
+    }
+}
+
 // Run instructions until a call or a return
 unsafe fn step(running: &mut Running) {
     let frame = running.frame;
@@ -603,13 +626,7 @@ unsafe fn step(running: &mut Running) {
             ),
             Op::Move => write_number(left, read_number(right, 8) + instruction.other as u64, 8),
             Op::Not => write_number(left, !read_number(right, size), size),
-            Op::Negate => {
-                if instruction.flag & WITH_FLOAT != 0 {
-                    float_step(instruction, frame);
-                } else {
-                    write_number(left, 0 - read_number(right, size), size);
-                }
-            }
+            Op::Negate => negate_step(instruction, frame),
             Op::CountOnes => write_number(left, count_ones(read_number(right, size)), 4),
             Op::LeadingZeros => {
                 write_number(left, leading_zeros(read_number(right, size), size * 8), 4)
@@ -624,18 +641,8 @@ unsafe fn step(running: &mut Running) {
                 write_number(left, reverse_bits(read_number(right, size), size * 8), size)
             }
             Op::Convert => convert_step(instruction, frame),
-            Op::Jump => {
-                running.code = (*INSTANCES.add(running.instance as usize))
-                    .code
-                    .add(instruction.target as usize)
-            }
-            Op::JumpIfZero => {
-                if *right == 0 {
-                    running.code = (*INSTANCES.add(running.instance as usize))
-                        .code
-                        .add(instruction.target as usize);
-                }
-            }
+            Op::Jump => jump(running, instruction.target),
+            Op::JumpIfZero => jump_if_zero(running, *right, instruction.target),
             Op::Call => {
                 begin_call(running, instruction.target, instruction.source);
                 return;

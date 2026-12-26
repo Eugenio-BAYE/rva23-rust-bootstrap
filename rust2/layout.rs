@@ -127,6 +127,35 @@ struct Repr {
     align: u64,
 }
 
+// The words in #[repr(...)]
+unsafe fn read_repr(attribute: u32, found_repr: &mut Repr) {
+    let mut i = tree(attribute).other as usize + 2;
+    while token(i).kind == Kind::Name || is_symbol(i, b',') {
+        let word = token(i).value;
+        let has_number = is_open(i + 1, b'(');
+        let number_info = if has_number {
+            integer_value(token_text(token(i + 2))).low
+        } else {
+            1
+        };
+        if word == K_PACKED {
+            found_repr.packed = number_info;
+        }
+        let is_larger_align = word == K_ALIGN && number_info > found_repr.align;
+        if is_larger_align {
+            found_repr.align = number_info;
+        }
+        if is_integer_name(word) {
+            found_repr.integer = word;
+        }
+        let is_word_c = token(i).kind == Kind::Name && same_text(token_text(token(i)), b"C");
+        if is_word_c {
+            found_repr.is_c = true;
+        }
+        i += if has_number { 4 } else { 1 };
+    }
+}
+
 unsafe fn repr_of(item: u32) -> Repr {
     let mut found_repr = Repr {
         is_c: false,
@@ -137,32 +166,7 @@ unsafe fn repr_of(item: u32) -> Repr {
     let mut attribute = tree(item).attributes;
     while attribute != 0 {
         if meta_name(attribute) == K_REPR {
-            let mut i = tree(attribute).other as usize + 2;
-            while token(i).kind == Kind::Name || is_symbol(i, b',') {
-                let word = token(i).value;
-                let has_number = is_open(i + 1, b'(');
-                let number_info = if has_number {
-                    integer_value(token_text(token(i + 2))).low
-                } else {
-                    1
-                };
-                if word == K_PACKED {
-                    found_repr.packed = number_info;
-                }
-                let is_larger_align = word == K_ALIGN && number_info > found_repr.align;
-                if is_larger_align {
-                    found_repr.align = number_info;
-                }
-                if is_integer_name(word) {
-                    found_repr.integer = word;
-                }
-                let is_word_c =
-                    token(i).kind == Kind::Name && same_text(token_text(token(i)), b"C");
-                if is_word_c {
-                    found_repr.is_c = true;
-                }
-                i += if has_number { 4 } else { 1 };
-            }
+            read_repr(attribute, &mut found_repr);
         }
         attribute = tree(attribute).next;
     }
@@ -662,6 +666,33 @@ unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
     return is_core_trait(meaning) && same_text(definition_name(meaning), name);
 }
 
+// The types of the fields are on STACK from start. All the fields begin at 0
+unsafe fn union_layout(own_layout: &mut Layout, start: usize, packed: u64) {
+    let count = STACK_COUNT - start;
+    let types = new_type(Is::Tuple, 0, 0, start);
+    (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
+    let mut i: usize = 0;
+    while i < count {
+        let field_layout = layout(part(types, i as u32));
+        let is_align_reduced = packed != 0 && field_layout.align > packed;
+        let own = if is_align_reduced {
+            packed
+        } else {
+            field_layout.align
+        };
+        if own > own_layout.align {
+            own_layout.align = own;
+        }
+        if field_layout.size > own_layout.size {
+            own_layout.size = field_layout.size;
+        }
+        *FIELD_OFFSETS.add(FIELDS_COUNT as usize) = 0;
+        *FIELD_TYPES.add(FIELDS_COUNT as usize) = part(types, i as u32);
+        FIELDS_COUNT += 1;
+        i += 1;
+    }
+}
+
 unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
     let meaning = type_(t).subject;
     let item = type_tree(t);
@@ -678,29 +709,7 @@ unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
         push_field_types(child(item, STRUCT_FIELDS), t);
         one_shape(own_layout, start);
         if kind == Def::Union {
-            let count = STACK_COUNT - start;
-            let types = new_type(Is::Tuple, 0, 0, start);
-            (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
-            let mut i: usize = 0;
-            while i < count {
-                let field_layout = layout(part(types, i as u32));
-                let is_align_reduced = repr.packed != 0 && field_layout.align > repr.packed;
-                let own = if is_align_reduced {
-                    repr.packed
-                } else {
-                    field_layout.align
-                };
-                if own > own_layout.align {
-                    own_layout.align = own;
-                }
-                if field_layout.size > own_layout.size {
-                    own_layout.size = field_layout.size;
-                }
-                *FIELD_OFFSETS.add(FIELDS_COUNT as usize) = 0;
-                *FIELD_TYPES.add(FIELDS_COUNT as usize) = part(types, i as u32);
-                FIELDS_COUNT += 1;
-                i += 1;
-            }
+            union_layout(own_layout, start, repr.packed);
         } else {
             place_fields(own_layout, start, 0, &repr, has_unsized_parameter(item));
             use_placed(own_layout);
@@ -733,6 +742,17 @@ unsafe fn has_unsized_bound(bounds: u32) -> bool {
     return false;
 }
 
+unsafe fn has_unsized_predicate(clause: u32) -> bool {
+    let mut predicate = tree(clause).first;
+    while predicate != 0 {
+        if has_unsized_bound(child(predicate, PREDICATE_BOUNDS)) {
+            return true;
+        }
+        predicate = tree(predicate).next;
+    }
+    return false;
+}
+
 // S<[T; 3]> can become S<[T]>, so the fields must have the same places
 unsafe fn has_unsized_parameter(item: u32) -> bool {
     let last = tree(child(item, STRUCT_FIELDS)).last;
@@ -747,23 +767,18 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
     }
     let mut parameter = tree(child(item, ITEM_GENERICS)).first;
     while parameter != 0 {
-        if tree(parameter).kind == Node::TypeParameter {
-            if has_unsized_bound(tree(parameter).first) {
-                return true;
-            }
+        let is_unsized =
+            tree(parameter).kind == Node::TypeParameter && has_unsized_bound(tree(parameter).first);
+        if is_unsized {
+            return true;
         }
         parameter = tree(parameter).next;
     }
     let mut clause = tree(item).first;
     while clause != 0 {
-        if tree(clause).kind == Node::Where {
-            let mut predicate = tree(clause).first;
-            while predicate != 0 {
-                if has_unsized_bound(child(predicate, PREDICATE_BOUNDS)) {
-                    return true;
-                }
-                predicate = tree(predicate).next;
-            }
+        let is_unsized = tree(clause).kind == Node::Where && has_unsized_predicate(clause);
+        if is_unsized {
+            return true;
         }
         clause = tree(clause).next;
     }

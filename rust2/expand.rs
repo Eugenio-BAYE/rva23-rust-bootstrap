@@ -573,37 +573,24 @@ unsafe fn collect_foreign(block: u32, module: u32) {
     add_body(block, module);
 }
 
+unsafe fn define_foreign_value(kind: Def, item: u32, module: u32) {
+    let name = tree(item).value;
+    let meaning = define(kind, name, module, item);
+    let visibility = visibility_module(item, module);
+    bind(module, VALUES, name, meaning, visibility, 0, false);
+}
+
 unsafe fn collect_foreign_items(block: u32, module: u32) {
     let mut item = tree(block).first;
     while item != 0 {
-        let name = tree(item).value;
         match tree(item).kind {
             Node::Items => collect_foreign_items(item, module),
             Node::TypeAlias => {
-                define_type(
-                    Def::ForeignType,
-                    item,
-                    module,
-                    visibility_module(item, module),
-                );
+                let visibility = visibility_module(item, module);
+                define_type(Def::ForeignType, item, module, visibility);
             }
-            Node::Function | Node::Static => {
-                let kind = if tree(item).kind == Node::Function {
-                    Def::Function
-                } else {
-                    Def::Static
-                };
-                let meaning = define(kind, name, module, item);
-                bind(
-                    module,
-                    VALUES,
-                    name,
-                    meaning,
-                    visibility_module(item, module),
-                    0,
-                    false,
-                );
-            }
+            Node::Function => define_foreign_value(Def::Function, item, module),
+            Node::Static => define_foreign_value(Def::Static, item, module),
             _ => {}
         }
         item = tree(item).next;

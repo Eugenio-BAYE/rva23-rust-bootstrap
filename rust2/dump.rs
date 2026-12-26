@@ -577,28 +577,30 @@ unsafe fn put_typed(t: u32, known: u32) {
     put(b"\n");
 }
 
+unsafe fn put_signature(function: u32) {
+    enter_item(function);
+    let mut parameter = first_parameter(function);
+    while parameter != 0 {
+        let is_self = tree(parameter).kind == Node::SelfParameter;
+        let written = if is_self {
+            parameter
+        } else {
+            tree(parameter).first
+        };
+        put_typed(written, normal(parameter_type(parameter, function)));
+        parameter = tree(parameter).next;
+    }
+    let result = normal(written_result(function));
+    put_typed(child(function, FUNCTION_BODY), result);
+}
+
 unsafe fn put_signatures() {
     collect_impls();
     let mut i: u32 = 0;
     while i < FUNCTIONS_COUNT {
         let function = *FUNCTIONS.add(i as usize);
         if function > LAST_CRATE_TREE {
-            enter_item(function);
-            let mut parameter = first_parameter(function);
-            while parameter != 0 {
-                let is_self = tree(parameter).kind == Node::SelfParameter;
-                put_typed(
-                    if is_self {
-                        parameter
-                    } else {
-                        tree(parameter).first
-                    },
-                    normal(parameter_type(parameter, function)),
-                );
-                parameter = tree(parameter).next;
-            }
-            let result = normal(written_result(function));
-            put_typed(child(function, FUNCTION_BODY), result);
+            put_signature(function);
         }
         i += 1;
     }

@@ -104,6 +104,16 @@ unsafe fn search_drop(t: u32) -> bool {
     return false;
 }
 
+unsafe fn extend_fields(first: u32) {
+    let mut field = first;
+    while field != 0 {
+        if tree(field).kind == Node::StructField {
+            extend(tree(field).first);
+        }
+        field = tree(field).next;
+    }
+}
+
 // Values in let x = &value that live as long as x
 unsafe fn extend(v: u32) {
     let node = tree(v);
@@ -112,13 +122,7 @@ unsafe fn extend(v: u32) {
         Node::Paren | Node::Cast => extend(node.first),
         Node::Tuple | Node::Array => extend_all(node.first),
         Node::StructValue => {
-            let mut field = tree(node.first).next;
-            while field != 0 {
-                if tree(field).kind == Node::StructField {
-                    extend(tree(field).first);
-                }
-                field = tree(field).next;
-            }
+            extend_fields(tree(node.first).next);
         }
         Node::Call => {
             let t = type_(known_type_of(node.first));
