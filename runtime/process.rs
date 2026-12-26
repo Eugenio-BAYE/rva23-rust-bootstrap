@@ -7,6 +7,7 @@ use crate::{linux, linux_result};
 
 const LINUX_EXIT_GROUP: u64 = 94;
 const LINUX_CLOCK_GETTIME: u64 = 113;
+const LINUX_CLOCK_NANOSLEEP: u64 = 115;
 const LINUX_KILL: u64 = 129;
 const LINUX_SIGALTSTACK: u64 = 132;
 const LINUX_RT_SIGACTION: u64 = 134;
@@ -79,7 +80,7 @@ pub unsafe extern "C" fn sysconf(name: i32) -> i64 {
     if name == PAGE_SIZE_NAME {
         return PAGE_SIZE;
     }
-    unsafe { *crate::__errno_location() = ERROR_WRONG_ARGUMENT }
+    unsafe { *crate::threads::__errno_location() = ERROR_WRONG_ARGUMENT }
     -1
 }
 
@@ -132,6 +133,18 @@ pub unsafe extern "C" fn pause() -> i32 {
 pub unsafe extern "C" fn clock_gettime(clock: i32, to: *mut u8) -> i32 {
     let arguments = [clock as u64, to as u64, 0, 0, 0, 0];
     unsafe { linux_result(linux(LINUX_CLOCK_GETTIME, arguments)) as i32 }
+}
+
+// Unlike the other functions, the result is the number of the error
+#[no_mangle]
+pub unsafe extern "C" fn clock_nanosleep(
+    clock: i32,
+    flags: i32,
+    time: *const u8,
+    left: *mut u8,
+) -> i32 {
+    let arguments = [clock as u64, flags as u64, time as u64, left as u64, 0, 0];
+    unsafe { -linux(LINUX_CLOCK_NANOSLEEP, arguments) as i32 }
 }
 
 // What to do for a signal: the struct of C, then the one of Linux

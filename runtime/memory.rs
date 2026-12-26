@@ -9,14 +9,15 @@
 //
 // The 16 bytes before the address that malloc gives are the Header of the block.
 
+use crate::lock::Lock;
 use crate::{linux, linux_result};
-use core::sync::atomic::{AtomicBool, Ordering};
 
 const LINUX_MUNMAP: u64 = 215;
 const LINUX_MMAP: u64 = 222;
 const LINUX_MPROTECT: u64 = 226;
 const READ_WRITE: u64 = 1 | 2;
-const PRIVATE_WITHOUT_FILE: u64 = 0x2 | 0x20;
+// 0x4000: do not count the pages that the program does not use
+const PRIVATE_WITHOUT_FILE: u64 = 0x2 | 0x20 | 0x4000;
 const NO_FILE: u64 = u64::MAX;
 
 const ERROR_NO_MEMORY: i32 = 12;
@@ -52,27 +53,21 @@ static mut HEAP: Heap = Heap {
     unused: 0,
     unused_end: 0,
 };
-static IS_LOCKED: AtomicBool = AtomicBool::new(false);
-
-// Only one thread at a time can use the heap
-fn lock() {
-    while IS_LOCKED.swap(true, Ordering::Acquire) {
-        core::hint::spin_loop();
-    }
-}
-
-fn unlock() {
-    IS_LOCKED.store(false, Ordering::Release);
-}
+static HEAP_LOCK: Lock = Lock::new();
 
 // 0 if there is no memory
-unsafe fn new_area(size: usize) -> usize {
+pub unsafe fn new_area(size: usize) -> usize {
     let arguments = [0, size as u64, READ_WRITE, PRIVATE_WITHOUT_FILE, NO_FILE, 0];
     let address = unsafe { linux_result(linux(LINUX_MMAP, arguments)) };
     if address == -1 {
         return 0;
     }
     address as usize
+}
+
+// Nobody can read or write there any more
+pub unsafe fn protect(address: usize, size: usize) {
+    unsafe { linux(LINUX_MPROTECT, [address as u64, size as u64, 0, 0, 0, 0]) };
 }
 
 // A block of this size, a power of 2. 0 if there is no memory
@@ -111,9 +106,9 @@ unsafe fn allocate(size: usize, align: usize) -> *mut u8 {
         (unsafe { new_area(whole_pages) }, whole_pages)
     } else {
         let block_size = needed.next_power_of_two();
-        lock();
+        HEAP_LOCK.lock();
         let block = unsafe { take_block(block_size) };
-        unlock();
+        HEAP_LOCK.unlock();
         (block, block_size)
     };
     if start == 0 {
@@ -191,14 +186,14 @@ pub unsafe extern "C" fn free(address: *mut u8) {
         unsafe { linux(LINUX_MUNMAP, [start as u64, size as u64, 0, 0, 0, 0]) };
         return;
     }
-    lock();
+    HEAP_LOCK.lock();
     unsafe {
         let list = &raw mut HEAP.free[size.trailing_zeros() as usize];
         let block = start as *mut FreeBlock;
         block.write(FreeBlock { next: *list });
         *list = block;
     }
-    unlock();
+    HEAP_LOCK.unlock();
 }
 
 #[no_mangle]
