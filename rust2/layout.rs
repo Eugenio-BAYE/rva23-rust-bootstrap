@@ -758,12 +758,12 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
     let mut clause = tree(item).first;
     while clause != 0 {
         if tree(clause).kind == Node::Where {
-            parameter = tree(clause).first;
-            while parameter != 0 {
-                if has_unsized_bound(child(parameter, PREDICATE_BOUNDS)) {
+            let mut predicate = tree(clause).first;
+            while predicate != 0 {
+                if has_unsized_bound(child(predicate, PREDICATE_BOUNDS)) {
                     return true;
                 }
-                parameter = tree(parameter).next;
+                predicate = tree(predicate).next;
             }
         }
         clause = tree(clause).next;

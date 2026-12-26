@@ -483,6 +483,24 @@ unsafe fn part_end(t: usize, part: u32, edition: u32) -> usize {
     return end;
 }
 
+// At the end of a repetition: stop it, and also start it again
+unsafe fn repeat_again(location_number: u32, event: u32, is_separator_here: bool) {
+    let end = location(location_number);
+    let start = location(end.other);
+    add_thread(start.other, add_event(event, location_number, 0, 0));
+    let has_separator = end.token != 0;
+    if has_separator {
+        if is_separator_here {
+            add_thread_next(end.other + 1, event);
+        }
+        return;
+    }
+    let can_repeat = start.operator != b'?';
+    if can_repeat {
+        add_thread(end.other + 1, event);
+    }
+}
+
 // Try one rule on the tokens of a call. The result is its last event, or 0
 unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     EVENTS_COUNT = 0;
@@ -525,18 +543,8 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
                     add_thread(location_number + 1, add_event(event, location_number, 1, 0));
                 }
                 Place::Again => {
-                    let start = location(location_info.other);
-                    add_thread(start.other, add_event(event, location_number, 0, 0));
-                    let has_separator = location_info.token != 0;
-                    let is_separator_found =
-                        has_separator && t < to && same_token(location_info.token as usize, t);
-                    if has_separator {
-                        if is_separator_found {
-                            add_thread_next(location_info.other + 1, event);
-                        }
-                    } else if start.operator != b'?' {
-                        add_thread(location_info.other + 1, event);
-                    }
+                    let is_separator_here = t < to && same_token(location_info.token as usize, t);
+                    repeat_again(location_number, event, is_separator_here);
                 }
                 Place::Finish => {
                     if t == to {

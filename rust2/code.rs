@@ -742,12 +742,10 @@ unsafe fn compare_memory_step(instruction: &Code, frame: *mut u8) {
     }
     let answer: i32 = if i == count as usize {
         0
+    } else if *left.add(i) < *right.add(i) {
+        -1
     } else {
-        if *left.add(i) < *right.add(i) {
-            -1
-        } else {
-            1
-        }
+        1
     };
     write_number(target, answer as u64, 4);
 }

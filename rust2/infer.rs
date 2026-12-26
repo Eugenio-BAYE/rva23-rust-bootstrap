@@ -1396,26 +1396,26 @@ impl Body {
         IS_LOST = false;
         let mut result = UNIT;
         let mut has_value = false;
-        let mut step = tree(block_tree).first;
-        while step != 0 {
+        let mut statement = tree(block_tree).first;
+        while statement != 0 {
             result = UNIT;
             has_value = false;
-            match tree(step).kind {
-                Node::Let => self.let_statement(step),
+            match tree(statement).kind {
+                Node::Let => self.let_statement(statement),
                 Node::StatementSemicolon => {
-                    self.value(tree(step).first, 0);
+                    self.value(tree(statement).first, 0);
                 }
                 Node::StatementValue => {
-                    if self.is_last(step) {
-                        result = self.last_value(tree(step).first, want);
+                    if self.is_last(statement) {
+                        result = self.last_value(tree(statement).first, want);
                         has_value = true;
                     } else {
-                        self.value_as(tree(step).first, UNIT);
+                        self.value_as(tree(statement).first, UNIT);
                     }
                 }
                 _ => {}
             }
-            step = tree(step).next;
+            statement = tree(statement).next;
         }
         let never_ends = !has_value && IS_LOST;
         if never_ends {
@@ -1744,12 +1744,10 @@ impl Body {
             } else {
                 C_RANGE
             }
+        } else if is_inclusive {
+            C_RANGE_TO_INCLUSIVE
         } else {
-            if is_inclusive {
-                C_RANGE_TO_INCLUSIVE
-            } else {
-                C_RANGE_TO
-            }
+            C_RANGE_TO
         };
         return named(CORE[range_kind], if has_first || has_last { t } else { 0 });
     }

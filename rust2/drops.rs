@@ -140,10 +140,10 @@ unsafe fn extend(v: u32) {
             extend(child(v, IF_ELSE));
         }
         Node::Match => {
-            let mut argument = tree(node.first).next;
-            while argument != 0 {
-                extend(child(argument, ARM_VALUE));
-                argument = tree(argument).next;
+            let mut arm = tree(node.first).next;
+            while arm != 0 {
+                extend(child(arm, ARM_VALUE));
+                arm = tree(arm).next;
             }
         }
         _ => {}
@@ -159,10 +159,10 @@ unsafe fn extend_all(first: u32) {
 }
 
 unsafe fn extend_last(block: u32) {
-    let step = tree(block).last;
-    let ends_with_value = step != 0 && tree(step).kind == Node::StatementValue;
+    let statement = tree(block).last;
+    let ends_with_value = statement != 0 && tree(statement).kind == Node::StatementValue;
     if ends_with_value {
-        extend(tree(step).first);
+        extend(tree(statement).first);
     }
 }
 

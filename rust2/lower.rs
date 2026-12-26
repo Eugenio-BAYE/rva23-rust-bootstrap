@@ -2188,35 +2188,35 @@ impl Builder {
     unsafe fn block(&mut self, block_tree: u32, to: u32, keeps: bool) {
         let top = self.top;
         let mark = self.owned_count;
-        let mut step = tree(block_tree).first;
+        let mut statement = tree(block_tree).first;
         let mut last: u32 = 0;
-        while step != 0 {
-            if tree(step).kind == Node::StatementValue {
-                last = step;
-            } else if tree(step).kind != Node::StatementItem
-                && tree(step).kind != Node::Items
-                && tree(step).kind != Node::Nothing
+        while statement != 0 {
+            if tree(statement).kind == Node::StatementValue {
+                last = statement;
+            } else if tree(statement).kind != Node::StatementItem
+                && tree(statement).kind != Node::Items
+                && tree(statement).kind != Node::Nothing
             {
                 last = 0;
             }
-            step = tree(step).next;
+            statement = tree(statement).next;
         }
         let mut last_mark = NO_MARK;
-        step = tree(block_tree).first;
-        while step != 0 {
-            let kind = tree(step).kind;
+        statement = tree(block_tree).first;
+        while statement != 0 {
+            let kind = tree(statement).kind;
             if kind == Node::Let {
-                self.let_code(step);
+                self.let_code(statement);
             }
             let has_value = kind == Node::StatementSemicolon || kind == Node::StatementValue;
             if has_value {
-                if step == last {
+                if statement == last {
                     last_mark = self.owned_count;
-                    self.value(tree(step).first, to);
+                    self.value(tree(statement).first, to);
                 } else {
                     let before = self.top;
                     let outside = self.owned_count;
-                    let v = tree(step).first;
+                    let v = tree(statement).first;
                     let result = self.final_kind(v);
                     let slot = new_place(false, self.temporary(result), result);
                     self.value(v, slot.at);
@@ -2225,7 +2225,7 @@ impl Builder {
                     self.top = before;
                 }
             }
-            step = tree(step).next;
+            statement = tree(statement).next;
         }
         let must_keep_last = keeps && last_mark != NO_MARK;
         if must_keep_last {

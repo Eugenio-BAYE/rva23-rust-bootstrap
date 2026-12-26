@@ -78,11 +78,11 @@ unsafe fn is_in_table(function: u32) -> bool {
     if has_own_parameters {
         return false;
     }
-    let mut parameter = tree(child(function, FUNCTION_WHERE)).first;
-    while parameter != 0 {
-        let is_about_self = is_self_path(child(parameter, PREDICATE_TYPE));
+    let mut predicate = tree(child(function, FUNCTION_WHERE)).first;
+    while predicate != 0 {
+        let is_about_self = is_self_path(child(predicate, PREDICATE_TYPE));
         if is_about_self {
-            let mut bound = tree(child(parameter, PREDICATE_BOUNDS)).first;
+            let mut bound = tree(child(predicate, PREDICATE_BOUNDS)).first;
             while bound != 0 {
                 let path = bound_path(bound);
                 let needs_size = path != 0 && definition(tree(path).other).name == K_SIZED;
@@ -92,7 +92,7 @@ unsafe fn is_in_table(function: u32) -> bool {
                 bound = tree(bound).next;
             }
         }
-        parameter = tree(parameter).next;
+        predicate = tree(predicate).next;
     }
     return true;
 }

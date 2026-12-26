@@ -500,10 +500,10 @@ impl Parser {
                 tree(path).flags = FLAG_GLOBAL;
             }
             self.add_segments(path, Style::Type);
-            let mut step = tree(path).first;
-            while step != 0 {
+            let mut segment = tree(path).first;
+            while segment != 0 {
                 tree(qualified).value += 1;
-                step = tree(step).next;
+                segment = tree(segment).next;
             }
         }
         self.expect(b'>');
@@ -597,10 +597,10 @@ impl Parser {
         if has_no_name {
             self.fail(b"\",\" expected");
         }
-        let step = tree(tree(t).first).first;
+        let segment = tree(tree(t).first).first;
         let constraint = new_tree(Node::Constraint, start);
-        tree(constraint).value = tree(step).value;
-        let arguments = tree(step).first;
+        tree(constraint).value = tree(segment).value;
+        let arguments = tree(segment).first;
         add_child(constraint, arguments);
         self.next();
         if !is_equal {

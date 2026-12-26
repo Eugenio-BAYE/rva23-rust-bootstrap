@@ -252,16 +252,16 @@ unsafe fn add_conditions(item: u32) {
     if generics == 0 {
         return;
     }
-    let mut path = tree(generics).first;
-    while path != 0 {
-        if tree(path).kind == Node::TypeParameter {
+    let mut parameter = tree(generics).first;
+    while parameter != 0 {
+        if tree(parameter).kind == Node::TypeParameter {
             add_bounds(
-                simple_type(Is::Parameter, tree(path).other, tree(path).value),
-                tree(path).first,
+                simple_type(Is::Parameter, tree(parameter).other, tree(parameter).value),
+                tree(parameter).first,
                 item,
             );
         }
-        path = tree(path).next;
+        parameter = tree(parameter).next;
     }
     if tree(item).kind == Node::Function {
         add_impl_bounds(child(item, FUNCTION_PARAMETERS), item);
@@ -269,17 +269,17 @@ unsafe fn add_conditions(item: u32) {
     let mut clause = tree(item).first;
     while clause != 0 {
         if tree(clause).kind == Node::Where {
-            path = tree(clause).first;
-            while path != 0 {
-                let is_type_predicate = is_type(tree(child(path, PREDICATE_TYPE)).kind);
+            let mut predicate = tree(clause).first;
+            while predicate != 0 {
+                let is_type_predicate = is_type(tree(child(predicate, PREDICATE_TYPE)).kind);
                 if is_type_predicate {
                     add_bounds(
-                        type_from(child(path, PREDICATE_TYPE), item),
-                        child(path, PREDICATE_BOUNDS),
+                        type_from(child(predicate, PREDICATE_TYPE), item),
+                        child(predicate, PREDICATE_BOUNDS),
                         item,
                     );
                 }
-                path = tree(path).next;
+                predicate = tree(predicate).next;
             }
         }
         clause = tree(clause).next;
@@ -414,17 +414,17 @@ unsafe fn add_trait_conditions(meaning: u32) {
         child(t, TRAIT_BOUNDS),
         t,
     );
-    let mut parameter = tree(child(t, TRAIT_WHERE)).first;
-    while parameter != 0 {
-        let is_about_self = is_self_path(child(parameter, PREDICATE_TYPE));
+    let mut predicate = tree(child(t, TRAIT_WHERE)).first;
+    while predicate != 0 {
+        let is_about_self = is_self_path(child(predicate, PREDICATE_TYPE));
         if is_about_self {
             add_bounds(
                 simple_type(Is::Parameter, 0, K_SELF_TYPE),
-                child(parameter, PREDICATE_BOUNDS),
+                child(predicate, PREDICATE_BOUNDS),
                 t,
             );
         }
-        parameter = tree(parameter).next;
+        predicate = tree(predicate).next;
     }
 }
 

@@ -195,10 +195,10 @@ impl Resolver {
         let is_alone = tree(first).next == 0;
         let is_global = tree(path).flags & FLAG_GLOBAL != 0;
         let mut rest: u32 = 0;
-        let mut step = tree(first).next;
-        while step != 0 {
+        let mut segment = tree(first).next;
+        while segment != 0 {
             rest += 1;
-            step = tree(step).next;
+            segment = tree(segment).next;
         }
         if name == K_SELF_TYPE {
             set_meaning(path, MEANS_SELF, self.self_tree, rest);
@@ -298,15 +298,15 @@ impl Resolver {
     unsafe fn path(&mut self, path_tree: u32, space: u32) {
         if tree(path_tree).kind == Node::QualifiedPath {
             self.walk(tree(path_tree).first);
-            let path = tree(path_tree).last;
+            let segment = tree(path_tree).last;
             let count = tree(path_tree).value;
-            self.arguments(path);
+            self.arguments(segment);
             if count == 0 {
-                set_meaning(path, MEANS_NOTHING, 0, 1);
+                set_meaning(segment, MEANS_NOTHING, 0, 1);
                 return;
             }
-            // The first names are the trait: cut the path for a moment
-            let mut last = tree(path).first;
+            // The first names are the trait: cut the segment for a moment
+            let mut last = tree(segment).first;
             let mut steps_count: u32 = 1;
             while steps_count < count {
                 last = tree(last).next;
@@ -314,8 +314,8 @@ impl Resolver {
             }
             let after = tree(last).next;
             tree(last).next = 0;
-            if !self.find(path, TYPES) {
-                self.fail_path(path);
+            if !self.find(segment, TYPES) {
+                self.fail_path(segment);
             }
             tree(last).next = after;
             let mut rest: u32 = 0;
@@ -326,14 +326,14 @@ impl Resolver {
             }
             let after_space = if rest == 1 { space } else { TYPES };
             let after_name = if rest == 0 { 0 } else { tree(after).value };
-            let binding = find_binding(tree(path).other, after_space, after_name);
-            let is_after_found = tree(path).value == MEANS_DEFINITION && binding != 0;
+            let binding = find_binding(tree(segment).other, after_space, after_name);
+            let is_after_found = tree(segment).value == MEANS_DEFINITION && binding != 0;
             if is_after_found {
-                tree(path).other = (*BINDINGS.add(binding as usize)).definition;
+                tree(segment).other = (*BINDINGS.add(binding as usize)).definition;
                 rest -= 1;
             }
-            tree(path).rest = rest;
-            tree(path).start = tree(path_tree).start;
+            tree(segment).rest = rest;
+            tree(segment).start = tree(path_tree).start;
             return;
         }
         self.arguments(path_tree);
@@ -343,10 +343,10 @@ impl Resolver {
     }
 
     unsafe fn arguments(&mut self, path: u32) {
-        let mut step = tree(path).first;
-        while step != 0 {
-            self.walk_children(step);
-            step = tree(step).next;
+        let mut segment = tree(path).first;
+        while segment != 0 {
+            self.walk_children(segment);
+            segment = tree(segment).next;
         }
     }
 
@@ -398,10 +398,10 @@ impl Resolver {
             let meaning = self.find_constant(name, node.token);
             if meaning != 0 {
                 let path = tree_from(Node::Path, pattern);
-                let step = tree_from(Node::Segment, pattern);
-                tree(step).value = name;
-                add_child(step, new_tree(Node::Nothing, node.start));
-                add_child(path, step);
+                let segment = tree_from(Node::Segment, pattern);
+                tree(segment).value = name;
+                add_child(segment, new_tree(Node::Nothing, node.start));
+                add_child(path, segment);
                 set_meaning(path, MEANS_DEFINITION, meaning, 0);
                 node.kind = Node::PatternPath;
                 node.first = path;
@@ -460,21 +460,26 @@ impl Resolver {
     }
 
     unsafe fn generics(&mut self, list: u32) {
-        let mut path = tree(list).first;
-        while path != 0 {
-            let kind = tree(path).kind;
+        let mut current = tree(list).first;
+        while current != 0 {
+            let kind = tree(current).kind;
             if kind == Node::TypeParameter {
-                add_rib(RibKind::TypeName, tree(path).value, tree(path).token, path);
+                add_rib(
+                    RibKind::TypeName,
+                    tree(current).value,
+                    tree(current).token,
+                    current,
+                );
             }
             if kind == Node::ConstParameter {
                 add_rib(
                     RibKind::ConstantName,
-                    tree(path).value,
-                    tree(path).token + 1,
-                    path,
+                    tree(current).value,
+                    tree(current).token + 1,
+                    current,
                 );
             }
-            path = tree(path).next;
+            current = tree(current).next;
         }
         self.walk_children(list);
     }
@@ -659,16 +664,16 @@ impl Resolver {
 
     unsafe fn parameters(&mut self, t: u32) {
         let first = RIBS_COUNT;
-        let mut path = tree(t).first;
-        while path != 0 {
-            if tree(path).kind == Node::Parameter {
-                self.walk(child(path, PARAMETER_TYPE));
-                self.pattern(tree(path).first, first);
+        let mut parameter = tree(t).first;
+        while parameter != 0 {
+            if tree(parameter).kind == Node::Parameter {
+                self.walk(child(parameter, PARAMETER_TYPE));
+                self.pattern(tree(parameter).first, first);
             } else {
                 // SelfParameter, or a type for Fn(A, B)
-                self.walk(path);
+                self.walk(parameter);
             }
-            path = tree(path).next;
+            parameter = tree(parameter).next;
         }
     }
 
@@ -751,10 +756,10 @@ impl Resolver {
         tree(field).flags = FLAG_SHORT;
         let v = tree_from(Node::ValuePath, t);
         let path = tree_from(Node::Path, t);
-        let step = tree_from(Node::Segment, t);
-        tree(step).token = place;
-        tree(step).value = name;
-        add_child(path, step);
+        let segment = tree_from(Node::Segment, t);
+        tree(segment).token = place;
+        tree(segment).value = name;
+        add_child(path, segment);
         add_child(v, path);
         add_child(field, v);
         add_child(t, field);

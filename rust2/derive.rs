@@ -303,12 +303,10 @@ impl Derive {
             let is_empty = tree(fields).first == 0;
             emit(if is_empty {
                 b"=> $crate::fmt::Formatter::write_str(f,"
+            } else if with_names {
+                b"=> $crate::fmt::Formatter::debug_struct(f,"
             } else {
-                if with_names {
-                    b"=> $crate::fmt::Formatter::debug_struct(f,"
-                } else {
-                    b"=> $crate::fmt::Formatter::debug_tuple(f,"
-                }
+                b"=> $crate::fmt::Formatter::debug_tuple(f,"
             });
             add_text_token(Kind::Text, name_text(tree(v).value));
             emit(b")");
@@ -365,12 +363,10 @@ impl Derive {
         let is_partial = self.name == K_DERIVE_PARTIAL_ORD;
         emit(if is_equal {
             b"#[inline] fn eq(&self, other: &Self) -> bool { match *self {"
+        } else if is_partial {
+            b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> { match *self {"
         } else {
-            if is_partial {
-                b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> { match *self {"
-            } else {
-                b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering { match *self {"
-            }
+            b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering { match *self {"
         });
         let mut v = self.first_variant();
         while v != 0 {
@@ -407,12 +403,10 @@ impl Derive {
             }
             emit(if is_equal {
                 b"true"
+            } else if is_partial {
+                b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)"
             } else {
-                if is_partial {
-                    b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)"
-                } else {
-                    b"$crate::cmp::Ordering::Equal"
-                }
+                b"$crate::cmp::Ordering::Equal"
             });
             while index > 0 && !is_equal {
                 emit(b", result => result }");
@@ -422,12 +416,10 @@ impl Derive {
             if self.has_many() {
                 emit(if is_equal {
                     b"_ => false,"
+                } else if is_partial {
+                    b"_ => $crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
                 } else {
-                    if is_partial {
-                        b"_ => $crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
-                    } else {
-                        b"_ => $crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
-                    }
+                    b"_ => $crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
                 });
             }
             emit(b"},");
@@ -541,40 +533,50 @@ unsafe fn is_packed(item: u32) -> bool {
     return false;
 }
 
+// #[derive(a::First, Second)]
+unsafe fn expand_derive(item: u32, module: u32, attribute: u32, is_constant: bool) {
+    let open = tree(attribute).other as usize + 1;
+    let end = token(open).value as usize;
+    let mut place = open + 1;
+    while place < end {
+        // The last name of the path
+        let is_last = place + 1 == end || is_symbol(place + 1, b',');
+        let is_derived_name = token(place).kind == Kind::Name && is_last;
+        if is_derived_name {
+            add_derive(item, module, place, is_constant);
+        }
+        place += 1;
+    }
+}
+
+unsafe fn add_derive(item: u32, module: u32, place: usize, is_constant: bool) {
+    let name = token(place).value;
+    let is_unknown_derive = derive_path(name).len() == 0;
+    if is_unknown_derive {
+        write(2, name_text(name));
+        fail_at(
+            token(place).file,
+            token(place).start as usize,
+            b": this derive is not possible for now",
+        );
+    }
+    let derive = Derive {
+        item,
+        name,
+        module,
+        is_packed: is_packed(item),
+        is_constant,
+    };
+    derive.add();
+}
+
 unsafe fn expand_derives(item: u32, module: u32) {
     let mut attribute = tree(item).attributes;
     while attribute != 0 {
         let word = meta_name(attribute);
         let is_derive = word == K_DERIVE || word == K_DERIVE_CONST;
         if is_derive {
-            let open = tree(attribute).other as usize + 1;
-            let end = token(open).value as usize;
-            let mut t = open + 1;
-            while t < end {
-                // The last name of the path
-                let is_last = t + 1 == end || is_symbol(t + 1, b',');
-                let is_derived_name = token(t).kind == Kind::Name && is_last;
-                if is_derived_name {
-                    let name = token(t).value;
-                    if derive_path(name).len() == 0 {
-                        write(2, name_text(name));
-                        fail_at(
-                            token(t).file,
-                            token(t).start as usize,
-                            b": this derive is not possible for now",
-                        );
-                    }
-                    let meaning = Derive {
-                        item,
-                        name,
-                        module,
-                        is_packed: is_packed(item),
-                        is_constant: word == K_DERIVE_CONST,
-                    };
-                    meaning.add();
-                }
-                t += 1;
-            }
+            expand_derive(item, module, attribute, word == K_DERIVE_CONST);
         }
         attribute = tree(attribute).next;
     }

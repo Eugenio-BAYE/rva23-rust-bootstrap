@@ -461,12 +461,10 @@ unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
         } else {
             b"panic_2015!"
         }
+    } else if is_new {
+        b"unreachable_2021!"
     } else {
-        if is_new {
-            b"unreachable_2021!"
-        } else {
-            b"unreachable_2015!"
-        }
+        b"unreachable_2015!"
     });
 }
 

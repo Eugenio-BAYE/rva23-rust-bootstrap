@@ -232,10 +232,10 @@ unsafe fn path_steps(path: u32) -> usize {
     if tree(path).flags & FLAG_GLOBAL != 0 {
         add_step(0, tree(path).token);
     }
-    let mut step = tree(path).first;
-    while step != 0 {
-        add_step(tree(step).value, tree(step).token);
-        step = tree(step).next;
+    let mut segment = tree(path).first;
+    while segment != 0 {
+        add_step(tree(segment).value, tree(segment).token);
+        segment = tree(segment).next;
     }
     return first;
 }

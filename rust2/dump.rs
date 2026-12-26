@@ -613,10 +613,10 @@ unsafe fn put_value_types(t: u32) {
     // The function that a method call uses is at its name
     let is_method_found = tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0;
     if is_method_found {
-        let step = child(t, METHOD_SEGMENT);
-        let name = token(tree(step).token as usize);
+        let segment = child(t, METHOD_SEGMENT);
+        let name = token(tree(segment).token as usize);
         if name.file != 0 {
-            put_file_place(tree(step).token, name.start);
+            put_file_place(tree(segment).token, name.start);
             put(b" ");
             put_number(name.end as u64);
             put(b"\t");

@@ -382,13 +382,13 @@ unsafe fn number_parameters(item: u32, owner: u32) {
     }
     tree(generics).other = owner;
     tree(generics).value = number;
-    let mut path = tree(generics).first;
-    while path != 0 {
-        if tree(path).kind != Node::LifetimeParameter {
-            tree(path).other = number;
+    let mut parameter = tree(generics).first;
+    while parameter != 0 {
+        if tree(parameter).kind != Node::LifetimeParameter {
+            tree(parameter).other = number;
             number += 1;
         }
-        path = tree(path).next;
+        parameter = tree(parameter).next;
     }
     if tree(item).kind == Node::Function {
         number = number_impl(child(item, FUNCTION_PARAMETERS), number);
@@ -424,16 +424,16 @@ unsafe fn push_own_parameters(item: u32) {
     if has_self {
         push(simple_type(Is::Parameter, 0, K_SELF_TYPE));
     }
-    let mut path = tree(generics).first;
-    while path != 0 {
-        if tree(path).kind != Node::LifetimeParameter {
+    let mut parameter = tree(generics).first;
+    while parameter != 0 {
+        if tree(parameter).kind != Node::LifetimeParameter {
             push(simple_type(
                 Is::Parameter,
-                tree(path).other,
-                tree(path).value,
+                tree(parameter).other,
+                tree(parameter).value,
             ));
         }
-        path = tree(path).next;
+        parameter = tree(parameter).next;
     }
     if kind == Node::Function {
         push_impl_parameters(child(item, FUNCTION_PARAMETERS));
@@ -758,9 +758,9 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
     let in_value = IN_VALUE;
     IN_VALUE = in_value && !is_written;
     let mut argument = if is_written { tree(list).first } else { 0 };
-    let mut path = tree(generics).first;
-    while path != 0 {
-        if tree(path).kind != Node::LifetimeParameter {
+    let mut parameter = tree(generics).first;
+    while parameter != 0 {
+        if tree(parameter).kind != Node::LifetimeParameter {
             while argument != 0 && tree(argument).kind == Node::Lifetime {
                 argument = tree(argument).next;
             }
@@ -769,10 +769,10 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
                 push(argument_from(argument, item));
                 argument = tree(argument).next;
             } else {
-                push(default_argument(target, path, start, without_self));
+                push(default_argument(target, parameter, start, without_self));
             }
         }
-        path = tree(path).next;
+        parameter = tree(parameter).next;
     }
     IN_VALUE = in_value;
 }
@@ -810,8 +810,8 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
 unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
     if tree(path_tree).kind == Node::QualifiedPath {
         let base = type_from(tree(path_tree).first, item);
-        let path = tree(path_tree).last;
-        let mut after = tree(path).first;
+        let segment = tree(path_tree).last;
+        let mut after = tree(segment).first;
         let mut own_name = tree(path_tree).value;
         if own_name == 0 {
             return named_types(base, after, item);
@@ -823,11 +823,17 @@ unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
         // The last segment of the trait has its arguments
         let start = STACK_COUNT;
         let name = tree(after).next;
-        let t = definition(definition(tree(path).other).parent).tree;
+        let t = definition(definition(tree(segment).other).parent).tree;
         push(base);
         push_arguments(t, after, start, false, item);
-        push_arguments(definition(tree(path).other).tree, name, start, false, item);
-        let first = new_type(Is::Projection, tree(path).other, 0, start);
+        push_arguments(
+            definition(tree(segment).other).tree,
+            name,
+            start,
+            false,
+            item,
+        );
+        let first = new_type(Is::Projection, tree(segment).other, 0, start);
         return named_types(first, tree(name).next, item);
     }
     let node = tree(path_tree);
@@ -950,13 +956,13 @@ unsafe fn climb(of: u32, meaning: u32) -> u32 {
     }
     let t = definition(type_(of).subject).tree;
     let mut found = climb_bounds(child(t, TRAIT_BOUNDS), of, meaning);
-    let mut parameter = tree(child(t, TRAIT_WHERE)).first;
-    while parameter != 0 && found == 0 {
-        let is_about_self = is_self_path(child(parameter, PREDICATE_TYPE));
+    let mut predicate = tree(child(t, TRAIT_WHERE)).first;
+    while predicate != 0 && found == 0 {
+        let is_about_self = is_self_path(child(predicate, PREDICATE_TYPE));
         if is_about_self {
-            found = climb_bounds(child(parameter, PREDICATE_BOUNDS), of, meaning);
+            found = climb_bounds(child(predicate, PREDICATE_BOUNDS), of, meaning);
         }
-        parameter = tree(parameter).next;
+        predicate = tree(predicate).next;
     }
     return found;
 }
