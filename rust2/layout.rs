@@ -101,10 +101,8 @@ unsafe fn extra_of(t: u32) -> u32 {
     if is_named(type_info, Def::Struct) {
         let last = tree(child(type_tree(t), STRUCT_FIELDS)).last;
         if last != 0 {
-            return extra_of(concrete(
-                type_from(child(last, FIELD_TYPE), type_tree(t)),
-                t,
-            ));
+            let written = type_from(child(last, FIELD_TYPE), type_tree(t));
+            return extra_of(concrete(written, t));
         }
     }
     let has_last_part = type_info.is == Is::Tuple && type_info.count > 0;
@@ -176,10 +174,8 @@ unsafe fn repr_of(item: u32) -> Repr {
 unsafe fn push_field_types(fields: u32, t: u32) {
     let mut field = tree(fields).first;
     while field != 0 {
-        push(concrete(
-            type_from(child(field, FIELD_TYPE), type_tree(t)),
-            t,
-        ));
+        let written = type_from(child(field, FIELD_TYPE), type_tree(t));
+        push(concrete(written, t));
         field = tree(field).next;
     }
 }
@@ -622,11 +618,13 @@ unsafe fn set_pattern(own_layout: &mut Layout, pattern: u32, size: u64) {
     if tree(pattern).kind == Node::PatternOr {
         // The free values are between the two ranges
         let one = tree(pattern).first;
+        let next_start = tree(tree(one).next).first;
+        let last_value = child(one, RANGE_LAST);
         set_valid(
             own_layout,
             size,
-            pattern_number(tree(tree(one).next).first),
-            pattern_number(child(one, RANGE_LAST)) - 1 & last,
+            pattern_number(next_start),
+            pattern_number(last_value) - 1 & last,
         );
         return;
     }
@@ -642,7 +640,8 @@ unsafe fn set_pattern(own_layout: &mut Layout, pattern: u32, size: u64) {
             to -= 1;
         }
     }
-    set_valid(own_layout, size, pattern_number(tree(pattern).first), to);
+    let valid_start = pattern_number(tree(pattern).first);
+    set_valid(own_layout, size, valid_start, to);
 }
 
 unsafe fn pattern_number(v: u32) -> u64 {
@@ -653,13 +652,14 @@ unsafe fn pattern_number(v: u32) -> u64 {
     let is_character =
         node.kind == Node::Literal && token(node.value as usize).kind == Kind::Character;
     if is_character {
-        return character_value(token_text(token(node.value as usize)), 1).value as u64;
+        let text = token_text(token(node.value as usize));
+        return character_value(text, 1).value as u64;
     }
     return constant_number(constant_from(v, 0));
 }
 
 unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
-    return is_core_trait(meaning) && same_text(name_text(definition(meaning).name), name);
+    return is_core_trait(meaning) && same_text(definition_name(meaning), name);
 }
 
 unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
@@ -739,7 +739,8 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
     if last == 0 {
         return false;
     }
-    let is = type_(type_from(child(last, FIELD_TYPE), item)).is;
+    let last_type = type_from(child(last, FIELD_TYPE), item);
+    let is = type_(last_type).is;
     let is_unsized_type = is == Is::Slice || is == Is::Dyn;
     if is_unsized_type {
         return true;
@@ -854,7 +855,8 @@ unsafe fn variant_align(v: u32, t: u32) -> u64 {
     let mut align: u64 = 1;
     let mut i = start;
     while i < STACK_COUNT {
-        align = higher_of(align, layout(*STACK.add(i)).align);
+        let part_align = layout(*STACK.add(i)).align;
+        align = higher_of(align, part_align);
         i += 1;
     }
     STACK_COUNT = start;

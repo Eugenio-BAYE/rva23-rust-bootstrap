@@ -121,7 +121,7 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     }
     flush();
     let path = (*FILES.add(file as usize)).path;
-    put(bytes(path, length(path)));
+    put(text_of_path(path));
     put(b":");
     put_number(line);
     put(b": ");

@@ -75,10 +75,8 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
     }
     if macro_info.builtin == K_INCLUDE {
         let place = first_call(call);
-        return read_tokens(
-            path_near(place.file, text_argument(open, module, call)),
-            call_edition(call),
-        );
+        let given = text_argument(open, module, call);
+        return read_tokens(path_near(place.file, given), call_edition(call));
     }
     // Macros in the arguments also write tokens, so this is done in two times
     let start = TOKENS_COUNT;
@@ -119,7 +117,7 @@ unsafe fn macro_parser(meaning: u32, first: usize) -> Parser {
     let edition = if macro_info.builtin == 0 {
         crate_(macro_info.owner).edition
     } else {
-        (*FILES.add(token(first).file as usize)).edition
+        file_edition(token(first).file)
     };
     return new_parser(first, if edition == 0 { 2021 } else { edition });
 }
@@ -269,12 +267,13 @@ unsafe fn path_attribute<'a>(item: u32) -> &'a [u8] {
     if t == 0 {
         return b"";
     }
-    return text_value(Kind::Text, token_text(token(t + 1)));
+    return text_in_token(t + 1);
 }
 
 unsafe fn read_module(item: u32, meaning: u32, module: u32) {
-    let folder = name_text(definition(real_module(module)).folder);
-    let file = token(tree(item).token as usize).file;
+    let folder_name = definition(real_module(module)).folder;
+    let folder = name_text(folder_name);
+    let file = tree_file(item);
     let given = path_attribute(item);
     let mut path: *mut u8 = 0 as *mut u8;
     let start = TEXTS_SIZE;
@@ -282,7 +281,7 @@ unsafe fn read_module(item: u32, meaning: u32, module: u32) {
         path = path_near(file, given);
     } else {
         add_all_text(folder);
-        add_all_text(name_text(tree(item).value));
+        add_all_text(tree_name(item));
         add_all_text(b".rs");
         add_text(0);
         path = TEXTS.add(start);
@@ -463,9 +462,10 @@ unsafe fn collect_item(item: u32, module: u32) {
         }
         Node::Use => {
             let is_prelude = find_attribute(item, K_PRELUDE_IMPORT) != 0;
-            add_use(tree(tree(item).first).next, 0, 0, module, visibility);
+            let use_tree = tree(tree(item).first).next;
+            add_use(use_tree, 0, 0, module, visibility);
             if is_prelude {
-                crate_(definition(module).owner).prelude = PRELUDE_IMPORT + IMPORTS_COUNT;
+                crate_of(module).prelude = PRELUDE_IMPORT + IMPORTS_COUNT;
             }
             return;
         }
@@ -500,7 +500,8 @@ unsafe fn collect_module(item: u32, module: u32) {
         }
     } else {
         let start = TEXTS_SIZE;
-        add_all_text(name_text(definition(real_module(module)).folder));
+        let folder_name = definition(real_module(module)).folder;
+        add_all_text(name_text(folder_name));
         let given = path_attribute(item);
         add_all_text(if given.len() > 0 {
             given
@@ -528,11 +529,7 @@ unsafe fn collect_extern_crate(item: u32, module: u32) {
         extern_crate(owner, name)
     };
     if root == 0 {
-        fail_at(
-            token(tree(item).token as usize).file,
-            tree(item).start as usize,
-            b"unknown crate",
-        );
+        fail_at(tree_file(item), tree(item).start as usize, b"unknown crate");
     }
     let new_name = if tree(item).other != 0 {
         tree(item).other
@@ -547,7 +544,7 @@ unsafe fn collect_extern_crate(item: u32, module: u32) {
                 kind: Subject::Use,
                 owner,
                 name: new_name,
-                value: crate_(definition(root).owner).name,
+                value: crate_of(root).name,
             };
             SETTINGS_COUNT += 1;
         }
@@ -810,7 +807,8 @@ unsafe fn macro_or_fail(path: u32, module: u32) -> u32 {
     let meaning = find_macro(path, module);
     if meaning == 0 {
         let t = token(tree(path).token as usize);
-        write(2, name_text(tree(tree(path).last).value));
+        let last_segment = tree(path).last;
+        write(2, tree_name(last_segment));
         write(2, b"! ");
         call_fail(tree(path).token, b"unknown macro");
     }
@@ -822,14 +820,15 @@ unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
     let path = tree(t).first;
     tree(t).kind = Node::FormatArguments;
     // With a new line at the end
-    let has_new_line = (*MACROS_.add(definition(find_macro(path, module)).code as usize)).builtin
-        == K_FORMAT_ARGS_NL;
+    let macro_number = definition(find_macro(path, module)).code;
+    let has_new_line = (*MACROS_.add(macro_number as usize)).builtin == K_FORMAT_ARGS_NL;
     if has_new_line {
         tree(t).flags = FLAG_STAR;
     }
     tree(t).first = 0;
     tree(t).last = 0;
-    let mut parser = new_parser(open + 1, (*FILES.add(token(open).file as usize)).edition);
+    let edition = file_edition(token(open).file);
+    let mut parser = new_parser(open + 1, edition);
     while parser.token(0).kind != Kind::Close {
         let has_name = parser.operator_at(1) == op(b'=', 0, 0)
             && (parser.token(0).kind == Kind::Name || parser.token(0).kind == Kind::RawName);
@@ -855,7 +854,8 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
     tree(t).kind = Node::Assembly;
     tree(t).first = 0;
     tree(t).last = 0;
-    let mut parser = new_parser(open + 1, (*FILES.add(token(open).file as usize)).edition);
+    let edition = file_edition(token(open).file);
+    let mut parser = new_parser(open + 1, edition);
     while parser.token(0).kind != Kind::Close {
         // cfg can be on an operand
         let attributes = parser.attributes(false);
@@ -963,7 +963,8 @@ unsafe fn expand_type_macro(t: u32, module: u32) {
     }
     // u32 is 1..=5
     let open = tree(t).other as usize;
-    let mut parser = new_parser(open + 1, (*FILES.add(token(open).file as usize)).edition);
+    let edition = file_edition(token(open).file);
+    let mut parser = new_parser(open + 1, edition);
     tree(t).kind = Node::TypePattern;
     tree(t).first = 0;
     add_child(t, parser.type_());
@@ -1182,13 +1183,10 @@ unsafe fn find_prelude(number: u32) {
     );
     let binding = find_binding(root, TYPES, K_PRELUDE);
     if binding != 0 {
-        let b2 = find_binding(
-            (*BINDINGS.add(binding as usize)).definition,
-            TYPES,
-            (*STEPS.add(first + 1)).name,
-        );
+        let second_name = (*STEPS.add(first + 1)).name;
+        let b2 = find_binding(bound_definition(binding), TYPES, second_name);
         if b2 != 0 {
-            crate_info.prelude = (*BINDINGS.add(b2 as usize)).definition;
+            crate_info.prelude = bound_definition(b2);
         }
     }
     STEPS_COUNT = first;
@@ -1228,7 +1226,8 @@ unsafe fn load_crate(crate_number: u32) {
         if !expand_later() {
             let item = (*LATER).item;
             SCOPE = (*LATER).scope;
-            macro_or_fail(child(item, MACRO_ITEM_PATH), (*LATER).module);
+            let path = child(item, MACRO_ITEM_PATH);
+            macro_or_fail(path, (*LATER).module);
         }
     }
     let mut i: usize = 0;

@@ -91,10 +91,8 @@ unsafe fn put_tokens(with_hash: bool) {
             put_number(t.end as u64);
             put(b" ");
         }
-        hash = mix(
-            mix(mix(hash, kind_letter(t.kind) as u64), t.start as u64),
-            t.end as u64,
-        );
+        let with_kind = mix(hash, kind_letter(t.kind) as u64);
+        hash = mix(mix(with_kind, t.start as u64), t.end as u64);
         let mut column: usize = 0;
         while column < value.len() {
             hash = mix(hash, value[column] as u64);
@@ -208,7 +206,8 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         );
         return 2;
     }
-    init_program_memory(argc > 4 && same_text(argument(argv, 4), b"second"));
+    let is_second = argc > 4 && same_text(argument(argv, 4), b"second");
+    init_program_memory(is_second);
     init_tables();
     let command = argument(argv, 1);
     let program = *argv.add(2);
@@ -222,7 +221,8 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     }
     if same_text(command, b"expand") {
         load_program(program, false);
-        put_shape(definition(crate_(CRATES_COUNT).root).tree, 0);
+        let root = crate_(CRATES_COUNT).root;
+        put_shape(definition(root).tree, 0);
         flush();
         return 0;
     }

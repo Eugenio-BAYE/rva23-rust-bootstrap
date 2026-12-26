@@ -661,11 +661,8 @@ unsafe fn float_step(instruction: &Code, frame: *mut u8) {
         }
         Op::MulAdd => {
             let product = real_multiply(&left_real, &read_real(right.add(size as usize), size));
-            write_real(
-                left,
-                &real_add(&product, &read_real(right.add(size as usize * 2), size)),
-                size,
-            );
+            let added = read_real(right.add(size as usize * 2), size);
+            write_real(left, &real_add(&product, &added), size);
             return;
         }
         _ => {}

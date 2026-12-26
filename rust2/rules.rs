@@ -850,7 +850,8 @@ impl Copier {
             // The number is how many levels to go outside
             let mut level = self.level - 1;
             if first < end {
-                level -= integer_value(token_text(token(first))).low as usize;
+                let removed_levels = integer_value(token_text(token(first))).low;
+                level -= removed_levels as usize;
             }
             if word == K_INDEX {
                 add_number_token(self.turns[level] as u64, self.call);
@@ -868,10 +869,8 @@ impl Copier {
             } else {
                 first
             };
-            add_number_token(
-                self.count(self.current(self.find(token(t).value))) as u64,
-                self.call,
-            );
+            let found_number = self.current(self.find(token(t).value));
+            add_number_token(self.count(found_number) as u64, self.call);
             return;
         }
         if word != K_CONCAT {
@@ -898,7 +897,7 @@ impl Copier {
             } else if token(t).kind == Kind::Name {
                 add_all_text(name_text(token(t).value));
             } else if token(t).kind == Kind::Text {
-                text_value(Kind::Text, token_text(token(t)));
+                text_in_token(t);
             }
             t += 1;
         }

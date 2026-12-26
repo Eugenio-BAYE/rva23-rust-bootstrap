@@ -519,7 +519,8 @@ unsafe fn too_many_calls() {
     let mut i: usize = 1;
     while i < 10 {
         put(b" ");
-        put(instance_name((*RUNNING.add(RUNNING_COUNT - i)).instance));
+        let instance = (*RUNNING.add(RUNNING_COUNT - i)).instance;
+        put(instance_name(instance));
         i += 1;
     }
     put(b"\n");
@@ -640,11 +641,8 @@ unsafe fn step(running: &mut Running) {
                 return;
             }
             Op::CallPointer => {
-                begin_call(
-                    running,
-                    function_at(read_number(left, 8)),
-                    instruction.source,
-                );
+                let address = read_number(left, 8);
+                begin_call(running, function_at(address), instruction.source);
                 return;
             }
             Op::Function => write_number(left, address_of(instruction.source), 8),
@@ -776,14 +774,10 @@ unsafe fn atomic_step(instruction: &Code, frame: *mut u8) {
     let source = frame.add(instruction.source as usize);
     let place = read_number(source, 8) as *mut u8;
     let old = read_number(place, size);
+    let given = read_number(frame.add(instruction.other as usize), size);
     write_number(
         place,
-        change_number(
-            instruction.flag,
-            old,
-            read_number(frame.add(instruction.other as usize), size),
-            size,
-        ),
+        change_number(instruction.flag, old, given, size),
         size,
     );
     write_number(target, old, size);
@@ -876,7 +870,8 @@ unsafe fn put_calls() {
     let mut i = RUNNING_COUNT;
     while i > 0 && i + 16 > RUNNING_COUNT {
         i -= 1;
-        write(2, instance_name((*RUNNING.add(i)).instance));
+        let instance = (*RUNNING.add(i)).instance;
+        write(2, instance_name(instance));
         write(2, if i > 0 { b" < " } else { b"\n" });
     }
 }
@@ -920,6 +915,6 @@ unsafe fn instance_name<'a>(instance: u32) -> &'a [u8] {
     return if i.kind == CLOSURE {
         b"closure"
     } else {
-        name_text(tree(i.item).value)
+        tree_name(i.item)
     };
 }

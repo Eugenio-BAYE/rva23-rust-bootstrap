@@ -121,7 +121,7 @@ unsafe fn extend(v: u32) {
             }
         }
         Node::Call => {
-            let t = type_(known(*TREE_TYPES.add(node.first as usize)));
+            let t = type_(known_type_of(node.first));
             let makes_a_value = t.is == Is::FunctionItem && t.detail == 1;
             if makes_a_value {
                 extend_all(tree(node.first).next);
@@ -201,7 +201,7 @@ unsafe fn has_reference(pattern: u32) -> bool {
 
 // If the temporary values at the end of a block live after it
 unsafe fn keeps_temporary(block: u32) -> bool {
-    return (*FILES.add(token(tree(block).token as usize).file as usize)).edition < 2024;
+    return tree_edition(block) < 2024;
 }
 
 impl Builder {

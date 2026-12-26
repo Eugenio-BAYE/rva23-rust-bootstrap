@@ -210,7 +210,8 @@ unsafe fn is_assembly_call(t: u32) -> bool {
     if tree(t).kind != Node::MacroValue {
         return false;
     }
-    let name = tree(tree(tree(t).first).last).value;
+    let last_segment = tree(tree(t).first).last;
+    let name = tree(last_segment).value;
     return name == K_ASM || name == K_NAKED_ASM;
 }
 
@@ -294,7 +295,8 @@ unsafe fn put_shape(t: u32, depth: u32) {
                 put(&token_text(label)[number_info.suffix..]);
             } else if label.kind == Kind::Text {
                 let start = TEXTS_SIZE;
-                put_text(text_value(label.kind, token_text(label)));
+                let written = token_text(label);
+                put_text(text_value(label.kind, written));
                 TEXTS_SIZE = start;
             } else {
                 put(token_text(label));
@@ -374,7 +376,7 @@ unsafe fn put_name(path: u32) {
         if tree(step).value == K_DOLLAR_CRATE {
             put(b"$crate");
         } else {
-            put(name_text(tree(step).value));
+            put(tree_name(step));
         }
         step = tree(step).next;
         count -= 1;
@@ -466,7 +468,7 @@ unsafe fn put_type(t: u32) {
         Is::Primitive => put(name_text(type_info.subject)),
         Is::Never => put(b"!"),
         Is::Named | Is::TraitUse | Is::Projection => {
-            put(name_text(definition(type_info.subject).name));
+            put(definition_name(type_info.subject));
             put_arguments(t);
         }
         Is::Reference => {
@@ -534,7 +536,7 @@ unsafe fn put_type(t: u32) {
             put(b" is");
         }
         Is::Equal => {
-            put(name_text(definition(type_info.subject).name));
+            put(definition_name(type_info.subject));
             put(b"=");
             put_type(part(t, EQUAL_TYPE));
         }
@@ -563,7 +565,7 @@ unsafe fn put_typed(t: u32, known: u32) {
     if has_opaque(known) {
         return;
     }
-    let is_made_by_compiler = token(tree(t).token as usize).file == 0;
+    let is_made_by_compiler = tree_file(t) == 0;
     if is_made_by_compiler {
         return;
     }
@@ -582,7 +584,7 @@ unsafe fn put_signatures() {
         let function = *FUNCTIONS.add(i as usize);
         if function > LAST_CRATE_TREE {
             enter_item(function);
-            let mut parameter = tree(child(function, FUNCTION_PARAMETERS)).first;
+            let mut parameter = first_parameter(function);
             while parameter != 0 {
                 let is_self = tree(parameter).kind == Node::SelfParameter;
                 put_typed(
@@ -595,10 +597,8 @@ unsafe fn put_signatures() {
                 );
                 parameter = tree(parameter).next;
             }
-            put_typed(
-                child(function, FUNCTION_BODY),
-                normal(result_from(child(function, FUNCTION_RESULT), function)),
-            );
+            let result = normal(written_result(function));
+            put_typed(child(function, FUNCTION_BODY), result);
         }
         i += 1;
     }
@@ -620,7 +620,8 @@ unsafe fn put_value_types(t: u32) {
             put(b" ");
             put_number(name.end as u64);
             put(b"\t");
-            put_type(known_all(normal(known_all(*CALLS.add(t as usize)))));
+            let called = *CALLS.add(t as usize);
+            put_type(simplest(called));
             put(b"\n");
         }
     }
@@ -632,11 +633,11 @@ unsafe fn put_value_types(t: u32) {
     let found = *TREE_TYPES.add(t as usize);
     let has_type = found != 0 && kind != Node::Paren && kind != Node::PatternParen;
     if has_type {
-        put_typed(t, known_all(normal(known_all(found))));
+        put_typed(t, simplest(found));
         // After each change
         let has_deref = *DEREFS.add(t as usize) != 0 && !is_pattern(kind);
         if has_deref {
-            let mut inside = known_all(normal(known_all(found)));
+            let mut inside = simplest(found);
             let mut i = *DEREFS.add(t as usize);
             while i > 0 {
                 inside = known_all(normal(deref(inside)));
@@ -646,10 +647,12 @@ unsafe fn put_value_types(t: u32) {
         }
         let has_borrow = *BORROW.add(t as usize) != 0 && !is_pattern(kind);
         if has_borrow {
-            put_typed(t, known_all(normal(known_all(*BORROW.add(t as usize)))));
+            let borrow = *BORROW.add(t as usize);
+            put_typed(t, simplest(borrow));
         }
         if *CHANGE.add(t as usize) != 0 {
-            put_typed(t, known_all(normal(known_all(*CHANGE.add(t as usize)))));
+            let changed = *CHANGE.add(t as usize);
+            put_typed(t, simplest(changed));
         }
     }
     let mut current = tree(t).first;
@@ -693,10 +696,8 @@ unsafe fn put_sizes() {
         let binding_info = &*BINDINGS.add(binding as usize);
         let meaning = definition(binding_info.definition);
         if meaning.kind == Def::TypeAlias {
-            let own_layout = layout(concrete(
-                type_from(child(meaning.tree, ALIAS_TYPE), meaning.tree),
-                UNIT,
-            ));
+            let aliased = concrete(aliased_type(meaning.tree), UNIT);
+            let own_layout = layout(aliased);
             put(name_text(meaning.name));
             put(b" ");
             put_number(own_layout.size);

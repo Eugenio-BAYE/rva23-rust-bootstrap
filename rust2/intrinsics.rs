@@ -243,7 +243,7 @@ impl Builder {
         to: u32,
         result: u32,
     ) {
-        let name = name_text(tree(function).value);
+        let name = tree_name(function);
         let count = (ARGUMENTS_COUNT - start) / 2;
         let first = if count > 0 { ARGUMENTS[start] } else { 0 };
         let second = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
@@ -470,13 +470,8 @@ impl Builder {
         }
         if same_text(name, b"slice_get_unchecked") {
             let bytes = self.space(8, 8);
-            self.with_number(
-                Op::Mul,
-                0,
-                bytes,
-                second,
-                layout(part(result, INSIDE_TYPE)).size,
-            );
+            let item_size = layout(part(result, INSIDE_TYPE)).size;
+            self.with_number(Op::Mul, 0, bytes, second, item_size);
             self.emit(Op::Add, 8, 0, to, first, bytes);
             return true;
         }

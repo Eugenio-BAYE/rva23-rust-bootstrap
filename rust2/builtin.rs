@@ -154,7 +154,8 @@ impl Parser {
                 return has_option(owner, name, 0);
             }
             let start = TEXTS_SIZE;
-            let value = name_number(text_value(Kind::Text, token_text(self.token(0))));
+            let text = text_value(Kind::Text, token_text(self.token(0)));
+            let value = name_number(text);
             self.next();
             return has_option(owner, name, value);
         }
@@ -404,7 +405,8 @@ unsafe fn add_literal_text(v: u32, call: u32) {
             }
             add_number_token(number_info.low, call);
             TOKENS_COUNT -= 1;
-            add_all_text(token_text(token(TOKENS_COUNT)));
+            let last_text = token_text(token(TOKENS_COUNT));
+            add_all_text(last_text);
         }
         Kind::Name => add_all_text(name_text(t.value)),
         Kind::Float => {
@@ -438,7 +440,8 @@ unsafe fn call_edition(call: u32) -> u32 {
 unsafe fn add_module_path(module: u32) {
     let meaning = definition(real_module(module));
     if meaning.parent == 0 {
-        add_all_text(name_text(crate_(meaning.owner).name));
+        let crate_name = crate_(meaning.owner).name;
+        add_all_text(name_text(crate_name));
         return;
     }
     add_module_path(meaning.parent);
@@ -547,7 +550,7 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_LINE | K_COLUMN => expand_position(code, call),
         K_FILE => {
             let path = (*FILES.add(place.file as usize)).path;
-            add_text_token(Kind::Text, bytes(path, length(path)));
+            add_text_token(Kind::Text, text_of_path(path));
         }
         K_MODULE_PATH => {
             let start = TEXTS_SIZE;
@@ -621,7 +624,8 @@ unsafe fn expand_position(code: u32, call: u32) {
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
     let macro_info = &*MACROS_.add(code as usize);
     let place = first_call(call);
-    let text = read_file(path_near(place.file, text_argument(open, module, call)));
+    let given = text_argument(open, module, call);
+    let text = read_file(path_near(place.file, given));
     add_text_token(
         if macro_info.builtin == K_INCLUDE_STR {
             Kind::Text
@@ -634,11 +638,8 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
 
 unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
     let macro_info = &*MACROS_.add(code as usize);
-    let step = find_setting(
-        Subject::Env,
-        definition(module).owner,
-        name_number(text_argument(open, module, call)),
-    );
+    let given = text_argument(open, module, call);
+    let step = find_setting(Subject::Env, definition(module).owner, name_number(given));
     let is_option = macro_info.builtin == K_OPTION_ENV;
     if is_option {
         emit_crate(macro_info.owner);
@@ -656,7 +657,9 @@ unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
         if is_option {
             emit(b"(");
         }
-        add_text_token(Kind::Text, name_text((*SETTINGS.add(step - 1)).value));
+        let setting = &*SETTINGS.add(step - 1);
+        let setting_value = name_text(setting.value);
+        add_text_token(Kind::Text, setting_value);
         if is_option {
             emit(b")");
         }

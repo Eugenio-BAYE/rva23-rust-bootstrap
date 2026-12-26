@@ -58,7 +58,7 @@ unsafe fn init_captures() {
 }
 
 unsafe fn is_copy(t: u32) -> bool {
-    let known_type = known_all(normal(known_all(t)));
+    let known_type = simplest(t);
     return known_type == NEVER || is_true(use_of(COPY_TRAIT, known_type, 0));
 }
 
@@ -119,7 +119,7 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
 }
 
 unsafe fn edition_of(t: u32) -> u32 {
-    return (*FILES.add(token(tree(t).token as usize).file as usize)).edition;
+    return tree_edition(t);
 }
 
 // A place in a variable is used. The closures that are inside the
@@ -183,7 +183,7 @@ unsafe fn use_variable(variable: u32, mode: u32) {
 }
 
 unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
-    let mut t = known_all(normal(known_all(variable)));
+    let mut t = simplest(variable);
     let mut i: u32 = 0;
     while i < count {
         let one = *STEPS_TO.add((steps + i) as usize);
@@ -198,9 +198,9 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
                 field = tree(field).next;
                 index -= 1;
             }
-            t = replace(type_from(child(field, FIELD_TYPE), type_tree(t)), t);
+            t = type_of_field(field, t);
         }
-        t = known_all(normal(known_all(t)));
+        t = simplest(t);
         i += 1;
     }
     return t;
@@ -297,10 +297,10 @@ unsafe fn push_step(step: u32) {
 
 // Type of v after count of its derefs
 unsafe fn type_after(v: u32, count: u32) -> u32 {
-    let mut t = known_all(normal(known_all(*TREE_TYPES.add(v as usize))));
+    let mut t = simplest(*TREE_TYPES.add(v as usize));
     let mut steps_left = count;
     while steps_left > 0 {
-        t = known_all(normal(known_all(deref(t))));
+        t = simplest(deref(t));
         steps_left -= 1;
     }
     return t;
@@ -328,10 +328,9 @@ unsafe fn use_place(v: u32, mode: u32) {
     match node.kind {
         Node::Paren => use_adjusted(node.first, mode),
         Node::FieldValue | Node::TupleField => {
-            push_step(field_step(
-                type_after(node.first, *DEREFS.add(node.first as usize) as u32),
-                v,
-            ));
+            let derefs = *DEREFS.add(node.first as usize) as u32;
+            let struct_type = type_after(node.first, derefs);
+            push_step(field_step(struct_type, v));
             use_adjusted(node.first, mode);
             OUTER_COUNT -= 1;
         }
@@ -367,7 +366,8 @@ unsafe fn use_place(v: u32, mode: u32) {
 // A place that is not a part of the one around
 unsafe fn use_new(v: u32, mode: u32) {
     if *BORROW.add(v as usize) != 0 {
-        let is_borrowed_mut = type_(known(*BORROW.add(v as usize))).subject != 0;
+        let borrow = *BORROW.add(v as usize);
+        let is_borrowed_mut = type_(known(borrow)).subject != 0;
         use_other(
             v,
             *DEREFS.add(v as usize) as u32,
@@ -437,7 +437,7 @@ unsafe fn use_adjusted(v: u32, mode: u32) {
 // The value v is given to a pattern
 unsafe fn use_pattern(v: u32, pattern: u32) {
     let node = tree(pattern);
-    let t = known(*TREE_TYPES.add(pattern as usize));
+    let t = known_type_of(pattern);
     let can_split = *DEREFS.add(pattern as usize) == 0
         && *BORROW.add(v as usize) == 0
         && *CHANGE.add(v as usize) == 0
@@ -517,7 +517,7 @@ unsafe fn use_part(v: u32, part: u32) {
 }
 
 unsafe fn use_pattern_in(v: u32, pattern: u32) {
-    let t = known(*TREE_TYPES.add(pattern as usize));
+    let t = known_type_of(pattern);
     let kind = tree(pattern).kind;
     let is_enum = type_(t).is == Is::Named && definition(type_(t).subject).kind != Def::Struct;
     let is_used_whole = (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
@@ -685,7 +685,7 @@ unsafe fn use_match(v: u32) {
 unsafe fn use_call(v: u32) {
     let node = tree(v);
     // The trait of the call is not known here: a closure can change its variables
-    let t = known(*TREE_TYPES.add(node.first as usize));
+    let t = known_type_of(node.first);
     let is = type_(t).is;
     let is_plain_function = is == Is::FunctionItem || is == Is::FunctionPointer;
     if is_plain_function {
@@ -735,7 +735,7 @@ unsafe fn call_mode(t: u32) -> u32 {
     }
     let start = STACK_COUNT;
     push(new_variable(ANY));
-    known_type = known_all(normal(known_all(known_type)));
+    known_type = simplest(known_type);
     let can_call_shared = is_true(use_of(FN_TRAIT, known_type, *STACK.add(start)));
     if can_call_shared {
         STACK_COUNT = start;

@@ -61,7 +61,7 @@ unsafe fn new_format<'a>(t: u32) -> Format<'a> {
     while tree(literal).kind == Node::Paren {
         literal = tree(literal).first;
     }
-    let text = text_value(Kind::Text, token_text(token(tree(literal).value as usize)));
+    let text = text_in_token(tree(literal).value as usize);
     return Format {
         text,
         at: 0,
@@ -358,7 +358,7 @@ impl Template {
 // Type in a module of a module of core
 unsafe fn core_type_in(module: &[u8], inside: &[u8], name: &[u8]) -> u32 {
     let binding = find_binding(core_item(module, inside), TYPES, name_number(name));
-    return (*BINDINGS.add(binding as usize)).definition;
+    return bound_definition(binding);
 }
 
 // First tree of the next crate

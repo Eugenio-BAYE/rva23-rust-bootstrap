@@ -206,3 +206,8 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
     }
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }
+
+// Value of the token "text"
+unsafe fn text_in_token<'a>(place: usize) -> &'a [u8] {
+    return text_value(Kind::Text, token_text(token(place)));
+}

@@ -108,8 +108,8 @@ unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
             if is_in_table(member) {
                 let start = STACK_COUNT;
                 push_parts(of);
-                *words.add(number as usize) =
-                    address_of(table_function(new_type(Is::FunctionItem, member, 0, start)));
+                let method = new_type(Is::FunctionItem, member, 0, start);
+                *words.add(number as usize) = address_of(table_function(method));
             }
             number += 1;
         }
@@ -120,7 +120,7 @@ unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
 
 unsafe fn table_function(t: u32) -> u32 {
     let function = type_(t).subject;
-    let own = parameter_type(tree(child(function, FUNCTION_PARAMETERS)).first, function);
+    let own = parameter_type(first_parameter(function), function);
     // The table has only the address of self
     let is_self = type_(own).is == Is::Parameter && type_(own).subject == 0;
     if is_self {
@@ -284,10 +284,11 @@ impl Builder {
         let tuple = self.temporary(tuple_kind);
         let mut i: u32 = 0;
         while i < type_(tuple_kind).count {
+            let part_size = layout(part(tuple_kind, i)).size;
             self.copy(
                 tuple + field_offset(tuple_kind, 0, i) as u32,
                 ARGUMENTS[start + i as usize * 2],
-                layout(part(tuple_kind, i)).size,
+                part_size,
             );
             i += 1;
         }

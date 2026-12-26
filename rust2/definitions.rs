@@ -285,7 +285,7 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     loop {
         let binding = find_binding(around, space, name);
         if binding != 0 {
-            return (*BINDINGS.add(binding as usize)).definition;
+            return bound_definition(binding);
         }
         if definition(around).kind == Def::Module {
             break;
@@ -310,7 +310,7 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
                 let binding = find_binding(crate_(crate_number).root, MACROS, name);
                 let is_exported = binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0;
                 if is_exported {
-                    return (*BINDINGS.add(binding as usize)).definition;
+                    return bound_definition(binding);
                 }
             }
             crate_number += 1;
@@ -320,7 +320,7 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     if prelude != 0 {
         let binding = find_binding(prelude, space, name);
         if binding != 0 {
-            return (*BINDINGS.add(binding as usize)).definition;
+            return bound_definition(binding);
         }
     }
     let is_primitive_name = space == TYPES && name >= K_BOOL && name <= K_F128;
@@ -367,7 +367,8 @@ unsafe fn find_path(
     } else if step.name == K_SELF {
         meaning = real_module(module);
     } else if step.name == K_SUPER {
-        meaning = real_module(definition(real_module(module)).parent);
+        let parent = definition(real_module(module)).parent;
+        meaning = real_module(parent);
     } else if step.name == 0 || is_use && crate_(owner).edition < 2018 {
         // ::name is a crate, or before 2018, a name of the first module
         if step.name != 0 {
@@ -388,7 +389,7 @@ unsafe fn find_path(
                 name,
             );
             if binding != 0 {
-                meaning = (*BINDINGS.add(binding as usize)).definition;
+                meaning = bound_definition(binding);
             }
         }
         let can_be_crate = meaning == 0 && (i + 1 < end || space == TYPES);
@@ -414,7 +415,7 @@ unsafe fn find_path(
             meaning = if binding == 0 {
                 0
             } else {
-                (*BINDINGS.add(binding as usize)).definition
+                bound_definition(binding)
             };
         }
         i += 1;
@@ -537,4 +538,22 @@ unsafe fn resolve_imports() {
             return;
         }
     }
+}
+
+unsafe fn definition_name<'a>(meaning: u32) -> &'a [u8] {
+    return name_text(definition(meaning).name);
+}
+
+// Crate of a definition
+unsafe fn crate_of<'a>(meaning: u32) -> &'a mut Crate {
+    return crate_(definition(meaning).owner);
+}
+
+unsafe fn bound_definition(binding: u32) -> u32 {
+    return (*BINDINGS.add(binding as usize)).definition;
+}
+
+// Fields of a struct or of a variant
+unsafe fn fields_of(meaning: u32) -> u32 {
+    return variant_fields(definition(meaning).tree);
 }

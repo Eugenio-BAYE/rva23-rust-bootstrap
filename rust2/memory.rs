@@ -123,7 +123,7 @@ unsafe fn close_file(file: i64) {
 unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
     let file = open_file(path, READ_ONLY);
     if file < 0 {
-        write(2, bytes(path, length(path)));
+        write(2, text_of_path(path));
         stop(b": cannot open this file");
     }
     if TEXTS_SIZE as u64 > TABLE_SIZE - 2 * LONGEST_TEXT as u64 {
@@ -185,4 +185,9 @@ unsafe fn put_number(number: u64) {
         put_number(number / 10);
     }
     put_byte(b'0' + (number % 10) as u8);
+}
+
+// A path of Linux ends with a 0
+unsafe fn text_of_path<'a>(path: *mut u8) -> &'a [u8] {
+    return bytes(path, length(path));
 }

@@ -275,7 +275,7 @@ impl Derive {
         }
         if v == 0 {
             fail_at(
-                token(tree(self.item).token as usize).file,
+                tree_file(self.item),
                 tree(self.item).start as usize,
                 b"no default variant",
             );
@@ -308,14 +308,14 @@ impl Derive {
             } else {
                 b"=> $crate::fmt::Formatter::debug_tuple(f,"
             });
-            add_text_token(Kind::Text, name_text(tree(v).value));
+            add_text_token(Kind::Text, tree_name(v));
             emit(b")");
             let mut field = tree(fields).first;
             let mut index: u32 = 0;
             while field != 0 {
                 emit(b".field(");
                 if with_names {
-                    add_text_token(Kind::Text, name_text(tree(field).value));
+                    add_text_token(Kind::Text, tree_name(field));
                     emit(b",");
                 }
                 emit(b"&");

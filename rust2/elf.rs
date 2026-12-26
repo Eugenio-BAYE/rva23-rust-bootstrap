@@ -138,10 +138,7 @@ unsafe fn build(path: *mut u8) {
     if binding == 0 {
         stop(b"the program has no function entry");
     }
-    make_program(instance(
-        PLAIN,
-        definition((*BINDINGS.add(binding as usize)).definition).tree,
-        UNIT,
-    ));
+    let start_function = definition(bound_definition(binding)).tree;
+    make_program(instance(PLAIN, start_function, UNIT));
     write_program(path);
 }

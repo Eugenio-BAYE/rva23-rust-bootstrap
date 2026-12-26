@@ -322,3 +322,22 @@ unsafe fn add_child(parent: u32, child: u32) {
     }
     path.last = child;
 }
+
+// Edition of the file where a tree is written
+unsafe fn tree_edition(t: u32) -> u32 {
+    return file_edition(tree_file(t));
+}
+
+unsafe fn file_edition(file: u16) -> u32 {
+    return (*FILES.add(file as usize)).edition;
+}
+
+unsafe fn tree_file(t: u32) -> u16 {
+    let first_token = tree(t).token as usize;
+    return token(first_token).file;
+}
+
+// Text of the name in the value of a tree
+unsafe fn tree_name<'a>(t: u32) -> &'a [u8] {
+    return name_text(tree(t).value);
+}

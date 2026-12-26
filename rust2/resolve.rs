@@ -229,8 +229,7 @@ impl Resolver {
                     );
                     return true;
                 }
-                meaning = (*BINDINGS.add(find_binding(rib_info.tree, first_space, name) as usize))
-                    .definition;
+                meaning = bound_definition(find_binding(rib_info.tree, first_space, name));
             }
         }
         // The first name, or :: and the first name
@@ -269,7 +268,8 @@ impl Resolver {
             let word = tree(next).value;
             let kind = definition(meaning).kind;
             if word == K_SUPER {
-                meaning = real_module(definition(real_module(meaning)).parent);
+                let parent = definition(real_module(meaning)).parent;
+                meaning = real_module(parent);
             } else if has_names(kind) {
                 let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
                 if binding == 0 {
@@ -278,7 +278,7 @@ impl Resolver {
                     }
                     break;
                 }
-                meaning = (*BINDINGS.add(binding as usize)).definition;
+                meaning = bound_definition(binding);
             } else {
                 break;
             }
@@ -290,7 +290,8 @@ impl Resolver {
     }
 
     unsafe fn fail_path(&self, path: u32) {
-        write(2, name_text(tree(tree(path).last).value));
+        let last_segment = tree(path).last;
+        write(2, tree_name(last_segment));
         write(2, b": ");
         tree_fail(path, b"unknown name");
     }
@@ -330,7 +331,7 @@ impl Resolver {
             let binding = find_binding(tree(segment).other, after_space, after_name);
             let is_after_found = tree(segment).value == MEANS_DEFINITION && binding != 0;
             if is_after_found {
-                tree(segment).other = (*BINDINGS.add(binding as usize)).definition;
+                tree(segment).other = bound_definition(binding);
                 rest -= 1;
             }
             tree(segment).rest = rest;
@@ -370,7 +371,8 @@ impl Resolver {
             }
             Node::PatternTupleStruct => {
                 self.path(tree(pattern_tree).first, VALUES);
-                self.patterns(tree(tree(pattern_tree).first).next, first);
+                let fields = tree(tree(pattern_tree).first).next;
+                self.patterns(fields, first);
             }
             Node::PatternStruct => {
                 self.path(tree(pattern_tree).first, TYPES);
@@ -436,9 +438,8 @@ impl Resolver {
         let mut meaning: u32 = 0;
         let is_in_block = rib != 0 && (*RIBS.add(rib - 1)).kind == RibKind::Block;
         if is_in_block {
-            meaning = (*BINDINGS
-                .add(find_binding((*RIBS.add(rib - 1)).tree, VALUES, name) as usize))
-            .definition;
+            let enum_tree = (*RIBS.add(rib - 1)).tree;
+            meaning = bound_definition(find_binding(enum_tree, VALUES, name));
         } else {
             let steps = STEPS_COUNT;
             add_step(name, t);
@@ -521,7 +522,7 @@ impl Resolver {
                 let start = RIBS_START;
                 RIBS_START = RIBS_COUNT;
                 let binding = find_binding(self.module, TYPES, tree(i).value);
-                resolve_items(tree(i).first, (*BINDINGS.add(binding as usize)).definition);
+                resolve_items(tree(i).first, bound_definition(binding));
                 RIBS_START = start;
             }
             Node::Use | Node::ExternCrate | Node::MacroRules | Node::Macro => {}
@@ -706,7 +707,7 @@ impl Resolver {
             tree_fail(literal, b"text expected");
         }
         let place = tree(literal).value;
-        let text = text_value(Kind::Text, token_text(token(place as usize)));
+        let text = text_in_token(place as usize);
         let mut i: usize = 0;
         while i < text.len() {
             if text[i] != b'{' {
@@ -795,7 +796,8 @@ unsafe fn resolve_items(first: u32, module: u32) {
 
 unsafe fn resolve_crate(crate_name: u32) {
     let root = crate_(crate_name).root;
-    resolve_items(tree(definition(root).tree).first, root);
+    let first_item = tree(definition(root).tree).first;
+    resolve_items(first_item, root);
     number_items(definition(root).tree, 0);
     let mut i: usize = 0;
     while i < DERIVED_COUNT {
