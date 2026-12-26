@@ -6,6 +6,7 @@ extern crate alloc;
 use alloc::{
     alloc::{GlobalAlloc, Layout},
     boxed::Box,
+    string::String,
 };
 use core::fmt::Debug;
 
@@ -40,6 +41,36 @@ impl T for i32 {
         *self as u64 + 40
     }
 }
+mod inside {
+    pub struct Name(pub u8);
+    impl Name {
+        fn size(&self) -> u64 {
+            1
+        }
+        pub fn own_size(&self) -> u64 {
+            self.size()
+        }
+    }
+}
+trait Size {
+    fn size(&self) -> u64;
+}
+impl Size for inside::Name {
+    fn size(&self) -> u64 {
+        2
+    }
+}
+struct Items<I>(I);
+impl<I: Iterator<Item = u8>> Items<I> {
+    fn size(&self) -> u64 {
+        3
+    }
+}
+impl<I> Size for Items<I> {
+    fn size(&self) -> u64 {
+        4
+    }
+}
 pub fn test() -> u64 {
     let wide = E8::A as i128 as u128;
     let mut s = (wide >> 64) as u64 ^ (U::A as i128 >> 64) as u64 ^ E8::B as u64;
@@ -47,6 +78,12 @@ pub fn test() -> u64 {
     s = s * 31 + f() as u64;
     let i: Box<dyn Iterator<Item = u8>> = Box::new([1, 2, 3].into_iter());
     s = s * 31 + i.map(|x| x as u64).sum::<u64>();
+    let text = String::from("hey");
+    let chosen = if s > 1 { &text } else { "abcde" };
+    s = s * 31 + chosen.len() as u64;
+    let name = inside::Name(1);
+    s = s * 31 + name.size() + name.own_size() * 5;
+    s = s * 31 + Items([1u8].into_iter()).size() + Items([1u16].into_iter()).size() * 7;
     let d: &dyn Debug = &5;
     s = s * 31 + alloc::format!("{d:?}").len() as u64;
     let t: Box<dyn T> = Box::new(4);

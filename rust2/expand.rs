@@ -19,14 +19,6 @@ static mut LATER_COUNT: usize = 0;
 static mut BODIES: *mut Later = 0 as *mut Later;
 static mut BODIES_COUNT: usize = 0;
 
-struct Implementation {
-    tree: u32,
-    module: u32,
-}
-
-static mut IMPLS: *mut Implementation = 0 as *mut Implementation;
-static mut IMPLS_COUNT: u32 = 0;
-
 const CONTEXTS_MAX: u32 = 0x10000000;
 // Added to the number of an import, for a trait that has no name: use Trait as _
 const FIRST_HIDDEN_NAME: u32 = 0x80000000;
@@ -446,8 +438,7 @@ unsafe fn collect_item(item: u32, module: u32) {
             define_type(Def::TraitAlias, item, module, visibility);
         }
         Node::Impl => {
-            IMPLS_COUNT += 1;
-            *IMPLS.add(IMPLS_COUNT as usize) = Implementation { tree: item, module };
+            tree(item).other = module;
             expand_members(item, module);
         }
         Node::Module => {
@@ -1269,7 +1260,6 @@ unsafe fn init_expand() {
     UNNAMED = reserve() as *mut u32;
     DERIVED = reserve() as *mut Later;
     RIBS = reserve() as *mut Rib;
-    IMPLS = reserve() as *mut Implementation;
     *FILES = File {
         path: b"code made by rust2\0".as_ptr() as *mut u8,
         text: reserve(),

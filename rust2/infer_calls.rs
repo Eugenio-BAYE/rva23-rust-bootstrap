@@ -8,6 +8,21 @@
 // find_member looks first in the impls without trait and in the traits that the conditions
 // give, like T: Clone. Then it looks in the traits that the module can see.
 
+// If a condition like I: Iterator<Item = u8> can be true for these arguments
+unsafe fn can_be_equal(condition: &Condition, arguments: u32) -> bool {
+    let left = simplest(replace(condition.left, arguments));
+    // <_ as Trait>::Name can be any type
+    let can_be_any_type = type_(left).is == Is::Projection && type_(left).has & HAS_VARIABLE != 0;
+    return can_be_any_type || unify(left, replace(condition.right, arguments));
+}
+
+// If a function of an impl without trait can be used in this module
+unsafe fn can_see_member(member: &Member, module: u32) -> bool {
+    let own_module = tree(member.owner).other;
+    let is_known = own_module != 0 && module != 0;
+    return !is_known || is_visible(visibility_module(member.tree, own_module), module);
+}
+
 impl Body {
     // The types of the parameters come from the source, or from the type that the call
     // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
@@ -493,7 +508,11 @@ impl Body {
     unsafe fn is_in_pass(&self, member: &Member, pass: u32, t: u32, module: u32) -> bool {
         let is_trait = tree(member.owner).kind == Node::Trait;
         if pass == 0 {
-            return !is_trait || has_rigid(t);
+            return if is_trait {
+                has_rigid(t)
+            } else {
+                can_see_member(member, module)
+            };
         }
         return is_trait && self.is_in_scope(tree(member.owner).other, module);
     }
@@ -622,8 +641,11 @@ impl Body {
         let mut i: u32 = 0;
         while i < count {
             let condition = &*CONDITIONS.add((first + i) as usize);
-            let is_condition_false =
-                condition.right == 0 && solve(replace(condition.left, arguments)) == NO;
+            let is_condition_false = if condition.right == 0 {
+                solve(replace(condition.left, arguments)) == NO
+            } else {
+                !can_be_equal(condition, arguments)
+            };
             if is_condition_false {
                 return NO;
             }
