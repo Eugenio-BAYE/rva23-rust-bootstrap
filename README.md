@@ -38,7 +38,8 @@ The files of `rust2/` follow the path of a program:
 - There are no generics, traits, or `Option`. The number 0 often means "nothing".
 - Trees, types, and names are numbers. `tree(t)` gives the tree with the number `t`, and `type_(t)` gives the type with the number `t`.
 - Tables are global. Each one has its own area of memory, and it only grows.
-- In long functions, `t` is a type or a tree, `v` is a value of the source, and `i` is a counter. All the other names are words.
+- `t` is a type or a tree, `v` is a value of the source, and `i` is a counter. All the other names are words.
+- A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
 
 These words are frequent in the source:
 
