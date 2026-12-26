@@ -6,25 +6,25 @@
 
 impl Parser {
     // Words before the fn of a function
-    unsafe fn is_function_word(&self, n: usize) -> bool {
-        return match self.word_at(n) {
+    unsafe fn is_function_word(&self, place: usize) -> bool {
+        return match self.word_at(place) {
             K_CONST | K_ASYNC | K_UNSAFE | K_SAFE | K_GEN | K_FINAL => true,
             _ => false,
         };
     }
 
     unsafe fn starts_function(&self, from: usize) -> bool {
-        let mut n = from;
+        let mut place = from;
         loop {
-            if self.is_function_word(n) {
-                n += 1;
-            } else if self.is_word_at(n, K_EXTERN) {
-                n += 1;
-                if self.token(n).kind == Kind::Text {
-                    n += 1;
+            if self.is_function_word(place) {
+                place += 1;
+            } else if self.is_word_at(place, K_EXTERN) {
+                place += 1;
+                if self.token(place).kind == Kind::Text {
+                    place += 1;
                 }
             } else {
-                return self.is_word_at(n, K_FN);
+                return self.is_word_at(place, K_FN);
             }
         }
     }
@@ -62,14 +62,14 @@ impl Parser {
         if !self.is_word(K_CONST) {
             return false;
         }
-        let mut n: usize = 1;
-        if self.is_word_at(n, K_UNSAFE) {
-            n += 1;
+        let mut place: usize = 1;
+        if self.is_word_at(place, K_UNSAFE) {
+            place += 1;
         }
-        if self.is_word_at(n, K_AUTO) {
-            n += 1;
+        if self.is_word_at(place, K_AUTO) {
+            place += 1;
         }
-        return self.is_word_at(n, K_TRAIT) || self.is_word_at(n, K_IMPL);
+        return self.is_word_at(place, K_TRAIT) || self.is_word_at(place, K_IMPL);
     }
 
     unsafe fn is_default(&self) -> bool {
@@ -85,12 +85,12 @@ impl Parser {
     }
 
     unsafe fn file(&mut self) -> u32 {
-        let f = self.open(Node::File);
-        tree(f).attributes = self.attributes(true);
+        let file_tree = self.open(Node::File);
+        tree(file_tree).attributes = self.attributes(true);
         while self.token(0).kind != Kind::End {
-            self.add_item(f, false);
+            self.add_item(file_tree, false);
         }
-        return self.close(f);
+        return self.close(file_tree);
     }
 
     unsafe fn add_item(&mut self, parent: u32, in_trait: bool) {
@@ -112,14 +112,14 @@ impl Parser {
     }
 
     // After ( : crate), self), super) or in path)
-    unsafe fn is_place_word_at(&self, n: usize) -> bool {
-        if self.is_word_at(n, K_IN) {
+    unsafe fn is_place_word_at(&self, place: usize) -> bool {
+        if self.is_word_at(place, K_IN) {
             return true;
         }
-        return (self.is_word_at(n, K_CRATE)
-            || self.is_word_at(n, K_SELF)
-            || self.is_word_at(n, K_SUPER))
-            && self.is_at(n + 1, b')');
+        return (self.is_word_at(place, K_CRATE)
+            || self.is_word_at(place, K_SELF)
+            || self.is_word_at(place, K_SUPER))
+            && self.is_at(place + 1, b')');
     }
 
     unsafe fn visibility(&mut self) -> u32 {
@@ -420,32 +420,32 @@ impl Parser {
 
     // self, mut self, &self, &'a mut self
     unsafe fn is_self(&self) -> bool {
-        let mut n: usize = 0;
+        let mut index: usize = 0;
         if self.is(b'&') {
-            n = 1;
+            index = 1;
             if self.token(1).kind == Kind::Lifetime {
-                n = 2;
+                index = 2;
             }
-            if self.is_word_at(n, K_PIN) {
-                n += 1;
+            if self.is_word_at(index, K_PIN) {
+                index += 1;
             }
-            if self.is_word_at(n, K_CONST) {
-                n += 1;
+            if self.is_word_at(index, K_CONST) {
+                index += 1;
             }
         }
-        if self.is_word_at(n, K_MUT) {
-            n += 1;
+        if self.is_word_at(index, K_MUT) {
+            index += 1;
         }
-        return self.is_word_at(n, K_SELF) && self.operator_at(n + 1) != op(b':', b':', 0);
+        return self.is_word_at(index, K_SELF) && self.operator_at(index + 1) != op(b':', b':', 0);
     }
 
     unsafe fn self_parameter(&mut self) -> u32 {
-        let p = self.open(Node::SelfParameter);
+        let parameter = self.open(Node::SelfParameter);
         if self.accept(b'&') {
-            tree(p).flags = FLAG_REF;
+            tree(parameter).flags = FLAG_REF;
         }
         add_child(
-            p,
+            parameter,
             if self.token(0).kind == Kind::Lifetime {
                 self.lifetime()
             } else {
@@ -454,44 +454,44 @@ impl Parser {
         );
         if self.is_word(K_PIN) {
             self.next();
-            tree(p).other = 1;
+            tree(parameter).other = 1;
             self.accept_word(K_CONST);
         }
         if self.accept_word(K_MUT) {
-            tree(p).flags |= FLAG_MUT;
+            tree(parameter).flags |= FLAG_MUT;
         }
         self.expect_word(K_SELF);
         add_child(
-            p,
+            parameter,
             if self.accept(b':') {
                 self.type_()
             } else {
                 self.nothing()
             },
         );
-        return self.close(p);
+        return self.close(parameter);
     }
 
     unsafe fn parameter(&mut self, in_trait: bool) -> u32 {
-        let p = self.open(Node::Parameter);
+        let new_parameter = self.open(Node::Parameter);
         let mut with_name = self.operator() != op(b'.', b'.', b'.');
         let can_lack_name = in_trait && self.edition < 2018;
         if can_lack_name {
-            let mut n: usize = 0;
-            while self.is_at(n, b'&') || self.is_word_at(n, K_MUT) {
-                n += 1;
+            let mut index: usize = 0;
+            while self.is_at(index, b'&') || self.is_word_at(index, K_MUT) {
+                index += 1;
             }
-            with_name = (self.is_name_at(n) || self.is_word_at(n, K__))
-                && self.operator_at(n + 1) == op(b':', 0, 0);
+            with_name = (self.is_name_at(index) || self.is_word_at(index, K__))
+                && self.operator_at(index + 1) == op(b':', 0, 0);
         }
         if with_name {
-            add_child(p, self.pattern_without_or());
+            add_child(new_parameter, self.pattern_without_or());
             self.expect(b':');
         } else {
-            self.add_nothing(p);
+            self.add_nothing(new_parameter);
         }
-        add_child(p, self.type_());
-        return self.close(p);
+        add_child(new_parameter, self.type_());
+        return self.close(new_parameter);
     }
 
     unsafe fn structure(&mut self, i: u32, word: u32) {
@@ -529,26 +529,26 @@ impl Parser {
         self.next();
         while !self.is(end) {
             let attributes = self.attributes(false);
-            let f = self.open(Node::Field);
-            tree(f).attributes = attributes;
-            add_child(f, self.visibility());
+            let field = self.open(Node::Field);
+            tree(field).attributes = attributes;
+            add_child(field, self.visibility());
             if with_brace {
                 if self.accept_word(K_UNSAFE) {
-                    tree(f).flags = FLAG_UNSAFE;
+                    tree(field).flags = FLAG_UNSAFE;
                 }
-                tree(f).value = self.name_or_any();
+                tree(field).value = self.name_or_any();
                 self.expect(b':');
             }
-            add_child(f, self.type_());
+            add_child(field, self.type_());
             add_child(
-                f,
+                field,
                 if self.accept(b'=') {
                     self.value()
                 } else {
                     self.nothing()
                 },
             );
-            add_child(list, self.close(f));
+            add_child(list, self.close(field));
             if !self.accept(b',') {
                 break;
             }
@@ -641,7 +641,7 @@ impl Parser {
     }
 
     unsafe fn use_tree(&mut self) -> u32 {
-        let u = self.open(Node::UseTree);
+        let new_use = self.open(Node::UseTree);
         let path = self.open(Node::Path);
         if self.accept_operator(op(b':', b':', 0)) {
             tree(path).flags = FLAG_GLOBAL;
@@ -649,29 +649,29 @@ impl Parser {
         let has_path = !self.is(b'{') && !self.is(b'*');
         if has_path {
             self.add_segments(path, Style::Plain);
-            add_child(u, self.close(path));
+            add_child(new_use, self.close(path));
             if self.accept_word(K_AS) {
-                tree(u).other = self.name_or_any();
+                tree(new_use).other = self.name_or_any();
             }
             if !self.accept_operator(op(b':', b':', 0)) {
-                return self.close(u);
+                return self.close(new_use);
             }
         } else {
-            add_child(u, path);
+            add_child(new_use, path);
         }
         if self.accept(b'*') {
-            tree(u).flags = FLAG_STAR;
-            return self.close(u);
+            tree(new_use).flags = FLAG_STAR;
+            return self.close(new_use);
         }
-        tree(u).flags = FLAG_LIST;
+        tree(new_use).flags = FLAG_LIST;
         self.expect(b'{');
         while !self.is(b'}') {
-            add_child(u, self.use_tree());
+            add_child(new_use, self.use_tree());
             if !self.accept(b',') {
                 break;
             }
         }
         self.expect(b'}');
-        return self.close(u);
+        return self.close(new_use);
     }
 }

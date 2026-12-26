@@ -338,9 +338,10 @@ static mut LAST_CRATE_TREE: u32 = 0;
 unsafe fn put_names() {
     let mut i = LAST_CRATE_TREE;
     while i < TREES_COUNT {
-        let x = tree(i);
-        let has_meaning =
-            x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0;
+        let node = tree(i);
+        let has_meaning = node.kind == Node::Path
+            && node.value != MEANS_NOTHING
+            && token(node.token as usize).file != 0;
         if has_meaning {
             put_name(i);
         }
@@ -406,32 +407,32 @@ unsafe fn put_name(path: u32) {
 }
 
 unsafe fn put_file_place(t: u32, start: u32) {
-    let f = &*FILES.add(token(t as usize).file as usize);
-    put(bytes(f.path, length(f.path)));
+    let file_info = &*FILES.add(token(t as usize).file as usize);
+    put(bytes(file_info.path, length(file_info.path)));
     put(b" ");
     put_number(start as u64);
 }
 
-unsafe fn put_definition(d: u32) {
-    let x = definition(d);
-    if x.kind == Def::Constructor {
-        put_definition(x.parent);
+unsafe fn put_definition(meaning: u32) {
+    let info = definition(meaning);
+    if info.kind == Def::Constructor {
+        put_definition(info.parent);
         return;
     }
-    if x.parent == 0 {
-        put(if x.kind == Def::Primitive {
-            name_text(x.name)
+    if info.parent == 0 {
+        put(if info.kind == Def::Primitive {
+            name_text(info.name)
         } else {
-            name_text(crate_(x.owner).name)
+            name_text(crate_(info.owner).name)
         });
         return;
     }
-    put_definition(x.parent);
+    put_definition(info.parent);
     put(b"::");
-    if x.kind == Def::Block {
+    if info.kind == Def::Block {
         put(b"*");
     } else {
-        put(name_text(x.name));
+        put(name_text(info.name));
     }
 }
 
@@ -572,21 +573,25 @@ unsafe fn put_signatures() {
     collect_impls();
     let mut i: u32 = 0;
     while i < FUNCTIONS_COUNT {
-        let f = *FUNCTIONS.add(i as usize);
-        if f > LAST_CRATE_TREE {
-            enter_item(f);
-            let mut p = tree(child(f, FUNCTION_PARAMETERS)).first;
-            while p != 0 {
-                let is_self = tree(p).kind == Node::SelfParameter;
+        let function = *FUNCTIONS.add(i as usize);
+        if function > LAST_CRATE_TREE {
+            enter_item(function);
+            let mut parameter = tree(child(function, FUNCTION_PARAMETERS)).first;
+            while parameter != 0 {
+                let is_self = tree(parameter).kind == Node::SelfParameter;
                 put_typed(
-                    if is_self { p } else { tree(p).first },
-                    normal(parameter_type(p, f)),
+                    if is_self {
+                        parameter
+                    } else {
+                        tree(parameter).first
+                    },
+                    normal(parameter_type(parameter, function)),
                 );
-                p = tree(p).next;
+                parameter = tree(parameter).next;
             }
             put_typed(
-                child(f, FUNCTION_BODY),
-                normal(result_from(child(f, FUNCTION_RESULT), f)),
+                child(function, FUNCTION_BODY),
+                normal(result_from(child(function, FUNCTION_RESULT), function)),
             );
         }
         i += 1;
@@ -653,20 +658,20 @@ unsafe fn put_values() {
     find_core();
     let mut i: u32 = 0;
     while i < FUNCTIONS_COUNT {
-        let f = *FUNCTIONS.add(i as usize);
-        if f > LAST_CRATE_TREE {
-            infer_item(f);
-            put_value_types(child(f, FUNCTION_PARAMETERS));
-            put_value_types(child(f, FUNCTION_BODY));
+        let function = *FUNCTIONS.add(i as usize);
+        if function > LAST_CRATE_TREE {
+            infer_item(function);
+            put_value_types(child(function, FUNCTION_PARAMETERS));
+            put_value_types(child(function, FUNCTION_BODY));
         }
         i += 1;
     }
     i = 0;
     while i < CONSTANTS_COUNT {
-        let c = *CONSTANTS.add(i as usize);
-        if c > LAST_CRATE_TREE {
-            infer_item(c);
-            put_value_types(constant_value(c));
+        let constant = *CONSTANTS.add(i as usize);
+        if constant > LAST_CRATE_TREE {
+            infer_item(constant);
+            put_value_types(constant_value(constant));
         }
         i += 1;
     }
@@ -677,19 +682,22 @@ unsafe fn put_sizes() {
     collect_impls();
     find_core();
     init_lower();
-    let mut b = *INSIDE.add(crate_(CRATES_COUNT).root as usize);
-    while b != 0 {
-        let x = &*BINDINGS.add(b as usize);
-        let d = definition(x.definition);
-        if d.kind == Def::TypeAlias {
-            let l = layout(concrete(type_from(child(d.tree, ALIAS_TYPE), d.tree), UNIT));
-            put(name_text(d.name));
+    let mut binding = *INSIDE.add(crate_(CRATES_COUNT).root as usize);
+    while binding != 0 {
+        let binding_info = &*BINDINGS.add(binding as usize);
+        let meaning = definition(binding_info.definition);
+        if meaning.kind == Def::TypeAlias {
+            let own_layout = layout(concrete(
+                type_from(child(meaning.tree, ALIAS_TYPE), meaning.tree),
+                UNIT,
+            ));
+            put(name_text(meaning.name));
             put(b" ");
-            put_number(l.size);
+            put_number(own_layout.size);
             put(b" ");
-            put_number(l.align);
+            put_number(own_layout.align);
             put(b"\n");
         }
-        b = x.after;
+        binding = binding_info.after;
     }
 }

@@ -55,15 +55,15 @@ unsafe fn go_back(count: usize) {
 
 // The type, or its value if it is a variable
 unsafe fn known(t: u32) -> u32 {
-    let mut k = t;
-    while type_(k).is == Is::Variable {
-        let next = *VARIABLES.add(type_(k).a as usize);
+    let mut current = t;
+    while type_(current).is == Is::Variable {
+        let next = *VARIABLES.add(type_(current).a as usize);
         if next == 0 {
-            return k;
+            return current;
         }
-        k = next;
+        current = next;
     }
-    return k;
+    return current;
 }
 
 // If nothing is known about it, not even that it is a number
@@ -76,31 +76,37 @@ unsafe fn known_all(t: u32) -> u32 {
     if type_(t).has & HAS_VARIABLE == 0 {
         return t;
     }
-    let k = known(t);
-    let is_already_simple = type_(k).is == Is::Variable || type_(k).has & HAS_VARIABLE == 0;
+    let known_type = known(t);
+    let is_already_simple =
+        type_(known_type).is == Is::Variable || type_(known_type).has & HAS_VARIABLE == 0;
     if is_already_simple {
-        return k;
+        return known_type;
     }
     let start = STACK_COUNT;
     let mut i: u32 = 0;
-    while i < type_(k).count {
-        push(known_all(part(k, i)));
+    while i < type_(known_type).count {
+        push(known_all(part(known_type, i)));
         i += 1;
     }
-    return new_type(type_(k).is, type_(k).a, type_(k).b, start);
+    return new_type(
+        type_(known_type).is,
+        type_(known_type).a,
+        type_(known_type).b,
+        start,
+    );
 }
 
 unsafe fn has_inside(t: u32, v: u32) -> bool {
     if type_(t).has & HAS_VARIABLE == 0 {
         return false;
     }
-    let k = known(t);
-    if k == v {
+    let known_type = known(t);
+    if known_type == v {
         return true;
     }
     let mut i: u32 = 0;
-    while i < type_(k).count {
-        if has_inside(part(k, i), v) {
+    while i < type_(known_type).count {
+        if has_inside(part(known_type, i), v) {
             return true;
         }
         i += 1;
@@ -128,15 +134,15 @@ unsafe fn can_set(v: u32, t: u32) -> bool {
     if kind == ANY {
         return !has_inside(t, v);
     }
-    let x = type_(t);
-    if x.is == Is::Variable {
-        return x.b == kind || x.b == ANY;
+    let type_info = type_(t);
+    if type_info.is == Is::Variable {
+        return type_info.b == kind || type_info.b == ANY;
     }
-    return x.is == Is::Primitive
+    return type_info.is == Is::Primitive
         && if kind == INTEGER {
-            is_integer_name(x.a)
+            is_integer_name(type_info.a)
         } else {
-            is_float_name(x.a)
+            is_float_name(type_info.a)
         };
 }
 
@@ -152,11 +158,11 @@ unsafe fn is_defining(t: u32) -> bool {
 }
 
 unsafe fn hidden_type(t: u32) -> u32 {
-    let h = HIDDEN.add(type_(t).a as usize);
-    if *h == 0 {
-        *h = new_variable(ANY);
+    let hidden = HIDDEN.add(type_(t).a as usize);
+    if *hidden == 0 {
+        *hidden = new_variable(ANY);
     }
-    return *h;
+    return *hidden;
 }
 
 unsafe fn unify(first: u32, second: u32) -> bool {
@@ -242,40 +248,40 @@ unsafe fn add_condition(left: u32, right: u32) {
 
 // Conditions that are written in one item
 unsafe fn add_conditions(item: u32) {
-    let g = item_generics(item);
-    if g == 0 {
+    let generics = item_generics(item);
+    if generics == 0 {
         return;
     }
-    let mut p = tree(g).first;
-    while p != 0 {
-        if tree(p).kind == Node::TypeParameter {
+    let mut path = tree(generics).first;
+    while path != 0 {
+        if tree(path).kind == Node::TypeParameter {
             add_bounds(
-                simple_type(Is::Parameter, tree(p).other, tree(p).value),
-                tree(p).first,
+                simple_type(Is::Parameter, tree(path).other, tree(path).value),
+                tree(path).first,
                 item,
             );
         }
-        p = tree(p).next;
+        path = tree(path).next;
     }
     if tree(item).kind == Node::Function {
         add_impl_bounds(child(item, FUNCTION_PARAMETERS), item);
     }
-    let mut w = tree(item).first;
-    while w != 0 {
-        if tree(w).kind == Node::Where {
-            p = tree(w).first;
-            while p != 0 {
-                if is_type(tree(child(p, PREDICATE_TYPE)).kind) {
+    let mut clause = tree(item).first;
+    while clause != 0 {
+        if tree(clause).kind == Node::Where {
+            path = tree(clause).first;
+            while path != 0 {
+                if is_type(tree(child(path, PREDICATE_TYPE)).kind) {
                     add_bounds(
-                        type_from(child(p, PREDICATE_TYPE), item),
-                        child(p, PREDICATE_BOUNDS),
+                        type_from(child(path, PREDICATE_TYPE), item),
+                        child(path, PREDICATE_BOUNDS),
                         item,
                     );
                 }
-                p = tree(p).next;
+                path = tree(path).next;
             }
         }
-        w = tree(w).next;
+        clause = tree(clause).next;
     }
 }
 
@@ -287,10 +293,10 @@ unsafe fn add_impl_bounds(t: u32, item: u32) {
             item,
         );
     }
-    let mut c = tree(t).first;
-    while c != 0 {
-        add_impl_bounds(c, item);
-        c = tree(c).next;
+    let mut current = tree(t).first;
+    while current != 0 {
+        add_impl_bounds(current, item);
+        current = tree(current).next;
     }
 }
 
@@ -304,12 +310,12 @@ static mut SIZED_PLACES_COUNT: u32 = 0;
 static mut IS_ENTERING: bool = false;
 
 // ?Sized, or a trait that says less than Sized
-unsafe fn can_lack_size(b: u32) -> bool {
-    if tree(b).kind != Node::TraitBound {
+unsafe fn can_lack_size(bound: u32) -> bool {
+    if tree(bound).kind != Node::TraitBound {
         return false;
     }
-    let name = tree(tree(child(b, BOUND_PATH)).last).value;
-    return tree(b).flags & FLAG_MAYBE != 0 || name == K_POINTEESIZED || name == K_METASIZED;
+    let name = tree(tree(child(bound, BOUND_PATH)).last).value;
+    return tree(bound).flags & FLAG_MAYBE != 0 || name == K_POINTEESIZED || name == K_METASIZED;
 }
 
 unsafe fn is_sized(t: u32) -> bool {
@@ -322,47 +328,47 @@ unsafe fn is_sized(t: u32) -> bool {
         i += 1;
     }
     // where T: Sized
-    let mut n = FACTS_START;
-    while n < FACTS_COUNT && !is_known {
-        let f = (*FACTS.add(n as usize)).left;
-        let has_sized_bound = type_(f).is == Is::TraitUse
-            && part(f, 0) == t
-            && definition(type_(f).a).name == K_SIZED;
+    let mut number = FACTS_START;
+    while number < FACTS_COUNT && !is_known {
+        let fact = (*FACTS.add(number as usize)).left;
+        let has_sized_bound = type_(fact).is == Is::TraitUse
+            && part(fact, 0) == t
+            && definition(type_(fact).a).name == K_SIZED;
         if has_sized_bound {
             is_known = true;
         }
-        n += 1;
+        number += 1;
     }
     return is_known;
 }
 
 unsafe fn add_bounds(t: u32, bounds: u32, item: u32) {
-    let mut b = tree(bounds).first;
-    while b != 0 {
-        let is_unsized_parameter = IS_ENTERING && can_lack_size(b) && UNSIZED_COUNT < 64;
+    let mut bound = tree(bounds).first;
+    while bound != 0 {
+        let is_unsized_parameter = IS_ENTERING && can_lack_size(bound) && UNSIZED_COUNT < 64;
         if is_unsized_parameter {
             UNSIZED[UNSIZED_COUNT] = t;
             UNSIZED_COUNT += 1;
         }
-        let path = bound_path(b);
+        let path = bound_path(bound);
         if path != 0 {
             let of = trait_use(path, t, item);
             add_condition(of, 0);
             add_equal(path, of, item);
         }
-        b = tree(b).next;
+        bound = tree(bound).next;
     }
 }
 
 // Trait<Name = type>, Trait<Name: Bound> and Fn(A) -> B
 unsafe fn add_equal(path: u32, of: u32, item: u32) {
     let arguments = tree(tree(path).last).first;
-    let d = tree(path).other;
+    let meaning = tree(path).other;
     if tree(arguments).kind == Node::ParenArguments {
         if tree(arguments).flags & FLAG_REST != 0 {
             return;
         }
-        let output = trait_name(d, K_OUTPUT);
+        let output = trait_name(meaning, K_OUTPUT);
         if output != 0 {
             add_condition(
                 name_of_use(of, output),
@@ -371,16 +377,16 @@ unsafe fn add_equal(path: u32, of: u32, item: u32) {
         }
         return;
     }
-    let mut a = tree(arguments).first;
-    while a != 0 {
-        if tree(a).kind == Node::Constraint {
-            let name = trait_name(d, tree(a).value);
+    let mut argument = tree(arguments).first;
+    while argument != 0 {
+        if tree(argument).kind == Node::Constraint {
+            let name = trait_name(meaning, tree(argument).value);
             if name != 0 {
                 let start = STACK_COUNT;
                 push_parts(climb(of, name));
-                push_arguments(definition(name).tree, a, start, false, item);
+                push_arguments(definition(name).tree, argument, start, false, item);
                 let left = new_type(Is::Projection, name, 0, start);
-                let right = child(a, CONSTRAINT_VALUE);
+                let right = child(argument, CONSTRAINT_VALUE);
                 if tree(right).kind == Node::Bounds {
                     add_bounds(left, right, item);
                 } else {
@@ -388,7 +394,7 @@ unsafe fn add_equal(path: u32, of: u32, item: u32) {
                 }
             }
         }
-        a = tree(a).next;
+        argument = tree(argument).next;
     }
 }
 
@@ -400,23 +406,23 @@ unsafe fn name_of_use(of: u32, name: u32) -> u32 {
 }
 
 // Conditions of the traits, with Self: the traits that they need
-unsafe fn add_trait_conditions(d: u32) {
-    let t = definition(d).tree;
+unsafe fn add_trait_conditions(meaning: u32) {
+    let t = definition(meaning).tree;
     add_bounds(
         simple_type(Is::Parameter, 0, K_SELF_TYPE),
         child(t, TRAIT_BOUNDS),
         t,
     );
-    let mut p = tree(child(t, TRAIT_WHERE)).first;
-    while p != 0 {
-        if is_self_path(child(p, PREDICATE_TYPE)) {
+    let mut parameter = tree(child(t, TRAIT_WHERE)).first;
+    while parameter != 0 {
+        if is_self_path(child(parameter, PREDICATE_TYPE)) {
             add_bounds(
                 simple_type(Is::Parameter, 0, K_SELF_TYPE),
-                child(p, PREDICATE_BOUNDS),
+                child(parameter, PREDICATE_BOUNDS),
                 t,
             );
         }
-        p = tree(p).next;
+        parameter = tree(parameter).next;
     }
 }
 
@@ -429,15 +435,15 @@ struct List {
 
 static mut TRAIT_LISTS: *mut List = 0 as *mut List;
 
-unsafe fn trait_conditions<'a>(d: u32) -> &'a List {
-    let l = &mut *TRAIT_LISTS.add(d as usize);
-    if !l.is_ready {
-        l.is_ready = true;
-        l.first = CONDITIONS_COUNT;
-        add_trait_conditions(d);
-        l.count = CONDITIONS_COUNT - l.first;
+unsafe fn trait_conditions<'a>(meaning: u32) -> &'a List {
+    let list = &mut *TRAIT_LISTS.add(meaning as usize);
+    if !list.is_ready {
+        list.is_ready = true;
+        list.first = CONDITIONS_COUNT;
+        add_trait_conditions(meaning);
+        list.count = CONDITIONS_COUNT - list.first;
     }
-    return l;
+    return list;
 }
 
 // What is true in the item that is read now, with the traits that the others need
@@ -452,8 +458,8 @@ static mut FACTS_START: u32 = 0;
 unsafe fn add_fact(left: u32, right: u32) {
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
-        let f = &*FACTS.add(i as usize);
-        let is_known_fact = f.left == left && f.right == right;
+        let fact = &*FACTS.add(i as usize);
+        let is_known_fact = fact.left == left && fact.right == right;
         if is_known_fact {
             return;
         }
@@ -464,18 +470,18 @@ unsafe fn add_fact(left: u32, right: u32) {
     if right != 0 {
         return;
     }
-    let l = trait_conditions(type_(left).a);
-    let first = l.first;
-    let count = l.count;
+    let list = trait_conditions(type_(left).a);
+    let first = list.first;
+    let count = list.count;
     i = 0;
     while i < count {
-        let c = &*CONDITIONS.add((first + i) as usize);
+        let condition = &*CONDITIONS.add((first + i) as usize);
         add_fact(
-            replace(c.left, left),
-            if c.right == 0 {
+            replace(condition.left, left),
+            if condition.right == 0 {
                 0
             } else {
-                replace(c.right, left)
+                replace(condition.right, left)
             },
         );
         i += 1;
@@ -501,10 +507,10 @@ unsafe fn enter_item(item: u32) {
         let end = CONDITIONS_COUNT;
         let mut i = first;
         while i < end {
-            let c = &*CONDITIONS.add(i as usize);
+            let condition = &*CONDITIONS.add(i as usize);
             // where u8: Trait does not say more than the impls
-            if type_(c.left).has & HAS_PARAMETER != 0 {
-                add_fact(c.left, c.right);
+            if type_(condition.left).has & HAS_PARAMETER != 0 {
+                add_fact(condition.left, condition.right);
             }
             i += 1;
         }
@@ -513,8 +519,8 @@ unsafe fn enter_item(item: u32) {
     // T::Name: Trait can be used with another name of the same type
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
-        let f = &mut *FACTS.add(i as usize);
-        f.left = normal_parts(f.left);
+        let fact = &mut *FACTS.add(i as usize);
+        fact.left = normal_parts(fact.left);
         i += 1;
     }
     LAST_TURN += 1;
@@ -568,7 +574,7 @@ unsafe fn collect_impls() {
         // impl !Trait for T
         let gives_trait = of != 0 && tree(t).flags & FLAG_NOT == 0;
         if gives_trait {
-            let d = type_(of).a;
+            let meaning = type_(of).a;
             TRAIT_IMPLS_COUNT += 1;
             *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl {
                 tree: t,
@@ -580,9 +586,9 @@ unsafe fn collect_impls() {
                 },
                 sized: 0,
                 sized_count: 0,
-                next: *IMPL_FIRST.add(d as usize),
+                next: *IMPL_FIRST.add(meaning as usize),
             };
-            *IMPL_FIRST.add(d as usize) = TRAIT_IMPLS_COUNT;
+            *IMPL_FIRST.add(meaning as usize) = TRAIT_IMPLS_COUNT;
         }
     }
 }
@@ -596,68 +602,77 @@ unsafe fn add_unsized(t: u32) {
     CONDITIONS_COUNT = first;
 }
 
-unsafe fn find_sized(x: &mut Impl) {
+unsafe fn find_sized(own_impl: &mut Impl) {
     let start = UNSIZED_START;
     let count = UNSIZED_COUNT;
     let facts = FACTS_START;
     // The current item can use the same parameters
     FACTS_START = FACTS_COUNT;
     UNSIZED_START = count;
-    add_unsized(x.tree);
-    x.sized = SIZED_PLACES_COUNT;
-    let mut p = tree(item_generics(x.tree)).first;
-    while p != 0 {
-        let is_sized_parameter = tree(p).kind == Node::TypeParameter
-            && is_sized(simple_type(Is::Parameter, tree(p).other, tree(p).value));
+    add_unsized(own_impl.tree);
+    own_impl.sized = SIZED_PLACES_COUNT;
+    let mut parameter = tree(item_generics(own_impl.tree)).first;
+    while parameter != 0 {
+        let is_sized_parameter = tree(parameter).kind == Node::TypeParameter
+            && is_sized(simple_type(
+                Is::Parameter,
+                tree(parameter).other,
+                tree(parameter).value,
+            ));
         if is_sized_parameter {
-            *SIZED_PLACES.add(SIZED_PLACES_COUNT as usize) = tree(p).other;
+            *SIZED_PLACES.add(SIZED_PLACES_COUNT as usize) = tree(parameter).other;
             SIZED_PLACES_COUNT += 1;
         }
-        p = tree(p).next;
+        parameter = tree(parameter).next;
     }
-    x.sized_count = SIZED_PLACES_COUNT - x.sized;
+    own_impl.sized_count = SIZED_PLACES_COUNT - own_impl.sized;
     FACTS_START = facts;
     UNSIZED_START = start;
     UNSIZED_COUNT = count;
 }
 
-unsafe fn load_conditions(x: &mut Impl) {
-    if x.conditions.is_ready {
+unsafe fn load_conditions(own_impl: &mut Impl) {
+    if own_impl.conditions.is_ready {
         return;
     }
-    x.conditions.is_ready = true;
-    x.conditions.first = CONDITIONS_COUNT;
-    add_conditions(x.tree);
-    x.conditions.count = CONDITIONS_COUNT - x.conditions.first;
-    find_sized(x);
+    own_impl.conditions.is_ready = true;
+    own_impl.conditions.first = CONDITIONS_COUNT;
+    add_conditions(own_impl.tree);
+    own_impl.conditions.count = CONDITIONS_COUNT - own_impl.conditions.first;
+    find_sized(own_impl);
 }
 
 // If a pattern with parameters can be a type, only from what is outside. It is fast
 unsafe fn may_match(pattern: u32, t: u32) -> bool {
-    let k = known(t);
-    let p = type_(pattern);
-    let x = type_(k);
-    let can_be_anything = p.is == Is::Parameter
-        || p.is == Is::Projection
-        || p.is == Is::Unknown
-        || p.is == Is::Computation;
+    let known_type = known(t);
+    let pattern_info = type_(pattern);
+    let type_info = type_(known_type);
+    let can_be_anything = pattern_info.is == Is::Parameter
+        || pattern_info.is == Is::Projection
+        || pattern_info.is == Is::Unknown
+        || pattern_info.is == Is::Computation;
     if can_be_anything {
         return true;
     }
-    if x.is == Is::Variable {
-        return x.b == ANY || can_set(k, pattern);
+    if type_info.is == Is::Variable {
+        return type_info.b == ANY || can_set(known_type, pattern);
     }
-    let can_be_other = x.is == Is::Projection || x.is == Is::Unknown || x.is == Is::Computation;
+    let can_be_other = type_info.is == Is::Projection
+        || type_info.is == Is::Unknown
+        || type_info.is == Is::Computation;
     if can_be_other {
         return true;
     }
-    let is_different = p.is != x.is || p.a != x.a || p.b != x.b || p.count != x.count;
+    let is_different = pattern_info.is != type_info.is
+        || pattern_info.a != type_info.a
+        || pattern_info.b != type_info.b
+        || pattern_info.count != type_info.count;
     if is_different {
         return false;
     }
     let mut i: u32 = 0;
-    while i < p.count {
-        if !may_match(part(pattern, i), part(k, i)) {
+    while i < pattern_info.count {
+        if !may_match(part(pattern, i), part(known_type, i)) {
             return false;
         }
         i += 1;
@@ -928,20 +943,20 @@ static mut SPECIAL_PAIRS: *mut Pair = 0 as *mut Pair;
 
 // If all the types of the first impl are also in the second one, and not the opposite
 unsafe fn is_more_special(first: u32, second: u32) -> bool {
-    let p = &mut *SPECIAL_PAIRS.add((first as usize * 1031 + second as usize) % PAIRS);
-    let is_not_computed = p.first != first || p.second != second;
+    let pair = &mut *SPECIAL_PAIRS.add((first as usize * 1031 + second as usize) % PAIRS);
+    let is_not_computed = pair.first != first || pair.second != second;
     if is_not_computed {
         let answer = is_part_of(first, second) && !is_part_of(second, first);
-        p.first = first;
-        p.second = second;
-        p.answer = answer;
+        pair.first = first;
+        pair.second = second;
+        pair.answer = answer;
     }
-    return p.answer;
+    return pair.answer;
 }
 
 unsafe fn is_part_of(first: u32, second: u32) -> bool {
-    let x = &mut *TRAIT_IMPLS.add(first as usize);
-    load_conditions(x);
+    let impl_info = &mut *TRAIT_IMPLS.add(first as usize);
+    load_conditions(impl_info);
     // Only the conditions of the first impl are true here
     let start = FACTS_START;
     let count = FACTS_COUNT;
@@ -949,18 +964,18 @@ unsafe fn is_part_of(first: u32, second: u32) -> bool {
     let unsized_start = UNSIZED_START;
     let unsized_count = UNSIZED_COUNT;
     UNSIZED_START = unsized_count;
-    add_unsized(x.tree);
+    add_unsized(impl_info.tree);
     FACTS_START = count;
     LAST_TURN += 1;
     FACTS_TURN = LAST_TURN;
     let mut i: u32 = 0;
-    while i < x.conditions.count {
-        let c = &*CONDITIONS.add((x.conditions.first + i) as usize);
-        add_fact(c.left, c.right);
+    while i < impl_info.conditions.count {
+        let condition = &*CONDITIONS.add((impl_info.conditions.first + i) as usize);
+        add_fact(condition.left, condition.right);
         i += 1;
     }
     let before = TRAIL_COUNT;
-    let answer = try_impl(second, x.of) != NO;
+    let answer = try_impl(second, impl_info.of) != NO;
     go_back(before);
     UNSIZED_START = unsized_start;
     UNSIZED_COUNT = unsized_count;
@@ -1028,18 +1043,18 @@ unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
     if depth > 20 {
         return 0;
     }
-    let l = trait_conditions(type_(own).a);
-    let first = l.first;
-    let count = l.count;
+    let list = trait_conditions(type_(own).a);
+    let first = list.first;
+    let count = list.count;
     let mut i: u32 = 0;
     while i < count {
-        let c = &*CONDITIONS.add((first + i) as usize);
-        if c.right != 0 {
-            if normal_parts(replace(c.left, own)) == wanted {
-                return replace(c.right, own);
+        let condition = &*CONDITIONS.add((first + i) as usize);
+        if condition.right != 0 {
+            if normal_parts(replace(condition.left, own)) == wanted {
+                return replace(condition.right, own);
             }
-        } else if type_(part(c.left, 0)).is == Is::Parameter {
-            let found = equal_above(replace(c.left, own), wanted, depth + 1);
+        } else if type_(part(condition.left, 0)).is == Is::Parameter {
+            let found = equal_above(replace(condition.left, own), wanted, depth + 1);
             if found != 0 {
                 return found;
             }
@@ -1058,15 +1073,15 @@ unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
     if depth > 20 {
         return false;
     }
-    let l = trait_conditions(type_(own).a);
-    let first = l.first;
-    let count = l.count;
+    let list = trait_conditions(type_(own).a);
+    let first = list.first;
+    let count = list.count;
     let mut i: u32 = 0;
     while i < count {
-        let c = &*CONDITIONS.add((first + i) as usize);
-        let is_above = c.right == 0
-            && type_(part(c.left, 0)).is == Is::Parameter
-            && find_above(replace(c.left, own), wanted, depth + 1);
+        let condition = &*CONDITIONS.add((first + i) as usize);
+        let is_above = condition.right == 0
+            && type_(part(condition.left, 0)).is == Is::Parameter
+            && find_above(replace(condition.left, own), wanted, depth + 1);
         if is_above {
             return true;
         }
@@ -1082,8 +1097,8 @@ unsafe fn opaque_item(t: u32) -> u32 {
 
 // Traits that the compiler gives itself
 
-unsafe fn is_core_trait(d: u32) -> bool {
-    return crate_(definition(d).owner).name == K_CORE;
+unsafe fn is_core_trait(meaning: u32) -> bool {
+    return crate_(definition(meaning).owner).name == K_CORE;
 }
 
 static mut FREEZE_TRAIT: u32 = 0;
@@ -1229,19 +1244,19 @@ unsafe fn function_signature(t: u32) -> u32 {
 }
 
 // Tree of the struct or enum of a Constructor
-unsafe fn constructor_item(d: u32) -> u32 {
-    let x = definition(definition(d).parent);
-    return if x.kind == Def::Variant {
-        definition(x.parent).tree
+unsafe fn constructor_item(meaning: u32) -> u32 {
+    let parent = definition(definition(meaning).parent);
+    return if parent.kind == Def::Variant {
+        definition(parent.parent).tree
     } else {
-        x.tree
+        parent.tree
     };
 }
 
-unsafe fn constructor_type(d: u32, arguments: u32) -> u32 {
+unsafe fn constructor_type(meaning: u32, arguments: u32) -> u32 {
     let start = STACK_COUNT;
     push_parts(arguments);
-    return new_type(Is::Named, tree(constructor_item(d)).other, 0, start);
+    return new_type(Is::Named, tree(constructor_item(meaning)).other, 0, start);
 }
 
 // <T as Trait>::Name
@@ -1269,11 +1284,11 @@ unsafe fn normal(t: u32) -> u32 {
     if is_still_right {
         return old.value;
     }
-    let k = normal_parts(t);
-    let answer = if type_(k).is == Is::Projection {
-        search_projection(k)
+    let simpler = normal_parts(t);
+    let answer = if type_(simpler).is == Is::Projection {
+        search_projection(simpler)
     } else {
-        k
+        simpler
     };
     let is_always_the_same = can_keep && ACTIVE_COUNT == 0 && DEPTH == 0;
     if is_always_the_same {
@@ -1283,22 +1298,22 @@ unsafe fn normal(t: u32) -> u32 {
     return answer;
 }
 
-unsafe fn search_projection(k: u32) -> u32 {
+unsafe fn search_projection(projection: u32) -> u32 {
     let mut i: usize = 0;
     while i < ACTIVE_COUNT {
-        if ACTIVE[i] == k {
-            return k;
+        if ACTIVE[i] == projection {
+            return projection;
         }
         i += 1;
     }
     if ACTIVE_COUNT == 64 {
-        return k;
+        return projection;
     }
-    ACTIVE[ACTIVE_COUNT] = k;
+    ACTIVE[ACTIVE_COUNT] = projection;
     ACTIVE_COUNT += 1;
-    let found = projection_value(k);
-    let answer = if found == 0 || found == k {
-        k
+    let found = projection_value(projection);
+    let answer = if found == 0 || found == projection {
+        projection
     } else {
         normal(found)
     };
@@ -1375,20 +1390,20 @@ unsafe fn projection_value(t: u32) -> u32 {
 }
 
 unsafe fn impl_with_name(of: u32, name: u32) -> u32 {
-    let mut n = *IMPL_FIRST.add(type_(of).a as usize);
-    while n != 0 {
-        let x = &mut *TRAIT_IMPLS.add(n as usize);
+    let mut number = *IMPL_FIRST.add(type_(of).a as usize);
+    while number != 0 {
+        let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
         let has_name_and_type =
-            impl_member(x.tree, Node::TypeAlias, name) != 0 && may_match(x.of, of);
+            impl_member(impl_info.tree, Node::TypeAlias, name) != 0 && may_match(impl_info.of, of);
         if has_name_and_type {
             let before = TRAIL_COUNT;
-            let answer = try_impl(n, of);
+            let answer = try_impl(number, of);
             go_back(before);
             if answer == YES {
-                return n;
+                return number;
             }
         }
-        n = x.next;
+        number = impl_info.next;
     }
     return 0;
 }
@@ -1396,14 +1411,14 @@ unsafe fn impl_with_name(of: u32, name: u32) -> u32 {
 // The trait of <T as Trait>::Name with its arguments
 unsafe fn projection_use(t: u32) -> u32 {
     let start = STACK_COUNT;
-    let d = definition(type_(t).a).parent;
-    let count = parameters_count(definition(d).tree);
+    let meaning = definition(type_(t).a).parent;
+    let count = parameters_count(definition(meaning).tree);
     let mut i: u32 = 0;
     while i < count {
         push(part(t, i));
         i += 1;
     }
-    return new_type(Is::TraitUse, d, 0, start);
+    return new_type(Is::TraitUse, meaning, 0, start);
 }
 
 unsafe fn push_after(t: u32, first: u32) {
@@ -1416,19 +1431,19 @@ unsafe fn push_after(t: u32, first: u32) {
 
 // Item of an impl or a trait, 0 if it is not there
 unsafe fn impl_member(t: u32, kind: Node, name: u32) -> u32 {
-    let mut m = tree(t).first;
-    while m != 0 {
-        let is_found = tree(m).kind == kind && tree(m).value == name;
+    let mut member = tree(t).first;
+    while member != 0 {
+        let is_found = tree(member).kind == kind && tree(member).value == name;
         if is_found {
-            return m;
+            return member;
         }
-        if tree(m).kind == Node::Items {
-            let found = impl_member(m, kind, name);
+        if tree(member).kind == Node::Items {
+            let found = impl_member(member, kind, name);
             if found != 0 {
                 return found;
             }
         }
-        m = tree(m).next;
+        member = tree(member).next;
     }
     return 0;
 }
@@ -1504,23 +1519,26 @@ unsafe fn special_value(number: u32, of: u32) -> u32 {
 
 // What a pointer to this type has more than its address
 unsafe fn metadata(t: u32) -> u32 {
-    let x = type_(t);
-    let has_length = x.is == Is::Slice || x.is == Is::Primitive && x.a == K_STR;
+    let type_info = type_(t);
+    let has_length =
+        type_info.is == Is::Slice || type_info.is == Is::Primitive && type_info.a == K_STR;
     if has_length {
         return primitive(K_USIZE);
     }
-    let is_not_known = x.is == Is::Variable || x.is == Is::Projection || x.is == Is::Opaque;
+    let is_not_known = type_info.is == Is::Variable
+        || type_info.is == Is::Projection
+        || type_info.is == Is::Opaque;
     if is_not_known {
         return 0;
     }
-    if x.is == Is::Parameter {
+    if type_info.is == Is::Parameter {
         return if is_sized(t) { UNIT } else { 0 };
     }
-    if is_named(x, Def::Struct) {
-        let last = tree(child(definition(x.a).tree, STRUCT_FIELDS)).last;
+    if is_named(type_info, Def::Struct) {
+        let last = tree(child(definition(type_info.a).tree, STRUCT_FIELDS)).last;
         if last != 0 {
             return metadata(normal(replace(
-                type_from(child(last, FIELD_TYPE), definition(x.a).tree),
+                type_from(child(last, FIELD_TYPE), definition(type_info.a).tree),
                 t,
             )));
         }
@@ -1529,11 +1547,14 @@ unsafe fn metadata(t: u32) -> u32 {
 }
 
 unsafe fn discriminant_type(t: u32) -> u32 {
-    let x = type_(t);
-    if is_named(x, Def::Enum) {
+    let type_info = type_(t);
+    if is_named(type_info, Def::Enum) {
         return primitive(K_ISIZE);
     }
-    return if x.is == Is::Variable || x.is == Is::Parameter || x.is == Is::Projection {
+    return if type_info.is == Is::Variable
+        || type_info.is == Is::Parameter
+        || type_info.is == Is::Projection
+    {
         0
     } else {
         primitive(K_U8)

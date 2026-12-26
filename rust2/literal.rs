@@ -11,17 +11,17 @@ struct Integer {
 }
 
 // 255 if it is not a digit
-fn digit(c: u8) -> u8 {
-    return match c {
-        b'0'..=b'9' => c - b'0',
-        b'a'..=b'f' => c - b'a' + 10,
-        b'A'..=b'F' => c - b'A' + 10,
+fn digit(character: u8) -> u8 {
+    return match character {
+        b'0'..=b'9' => character - b'0',
+        b'a'..=b'f' => character - b'a' + 10,
+        b'A'..=b'F' => character - b'A' + 10,
         _ => 255,
     };
 }
 
 unsafe fn integer_value(text: &[u8]) -> Integer {
-    let mut n = Integer {
+    let mut integer = Integer {
         low: 0,
         high: 0,
         suffix: 0,
@@ -36,28 +36,28 @@ unsafe fn integer_value(text: &[u8]) -> Integer {
             _ => 10,
         };
         if base != 10 {
-            n.suffix = 2;
+            integer.suffix = 2;
         }
     }
-    while n.suffix < text.len() {
-        let c = text[n.suffix];
-        if c != b'_' {
-            let d = digit(c) as u64;
-            if d >= base {
+    while integer.suffix < text.len() {
+        let character = text[integer.suffix];
+        if character != b'_' {
+            let meaning = digit(character) as u64;
+            if meaning >= base {
                 break;
             }
             // By parts of 32 bits, to have what goes from low to high
-            let first = (n.low & 0xFFFFFFFF) * base + d;
-            let second = (n.low >> 32) * base + (first >> 32);
-            if n.high > (!0 - (second >> 32)) / base {
+            let first = (integer.low & 0xFFFFFFFF) * base + meaning;
+            let second = (integer.low >> 32) * base + (first >> 32);
+            if integer.high > (!0 - (second >> 32)) / base {
                 stop(b"number too large");
             }
-            n.low = second << 32 | first & 0xFFFFFFFF;
-            n.high = n.high * base + (second >> 32);
+            integer.low = second << 32 | first & 0xFFFFFFFF;
+            integer.high = integer.high * base + (second >> 32);
         }
-        n.suffix += 1;
+        integer.suffix += 1;
     }
-    return n;
+    return integer;
 }
 
 struct Escape {
@@ -138,32 +138,32 @@ fn quote_place(text: &[u8]) -> usize {
     return i;
 }
 
-unsafe fn add_text(c: u8) {
+unsafe fn add_text(character: u8) {
     if TEXTS_SIZE as u64 == TABLE_SIZE {
         stop(b"too much text");
     }
-    *TEXTS.add(TEXTS_SIZE) = c;
+    *TEXTS.add(TEXTS_SIZE) = character;
     TEXTS_SIZE += 1;
 }
 
 // In UTF-8
-unsafe fn add_character(c: u32) {
-    if c < 0x80 {
-        add_text(c as u8);
+unsafe fn add_character(code_point: u32) {
+    if code_point < 0x80 {
+        add_text(code_point as u8);
         return;
     }
-    if c < 0x800 {
-        add_text(0xC0 | (c >> 6) as u8);
+    if code_point < 0x800 {
+        add_text(0xC0 | (code_point >> 6) as u8);
     } else {
-        if c < 0x10000 {
-            add_text(0xE0 | (c >> 12) as u8);
+        if code_point < 0x10000 {
+            add_text(0xE0 | (code_point >> 12) as u8);
         } else {
-            add_text(0xF0 | (c >> 18) as u8);
-            add_text(0x80 | (c >> 12) as u8 & 0x3F);
+            add_text(0xF0 | (code_point >> 18) as u8);
+            add_text(0x80 | (code_point >> 12) as u8 & 0x3F);
         }
-        add_text(0x80 | (c >> 6) as u8 & 0x3F);
+        add_text(0x80 | (code_point >> 6) as u8 & 0x3F);
     }
-    add_text(0x80 | c as u8 & 0x3F);
+    add_text(0x80 | code_point as u8 & 0x3F);
 }
 
 // The bytes of a text, with its escapes replaced, and with 0 at the end for c"".
@@ -178,13 +178,13 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
     }
     let mut i = first + 1;
     while i < end {
-        let c = text[i];
-        let is_windows_line = c == b'\r' && text[i + 1] == b'\n';
+        let character = text[i];
+        let is_windows_line = character == b'\r' && text[i + 1] == b'\n';
         if is_windows_line {
             // The end of a line is always one byte
             i += 1;
-        } else if is_raw || c != b'\\' {
-            add_text(c);
+        } else if is_raw || character != b'\\' {
+            add_text(character);
             i += 1;
         } else if text[i + 1] == b'\n' || text[i + 1] == b'\r' {
             i += 1;

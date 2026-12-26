@@ -52,19 +52,19 @@ static mut SET_AT: usize = 0;
 static mut COMPARE_AT: usize = 0;
 static mut STOP_AT: usize = 0;
 
-unsafe fn need(n: u32) {
-    if *IS_NEEDED.add(n as usize) != 0 {
+unsafe fn need(instance: u32) {
+    if *IS_NEEDED.add(instance as usize) != 0 {
         return;
     }
-    *IS_NEEDED.add(n as usize) = 1;
-    *NEEDED.add(NEEDED_COUNT) = n;
+    *IS_NEEDED.add(instance as usize) = 1;
+    *NEEDED.add(NEEDED_COUNT) = instance;
     NEEDED_COUNT += 1;
 }
 
 unsafe fn call_place(at: usize) {
-    let n = at as i64 - TEXT_SIZE as i64;
-    let low = (n << 52) >> 52;
-    word(AUIPC | RA << 7 | (n - low) as u32 & HIGH_20);
+    let distance = at as i64 - TEXT_SIZE as i64;
+    let low = (distance << 52) >> 52;
+    word(AUIPC | RA << 7 | (distance - low) as u32 & HIGH_20);
     put_i(JALR, RA, RA, low);
 }
 
@@ -190,58 +190,58 @@ impl Machine {
             call_place(COPY_AT);
             return;
         }
-        let mut a = to;
-        let mut b = from;
-        let mut x = to_at;
-        let mut y = from_at;
-        if !is_near(x + 64) {
-            self.add_far(T5, to, x);
-            a = T5;
-            x = 0;
+        let mut target = to;
+        let mut source = from;
+        let mut target_place = to_at;
+        let mut source_place = from_at;
+        if !is_near(target_place + 64) {
+            self.add_far(T5, to, target_place);
+            target = T5;
+            target_place = 0;
         }
-        if !is_near(y + 64) {
-            self.add_far(T6, from, y);
-            b = T6;
-            y = 0;
+        if !is_near(source_place + 64) {
+            self.add_far(T6, from, source_place);
+            source = T6;
+            source_place = 0;
         }
-        copy_near(a, x, b, y, size);
+        copy_near(target, target_place, source, source_place, size);
     }
 
-    unsafe fn add_far(&self, to: u32, base: u32, n: i64) {
-        if is_near(n) {
-            put_i(ADDI, to, base, n);
+    unsafe fn add_far(&self, to: u32, base: u32, number: i64) {
+        if is_near(number) {
+            put_i(ADDI, to, base, number);
             return;
         }
-        load_number(to, n as u64);
+        load_number(to, number as u64);
         put_r(ADD, to, to, base);
     }
 
-    unsafe fn call(&self, n: u32) {
-        need(n);
+    unsafe fn call(&self, instance: u32) {
+        need(instance);
         *CALLS_LATER.add(CALLS_LATER_COUNT) = Later32 {
             at: TEXT_SIZE as u32,
-            to: n,
+            to: instance,
         };
         CALLS_LATER_COUNT += 1;
         word(AUIPC | RA << 7);
         put_i(JALR, RA, RA, 0);
     }
 
-    unsafe fn call_with(&self, c: &Code) {
-        let result = &*PASSED.add(c.b as usize);
+    unsafe fn call_with(&self, instruction: &Code) {
+        let result = &*PASSED.add(instruction.b as usize);
         let mut at = result.size as u64;
-        let mut p = c.b as usize + 1;
-        while (*PASSED.add(p)).align != 0 {
-            let one = &*PASSED.add(p);
+        let mut place = instruction.b as usize + 1;
+        while (*PASSED.add(place)).align != 0 {
+            let one = &*PASSED.add(place);
             at = round_up(at, one.align as u64);
             self.copy_any(SP, at as i64, SP, self.at(one.place), one.size as u64);
             at += one.size as u64;
-            p += 1;
+            place += 1;
         }
-        if c.op == Op::Call {
-            self.call(c.a);
+        if instruction.op == Op::Call {
+            self.call(instruction.a);
         } else {
-            self.read(T6, c.a, 8, false);
+            self.read(T6, instruction.a, 8, false);
             put_i(JALR, RA, T6, 0);
         }
         self.copy_any(SP, self.at(result.place), SP, 0, result.size as u64);
@@ -267,10 +267,10 @@ impl Machine {
     }
 
     unsafe fn stop_with(&self, text: *mut u8, size: usize) {
-        let m = new_memory(size as u64 + 1, 1);
-        copy_bytes(m, text, size as u64);
-        *m.add(size) = b'\n';
-        load_number(A1, m as u64);
+        let memory = new_memory(size as u64 + 1, 1);
+        copy_bytes(memory, text, size as u64);
+        *memory.add(size) = b'\n';
+        load_number(A1, memory as u64);
         load_number(A2, size as u64 + 1);
         call_place(STOP_AT);
     }
@@ -370,29 +370,36 @@ impl Machine {
         }
     }
 
-    unsafe fn number_code(&mut self, c: &Code) {
-        let size = c.size as u64;
-        let n = c.b as u64 | (c.c as u64) << 32;
+    unsafe fn number_code(&mut self, instruction: &Code) {
+        let size = instruction.size as u64;
+        let number = instruction.b as u64 | (instruction.c as u64) << 32;
         let mut from = ZERO;
-        if n != 0 {
+        if number != 0 {
             from = A0;
-            load_number(A0, if size >= 8 { n } else { with_sign(n, size) });
+            load_number(
+                A0,
+                if size >= 8 {
+                    number
+                } else {
+                    with_sign(number, size)
+                },
+            );
         }
-        self.write(from, c.a, size);
+        self.write(from, instruction.a, size);
         if size == 16 {
-            self.write(ZERO, c.a + 8, 8);
+            self.write(ZERO, instruction.a + 8, 8);
         }
     }
 
-    unsafe fn linux_code(&mut self, c: &Code) {
-        self.read(A7, c.b, 8, false);
+    unsafe fn linux_code(&mut self, instruction: &Code) {
+        self.read(A7, instruction.b, 8, false);
         let mut i: u32 = 0;
         while i < 6 {
-            self.read(A0 + i, c.b + 8 + i * 8, 8, false);
+            self.read(A0 + i, instruction.b + 8 + i * 8, 8, false);
             i += 1;
         }
         word(ECALL);
-        self.write(A0, c.a, 8);
+        self.write(A0, instruction.a, 8);
     }
 
     unsafe fn return_code(&mut self) {
@@ -406,21 +413,25 @@ impl Machine {
         put_i(JALR, ZERO, RA, 0);
     }
 
-    unsafe fn compute_code(&mut self, c: &Code) {
-        let size = c.size as u64;
-        let is_signed = c.flag & WITH_SIGN != 0;
-        if c.flag & WITH_FLOAT != 0 {
-            self.float_code(c);
+    unsafe fn compute_code(&mut self, instruction: &Code) {
+        let size = instruction.size as u64;
+        let is_signed = instruction.flag & WITH_SIGN != 0;
+        if instruction.flag & WITH_FLOAT != 0 {
+            self.float_code(instruction);
             return;
         }
         if size == 16 {
-            self.wide_code(c);
+            self.wide_code(instruction);
             return;
         }
-        self.read(A0, c.b, size, is_signed);
-        self.read(A1, c.c, size, is_signed);
-        self.binary_code(c.op, size, is_signed);
-        self.write(A2, c.a, if is_test(c.op) { 1 } else { size });
+        self.read(A0, instruction.b, size, is_signed);
+        self.read(A1, instruction.c, size, is_signed);
+        self.binary_code(instruction.op, size, is_signed);
+        self.write(
+            A2,
+            instruction.a,
+            if is_test(instruction.op) { 1 } else { size },
+        );
     }
 
     // a2 = a0 op a1
@@ -550,20 +561,20 @@ impl Machine {
     }
 
     // Uses a4 to a6
-    unsafe fn reverse_register(&self, r: u32) {
-        word(REV8 | r << 7 | r << 15);
-        self.swap_halves(r, 0x0f0f0f0f0f0f0f0f, 4);
-        self.swap_halves(r, 0x3333333333333333, 2);
-        self.swap_halves(r, 0x5555555555555555, 1);
+    unsafe fn reverse_register(&self, register: u32) {
+        word(REV8 | register << 7 | register << 15);
+        self.swap_halves(register, 0x0f0f0f0f0f0f0f0f, 4);
+        self.swap_halves(register, 0x3333333333333333, 2);
+        self.swap_halves(register, 0x5555555555555555, 1);
     }
 
-    unsafe fn swap_halves(&self, r: u32, mask: u64, n: i64) {
+    unsafe fn swap_halves(&self, register: u32, mask: u64, number: i64) {
         load_number(A4, mask);
-        put_i(SRLI, A5, r, n);
+        put_i(SRLI, A5, register, number);
         put_r(AND, A5, A5, A4);
-        put_r(AND, A6, r, A4);
-        put_i(SLLI, A6, A6, n);
-        put_r(OR, r, A5, A6);
+        put_r(AND, A6, register, A4);
+        put_i(SLLI, A6, A6, number);
+        put_r(OR, register, A5, A6);
     }
 
     // 128 bits: a0 a1 = a0 a1 op a2 a3
@@ -789,20 +800,20 @@ impl Machine {
     }
 
     // The two numbers go after the result, like for any call
-    unsafe fn wide_call(&mut self, name: &[u8], c: &Code) {
-        self.copy_any(SP, 16, SP, self.at(c.b), 16);
-        self.copy_any(SP, 32, SP, self.at(c.c), 16);
-        if c.op == Op::MulOverflow {
+    unsafe fn wide_call(&mut self, name: &[u8], instruction: &Code) {
+        self.copy_any(SP, 16, SP, self.at(instruction.b), 16);
+        self.copy_any(SP, 32, SP, self.at(instruction.c), 16);
+        if instruction.op == Op::MulOverflow {
             put_i(ADDI, A0, SP, 64);
             put_s(SD, A0, SP, 48);
             self.call_symbol(name);
             put_i(LWU, A0, SP, 64);
             put_r(SLTU, A0, ZERO, A0);
-            self.write(A0, c.a, 1);
+            self.write(A0, instruction.a, 1);
             return;
         }
         self.call_symbol(name);
-        self.copy_any(SP, self.at(c.a), SP, 0, 16);
+        self.copy_any(SP, self.at(instruction.a), SP, 0, 16);
     }
 
     // Floats. The registers have the numbers of the integer ones, and f16 is computed
@@ -894,30 +905,30 @@ impl Machine {
     }
 
     // f32 is not enough to round only once, but f64 is
-    unsafe fn small_multiply_add(&self, c: &Code) {
+    unsafe fn small_multiply_add(&self, instruction: &Code) {
         let mut i: u32 = 0;
         while i < 3 {
-            self.read_with(FLOAT_LOAD | 1 << 12, A0 + i, self.at(c.b + i * 2));
+            self.read_with(FLOAT_LOAD | 1 << 12, A0 + i, self.at(instruction.b + i * 2));
             put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0 + i, A0 + i, 2);
             i += 1;
         }
         put_r(FMADD | DOUBLE | A2 << 27, A0, A0, A1);
         put_r(FLOAT_TO_FLOAT | DOUBLE * 2, A0, A0, 1);
-        self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a));
+        self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(instruction.a));
     }
 
-    unsafe fn float_rest(&mut self, c: &Code) {
-        let size = c.size as u64;
+    unsafe fn float_rest(&mut self, instruction: &Code) {
+        let size = instruction.size as u64;
         // f16 is given as f32
         let given = if size == 2 { 4 } else { size };
         let store = FLOAT_STORE | size_bits(given) << 12;
-        self.read_float(A0, c.b, size);
-        self.read_float(A1, c.c, size);
+        self.read_float(A0, instruction.b, size);
+        self.read_float(A1, instruction.c, size);
         put_s(store, A0, SP, given as i64);
         put_s(store, A1, SP, given as i64 * 2);
         self.call_symbol(if size == 8 { b"fmod" } else { b"fmodf" });
         put_i(FLOAT_LOAD | size_bits(given) << 12, A2, SP, 0);
-        self.write_float(A2, c.a, size);
+        self.write_float(A2, instruction.a, size);
     }
 
     unsafe fn long_float(&mut self, instruction: &Code) {
@@ -1051,10 +1062,10 @@ impl Machine {
     }
 
     // The nearest number that fits, and 0 for NaN
-    unsafe fn float_to_integer(&self, c: &Code, size: u64, to: u64) {
-        let is_signed = c.c & TO_SIGNED != 0;
+    unsafe fn float_to_integer(&self, instruction: &Code, size: u64, to: u64) {
+        let is_signed = instruction.c & TO_SIGNED != 0;
         let kind = if size == 8 { DOUBLE } else { 0 };
-        self.read_float(A0, c.b, size);
+        self.read_float(A0, instruction.b, size);
         put_r(
             FLOAT_TO_INTEGER | kind,
             A0,
@@ -1074,7 +1085,7 @@ impl Machine {
         put_r(FEQ | kind, A1, A0, A0);
         put_r(SUB, A1, ZERO, A1);
         put_r(AND, A0, A0, A1);
-        self.write(A0, c.a, to);
+        self.write(A0, instruction.a, to);
     }
 
     // With 128 bits: functions of compiler_builtins, like __fixdfti
@@ -1270,23 +1281,25 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
     let mut most: u64 = 0;
     let mut i: usize = 0;
     while i < count {
-        let c = &*first.add(i);
-        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & RESULT_SIZE == 16 {
+        let instruction = &*first.add(i);
+        let mut one: u64 = if instruction.size == 16
+            || instruction.op == Op::Convert && instruction.c & RESULT_SIZE == 16
+        {
             80
-        } else if c.flag & WITH_FLOAT != 0 {
+        } else if instruction.flag & WITH_FLOAT != 0 {
             32
         } else {
             0
         };
-        let is_call = c.op == Op::Call || c.op == Op::CallPointer;
+        let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
         if is_call {
-            let mut p = c.b as usize;
-            one = (*PASSED.add(p)).size as u64;
-            p += 1;
-            while (*PASSED.add(p)).align != 0 {
-                let x = &*PASSED.add(p);
-                one = round_up(one, x.align as u64) + x.size as u64;
-                p += 1;
+            let mut place = instruction.b as usize;
+            one = (*PASSED.add(place)).size as u64;
+            place += 1;
+            while (*PASSED.add(place)).align != 0 {
+                let passed = &*PASSED.add(place);
+                one = round_up(one, passed.align as u64) + passed.size as u64;
+                place += 1;
             }
         }
         if one > most {
@@ -1443,14 +1456,14 @@ unsafe fn make_start(entry: u32) {
     put_s(SD, A0, SP, 8);
     put_i(ADDI, A0, S0, 8);
     put_s(SD, A0, SP, 16);
-    let m = Machine {
+    let machine = Machine {
         frame: 0,
         out: 0,
         arguments_end: 0,
         places: 0 as *mut u32,
         jumps_count: 0,
     };
-    m.call(entry);
+    machine.call(entry);
     put_i(LD, A0, SP, 0);
     put_i(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
     word(ECALL);
@@ -1486,11 +1499,11 @@ unsafe fn make_program(entry: u32) {
     }
     i = 0;
     while i < CALLS_LATER_COUNT {
-        let c = &*CALLS_LATER.add(i);
-        let distance = *MADE_AT.add(c.to as usize) as i64 - c.at as i64;
+        let call_later = &*CALLS_LATER.add(i);
+        let distance = *MADE_AT.add(call_later.to as usize) as i64 - call_later.at as i64;
         let low = (distance << 52) >> 52;
-        *text_word(c.at as usize) |= (distance - low) as u32 & HIGH_20;
-        *text_word(c.at as usize + 4) |= (low as u32) << 20;
+        *text_word(call_later.at as usize) |= (distance - low) as u32 & HIGH_20;
+        *text_word(call_later.at as usize + 4) |= (low as u32) << 20;
         i += 1;
     }
 }

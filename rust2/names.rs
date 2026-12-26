@@ -17,13 +17,13 @@ static mut NAMES_COUNT: u32 = 0;
 // First name of each list. Names with the same hash are in the same list
 static mut NAME_FIRST: *mut u32 = 0 as *mut u32;
 
-unsafe fn same_text(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
+unsafe fn same_text(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
         return false;
     }
     let mut i: usize = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
+    while i < left.len() {
+        if left[i] != right[i] {
             return false;
         }
         i += 1;
@@ -32,8 +32,8 @@ unsafe fn same_text(a: &[u8], b: &[u8]) -> bool {
 }
 
 unsafe fn name_text<'a>(name: u32) -> &'a [u8] {
-    let n = NAMES.add(name as usize);
-    return bytes((*n).text, (*n).size as usize);
+    let name_place = NAMES.add(name as usize);
+    return bytes((*name_place).text, (*name_place).size as usize);
 }
 
 // The text must stay in memory

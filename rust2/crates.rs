@@ -42,16 +42,16 @@ static mut CRATES_COUNT: u32 = 0;
 static mut SETTINGS: *mut Setting = 0 as *mut Setting;
 static mut SETTINGS_COUNT: usize = 0;
 
-unsafe fn crate_<'a>(c: u32) -> &'a mut Crate {
-    return &mut *CRATES.add(c as usize);
+unsafe fn crate_<'a>(number: u32) -> &'a mut Crate {
+    return &mut *CRATES.add(number as usize);
 }
 
 unsafe fn find_crate(name: u32) -> u32 {
-    let mut c = CRATES_COUNT;
-    while c > 0 && crate_(c).name != name {
-        c -= 1;
+    let mut number = CRATES_COUNT;
+    while number > 0 && crate_(number).name != name {
+        number -= 1;
     }
-    return c;
+    return number;
 }
 
 // A text in TEXTS with 0 at the end, for Linux
@@ -89,8 +89,9 @@ unsafe fn add_setting(kind: Subject, text: &[u8]) {
 unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
-        let s = &*SETTINGS.add(i);
-        let is_wanted = s.kind == kind && s.name == name && (s.owner == owner || s.owner == 0);
+        let step = &*SETTINGS.add(i);
+        let is_wanted =
+            step.kind == kind && step.name == name && (step.owner == owner || step.owner == 0);
         if is_wanted {
             return i + 1;
         }
@@ -102,11 +103,11 @@ unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
 unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
-        let s = &*SETTINGS.add(i);
-        let is_wanted = s.kind == Subject::Option
-            && s.name == name
-            && s.value == value
-            && (s.owner == owner || s.owner == 0);
+        let step = &*SETTINGS.add(i);
+        let is_wanted = step.kind == Subject::Option
+            && step.name == name
+            && step.value == value
+            && (step.owner == owner || step.owner == 0);
         if is_wanted {
             return true;
         }
@@ -116,13 +117,13 @@ unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
 }
 
 fn year(text: &[u8]) -> u32 {
-    let mut n: u32 = 0;
+    let mut index: u32 = 0;
     let mut i: usize = 0;
     while i < text.len() {
-        n = n * 10 + (text[i] - b'0') as u32;
+        index = index * 10 + (text[i] - b'0') as u32;
         i += 1;
     }
-    return n;
+    return index;
 }
 
 unsafe fn read_program(path: *mut u8) {

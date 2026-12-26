@@ -64,7 +64,7 @@ unsafe fn exit(code: u64) {
 unsafe fn write(file: u64, text: &[u8]) {
     let mut done: usize = 0;
     while done < text.len() {
-        let n = syscall(
+        let written = syscall(
             LINUX_WRITE,
             file,
             text.as_ptr().add(done) as u64,
@@ -73,10 +73,10 @@ unsafe fn write(file: u64, text: &[u8]) {
             0,
             0,
         );
-        if n <= 0 {
+        if written <= 0 {
             exit(3);
         }
-        done += n as usize;
+        done += written as usize;
     }
 }
 
@@ -99,11 +99,11 @@ unsafe fn bytes<'a>(start: *mut u8, size: usize) -> &'a [u8] {
 
 // Size of a text that ends with 0
 unsafe fn length(text: *mut u8) -> usize {
-    let mut n: usize = 0;
-    while *text.add(n) != 0 {
-        n += 1;
+    let mut index: usize = 0;
+    while *text.add(index) != 0 {
+        index += 1;
     }
-    return n;
+    return index;
 }
 
 // Text that is kept until the end
@@ -132,7 +132,7 @@ unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
     let start = TEXTS.add(TEXTS_SIZE);
     let mut size: usize = 0;
     loop {
-        let n = syscall(
+        let read_now = syscall(
             LINUX_READ,
             file as u64,
             start.add(size) as u64,
@@ -141,13 +141,13 @@ unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
             0,
             0,
         );
-        if n < 0 {
+        if read_now < 0 {
             stop(b"cannot read a file");
         }
-        if n == 0 {
+        if read_now == 0 {
             break;
         }
-        size += n as usize;
+        size += read_now as usize;
     }
     close_file(file);
     TEXTS_SIZE += size;
@@ -164,11 +164,11 @@ unsafe fn flush() {
     OUTPUT_SIZE = 0;
 }
 
-unsafe fn put_byte(c: u8) {
+unsafe fn put_byte(byte: u8) {
     if OUTPUT_SIZE == OUTPUT.len() {
         flush();
     }
-    OUTPUT[OUTPUT_SIZE] = c;
+    OUTPUT[OUTPUT_SIZE] = byte;
     OUTPUT_SIZE += 1;
 }
 
@@ -180,9 +180,9 @@ unsafe fn put(text: &[u8]) {
     }
 }
 
-unsafe fn put_number(n: u64) {
-    if n > 9 {
-        put_number(n / 10);
+unsafe fn put_number(number: u64) {
+    if number > 9 {
+        put_number(number / 10);
     }
-    put_byte(b'0' + (n % 10) as u8);
+    put_byte(b'0' + (number % 10) as u8);
 }

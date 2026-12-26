@@ -17,17 +17,17 @@ const TABLE_FUNCTIONS: u32 = 3;
 static mut TABLES: *mut u64 = 0 as *mut u64;
 
 // Main trait of dyn Trait for a type. The definition is 0 if there is none
-unsafe fn main_trait(d: u32, t: u32) -> u32 {
+unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
     let start = STACK_COUNT;
     push(t);
     let mut i: u32 = 0;
-    while i < type_(d).count {
-        let p = part(d, i);
-        let is_main =
-            type_(p).is == Is::TraitUse && tree(definition(type_(p).a).tree).flags & FLAG_AUTO == 0;
+    while i < type_(meaning).count {
+        let bound = part(meaning, i);
+        let is_main = type_(bound).is == Is::TraitUse
+            && tree(definition(type_(bound).a).tree).flags & FLAG_AUTO == 0;
         if is_main {
-            push_parts(p);
-            return new_type(Is::TraitUse, type_(p).a, 0, start);
+            push_parts(bound);
+            return new_type(Is::TraitUse, type_(bound).a, 0, start);
         }
         i += 1;
     }
@@ -35,90 +35,91 @@ unsafe fn main_trait(d: u32, t: u32) -> u32 {
 }
 
 // Number of the function f in its trait, or the count of functions if f is 0
-unsafe fn function_number(t: u32, f: u32, first: u32) -> u32 {
-    let mut n = first;
-    let mut m = tree(t).first;
-    while m != 0 {
-        if m == f {
-            return n;
+unsafe fn function_number(t: u32, function: u32, first: u32) -> u32 {
+    let mut number = first;
+    let mut member = tree(t).first;
+    while member != 0 {
+        if member == function {
+            return number;
         }
-        if tree(m).kind == Node::Function {
-            n += 1;
+        if tree(member).kind == Node::Function {
+            number += 1;
         }
-        if tree(m).kind == Node::Items {
-            n = function_number(m, f, n);
-            let is_found = f != 0 && n > 0 && is_inside_items(m, f);
+        if tree(member).kind == Node::Items {
+            number = function_number(member, function, number);
+            let is_found = function != 0 && number > 0 && is_inside_items(member, function);
             if is_found {
-                return n;
+                return number;
             }
         }
-        m = tree(m).next;
+        member = tree(member).next;
     }
-    return n;
+    return number;
 }
 
-unsafe fn is_inside_items(t: u32, f: u32) -> bool {
-    let mut m = tree(t).first;
-    while m != 0 {
-        let is_inside = m == f || tree(m).kind == Node::Items && is_inside_items(m, f);
+unsafe fn is_inside_items(t: u32, function: u32) -> bool {
+    let mut member = tree(t).first;
+    while member != 0 {
+        let is_inside = member == function
+            || tree(member).kind == Node::Items && is_inside_items(member, function);
         if is_inside {
             return true;
         }
-        m = tree(m).next;
+        member = tree(member).next;
     }
     return false;
 }
 
 // A function that dyn Trait can have: with self, without types to choose, and without
 // where Self: Sized
-unsafe fn is_in_table(f: u32) -> bool {
-    let has_own_parameters =
-        has_own_code(f) || parameters_count(f) > parameters_count(outside_item(f));
+unsafe fn is_in_table(function: u32) -> bool {
+    let has_own_parameters = has_own_code(function)
+        || parameters_count(function) > parameters_count(outside_item(function));
     if has_own_parameters {
         return false;
     }
-    let mut p = tree(child(f, FUNCTION_WHERE)).first;
-    while p != 0 {
-        if is_self_path(child(p, PREDICATE_TYPE)) {
-            let mut b = tree(child(p, PREDICATE_BOUNDS)).first;
-            while b != 0 {
-                let path = bound_path(b);
+    let mut parameter = tree(child(function, FUNCTION_WHERE)).first;
+    while parameter != 0 {
+        if is_self_path(child(parameter, PREDICATE_TYPE)) {
+            let mut bound = tree(child(parameter, PREDICATE_BOUNDS)).first;
+            while bound != 0 {
+                let path = bound_path(bound);
                 let needs_size = path != 0 && definition(tree(path).other).name == K_SIZED;
                 if needs_size {
                     return false;
                 }
-                b = tree(b).next;
+                bound = tree(bound).next;
             }
         }
-        p = tree(p).next;
+        parameter = tree(parameter).next;
     }
     return true;
 }
 
 unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
-    let mut n = first;
-    let mut m = tree(t).first;
-    while m != 0 {
-        if tree(m).kind == Node::Items {
-            n = fill_table(of, m, words, n);
+    let mut number = first;
+    let mut member = tree(t).first;
+    while member != 0 {
+        if tree(member).kind == Node::Items {
+            number = fill_table(of, member, words, number);
         }
-        if tree(m).kind == Node::Function {
-            if is_in_table(m) {
+        if tree(member).kind == Node::Function {
+            if is_in_table(member) {
                 let start = STACK_COUNT;
                 push_parts(of);
-                *words.add(n as usize) =
-                    address_of(table_function(new_type(Is::FunctionItem, m, 0, start)));
+                *words.add(number as usize) =
+                    address_of(table_function(new_type(Is::FunctionItem, member, 0, start)));
             }
-            n += 1;
+            number += 1;
         }
-        m = tree(m).next;
+        member = tree(member).next;
     }
-    return n;
+    return number;
 }
 
 unsafe fn table_function(t: u32) -> u32 {
-    let f = type_(t).a;
-    let own = parameter_type(tree(child(f, FUNCTION_PARAMETERS)).first, f);
+    let function = type_(t).a;
+    let own = parameter_type(tree(child(function, FUNCTION_PARAMETERS)).first, function);
     // The table has only the address of self
     let is_self = type_(own).is == Is::Parameter && type_(own).a == 0;
     if is_self {
@@ -129,23 +130,23 @@ unsafe fn table_function(t: u32) -> u32 {
 }
 
 // The trait n that a trait needs, or 0 after the last one
-unsafe fn needed_trait(of: u32, n: u32) -> u32 {
+unsafe fn needed_trait(of: u32, number: u32) -> u32 {
     if type_(of).a == 0 {
         return 0;
     }
-    let l = trait_conditions(type_(of).a);
-    let first = l.first;
-    let count = l.count;
-    let mut left = n;
+    let list = trait_conditions(type_(of).a);
+    let first = list.first;
+    let count = list.count;
+    let mut left = number;
     let mut i: u32 = 0;
     while i < count {
-        let c = &*CONDITIONS.add((first + i) as usize);
-        let is_trait_of_parameter = c.right == 0
-            && type_(part(c.left, 0)).is == Is::Parameter
-            && definition(type_(c.left).a).name != K_SIZED;
+        let condition = &*CONDITIONS.add((first + i) as usize);
+        let is_trait_of_parameter = condition.right == 0
+            && type_(part(condition.left, 0)).is == Is::Parameter
+            && definition(type_(condition.left).a).name != K_SIZED;
         if is_trait_of_parameter {
             if left == 0 {
-                return finish(replace(c.left, of));
+                return finish(replace(condition.left, of));
             }
             left -= 1;
         }
@@ -159,12 +160,12 @@ unsafe fn table(of: u32) -> u64 {
     if *at != 0 {
         return *at;
     }
-    let d = type_(of).a;
+    let meaning = type_(of).a;
     let t = part(of, 0);
-    let functions = if d == 0 {
+    let functions = if meaning == 0 {
         0
     } else {
-        function_number(definition(d).tree, 0, 0)
+        function_number(definition(meaning).tree, 0, 0)
     };
     let mut needed: u32 = 0;
     while needed_trait(of, needed) != 0 {
@@ -172,14 +173,14 @@ unsafe fn table(of: u32) -> u64 {
     }
     let words = new_memory((TABLE_FUNCTIONS + functions + needed) as u64 * 8, 8) as *mut u64;
     *at = words as u64;
-    let l = layout(t);
-    *words.add(TABLE_SIZE_WORD as usize) = l.size;
-    *words.add(TABLE_ALIGN_WORD as usize) = l.align;
+    let own_layout = layout(t);
+    *words.add(TABLE_SIZE_WORD as usize) = own_layout.size;
+    *words.add(TABLE_ALIGN_WORD as usize) = own_layout.align;
     if needs_drop(t) {
         *words = address_of(instance(DROP, t, UNIT));
     }
-    if d != 0 {
-        fill_table(of, definition(d).tree, words, TABLE_FUNCTIONS);
+    if meaning != 0 {
+        fill_table(of, definition(meaning).tree, words, TABLE_FUNCTIONS);
     }
     let mut i: u32 = 0;
     while i < needed {
@@ -243,8 +244,8 @@ impl Builder {
 
     // The arguments are ready. The first one has the address of the value and its table
     unsafe fn call_table(&mut self, t: u32, start: usize, to: u32, result: u32) {
-        let f = type_(t).a;
-        let owner = outside_item(f);
+        let callee = type_(t).a;
+        let owner = outside_item(callee);
         let first = STACK_COUNT;
         let mut i: u32 = 0;
         while i < parameters_count(owner) {
@@ -257,7 +258,7 @@ impl Builder {
         let function = self.space(8, 8);
         self.table_word(
             table_at,
-            TABLE_FUNCTIONS + function_number(owner, f, 0),
+            TABLE_FUNCTIONS + function_number(owner, callee, 0),
             function,
         );
         ARGUMENTS[start + 1] = primitive(K_USIZE);
@@ -266,16 +267,16 @@ impl Builder {
     }
 
     // Call dyn Fn. The arguments become a tuple
-    unsafe fn call_dyn(&mut self, p: &Slot, start: usize, to: u32, result: u32) {
-        let of = main_trait(p.kind, p.kind);
+    unsafe fn call_dyn(&mut self, slot: &Slot, start: usize, to: u32, result: u32) {
+        let of = main_trait(slot.kind, slot.kind);
         let owner = definition(type_(of).a).tree;
         let is_not_function = type_(of).a == 0 || !is_function_trait(type_(of).a);
         if is_not_function {
-            fail_type(b"call that is not done: ", p.kind);
+            fail_type(b"call that is not done: ", slot.kind);
         }
-        let mut f = tree(owner).first;
-        while tree(f).kind != Node::Function {
-            f = tree(f).next;
+        let mut member = tree(owner).first;
+        while tree(member).kind != Node::Function {
+            member = tree(member).next;
         }
         let tuple_kind = part(of, 1);
         let tuple = self.temporary(tuple_kind);
@@ -290,15 +291,20 @@ impl Builder {
         }
         ARGUMENTS_COUNT = start;
         let at = self.space(16, 8);
-        self.address(p, at);
+        self.address(slot, at);
         if definition(type_(of).a).name == K_FNONCE {
-            self.move_out(p);
+            self.move_out(slot);
         }
-        push_argument(at, type_of(Is::Pointer, 1, p.kind));
+        push_argument(at, type_of(Is::Pointer, 1, slot.kind));
         push_argument(tuple, tuple_kind);
         let first = STACK_COUNT;
         push_parts(of);
-        self.call_table(new_type(Is::FunctionItem, f, 0, first), start, to, result);
+        self.call_table(
+            new_type(Is::FunctionItem, member, 0, first),
+            start,
+            to,
+            result,
+        );
     }
 
     // Function that calls another one, for what has no address of its own
@@ -324,9 +330,9 @@ impl Builder {
         }
         self.arguments_end = self.top;
         if is_pointer {
-            let p = new_place(true, ARGUMENTS[start], ARGUMENTS[start + 1]);
-            let own = self.temporary(p.kind);
-            self.load(&p, own);
+            let slot = new_place(true, ARGUMENTS[start], ARGUMENTS[start + 1]);
+            let own = self.temporary(slot.kind);
+            self.load(&slot, own);
             ARGUMENTS[start] = own;
         }
         self.call_function(t, start, to, result);

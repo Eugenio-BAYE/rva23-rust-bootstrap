@@ -118,8 +118,8 @@ const VFIRST: u32 = 0x4208a057;
 static mut TEXT: *mut u8 = 0 as *mut u8;
 static mut TEXT_SIZE: usize = 0;
 
-unsafe fn word(n: u32) {
-    *(TEXT.add(TEXT_SIZE) as *mut u32) = n;
+unsafe fn word(bits: u32) {
+    *(TEXT.add(TEXT_SIZE) as *mut u32) = bits;
     TEXT_SIZE += 4;
 }
 
@@ -127,39 +127,42 @@ unsafe fn text_word(at: usize) -> *mut u32 {
     return TEXT.add(at) as *mut u32;
 }
 
-unsafe fn put_r(code: u32, to: u32, a: u32, b: u32) {
-    word(code | to << 7 | a << 15 | b << 20);
+unsafe fn put_r(code: u32, to: u32, left: u32, second: u32) {
+    word(code | to << 7 | left << 15 | second << 20);
 }
 
 // n has 12 bits with a sign
-unsafe fn put_i(code: u32, to: u32, a: u32, n: i64) {
-    word(code | to << 7 | a << 15 | (n as u32) << 20);
+unsafe fn put_i(code: u32, to: u32, left: u32, number: i64) {
+    word(code | to << 7 | left << 15 | (number as u32) << 20);
 }
 
-unsafe fn put_s(code: u32, from: u32, base: u32, n: i64) {
-    let x = n as u32;
-    word(code | (x & 31) << 7 | base << 15 | from << 20 | (x >> 5) << 25);
+unsafe fn put_s(code: u32, from: u32, base: u32, number: i64) {
+    let bits = number as u32;
+    word(code | (bits & 31) << 7 | base << 15 | from << 20 | (bits >> 5) << 25);
 }
 
-fn branch_bits(n: i64) -> u32 {
-    let x = n as u32;
-    return (x >> 11 & 1) << 7 | (x >> 1 & 15) << 8 | (x >> 5 & 63) << 25 | (x >> 12 & 1) << 31;
+fn branch_bits(number: i64) -> u32 {
+    let bits = number as u32;
+    return (bits >> 11 & 1) << 7
+        | (bits >> 1 & 15) << 8
+        | (bits >> 5 & 63) << 25
+        | (bits >> 12 & 1) << 31;
 }
 
-fn jump_bits(n: i64) -> u32 {
-    let x = n as u32;
-    return (x >> 12 & 255) << 12
-        | (x >> 11 & 1) << 20
-        | (x >> 1 & 0x3ff) << 21
-        | (x >> 20 & 1) << 31;
+fn jump_bits(number: i64) -> u32 {
+    let bits = number as u32;
+    return (bits >> 12 & 255) << 12
+        | (bits >> 11 & 1) << 20
+        | (bits >> 1 & 0x3ff) << 21
+        | (bits >> 20 & 1) << 31;
 }
 
 // Branch to another place of the text. 0 if it is not known: see end_branch
-unsafe fn branch(code: u32, a: u32, b: u32, to: usize) -> usize {
+unsafe fn branch(code: u32, left: u32, right: u32, to: usize) -> usize {
     let at = TEXT_SIZE;
     word(
-        code | a << 15
-            | b << 20
+        code | left << 15
+            | right << 20
             | if to == 0 {
                 0
             } else {
@@ -193,26 +196,26 @@ unsafe fn move_register(to: u32, from: u32) {
     put_i(ADDI, to, from, 0);
 }
 
-fn is_near(n: i64) -> bool {
-    return n >= -2048 && n < 2048;
+fn is_near(number: i64) -> bool {
+    return number >= -2048 && number < 2048;
 }
 
-unsafe fn load_number(to: u32, n: u64) {
-    let x = n as i64;
-    if is_near(x) {
-        put_i(ADDI, to, ZERO, x);
+unsafe fn load_number(to: u32, number: u64) {
+    let signed = number as i64;
+    if is_near(signed) {
+        put_i(ADDI, to, ZERO, signed);
         return;
     }
-    let low = (x << 52) >> 52;
-    if x == x as i32 as i64 {
-        word(LUI | to << 7 | (x - low) as u32 & HIGH_20);
+    let low = (signed << 52) >> 52;
+    if signed == signed as i32 as i64 {
+        word(LUI | to << 7 | (signed - low) as u32 & HIGH_20);
         // On 32 bits, for the numbers near the largest one
         if low != 0 {
             put_i(ADDIW, to, to, low);
         }
         return;
     }
-    let mut high = (x - low) >> 12;
+    let mut high = (signed - low) >> 12;
     let mut shift: i64 = 12;
     while high & 1 == 0 {
         high = high >> 1;

@@ -136,9 +136,9 @@ unsafe fn atomic_of(name: &[u8]) -> u8 {
 static mut FILE_NAMES: *mut u64 = 0 as *mut u64;
 
 unsafe fn new_text(text: &[u8]) -> u64 {
-    let m = new_memory(text.len() as u64 + 1, 1);
-    copy_bytes(m, text.as_ptr() as *mut u8, text.len() as u64);
-    return m as u64;
+    let memory = new_memory(text.len() as u64 + 1, 1);
+    copy_bytes(memory, text.as_ptr() as *mut u8, text.len() as u64);
+    return memory as u64;
 }
 
 impl Builder {
@@ -147,8 +147,8 @@ impl Builder {
     }
 
     // to = from op n, on 8 bytes
-    unsafe fn with_number(&mut self, op: Op, flag: u8, to: u32, from: u32, n: u64) {
-        let at = self.new_number(n);
+    unsafe fn with_number(&mut self, op: Op, flag: u8, to: u32, from: u32, number: u64) {
+        let at = self.new_number(number);
         self.emit(op, 8, flag, to, from, at);
     }
 
@@ -336,7 +336,16 @@ impl Builder {
         self.label(end);
     }
 
-    unsafe fn atomic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) {
+    unsafe fn atomic(
+        &mut self,
+        name: &[u8],
+        t: u32,
+        first: u32,
+        second: u32,
+        third: u32,
+        to: u32,
+        result: u32,
+    ) {
         // The fences only have an order
         let is_fence = same_text(name, b"fence") || same_text(name, b"singlethreadfence");
         if is_fence {
@@ -346,19 +355,19 @@ impl Builder {
         let size = layout(t).size;
         if same_text(name, b"load") {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
-            self.emit(Op::Load, 0, 0, to, x, size as u32);
+            self.emit(Op::Load, 0, 0, to, first, size as u32);
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
         } else if same_text(name, b"store") {
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
-            self.emit(Op::Store, 0, 0, x, y, size as u32);
+            self.emit(Op::Store, 0, 0, first, second, size as u32);
             self.emit(Op::Fence, 0, 0, 0, 0, 0);
         } else if starts_with(name, b"cxchg") {
             // The old value and the new one, side by side
             let both = self.space(size * 2, size);
-            self.copy(both, y, size);
-            self.copy(both + size as u32, z, size);
+            self.copy(both, second, size);
+            self.copy(both + size as u32, third, size);
             let old = to + field_offset(result, 0, 0) as u32;
-            self.emit(Op::CompareExchange, size, 0, old, x, both);
+            self.emit(Op::CompareExchange, size, 0, old, first, both);
             self.emit(
                 Op::Equal,
                 size,
@@ -369,10 +378,10 @@ impl Builder {
             );
         } else if same_text(name, b"xsub") {
             let value = self.space(size, size);
-            self.emit(Op::Negate, size, 0, value, y, 0);
-            self.emit(Op::Atomic, size, FETCH_ADD, to, x, value);
+            self.emit(Op::Negate, size, 0, value, second, 0);
+            self.emit(Op::Atomic, size, FETCH_ADD, to, first, value);
         } else {
-            self.emit(Op::Atomic, size, atomic_of(name), to, x, y);
+            self.emit(Op::Atomic, size, atomic_of(name), to, first, second);
         }
     }
 

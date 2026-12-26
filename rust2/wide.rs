@@ -8,102 +8,102 @@ struct Wide {
     high: u64,
 }
 
-unsafe fn read_wide(p: *mut u8) -> Wide {
+unsafe fn read_wide(place: *mut u8) -> Wide {
     return Wide {
-        low: read_number(p, 8),
-        high: read_number(p.add(8), 8),
+        low: read_number(place, 8),
+        high: read_number(place.add(8), 8),
     };
 }
 
-unsafe fn write_wide(p: *mut u8, w: &Wide) {
-    write_number(p, w.low, 8);
-    write_number(p.add(8), w.high, 8);
+unsafe fn write_wide(place: *mut u8, number: &Wide) {
+    write_number(place, number.low, 8);
+    write_number(place.add(8), number.high, 8);
 }
 
-fn wide_add(a: &Wide, b: &Wide) -> Wide {
-    let low = a.low + b.low;
+fn wide_add(left: &Wide, right: &Wide) -> Wide {
+    let low = left.low + right.low;
     return Wide {
         low,
-        high: a.high + b.high + (low < a.low) as u64,
+        high: left.high + right.high + (low < left.low) as u64,
     };
 }
 
-fn wide_negate(a: &Wide) -> Wide {
+fn wide_negate(left: &Wide) -> Wide {
     return Wide {
-        low: 0 - a.low,
-        high: 0 - a.high - (a.low != 0) as u64,
+        low: 0 - left.low,
+        high: 0 - left.high - (left.low != 0) as u64,
     };
 }
 
-fn wide_less(a: &Wide, b: &Wide, is_signed: bool) -> bool {
-    if a.high == b.high {
-        return a.low < b.low;
+fn wide_less(left: &Wide, right: &Wide, is_signed: bool) -> bool {
+    if left.high == right.high {
+        return left.low < right.low;
     }
     return if is_signed {
-        (a.high as i64) < b.high as i64
+        (left.high as i64) < right.high as i64
     } else {
-        a.high < b.high
+        left.high < right.high
     };
 }
 
-fn wide_multiply(a: &Wide, b: &Wide) -> Wide {
+fn wide_multiply(left: &Wide, right: &Wide) -> Wide {
     return Wide {
-        low: a.low * b.low,
-        high: high_product(a.low, b.low) + a.low * b.high + a.high * b.low,
+        low: left.low * right.low,
+        high: high_product(left.low, right.low) + left.low * right.high + left.high * right.low,
     };
 }
 
-fn wide_left(a: &Wide, n: u64) -> Wide {
-    if n == 0 {
+fn wide_left(left: &Wide, count: u64) -> Wide {
+    if count == 0 {
         return Wide {
-            low: a.low,
-            high: a.high,
+            low: left.low,
+            high: left.high,
         };
     }
-    if n >= 64 {
+    if count >= 64 {
         return Wide {
             low: 0,
-            high: a.low << n - 64,
+            high: left.low << count - 64,
         };
     }
     return Wide {
-        low: a.low << n,
-        high: a.high << n | a.low >> 64 - n,
+        low: left.low << count,
+        high: left.high << count | left.low >> 64 - count,
     };
 }
 
-fn wide_right(a: &Wide, n: u64, is_signed: bool) -> Wide {
-    let top = if is_signed && (a.high as i64) < 0 {
+fn wide_right(left: &Wide, count: u64, is_signed: bool) -> Wide {
+    let top = if is_signed && (left.high as i64) < 0 {
         0xffffffffffffffff
     } else {
         0
     };
-    if n == 0 {
+    if count == 0 {
         return Wide {
-            low: a.low,
-            high: a.high,
+            low: left.low,
+            high: left.high,
         };
     }
-    if n == 64 {
+    if count == 64 {
         return Wide {
-            low: a.high,
+            low: left.high,
             high: top,
         };
     }
-    if n > 64 {
+    if count > 64 {
         return Wide {
-            low: a.high >> n - 64 | top << 128 - n,
+            low: left.high >> count - 64 | top << 128 - count,
             high: top,
         };
     }
     return Wide {
-        low: a.low >> n | a.high << 64 - n,
-        high: a.high >> n | top << 64 - n,
+        low: left.low >> count | left.high << 64 - count,
+        high: left.high >> count | top << 64 - count,
     };
 }
 
 // Without sign. The rest goes in rest
-fn wide_divide(a: &Wide, b: &Wide, rest: &mut Wide) -> Wide {
+fn wide_divide(left: &Wide, right: &Wide, rest: &mut Wide) -> Wide {
     let mut out = Wide { low: 0, high: 0 };
     let mut i: u64 = 128;
     rest.low = 0;
@@ -112,17 +112,17 @@ fn wide_divide(a: &Wide, b: &Wide, rest: &mut Wide) -> Wide {
         i -= 1;
         let is_large = rest.high >> 63 != 0;
         let bit = if i >= 64 {
-            a.high >> i - 64
+            left.high >> i - 64
         } else {
-            a.low >> i
+            left.low >> i
         } & 1;
         let next = wide_left(rest, 1);
         rest.low = next.low | bit;
         rest.high = next.high;
         out = wide_left(&out, 1);
-        let can_subtract = is_large || !wide_less(rest, b, false);
+        let can_subtract = is_large || !wide_less(rest, right, false);
         if can_subtract {
-            let less = wide_add(rest, &wide_negate(b));
+            let less = wide_add(rest, &wide_negate(right));
             rest.low = less.low;
             rest.high = less.high;
             out.low |= 1;
@@ -131,13 +131,13 @@ fn wide_divide(a: &Wide, b: &Wide, rest: &mut Wide) -> Wide {
     return out;
 }
 
-fn wide_absolute(a: &Wide) -> Wide {
-    return if (a.high as i64) < 0 {
-        wide_negate(a)
+fn wide_absolute(left: &Wide) -> Wide {
+    return if (left.high as i64) < 0 {
+        wide_negate(left)
     } else {
         Wide {
-            low: a.low,
-            high: a.high,
+            low: left.low,
+            high: left.high,
         }
     };
 }
@@ -200,30 +200,30 @@ fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
     return wide_less(left, &result, true) != other_negative;
 }
 
-unsafe fn wide_divide_with(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> Wide {
-    if b.low | b.high == 0 {
+unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> Wide {
+    if right.low | right.high == 0 {
         stop(b"division by 0");
     }
     let mut rest = Wide { low: 0, high: 0 };
-    let x = if is_signed {
-        wide_absolute(a)
+    let dividend = if is_signed {
+        wide_absolute(left)
     } else {
         Wide {
-            low: a.low,
-            high: a.high,
+            low: left.low,
+            high: left.high,
         }
     };
-    let y = if is_signed {
-        wide_absolute(b)
+    let divisor = if is_signed {
+        wide_absolute(right)
     } else {
         Wide {
-            low: b.low,
-            high: b.high,
+            low: right.low,
+            high: right.high,
         }
     };
-    let q = wide_divide(&x, &y, &mut rest);
-    let is_negative = is_signed && (a.high as i64) < 0;
-    let other_negative = is_signed && (b.high as i64) < 0;
+    let quotient = wide_divide(&dividend, &divisor, &mut rest);
+    let is_negative = is_signed && (left.high as i64) < 0;
+    let other_negative = is_signed && (right.high as i64) < 0;
     if op == Op::Rem {
         return if is_negative {
             wide_negate(&rest)
@@ -232,9 +232,9 @@ unsafe fn wide_divide_with(op: Op, a: &Wide, b: &Wide, is_signed: bool) -> Wide 
         };
     }
     return if is_negative != other_negative {
-        wide_negate(&q)
+        wide_negate(&quotient)
     } else {
-        q
+        quotient
     };
 }
 

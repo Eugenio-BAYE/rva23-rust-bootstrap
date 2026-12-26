@@ -35,8 +35,8 @@ fn kind_letter(kind: Kind) -> u8 {
     }
 }
 
-fn mix(hash: u64, n: u64) -> u64 {
-    return (hash ^ n) * 0x100000001B3;
+fn mix(hash: u64, number: u64) -> u64 {
+    return (hash ^ number) * 0x100000001B3;
 }
 
 // The value of a token as bytes: a name, a text, 4 bytes for a character, or 16
@@ -48,14 +48,14 @@ unsafe fn token_value<'a>(t: &Token) -> &'a [u8] {
         Kind::Name | Kind::RawName | Kind::Lifetime => return name_text(t.value),
         Kind::Text | Kind::ByteText | Kind::CText => return text_value(t.kind, text),
         Kind::Character | Kind::Byte => {
-            let c = character_value(text, quote_place(text) + 1).value;
-            add_number(c as u64, 4);
+            let slot = character_value(text, quote_place(text) + 1).value;
+            add_number(slot as u64, 4);
         }
         Kind::Integer => {
-            let n = integer_value(text);
-            add_number(n.low, 8);
-            add_number(n.high, 8);
-            let mut i = n.suffix;
+            let number_info = integer_value(text);
+            add_number(number_info.low, 8);
+            add_number(number_info.high, 8);
+            let mut i = number_info.suffix;
             while i < text.len() {
                 add_text(text[i]);
                 i += 1;
@@ -66,10 +66,10 @@ unsafe fn token_value<'a>(t: &Token) -> &'a [u8] {
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }
 
-unsafe fn add_number(n: u64, size: u32) {
+unsafe fn add_number(number: u64, size: u32) {
     let mut i: u32 = 0;
     while i < size {
-        add_text((n >> i * 8) as u8);
+        add_text((number >> i * 8) as u8);
         i += 1;
     }
 }
@@ -95,14 +95,14 @@ unsafe fn put_tokens(with_hash: bool) {
             mix(mix(hash, kind_letter(t.kind) as u64), t.start as u64),
             t.end as u64,
         );
-        let mut j: usize = 0;
-        while j < value.len() {
-            hash = mix(hash, value[j] as u64);
+        let mut column: usize = 0;
+        while column < value.len() {
+            hash = mix(hash, value[column] as u64);
             if !with_hash {
-                put_byte(b"0123456789ABCDEF"[(value[j] >> 4) as usize]);
-                put_byte(b"0123456789ABCDEF"[(value[j] & 15) as usize]);
+                put_byte(b"0123456789ABCDEF"[(value[column] >> 4) as usize]);
+                put_byte(b"0123456789ABCDEF"[(value[column] & 15) as usize]);
             }
-            j += 1;
+            column += 1;
         }
         if !with_hash {
             put(b"\n");
@@ -118,14 +118,14 @@ unsafe fn put_tokens(with_hash: bool) {
 unsafe fn load_program(path: *mut u8, with_names: bool) {
     init_expand();
     read_program(path);
-    let mut c: u32 = 1;
-    while c <= CRATES_COUNT {
+    let mut crate_number: u32 = 1;
+    while crate_number <= CRATES_COUNT {
         LAST_CRATE_TREE = TREES_COUNT;
-        load_crate(c);
+        load_crate(crate_number);
         if with_names {
-            resolve_crate(c);
+            resolve_crate(crate_number);
         }
-        c += 1;
+        crate_number += 1;
     }
 }
 
@@ -165,11 +165,11 @@ unsafe fn put_file_tree(path: *mut u8, edition: u32, with_shape: bool) {
     TREES_COUNT = 0;
     read_tokens(path, edition);
     let mut parser = new_parser(0, edition);
-    let f = parser.file();
+    let file = parser.file();
     if with_shape {
-        put_shape(f, 0);
+        put_shape(file, 0);
     } else {
-        put_tree(f, 0);
+        put_tree(file, 0);
     }
 }
 

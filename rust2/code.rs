@@ -151,14 +151,14 @@ static mut INSTANCE_FIRST: *mut u32 = 0 as *mut u32;
 
 unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
     let list = INSTANCE_FIRST.add((item * 31 + arguments) as usize % INSTANCE_LISTS);
-    let mut n = *list;
-    while n != 0 {
-        let i = &*INSTANCES.add(n as usize);
+    let mut known_instance = *list;
+    while known_instance != 0 {
+        let i = &*INSTANCES.add(known_instance as usize);
         let is_same = i.kind == kind && i.item == item && i.arguments == arguments;
         if is_same {
-            return n;
+            return known_instance;
         }
-        n = i.next;
+        known_instance = i.next;
     }
     INSTANCES_COUNT += 1;
     *INSTANCES.add(INSTANCES_COUNT as usize) = Instance {
@@ -225,10 +225,10 @@ unsafe fn init_program_memory(is_second: bool) {
 
 unsafe fn new_memory(size: u64, align: u64) -> *mut u8 {
     MEMORY_SIZE = round_up(MEMORY_SIZE, align);
-    let m = MEMORY.add(MEMORY_SIZE as usize);
+    let bytes = MEMORY.add(MEMORY_SIZE as usize);
     // Two values never have the same address
     MEMORY_SIZE += if size == 0 { 1 } else { size };
-    return m;
+    return bytes;
 }
 
 // Run the code
@@ -286,35 +286,39 @@ unsafe fn copy_bytes(to: *mut u8, from: *mut u8, size: u64) {
 }
 
 // The number of size bytes at an address, without sign
-unsafe fn read_number(p: *mut u8, size: u64) -> u64 {
-    let mut n: u64 = 0;
-    copy_bytes(&raw mut n as *mut u8, p, if size > 8 { 8 } else { size });
-    return n;
+unsafe fn read_number(place: *mut u8, size: u64) -> u64 {
+    let mut index: u64 = 0;
+    copy_bytes(
+        &raw mut index as *mut u8,
+        place,
+        if size > 8 { 8 } else { size },
+    );
+    return index;
 }
 
-fn with_sign(n: u64, size: u64) -> u64 {
+fn with_sign(number: u64, size: u64) -> u64 {
     if size >= 8 {
-        return n;
+        return number;
     }
     let shift = 64 - size * 8;
-    return ((n << shift) as i64 >> shift) as u64;
+    return ((number << shift) as i64 >> shift) as u64;
 }
 
-unsafe fn write_number(p: *mut u8, n: u64, size: u64) {
-    let mut value = n;
-    copy_bytes(p, &raw mut value as *mut u8, size);
+unsafe fn write_number(place: *mut u8, number: u64, size: u64) {
+    let mut value = number;
+    copy_bytes(place, &raw mut value as *mut u8, size);
 }
 
-fn cut(n: u64, size: u64) -> u64 {
+fn cut(number: u64, size: u64) -> u64 {
     return if size >= 8 {
-        n
+        number
     } else {
-        n & (1 << size * 8) - 1
+        number & (1 << size * 8) - 1
     };
 }
 
-fn count_ones(n: u64) -> u64 {
-    let mut left = n;
+fn count_ones(number: u64) -> u64 {
+    let mut left = number;
     let mut count: u64 = 0;
     while left != 0 {
         left = left & left - 1;
@@ -323,16 +327,16 @@ fn count_ones(n: u64) -> u64 {
     return count;
 }
 
-fn leading_zeros(n: u64, bits: u64) -> u64 {
+fn leading_zeros(number: u64, bits: u64) -> u64 {
     let mut count: u64 = 0;
-    while count < bits && n >> bits - 1 - count & 1 == 0 {
+    while count < bits && number >> bits - 1 - count & 1 == 0 {
         count += 1;
     }
     return count;
 }
 
-fn swap_bytes(n: u64, size: u64) -> u64 {
-    let mut left = n;
+fn swap_bytes(number: u64, size: u64) -> u64 {
+    let mut left = number;
     let mut out: u64 = 0;
     let mut i: u64 = 0;
     while i < size {
@@ -343,22 +347,22 @@ fn swap_bytes(n: u64, size: u64) -> u64 {
     return out;
 }
 
-fn reverse_bits(n: u64, bits: u64) -> u64 {
+fn reverse_bits(number: u64, bits: u64) -> u64 {
     let mut out: u64 = 0;
     let mut i: u64 = 0;
     while i < bits {
-        out = out << 1 | n >> i & 1;
+        out = out << 1 | number >> i & 1;
         i += 1;
     }
     return out;
 }
 
 // High half of a product
-fn high_product(a: u64, b: u64) -> u64 {
-    let low = (a & 0xffffffff) * (b & 0xffffffff);
-    let one = (a >> 32) * (b & 0xffffffff) + (low >> 32);
-    let two = (a & 0xffffffff) * (b >> 32) + (one & 0xffffffff);
-    return (a >> 32) * (b >> 32) + (one >> 32) + (two >> 32);
+fn high_product(left: u64, right: u64) -> u64 {
+    let low = (left & 0xffffffff) * (right & 0xffffffff);
+    let one = (left >> 32) * (right & 0xffffffff) + (low >> 32);
+    let two = (left & 0xffffffff) * (right >> 32) + (one & 0xffffffff);
+    return (left >> 32) * (right >> 32) + (one >> 32) + (two >> 32);
 }
 
 unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> bool {
@@ -474,10 +478,10 @@ fn is_test(op: Op) -> bool {
     return op as u32 >= Op::Equal as u32 && op as u32 <= Op::MulOverflow as u32;
 }
 
-unsafe fn enter(n: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
-    let i = &*INSTANCES.add(n as usize);
+unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
+    let i = &*INSTANCES.add(instance as usize);
     if i.code as u64 == 0 {
-        make_code(n);
+        make_code(instance);
     }
     let mut own = frame;
     let mut after = frame;
@@ -492,7 +496,7 @@ unsafe fn enter(n: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
         frame: own,
         result,
         result_size,
-        instance: n,
+        instance,
         after,
     };
     RUNNING_COUNT += 1;
@@ -516,42 +520,42 @@ unsafe fn too_many_calls() {
 }
 
 // Run an instance without arguments
-unsafe fn run(n: u32, result: *mut u8, size: u64) {
+unsafe fn run(instance: u32, result: *mut u8, size: u64) {
     let first = RUNNING_COUNT;
     let mut frame = FRAMES;
     if first > 0 {
         // Calls can be in progress, with their arguments after the frame
         frame = (*RUNNING.add(first - 1)).after.add(FRAME_SPACE);
     }
-    enter(n, frame, result, size);
+    enter(instance, frame, result, size);
     while RUNNING_COUNT > first {
         step(&mut *RUNNING.add(RUNNING_COUNT - 1));
     }
 }
 
-unsafe fn begin_call(r: &Running, n: u32, passed: u32) {
-    let frame = r.after;
+unsafe fn begin_call(running: &Running, instance: u32, passed: u32) {
+    let frame = running.after;
     let result = &*PASSED.add(passed as usize);
     let mut at = result.size as u64;
-    let mut p = passed + 1;
+    let mut argument = passed + 1;
     loop {
-        let one = &*PASSED.add(p as usize);
+        let one = &*PASSED.add(argument as usize);
         if one.align == 0 {
             break;
         }
         at = round_up(at, one.align as u64);
         copy_bytes(
             frame.add(at as usize),
-            r.frame.add(one.place as usize),
+            running.frame.add(one.place as usize),
             one.size as u64,
         );
         at += one.size as u64;
-        p += 1;
+        argument += 1;
     }
     enter(
-        n,
+        instance,
         frame,
-        r.frame.add(result.place as usize),
+        running.frame.add(result.place as usize),
         result.size as u64,
     );
 }
@@ -657,43 +661,43 @@ unsafe fn step(running: &mut Running) {
     }
 }
 
-unsafe fn write_code_number(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
+unsafe fn write_code_number(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let target = frame.add(instruction.a as usize);
     write_number(
-        a,
-        c.b as u64 | (c.c as u64) << 32,
+        target,
+        instruction.b as u64 | (instruction.c as u64) << 32,
         if size > 8 { 8 } else { size },
     );
     if size == 16 {
-        write_number(a.add(8), 0, 8);
+        write_number(target.add(8), 0, 8);
     }
 }
 
-unsafe fn convert_step(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let is_signed = c.flag & WITH_SIGN != 0;
-    let is_with_float = c.flag & WITH_FLOAT != 0 || c.c & TO_FLOAT != 0;
+unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let is_signed = instruction.flag & WITH_SIGN != 0;
+    let is_with_float = instruction.flag & WITH_FLOAT != 0 || instruction.c & TO_FLOAT != 0;
     if is_with_float {
-        float_convert(c, a, b);
+        float_convert(instruction, target, source);
         return;
     }
-    let n = if is_signed {
-        with_sign(read_number(b, size), size)
+    let number = if is_signed {
+        with_sign(read_number(source, size), size)
     } else {
-        read_number(b, size)
+        read_number(source, size)
     };
-    let to = c.c as u64 & RESULT_SIZE as u64;
-    write_number(a, n, if to > 8 { 8 } else { to });
+    let to = instruction.c as u64 & RESULT_SIZE as u64;
+    write_number(target, number, if to > 8 { 8 } else { to });
     if to == 16 {
         write_number(
-            a.add(8),
+            target.add(8),
             if size == 16 {
-                read_number(b.add(8), 8)
+                read_number(source.add(8), 8)
             } else {
-                let is_below_zero = is_signed && (n as i64) < 0;
+                let is_below_zero = is_signed && (number as i64) < 0;
                 if is_below_zero {
                     !0
                 } else {
@@ -705,132 +709,132 @@ unsafe fn convert_step(c: &Code, frame: *mut u8) {
     }
 }
 
-unsafe fn compare_memory_step(c: &Code, frame: *mut u8) {
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let x = read_number(b, 8) as *mut u8;
-    let y = read_number(b.add(8), 8) as *mut u8;
-    let count = read_number(frame.add(c.c as usize), 8);
+unsafe fn compare_memory_step(instruction: &Code, frame: *mut u8) {
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let left = read_number(source, 8) as *mut u8;
+    let right = read_number(source.add(8), 8) as *mut u8;
+    let count = read_number(frame.add(instruction.c as usize), 8);
     let mut i: usize = 0;
-    while i < count as usize && *x.add(i) == *y.add(i) {
+    while i < count as usize && *left.add(i) == *right.add(i) {
         i += 1;
     }
     let answer: i32 = if i == count as usize {
         0
     } else {
-        if *x.add(i) < *y.add(i) {
+        if *left.add(i) < *right.add(i) {
             -1
         } else {
             1
         }
     };
-    write_number(a, answer as u64, 4);
+    write_number(target, answer as u64, 4);
 }
 
-unsafe fn linux_step(c: &Code, frame: *mut u8) {
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let n = b as *mut u64;
+unsafe fn linux_step(instruction: &Code, frame: *mut u8) {
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let arguments = source as *mut u64;
     write_number(
-        a,
+        target,
         syscall(
-            *n,
-            *n.add(1),
-            *n.add(2),
-            *n.add(3),
-            *n.add(4),
-            *n.add(5),
-            *n.add(6),
+            *arguments,
+            *arguments.add(1),
+            *arguments.add(2),
+            *arguments.add(3),
+            *arguments.add(4),
+            *arguments.add(5),
+            *arguments.add(6),
         ) as u64,
         8,
     );
 }
 
-unsafe fn atomic_step(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let p = read_number(b, 8) as *mut u8;
-    let old = read_number(p, size);
+unsafe fn atomic_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let place = read_number(source, 8) as *mut u8;
+    let old = read_number(place, size);
     write_number(
-        p,
+        place,
         change_number(
-            c.flag,
+            instruction.flag,
             old,
-            read_number(frame.add(c.c as usize), size),
+            read_number(frame.add(instruction.c as usize), size),
             size,
         ),
         size,
     );
-    write_number(a, old, size);
+    write_number(target, old, size);
 }
 
-unsafe fn compare_exchange_step(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let p = read_number(b, 8) as *mut u8;
-    let old = read_number(p, size);
-    let both = frame.add(c.c as usize);
+unsafe fn compare_exchange_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let place = read_number(source, 8) as *mut u8;
+    let old = read_number(place, size);
+    let both = frame.add(instruction.c as usize);
     if old == read_number(both, size) {
-        copy_bytes(p, both.add(size as usize), size);
+        copy_bytes(place, both.add(size as usize), size);
     }
-    write_number(a, old, size);
+    write_number(target, old, size);
 }
 
-unsafe fn set_memory_step(c: &Code, frame: *mut u8) {
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let to = read_number(a, 8) as *mut u8;
-    let count = read_number(frame.add(c.c as usize), 8);
+unsafe fn set_memory_step(instruction: &Code, frame: *mut u8) {
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let to = read_number(target, 8) as *mut u8;
+    let count = read_number(frame.add(instruction.c as usize), 8);
     let mut i: usize = 0;
     while i < count as usize {
-        *to.add(i) = *b;
+        *to.add(i) = *source;
         i += 1;
     }
 }
 
-unsafe fn compute_step(c: &Code, frame: *mut u8) {
-    let size = c.size as u64;
-    let a = frame.add(c.a as usize);
-    let b = frame.add(c.b as usize);
-    let is_signed = c.flag & WITH_SIGN != 0;
-    if c.flag & WITH_FLOAT != 0 {
-        float_step(c, frame);
+unsafe fn compute_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let target = frame.add(instruction.a as usize);
+    let source = frame.add(instruction.b as usize);
+    let is_signed = instruction.flag & WITH_SIGN != 0;
+    if instruction.flag & WITH_FLOAT != 0 {
+        float_step(instruction, frame);
         return;
     }
     if size > 8 {
-        wide_step(c, frame);
+        wide_step(instruction, frame);
         return;
     }
-    let mut x = read_number(b, size);
-    let mut y = read_number(frame.add(c.c as usize), size);
+    let mut left = read_number(source, size);
+    let mut right = read_number(frame.add(instruction.c as usize), size);
     if is_signed {
-        x = with_sign(x, size);
-        y = with_sign(y, size);
+        left = with_sign(left, size);
+        right = with_sign(right, size);
     }
     write_number(
-        a,
-        compute(c.op, x, y, size, is_signed),
-        if is_test(c.op) { 1 } else { size },
+        target,
+        compute(instruction.op, left, right, size, is_signed),
+        if is_test(instruction.op) { 1 } else { size },
     );
 }
 
-fn change_number(how: u8, old: u64, n: u64, size: u64) -> u64 {
+fn change_number(how: u8, old: u64, number: u64, size: u64) -> u64 {
     let is_less = if how == FETCH_MAX || how == FETCH_MIN {
-        (with_sign(old, size) as i64) < with_sign(n, size) as i64
+        (with_sign(old, size) as i64) < with_sign(number, size) as i64
     } else {
-        old < n
+        old < number
     };
     return match how {
-        FETCH_ADD => old + n,
-        FETCH_AND => old & n,
-        FETCH_OR => old | n,
-        FETCH_XOR => old ^ n,
-        FETCH_NAND => !(old & n),
+        FETCH_ADD => old + number,
+        FETCH_AND => old & number,
+        FETCH_OR => old | number,
+        FETCH_XOR => old ^ number,
+        FETCH_NAND => !(old & number),
         FETCH_MAX | FETCH_UMAX => {
             if is_less {
-                n
+                number
             } else {
                 old
             }
@@ -839,10 +843,10 @@ fn change_number(how: u8, old: u64, n: u64, size: u64) -> u64 {
             if is_less {
                 old
             } else {
-                n
+                number
             }
         }
-        _ => n,
+        _ => number,
     };
 }
 
@@ -864,10 +868,10 @@ static mut STUBS: *mut u32 = 0 as *mut u32;
 static mut STUBS_COUNT: u32 = 0;
 static mut FUNCTION_STUBS: *mut u32 = 0 as *mut u32;
 
-unsafe fn address_of(n: u32) -> u64 {
-    let stub = FUNCTION_STUBS.add(n as usize);
+unsafe fn address_of(instance: u32) -> u64 {
+    let stub = FUNCTION_STUBS.add(instance as usize);
     if *stub == 0 {
-        *STUBS.add(STUBS_COUNT as usize) = n;
+        *STUBS.add(STUBS_COUNT as usize) = instance;
         STUBS_COUNT += 1;
         *stub = STUBS_COUNT;
     }
@@ -875,16 +879,16 @@ unsafe fn address_of(n: u32) -> u64 {
 }
 
 unsafe fn function_at(address: u64) -> u32 {
-    let n = (address - PROGRAM_START) / 16;
-    let is_wrong = address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0;
+    let slot = (address - PROGRAM_START) / 16;
+    let is_wrong = address < PROGRAM_START || slot >= STUBS_COUNT as u64 || address & 15 != 0;
     if is_wrong {
         stop(b"call of an address that is not a function");
     }
-    return *STUBS.add(n as usize);
+    return *STUBS.add(slot as usize);
 }
 
-unsafe fn instance_name<'a>(n: u32) -> &'a [u8] {
-    let i = &*INSTANCES.add(n as usize);
+unsafe fn instance_name<'a>(instance: u32) -> &'a [u8] {
+    let i = &*INSTANCES.add(instance as usize);
     if i.kind == DROP {
         return b"drop";
     }

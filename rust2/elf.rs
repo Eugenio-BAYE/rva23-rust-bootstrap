@@ -21,26 +21,26 @@ const CAN_READ: u64 = 4;
 // AUIPC and JALR, with a free place for the alignment
 const STUB_SIZE: u64 = 16;
 
-unsafe fn put_long(p: *mut u8, at: usize, n: u64, size: u64) {
-    write_number(p.add(at), n, size);
+unsafe fn put_long(place: *mut u8, at: usize, number: u64, size: u64) {
+    write_number(place.add(at), number, size);
 }
 
 unsafe fn put_segment(header: *mut u8, i: usize, flags: u64, place: u64, address: u64, size: u64) {
-    let p = header.add(HEADER_SIZE as usize + i * SEGMENT_SIZE as usize);
-    put_long(p, 0, 1, 4);
-    put_long(p, 4, flags, 4);
-    put_long(p, 8, place, 8);
-    put_long(p, 16, address, 8);
-    put_long(p, 24, address, 8);
-    put_long(p, 32, size, 8);
-    put_long(p, 40, size, 8);
-    put_long(p, 48, PAGE, 8);
+    let segment = header.add(HEADER_SIZE as usize + i * SEGMENT_SIZE as usize);
+    put_long(segment, 0, 1, 4);
+    put_long(segment, 4, flags, 4);
+    put_long(segment, 8, place, 8);
+    put_long(segment, 16, address, 8);
+    put_long(segment, 24, address, 8);
+    put_long(segment, 32, size, 8);
+    put_long(segment, 40, size, 8);
+    put_long(segment, 48, PAGE, 8);
 }
 
 unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
     let mut done: u64 = 0;
     while done < size {
-        let n = syscall(
+        let written = syscall(
             LINUX_WRITE,
             file,
             from.add(done as usize) as u64,
@@ -49,10 +49,10 @@ unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
             0,
             0,
         );
-        if n <= 0 {
+        if written <= 0 {
             stop(b"cannot write the program");
         }
-        done += n as u64;
+        done += written as u64;
     }
 }
 
@@ -134,13 +134,13 @@ unsafe fn build(path: *mut u8) {
     find_core();
     init_lower();
     init_machine();
-    let b = find_binding(crate_(CRATES_COUNT).root, VALUES, name_number(b"entry"));
-    if b == 0 {
+    let binding = find_binding(crate_(CRATES_COUNT).root, VALUES, name_number(b"entry"));
+    if binding == 0 {
         stop(b"the program has no function entry");
     }
     make_program(instance(
         PLAIN,
-        definition((*BINDINGS.add(b as usize)).definition).tree,
+        definition((*BINDINGS.add(binding as usize)).definition).tree,
         UNIT,
     ));
     write_program(path);

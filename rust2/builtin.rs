@@ -6,12 +6,12 @@
 // Tokens that rust2 writes. Their text is added to file 0
 
 unsafe fn write_source(text: &[u8]) -> u32 {
-    let f = &mut *FILES;
-    let start = f.size;
+    let file_info = &mut *FILES;
+    let start = file_info.size;
     let mut i: usize = 0;
     while i < text.len() {
-        *f.text.add(f.size) = text[i];
-        f.size += 1;
+        *file_info.text.add(file_info.size) = text[i];
+        file_info.size += 1;
         i += 1;
     }
     return start as u32;
@@ -79,10 +79,10 @@ unsafe fn emit_crate(owner: u32) {
     add_token(crate_token(owner));
 }
 
-unsafe fn add_number_token(n: u64, call: u32) {
+unsafe fn add_number_token(number: u64, call: u32) {
     let mut digits: [u8; 20] = [0; 20];
     let mut at: usize = 20;
-    let mut rest = n;
+    let mut rest = number;
     loop {
         at -= 1;
         digits[at] = b'0' + (rest % 10) as u8;
@@ -102,17 +102,17 @@ unsafe fn add_text_token(kind: Kind, text: &[u8]) {
     let digits = b"0123456789ABCDEF";
     let mut i: usize = 0;
     while i < text.len() {
-        let c = text[i];
-        let needs_backslash = c == b'"' || c == b'\\';
+        let character = text[i];
+        let needs_backslash = character == b'"' || character == b'\\';
         if needs_backslash {
             write_source(b"\\");
             write_source(&text[i..i + 1]);
-        } else if c == b'\r' || c >= 0x80 && kind == Kind::ByteText {
+        } else if character == b'\r' || character >= 0x80 && kind == Kind::ByteText {
             let code = [
                 b'\\',
                 b'x',
-                digits[(c >> 4) as usize],
-                digits[(c & 15) as usize],
+                digits[(character >> 4) as usize],
+                digits[(character & 15) as usize],
             ];
             write_source(&code);
         } else {
@@ -189,13 +189,13 @@ impl Parser {
 
     // The inside of an attribute: path, path = value or path( )
     unsafe fn meta(&mut self) -> u32 {
-        let m = self.open(Node::Attribute);
+        let attribute = self.open(Node::Attribute);
         let is_group = self.is_word(K_UNSAFE);
         if is_group {
             self.next();
             self.expect(b'(');
         }
-        tree(m).other = self.at as u32;
+        tree(attribute).other = self.at as u32;
         self.path(Style::Plain);
         if self.token(0).kind == Kind::Open {
             self.skip_group();
@@ -205,13 +205,13 @@ impl Parser {
         if is_group {
             self.expect(b')');
         }
-        return self.close(m);
+        return self.close(attribute);
     }
 }
 
 // unsafe(no_mangle) is no_mangle
-unsafe fn meta_place(a: u32) -> usize {
-    let t = tree(a).other as usize;
+unsafe fn meta_place(left: u32) -> usize {
+    let t = tree(left).other as usize;
     return if token(t).kind == Kind::Name
         && token(t).value == K_UNSAFE
         && token(t + 1).kind == Kind::Open
@@ -222,24 +222,24 @@ unsafe fn meta_place(a: u32) -> usize {
     };
 }
 
-unsafe fn meta_name(a: u32) -> u32 {
-    let t = tree(a).other as usize;
+unsafe fn meta_name(left: u32) -> u32 {
+    let t = tree(left).other as usize;
     // rustc_diagnostic::x has no meaning here
     let is_long_path = is_symbol(t + 1, b':') && is_symbol(t + 2, b':');
     if is_long_path {
         return 0;
     }
-    return token(meta_place(a)).value;
+    return token(meta_place(left)).value;
 }
 
 // The token after the name of an attribute, 0 if the tree does not have it
 unsafe fn find_attribute(t: u32, name: u32) -> usize {
-    let mut a = tree(t).attributes;
-    while a != 0 {
-        if meta_name(a) == name {
-            return meta_place(a) + 1;
+    let mut attribute = tree(t).attributes;
+    while attribute != 0 {
+        if meta_name(attribute) == name {
+            return meta_place(attribute) + 1;
         }
-        a = tree(a).next;
+        attribute = tree(attribute).next;
     }
     return 0;
 }
@@ -303,17 +303,20 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
 // Macros
 
 // Like rustc: a . b is a.b
-fn needs_space(a: &Token, b: &Token) -> bool {
-    let is_before_name = a.symbol == b'.' && b.kind != Kind::Symbol;
+fn needs_space(left: &Token, right: &Token) -> bool {
+    let is_before_name = left.symbol == b'.' && right.kind != Kind::Symbol;
     if is_before_name {
         return false;
     }
-    let is_after_sign =
-        (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol;
+    let is_after_sign = (right.symbol == b',' || right.symbol == b';' || right.symbol == b'.')
+        && left.kind != Kind::Symbol;
     if is_after_sign {
         return false;
     }
-    return a.symbol != b'(' && a.symbol != b'[' && b.symbol != b')' && b.symbol != b']';
+    return left.symbol != b'('
+        && left.symbol != b'['
+        && right.symbol != b')'
+        && right.symbol != b']';
 }
 
 // Tokens of a part of the source, as a text
@@ -322,19 +325,20 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     let mut before: usize = 0;
     let mut t = from;
     while t < to {
-        let x = token(t);
-        let is_part = x.symbol == 0 && (x.kind == Kind::Open || x.kind == Kind::Close);
+        let token_info = token(t);
+        let is_part = token_info.symbol == 0
+            && (token_info.kind == Kind::Open || token_info.kind == Kind::Close);
         if !is_part {
             let was_separated = before != 0
-                && (token(before).file != x.file || token(before).end != x.start)
-                && needs_space(token(before), x);
+                && (token(before).file != token_info.file || token(before).end != token_info.start)
+                && needs_space(token(before), token_info);
             if was_separated {
                 add_text(b' ');
             }
-            add_all_text(if x.kind == Kind::Name {
-                name_text(x.value)
+            add_all_text(if token_info.kind == Kind::Name {
+                name_text(token_info.value)
             } else {
-                token_text(x)
+                token_text(token_info)
             });
             before = t;
         }
@@ -423,8 +427,8 @@ unsafe fn add_literal_text(v: u32, call: u32) {
 
 // The first argument of a macro, that can be another macro like concat!()
 unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
-    let mut p = new_parser(open + 1, call_edition(call));
-    let v = p.value();
+    let mut parser = new_parser(open + 1, call_edition(call));
+    let v = parser.value();
     expand_tree(v, module);
     let start = TEXTS_SIZE;
     add_literal_text(v, call);
@@ -436,14 +440,14 @@ unsafe fn call_edition(call: u32) -> u32 {
 }
 
 unsafe fn add_module_path(module: u32) {
-    let d = definition(real_module(module));
-    if d.parent == 0 {
-        add_all_text(name_text(crate_(d.owner).name));
+    let meaning = definition(real_module(module));
+    if meaning.parent == 0 {
+        add_all_text(name_text(crate_(meaning.owner).name));
         return;
     }
-    add_module_path(d.parent);
+    add_module_path(meaning.parent);
     add_all_text(b"::");
-    add_all_text(name_text(d.name));
+    add_all_text(name_text(meaning.name));
 }
 
 // panic!() depends on the edition of the call
@@ -497,30 +501,30 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
 
 // cfg_select! { unix => { } _ => { } }
 unsafe fn emit_select(open: usize, owner: u32, call: u32) {
-    let mut p = new_parser(open + 1, call_edition(call));
-    while p.token(0).kind != Kind::Close {
-        let is_true = if p.accept_word(K__) {
+    let mut parser = new_parser(open + 1, call_edition(call));
+    while parser.token(0).kind != Kind::Close {
+        let is_true = if parser.accept_word(K__) {
             true
         } else {
-            p.condition(owner)
+            parser.condition(owner)
         };
-        p.expect_operator(op(b'=', b'>', 0));
-        let start = p.at;
-        if p.is(b'{') {
-            p.skip_group();
+        parser.expect_operator(op(b'=', b'>', 0));
+        let start = parser.at;
+        if parser.is(b'{') {
+            parser.skip_group();
             if is_true {
                 copy_tokens(start + 1, token(start).value as usize);
                 return;
             }
         } else {
-            let end = part_end(start, K_EXPR, p.edition);
+            let end = part_end(start, K_EXPR, parser.edition);
             if is_true {
                 copy_tokens(start, end);
                 return;
             }
-            p.go(end);
+            parser.go(end);
         }
-        p.accept(b',');
+        parser.accept(b',');
     }
 }
 
@@ -571,10 +575,10 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
 }
 
 unsafe fn expand_concat(open: usize, call: u32, module: u32) {
-    let mut p = new_parser(open + 1, call_edition(call));
+    let mut parser = new_parser(open + 1, call_edition(call));
     let start = TEXTS_SIZE;
-    while p.token(0).kind != Kind::Close {
-        let v = p.value();
+    while parser.token(0).kind != Kind::Close {
+        let v = parser.value();
         // The macros inside also use TEXTS
         let before = TEXTS_SIZE;
         expand_tree(v, module);
@@ -588,7 +592,7 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
         } else {
             add_literal_text(v, call);
         }
-        if !p.accept(b',') {
+        if !parser.accept(b',') {
             break;
         }
     }
@@ -596,7 +600,7 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
 }
 
 unsafe fn expand_position(code: u32, call: u32) {
-    let m = &*MACROS_.add(code as usize);
+    let macro_info = &*MACROS_.add(code as usize);
     let place = first_call(call);
     let text = file_text(place.file);
     let mut line: u64 = 1;
@@ -610,15 +614,22 @@ unsafe fn expand_position(code: u32, call: u32) {
         }
         i += 1;
     }
-    add_number_token(if m.builtin == K_LINE { line } else { column }, call);
+    add_number_token(
+        if macro_info.builtin == K_LINE {
+            line
+        } else {
+            column
+        },
+        call,
+    );
 }
 
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
-    let m = &*MACROS_.add(code as usize);
+    let macro_info = &*MACROS_.add(code as usize);
     let place = first_call(call);
     let text = read_file(path_near(place.file, text_argument(open, module, call)));
     add_text_token(
-        if m.builtin == K_INCLUDE_STR {
+        if macro_info.builtin == K_INCLUDE_STR {
             Kind::Text
         } else {
             Kind::ByteText
@@ -628,30 +639,30 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
 }
 
 unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
-    let m = &*MACROS_.add(code as usize);
-    let s = find_setting(
+    let macro_info = &*MACROS_.add(code as usize);
+    let step = find_setting(
         Subject::Env,
         definition(module).owner,
         name_number(text_argument(open, module, call)),
     );
-    let is_option = m.builtin == K_OPTION_ENV;
+    let is_option = macro_info.builtin == K_OPTION_ENV;
     if is_option {
-        emit_crate(m.owner);
-        emit(if s == 0 {
+        emit_crate(macro_info.owner);
+        emit(if step == 0 {
             b"::option::Option::None::<&'static str>"
         } else {
             b"::option::Option::Some"
         });
     }
-    let is_missing = s == 0 && !is_option;
+    let is_missing = step == 0 && !is_option;
     if is_missing {
         call_fail(call, b"unknown name in env!()");
     }
-    if s != 0 {
+    if step != 0 {
         if is_option {
             emit(b"(");
         }
-        add_text_token(Kind::Text, name_text((*SETTINGS.add(s - 1)).value));
+        add_text_token(Kind::Text, name_text((*SETTINGS.add(step - 1)).value));
         if is_option {
             emit(b")");
         }

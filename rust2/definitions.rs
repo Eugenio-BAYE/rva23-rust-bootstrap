@@ -77,8 +77,8 @@ static mut BINDING_FIRST: *mut u32 = 0 as *mut u32;
 // First name of each definition
 static mut INSIDE: *mut u32 = 0 as *mut u32;
 
-unsafe fn definition<'a>(d: u32) -> &'a mut Definition {
-    return &mut *DEFINITIONS.add(d as usize);
+unsafe fn definition<'a>(meaning: u32) -> &'a mut Definition {
+    return &mut *DEFINITIONS.add(meaning as usize);
 }
 
 unsafe fn define(kind: Def, name: u32, parent: u32, tree: u32) -> u32 {
@@ -103,25 +103,27 @@ fn binding_list(module: u32, space: u32, name: u32) -> usize {
 
 // 0 if there is none
 unsafe fn find_binding(module: u32, space: u32, name: u32) -> u32 {
-    let mut b = *BINDING_FIRST.add(binding_list(module, space, name));
-    while b != 0 {
-        let x = &*BINDINGS.add(b as usize);
-        let is_wanted = x.module == module && x.name == name && x.space == space;
+    let mut binding = *BINDING_FIRST.add(binding_list(module, space, name));
+    while binding != 0 {
+        let binding_info = &*BINDINGS.add(binding as usize);
+        let is_wanted = binding_info.module == module
+            && binding_info.name == name
+            && binding_info.space == space;
         if is_wanted {
-            return b;
+            return binding;
         }
-        b = x.next;
+        binding = binding_info.next;
     }
     return 0;
 }
 
 unsafe fn is_inside(module: u32, outside: u32) -> bool {
-    let mut m = module;
-    while m != 0 {
-        if m == outside {
+    let mut around = module;
+    while around != 0 {
+        if around == outside {
             return true;
         }
-        m = definition(m).parent;
+        around = definition(around).parent;
     }
     return false;
 }
@@ -131,15 +133,15 @@ unsafe fn is_visible(visibility: u32, from: u32) -> bool {
 }
 
 // The one that is visible in fewer places
-unsafe fn smallest(a: u32, b: u32) -> u32 {
-    if a == 0 {
-        return b;
+unsafe fn smallest(left: u32, second: u32) -> u32 {
+    if left == 0 {
+        return second;
     }
-    let is_first_smaller = b == 0 || is_inside(a, b);
+    let is_first_smaller = second == 0 || is_inside(left, second);
     if is_first_smaller {
-        return a;
+        return left;
     }
-    return b;
+    return second;
 }
 
 // True if something changed. A name from * never replaces another one
@@ -200,12 +202,12 @@ unsafe fn bind(
 }
 
 // The module around, without blocks, enums and traits
-unsafe fn real_module(d: u32) -> u32 {
-    let mut m = d;
-    while definition(m).kind != Def::Module {
-        m = definition(m).parent;
+unsafe fn real_module(meaning: u32) -> u32 {
+    let mut module = meaning;
+    while definition(module).kind != Def::Module {
+        module = definition(module).parent;
     }
-    return m;
+    return module;
 }
 
 // Paths
@@ -230,20 +232,20 @@ unsafe fn path_steps(path: u32) -> usize {
     if tree(path).flags & FLAG_GLOBAL != 0 {
         add_step(0, tree(path).token);
     }
-    let mut s = tree(path).first;
-    while s != 0 {
-        add_step(tree(s).value, tree(s).token);
-        s = tree(s).next;
+    let mut step = tree(path).first;
+    while step != 0 {
+        add_step(tree(step).value, tree(step).token);
+        step = tree(step).next;
     }
     return first;
 }
 
 unsafe fn extern_crate(owner: u32, name: u32) -> u32 {
-    let s = find_setting(Subject::Use, owner, name);
-    if s == 0 {
+    let step = find_setting(Subject::Use, owner, name);
+    if step == 0 {
         return 0;
     }
-    let other = (*SETTINGS.add(s - 1)).value;
+    let other = (*SETTINGS.add(step - 1)).value;
     return crate_(find_crate(if other == 0 { name } else { other })).root;
 }
 
@@ -258,13 +260,13 @@ static mut SCOPES: *mut Scope = 0 as *mut Scope;
 static mut SCOPES_COUNT: u32 = 0;
 
 unsafe fn find_scope(scope: u32, name: u32) -> u32 {
-    let mut s = scope;
-    while s != 0 {
-        let x = &*SCOPES.add(s as usize);
-        if x.name == name {
-            return x.code;
+    let mut step = scope;
+    while step != 0 {
+        let scope_info = &*SCOPES.add(step as usize);
+        if scope_info.name == name {
+            return scope_info.code;
         }
-        s = x.before;
+        step = scope_info.before;
     }
     return 0;
 }
@@ -331,14 +333,14 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
 // The names in the body of a macro 2.0 have their meaning in the module of the
 // macro. This is not true for macro_rules
 unsafe fn macro_module(t: u32) -> u32 {
-    let mut c = token(t as usize).context;
-    while c != 0 {
-        let x = &*CONTEXTS.add(c as usize);
-        let m = &*MACROS_.add(x.code as usize);
-        if m.tree != 0 && tree(m.tree).kind == Node::Macro {
-            return m.module;
+    let mut context = token(t as usize).context;
+    while context != 0 {
+        let context_info = &*CONTEXTS.add(context as usize);
+        let macro_info = &*MACROS_.add(context_info.code as usize);
+        if macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro {
+            return macro_info.module;
         }
-        c = x.parent;
+        context = context_info.parent;
     }
     return 0;
 }
@@ -443,39 +445,40 @@ static mut IMPORTS_COUNT: u32 = 0;
 // The ones before are finished, for a block
 static mut IMPORTS_DONE: u32 = 0;
 
-unsafe fn resolve_star(n: u32, i: &Import) -> bool {
-    let d = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-    let has_nothing_new = d == 0 || d == i.module;
+unsafe fn resolve_star(import: u32, i: &Import) -> bool {
+    let meaning = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
+    let has_nothing_new = meaning == 0 || meaning == i.module;
     if has_nothing_new {
         return false;
     }
     let mut changed = false;
-    let mut b = *INSIDE.add(d as usize);
-    while b != 0 {
-        let x = &*BINDINGS.add(b as usize);
-        let can_be_imported = x.name != K__ && is_visible(x.visibility, i.module);
+    let mut binding = *INSIDE.add(meaning as usize);
+    while binding != 0 {
+        let binding_info = &*BINDINGS.add(binding as usize);
+        let can_be_imported =
+            binding_info.name != K__ && is_visible(binding_info.visibility, i.module);
         if can_be_imported {
             if bind(
                 i.module,
-                x.space,
-                x.name,
-                x.definition,
-                smallest(i.visibility, x.visibility),
-                n,
+                binding_info.space,
+                binding_info.name,
+                binding_info.definition,
+                smallest(i.visibility, binding_info.visibility),
+                import,
                 true,
             ) {
                 changed = true;
             }
         }
-        b = x.after;
+        binding = binding_info.after;
     }
     return changed;
 }
 
-unsafe fn resolve_import(n: u32) -> bool {
-    let i = &mut *IMPORTS.add(n as usize);
+unsafe fn resolve_import(import: u32) -> bool {
+    let i = &mut *IMPORTS.add(import as usize);
     if i.is_star {
-        return resolve_star(n, i);
+        return resolve_star(import, i);
     }
     if i.name == K__ {
         if i.definition != 0 {
@@ -486,20 +489,29 @@ unsafe fn resolve_import(n: u32) -> bool {
             return false;
         }
         i.after = *UNNAMED.add(i.module as usize);
-        *UNNAMED.add(i.module as usize) = n;
+        *UNNAMED.add(i.module as usize) = import;
         return true;
     }
     let mut changed = false;
     let mut space: u32 = 0;
     while space < 3 {
-        let d = find_path(i.first, i.end, i.module, space, i.scope, true);
-        if d != 0 {
+        let meaning = find_path(i.first, i.end, i.module, space, i.scope, true);
+        if meaning != 0 {
             let old = find_binding(i.module, space, i.name);
             // use a::b in a module that has its own b: the import found itself
             let is_other = old != 0
                 && !(*BINDINGS.add(old as usize)).is_star
-                && (*BINDINGS.add(old as usize)).import != n;
-            let is_new = !is_other && bind(i.module, space, i.name, d, i.visibility, n, false);
+                && (*BINDINGS.add(old as usize)).import != import;
+            let is_new = !is_other
+                && bind(
+                    i.module,
+                    space,
+                    i.name,
+                    meaning,
+                    i.visibility,
+                    import,
+                    false,
+                );
             if is_new {
                 changed = true;
             }
@@ -513,12 +525,12 @@ unsafe fn resolve_import(n: u32) -> bool {
 unsafe fn resolve_imports() {
     loop {
         let mut changed = false;
-        let mut n = IMPORTS_DONE + 1;
-        while n <= IMPORTS_COUNT {
-            if resolve_import(n) {
+        let mut number = IMPORTS_DONE + 1;
+        while number <= IMPORTS_COUNT {
+            if resolve_import(number) {
                 changed = true;
             }
-            n += 1;
+            number += 1;
         }
         if !changed {
             return;

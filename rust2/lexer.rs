@@ -63,8 +63,8 @@ static mut FILES: *mut File = 0 as *mut File;
 static mut FILES_COUNT: usize = 0;
 
 unsafe fn file_text<'a>(file: u16) -> &'a [u8] {
-    let f = &*FILES.add(file as usize);
-    return bytes(f.text, f.size);
+    let file_info = &*FILES.add(file as usize);
+    return bytes(file_info.text, file_info.size);
 }
 
 unsafe fn token<'a>(t: usize) -> &'a mut Token {
@@ -204,27 +204,27 @@ struct Lexer<'a> {
     open: usize,
 }
 
-fn is_digit(c: u8) -> bool {
-    return c >= b'0' && c <= b'9';
+fn is_digit(character: u8) -> bool {
+    return character >= b'0' && character <= b'9';
 }
 
 // Letters outside ASCII are accepted without a check
-fn starts_name(c: u8) -> bool {
-    return match c {
+fn starts_name(character: u8) -> bool {
+    return match character {
         b'a'..=b'z' | b'A'..=b'Z' | b'_' | 128..=255 => true,
         _ => false,
     };
 }
 
-fn is_in_name(c: u8) -> bool {
-    return starts_name(c) || is_digit(c);
+fn is_in_name(character: u8) -> bool {
+    return starts_name(character) || is_digit(character);
 }
 
 impl<'a> Lexer<'a> {
     // A character further in the file, 0 after the end
-    fn peek(&self, n: usize) -> u8 {
-        if self.at + n < self.text.len() {
-            self.text[self.at + n]
+    fn peek(&self, distance: usize) -> u8 {
+        if self.at + distance < self.text.len() {
+            self.text[self.at + distance]
         } else {
             0
         }
@@ -248,8 +248,13 @@ impl<'a> Lexer<'a> {
             }
             // U+200E, U+200F, U+2028 and U+2029
             0xE2 => {
-                let c = self.peek(2);
-                if self.peek(1) == 0x80 && (c == 0x8E || c == 0x8F || c == 0xA8 || c == 0xA9) {
+                let character = self.peek(2);
+                if self.peek(1) == 0x80
+                    && (character == 0x8E
+                        || character == 0x8F
+                        || character == 0xA8
+                        || character == 0xA9)
+                {
                     3
                 } else {
                     0
@@ -356,14 +361,14 @@ impl<'a> Lexer<'a> {
             if self.at >= self.text.len() {
                 self.fail(b"text without end");
             }
-            let c = self.peek(0);
+            let character = self.peek(0);
             self.at += 1;
-            if c == b'"' {
-                let mut n: usize = 0;
-                while n < count && self.peek(n) == b'#' {
-                    n += 1;
+            if character == b'"' {
+                let mut index: usize = 0;
+                while index < count && self.peek(index) == b'#' {
+                    index += 1;
                 }
-                if n == count {
+                if index == count {
                     self.at += count;
                     return;
                 }
@@ -373,11 +378,11 @@ impl<'a> Lexer<'a> {
 
     // True for " and for # that are followed by "
     fn is_raw_text(&self, from: usize) -> bool {
-        let mut n = from;
-        while self.peek(n) == b'#' {
-            n += 1;
+        let mut place = from;
+        while self.peek(place) == b'#' {
+            place += 1;
         }
-        return self.peek(n) == b'"';
+        return self.peek(place) == b'"';
     }
 
     fn skip_digits(&mut self) {
@@ -392,15 +397,15 @@ impl<'a> Lexer<'a> {
         if has_no_exponent {
             return false;
         }
-        let mut n: usize = 1;
+        let mut place: usize = 1;
         let has_sign = self.peek(1) == b'+' || self.peek(1) == b'-';
         if has_sign {
-            n = 2;
+            place = 2;
         }
-        while self.peek(n) == b'_' {
-            n += 1;
+        while self.peek(place) == b'_' {
+            place += 1;
         }
-        return is_digit(self.peek(n));
+        return is_digit(self.peek(place));
     }
 
     fn number(&mut self) -> Kind {
@@ -433,8 +438,8 @@ impl<'a> Lexer<'a> {
     }
 
     // Size of the character at this place, in UTF-8
-    fn character_size(&self, n: usize) -> usize {
-        match self.peek(n) {
+    fn character_size(&self, place: usize) -> usize {
+        match self.peek(place) {
             0xC0..=0xDF => 2,
             0xE0..=0xEF => 3,
             0xF0..=0xFF => 4,
@@ -508,9 +513,9 @@ impl<'a> Lexer<'a> {
 
     // Link the brackets two by two. Until its Close, value of an Open is the one
     // before it, + 1
-    unsafe fn bracket(&mut self, c: u8) -> Kind {
+    unsafe fn bracket(&mut self, character: u8) -> Kind {
         self.at += 1;
-        let is_open_bracket = c == b'(' || c == b'[' || c == b'{';
+        let is_open_bracket = character == b'(' || character == b'[' || character == b'{';
         if is_open_bracket {
             return Kind::Open;
         }
@@ -528,28 +533,28 @@ impl<'a> Lexer<'a> {
             b'[' => b']',
             _ => b'}',
         };
-        if c != right {
+        if character != right {
             self.fail(b"wrong bracket");
         }
         return Kind::Close;
     }
 
     unsafe fn token(&mut self) -> Kind {
-        let c = self.peek(0);
-        if is_digit(c) {
+        let character = self.peek(0);
+        if is_digit(character) {
             return self.number();
         }
-        if starts_name(c) {
+        if starts_name(character) {
             return self.word();
         }
-        match c {
+        match character {
             b'\'' => self.quote(),
             b'"' => {
                 self.at += 1;
                 self.skip_text(b'"');
                 Kind::Text
             }
-            b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.bracket(c),
+            b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.bracket(character),
             b';' | b',' | b'.' | b'@' | b'#' | b'~' | b'?' | b':' | b'$' | b'=' | b'!' | b'<'
             | b'>' | b'-' | b'&' | b'|' | b'+' | b'*' | b'/' | b'^' | b'%' => {
                 self.at += 1;

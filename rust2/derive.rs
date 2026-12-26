@@ -16,11 +16,11 @@ struct Derive {
 static mut DERIVED: *mut Later = 0 as *mut Later;
 static mut DERIVED_COUNT: usize = 0;
 
-unsafe fn emit_many(first: &[u8], n: u32) {
+unsafe fn emit_many(first: &[u8], count: u32) {
     let start = write_source(first);
     let before = TOKENS_COUNT;
     // A name with a number, like a0
-    add_number_token(n as u64, 0);
+    add_number_token(count as u64, 0);
     TOKENS_COUNT = before;
     // Without the space that add_number_token writes
     let end = (*FILES).size as u32 - 1;
@@ -44,9 +44,10 @@ unsafe fn emit_tree(t: u32) {
 unsafe fn emit_range(from: usize, to: usize) {
     let mut t = from;
     while t < to {
-        let x = token(t);
-        let is_bracket = x.kind == Kind::Open || x.kind == Kind::Close;
-        let is_kept = !is_bracket || x.value as usize >= from && (x.value as usize) < to;
+        let token_info = token(t);
+        let is_bracket = token_info.kind == Kind::Open || token_info.kind == Kind::Close;
+        let is_kept =
+            !is_bracket || token_info.value as usize >= from && (token_info.value as usize) < to;
         if is_kept {
             add_token_copy(t);
         }
@@ -88,21 +89,22 @@ impl Derive {
                 return;
             }
         }
-        let mut c = tree(t).first;
-        while c != 0 {
-            self.emit_field_bounds(c);
-            c = tree(c).next;
+        let mut current = tree(t).first;
+        while current != 0 {
+            self.emit_field_bounds(current);
+            current = tree(current).next;
         }
     }
 
     unsafe fn is_parameter(&self, name: u32) -> bool {
-        let mut p = tree(child(self.item, ITEM_GENERICS)).first;
-        while p != 0 {
-            let is_found = tree(p).kind == Node::TypeParameter && tree(p).value == name;
+        let mut parameter = tree(child(self.item, ITEM_GENERICS)).first;
+        while parameter != 0 {
+            let is_found =
+                tree(parameter).kind == Node::TypeParameter && tree(parameter).value == name;
             if is_found {
                 return true;
             }
-            p = tree(p).next;
+            parameter = tree(parameter).next;
         }
         return false;
     }
@@ -172,15 +174,15 @@ impl Derive {
     unsafe fn emit_type(&self) {
         copy_name(self.item);
         emit(b"<");
-        let mut p = tree(child(self.item, ITEM_GENERICS)).first;
-        while p != 0 {
-            if tree(p).kind == Node::LifetimeParameter {
-                add_token_copy(tree(p).token as usize);
+        let mut parameter = tree(child(self.item, ITEM_GENERICS)).first;
+        while parameter != 0 {
+            if tree(parameter).kind == Node::LifetimeParameter {
+                add_token_copy(tree(parameter).token as usize);
             } else {
-                copy_name(p);
+                copy_name(parameter);
             }
             emit(b",");
-            p = tree(p).next;
+            parameter = tree(parameter).next;
         }
         emit(b">");
     }
@@ -189,15 +191,15 @@ impl Derive {
     unsafe fn emit_pattern(&self, v: u32, letter: &[u8]) {
         self.emit_variant(v);
         emit(b"{");
-        let mut f = tree(variant_fields(v)).first;
-        let mut n: u32 = 0;
-        while f != 0 {
-            emit_field_name(v, f, n);
+        let mut field = tree(variant_fields(v)).first;
+        let mut index: u32 = 0;
+        while field != 0 {
+            emit_field_name(v, field, index);
             emit(if self.is_packed { b":" } else { b": ref" });
-            emit_many(letter, n);
+            emit_many(letter, index);
             emit(b",");
-            f = tree(f).next;
-            n += 1;
+            field = tree(field).next;
+            index += 1;
         }
         emit(b"}");
     }
@@ -212,13 +214,13 @@ impl Derive {
     }
 
     // x0 is a reference to the field, except in a packed struct
-    unsafe fn emit_field(&self, letter: &[u8], n: u32) {
+    unsafe fn emit_field(&self, letter: &[u8], field_number: u32) {
         if !self.is_packed {
-            emit_many(letter, n);
+            emit_many(letter, field_number);
             return;
         }
         emit(b"(&");
-        emit_many(letter, n);
+        emit_many(letter, field_number);
         emit(b")");
     }
 
@@ -252,15 +254,15 @@ impl Derive {
             emit(b"=>");
             self.emit_variant(v);
             emit(b"{");
-            let mut f = tree(variant_fields(v)).first;
-            let mut n: u32 = 0;
-            while f != 0 {
-                emit_field_name(v, f, n);
+            let mut field = tree(variant_fields(v)).first;
+            let mut index: u32 = 0;
+            while field != 0 {
+                emit_field_name(v, field, index);
                 emit(b": $crate::clone::Clone::clone(");
-                self.emit_field(b"x", n);
+                self.emit_field(b"x", index);
                 emit(b"),");
-                f = tree(f).next;
-                n += 1;
+                field = tree(field).next;
+                index += 1;
             }
             emit(b"},");
             v = self.next_variant(v);
@@ -283,13 +285,13 @@ impl Derive {
         }
         self.emit_variant(v);
         emit(b"{");
-        let mut f = tree(variant_fields(v)).first;
-        let mut n: u32 = 0;
-        while f != 0 {
-            emit_field_name(v, f, n);
+        let mut field = tree(variant_fields(v)).first;
+        let mut index: u32 = 0;
+        while field != 0 {
+            emit_field_name(v, field, index);
             emit(b": $crate::default::Default::default(),");
-            f = tree(f).next;
-            n += 1;
+            field = tree(field).next;
+            index += 1;
         }
         emit(b"} }");
     }
@@ -313,19 +315,19 @@ impl Derive {
             });
             add_text_token(Kind::Text, name_text(tree(v).value));
             emit(b")");
-            let mut f = tree(fields).first;
-            let mut n: u32 = 0;
-            while f != 0 {
+            let mut field = tree(fields).first;
+            let mut index: u32 = 0;
+            while field != 0 {
                 emit(b".field(");
                 if with_names {
-                    add_text_token(Kind::Text, name_text(tree(f).value));
+                    add_text_token(Kind::Text, name_text(tree(field).value));
                     emit(b",");
                 }
                 emit(b"&");
-                self.emit_field(b"x", n);
+                self.emit_field(b"x", index);
                 emit(b")");
-                f = tree(f).next;
-                n += 1;
+                field = tree(field).next;
+                index += 1;
             }
             emit(if is_empty { b"," } else { b".finish()," });
             v = self.next_variant(v);
@@ -345,14 +347,14 @@ impl Derive {
         while v != 0 {
             self.emit_pattern(v, b"x");
             emit(b"=> {");
-            let mut f = tree(variant_fields(v)).first;
-            let mut n: u32 = 0;
-            while f != 0 {
+            let mut field = tree(variant_fields(v)).first;
+            let mut index: u32 = 0;
+            while field != 0 {
                 emit(b"$crate::hash::Hash::hash(");
-                self.emit_field(b"x", n);
+                self.emit_field(b"x", index);
                 emit(b", state);");
-                f = tree(f).next;
-                n += 1;
+                field = tree(field).next;
+                index += 1;
             }
             emit(b"}");
             v = self.next_variant(v);
@@ -460,11 +462,11 @@ impl Derive {
 // Items whose tokens start at first
 unsafe fn read_items(first: usize, module: u32) {
     finish_tokens(first);
-    let mut p = new_parser(first, 2021);
-    let f = p.file();
-    collect_items(f, module);
+    let mut parser = new_parser(first, 2021);
+    let file = parser.file();
+    collect_items(file, module);
     *DERIVED.add(DERIVED_COUNT) = Later {
-        item: f,
+        item: file,
         module,
         scope: 0,
     };
@@ -498,13 +500,13 @@ unsafe fn add_allocator(item: u32, module: u32) {
 
 // The name of a struct, a variant or a parameter, with its context
 unsafe fn copy_name(t: u32) {
-    let mut n = tree(t).token as usize;
-    while token(n).kind != Kind::Name && token(n).kind != Kind::RawName
-        || token(n).value != tree(t).value
+    let mut place = tree(t).token as usize;
+    while token(place).kind != Kind::Name && token(place).kind != Kind::RawName
+        || token(place).value != tree(t).value
     {
-        n += 1;
+        place += 1;
     }
-    add_token_copy(n);
+    add_token_copy(place);
 }
 
 unsafe fn variant_fields(v: u32) -> u32 {
@@ -518,11 +520,11 @@ unsafe fn variant_fields(v: u32) -> u32 {
     );
 }
 
-unsafe fn emit_field_name(v: u32, f: u32, n: u32) {
+unsafe fn emit_field_name(v: u32, field: u32, number: u32) {
     if tree(variant_fields(v)).flags & FLAG_BRACE != 0 {
-        emit_name(tree(f).value);
+        emit_name(tree(field).value);
     } else {
-        add_number_token(n as u64, 0);
+        add_number_token(number as u64, 0);
     }
 }
 
@@ -543,12 +545,12 @@ unsafe fn is_packed(item: u32) -> bool {
 }
 
 unsafe fn expand_derives(item: u32, module: u32) {
-    let mut a = tree(item).attributes;
-    while a != 0 {
-        let word = meta_name(a);
+    let mut attribute = tree(item).attributes;
+    while attribute != 0 {
+        let word = meta_name(attribute);
         let is_derive = word == K_DERIVE || word == K_DERIVE_CONST;
         if is_derive {
-            let open = tree(a).other as usize + 1;
+            let open = tree(attribute).other as usize + 1;
             let end = token(open).value as usize;
             let mut t = open + 1;
             while t < end {
@@ -565,18 +567,18 @@ unsafe fn expand_derives(item: u32, module: u32) {
                             b": this derive is not possible for now",
                         );
                     }
-                    let d = Derive {
+                    let meaning = Derive {
                         item,
                         name,
                         module,
                         is_packed: is_packed(item),
                         is_constant: word == K_DERIVE_CONST,
                     };
-                    d.add();
+                    meaning.add();
                 }
                 t += 1;
             }
         }
-        a = tree(a).next;
+        attribute = tree(attribute).next;
     }
 }

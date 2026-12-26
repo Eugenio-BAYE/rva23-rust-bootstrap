@@ -58,8 +58,8 @@ static mut RULES_COUNT: u32 = 0;
 static mut LOCATIONS: *mut Location = 0 as *mut Location;
 static mut LOCATIONS_COUNT: u32 = 0;
 
-unsafe fn location<'a>(l: u32) -> &'a mut Location {
-    return &mut *LOCATIONS.add(l as usize);
+unsafe fn location<'a>(number: u32) -> &'a mut Location {
+    return &mut *LOCATIONS.add(number as usize);
 }
 
 unsafe fn add_location(place: Place, t: u32, name: u32, other: u32) -> u32 {
@@ -82,26 +82,26 @@ const THREE_CHARACTERS: u32 = 0x10000;
 
 // Count of tokens of the operator or of the token at a place
 unsafe fn token_size(t: usize) -> usize {
-    let o = operator_of(TOKENS.add(t));
-    return if o >= THREE_CHARACTERS {
+    let operator = operator_of(TOKENS.add(t));
+    return if operator >= THREE_CHARACTERS {
         3
-    } else if o >= TWO_CHARACTERS {
+    } else if operator >= TWO_CHARACTERS {
         2
     } else {
         1
     };
 }
 
-unsafe fn is_symbol(t: usize, c: u8) -> bool {
-    return token(t).kind == Kind::Symbol && token(t).symbol == c;
+unsafe fn is_symbol(t: usize, character: u8) -> bool {
+    return token(t).kind == Kind::Symbol && token(t).symbol == character;
 }
 
 unsafe fn is_repeat_operator(t: usize) -> bool {
     return is_symbol(t, b'*') || is_symbol(t, b'+') || is_symbol(t, b'?');
 }
 
-unsafe fn is_open(t: usize, c: u8) -> bool {
-    return token(t).kind == Kind::Open && token(t).symbol == c;
+unsafe fn is_open(t: usize, character: u8) -> bool {
+    return token(t).kind == Kind::Open && token(t).symbol == character;
 }
 
 // $name:kind
@@ -143,10 +143,10 @@ unsafe fn compile_pattern(from: usize, to: usize) {
     }
 }
 
-unsafe fn add_rule(m: u32, last: u32, from: usize, to: usize, body: usize) -> u32 {
+unsafe fn add_rule(macro_number: u32, last: u32, from: usize, to: usize, body: usize) -> u32 {
     RULES_COUNT += 1;
-    let r = RULES_COUNT;
-    *RULES.add(r as usize) = Rule {
+    let rule = RULES_COUNT;
+    *RULES.add(rule as usize) = Rule {
         first: LOCATIONS_COUNT + 1,
         body: body as u32,
         next: 0,
@@ -154,22 +154,22 @@ unsafe fn add_rule(m: u32, last: u32, from: usize, to: usize, body: usize) -> u3
     compile_pattern(from, to);
     add_location(Place::Finish, 0, 0, 0);
     if last == 0 {
-        (*MACROS_.add(m as usize)).first_rule = r;
+        (*MACROS_.add(macro_number as usize)).first_rule = rule;
     } else {
-        (*RULES.add(last as usize)).next = r;
+        (*RULES.add(last as usize)).next = rule;
     }
-    return r;
+    return rule;
 }
 
 // Read the rules, the first time that a macro is used
-unsafe fn compile_macro(m: u32) {
-    let t = tree((*MACROS_.add(m as usize)).tree);
+unsafe fn compile_macro(macro_number: u32) {
+    let t = tree((*MACROS_.add(macro_number as usize)).tree);
     let mut at = t.other as usize;
     let has_only_one_rule = t.kind == Node::Macro && is_open(at, b'(');
     if has_only_one_rule {
         // macro name(pattern) { body }
         let close = token(at).value as usize;
-        add_rule(m, 0, at + 1, close, close + 1);
+        add_rule(macro_number, 0, at + 1, close, close + 1);
         return;
     }
     let end = token(at).value as usize;
@@ -189,7 +189,7 @@ unsafe fn compile_macro(m: u32) {
         // =>
         let body = close + 3;
         if is_call {
-            last = add_rule(m, last, open + 1, close, body);
+            last = add_rule(macro_number, last, open + 1, close, body);
         }
         at = token(body).value as usize + 1;
         let is_separator = is_symbol(at, b';') || is_symbol(at, b',');
@@ -222,45 +222,52 @@ static mut THREADS_COUNT: usize = 0;
 static mut THREADS_NEXT: *mut Thread = 0 as *mut Thread;
 static mut THREADS_NEXT_COUNT: usize = 0;
 
-unsafe fn add_event(before: u32, l: u32, start: u32, end: u32) -> u32 {
+unsafe fn add_event(before: u32, location_number: u32, start: u32, end: u32) -> u32 {
     EVENTS_COUNT += 1;
     *EVENTS.add(EVENTS_COUNT as usize) = Event {
         before,
-        location: l,
+        location: location_number,
         start,
         end,
     };
     return EVENTS_COUNT;
 }
 
-unsafe fn add_thread(l: u32, event: u32) {
+unsafe fn add_thread(location_number: u32, event: u32) {
     if THREADS_COUNT == THREADS_MAX {
         stop(b"macro too complex");
     }
-    *THREADS.add(THREADS_COUNT) = Thread { location: l, event };
+    *THREADS.add(THREADS_COUNT) = Thread {
+        location: location_number,
+        event,
+    };
     THREADS_COUNT += 1;
 }
 
-unsafe fn add_thread_next(l: u32, event: u32) {
+unsafe fn add_thread_next(location_number: u32, event: u32) {
     if THREADS_NEXT_COUNT == THREADS_MAX {
         stop(b"macro too complex");
     }
-    *THREADS_NEXT.add(THREADS_NEXT_COUNT) = Thread { location: l, event };
+    *THREADS_NEXT.add(THREADS_NEXT_COUNT) = Thread {
+        location: location_number,
+        event,
+    };
     THREADS_NEXT_COUNT += 1;
 }
 
-unsafe fn same_token(a: usize, b: usize) -> bool {
-    let x = token(a);
-    let y = token(b);
-    let is_other_kind = x.kind != y.kind || x.symbol != y.symbol;
+unsafe fn same_token(left: usize, second: usize) -> bool {
+    let token_info = token(left);
+    let second_info = token(second);
+    let is_other_kind =
+        token_info.kind != second_info.kind || token_info.symbol != second_info.symbol;
     if is_other_kind {
         return false;
     }
-    return match x.kind {
-        Kind::Symbol => operator_of(TOKENS.add(a)) == operator_of(TOKENS.add(b)),
-        Kind::Name | Kind::RawName | Kind::Lifetime => x.value == y.value,
+    return match token_info.kind {
+        Kind::Symbol => operator_of(TOKENS.add(left)) == operator_of(TOKENS.add(second)),
+        Kind::Name | Kind::RawName | Kind::Lifetime => token_info.value == second_info.value,
         Kind::Open | Kind::Close | Kind::End => true,
-        _ => same_text(token_text(x), token_text(y)),
+        _ => same_text(token_text(token_info), token_text(second_info)),
     };
 }
 
@@ -316,45 +323,45 @@ unsafe fn can_start(t: usize, to: usize, part: u32, edition: u32) -> bool {
 }
 
 unsafe fn can_start_path(t: usize, edition: u32) -> bool {
-    let x = token(t);
-    let is_group = x.kind == Kind::Open && x.symbol == 0;
-    let p = new_parser(t, edition);
+    let token_info = token(t);
+    let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
+    let parser = new_parser(t, edition);
     if is_group {
-        x.start == K_PATH || x.start == K_TY
+        token_info.start == K_PATH || token_info.start == K_TY
     } else {
-        x.kind == Kind::Name
-            || x.kind == Kind::RawName
-            || p.operator() == op(b':', b':', 0)
-            || x.symbol == b'<'
+        token_info.kind == Kind::Name
+            || token_info.kind == Kind::RawName
+            || parser.operator() == op(b':', b':', 0)
+            || token_info.symbol == b'<'
     }
 }
 
 unsafe fn can_start_type(t: usize, edition: u32) -> bool {
-    let x = token(t);
-    let is_group = x.kind == Kind::Open && x.symbol == 0;
-    let p = new_parser(t, edition);
+    let token_info = token(t);
+    let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
+    let parser = new_parser(t, edition);
     if is_group {
-        x.start == K_TY || x.start == K_PATH
+        token_info.start == K_TY || token_info.start == K_PATH
     } else {
-        match x.kind {
+        match token_info.kind {
             Kind::Name => {
-                p.starts_path()
-                    || x.value == K__
-                    || x.value == K_FOR
-                    || x.value == K_IMPL
-                    || x.value == K_FN
-                    || x.value == K_UNSAFE
-                    || x.value == K_EXTERN
-                    || x.value == K_DYN
+                parser.starts_path()
+                    || token_info.value == K__
+                    || token_info.value == K_FOR
+                    || token_info.value == K_IMPL
+                    || token_info.value == K_FN
+                    || token_info.value == K_UNSAFE
+                    || token_info.value == K_EXTERN
+                    || token_info.value == K_DYN
             }
             Kind::RawName | Kind::Lifetime => true,
-            Kind::Open => x.symbol == b'(' || x.symbol == b'[',
+            Kind::Open => token_info.symbol == b'(' || token_info.symbol == b'[',
             Kind::Symbol => {
-                p.starts_path()
-                    || x.symbol == b'!'
-                    || x.symbol == b'*'
-                    || x.symbol == b'&'
-                    || x.symbol == b'?'
+                parser.starts_path()
+                    || token_info.symbol == b'!'
+                    || token_info.symbol == b'*'
+                    || token_info.symbol == b'&'
+                    || token_info.symbol == b'?'
             }
             _ => false,
         }
@@ -362,32 +369,35 @@ unsafe fn can_start_type(t: usize, edition: u32) -> bool {
 }
 
 unsafe fn can_start_pattern(t: usize, part: u32, edition: u32) -> bool {
-    let x = token(t);
-    let is_group = x.kind == Kind::Open && x.symbol == 0;
-    let p = new_parser(t, edition);
+    let token_info = token(t);
+    let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
+    let parser = new_parser(t, edition);
     if is_group {
-        x.start != K_ITEM && x.start != K_STMT && x.start != K_META && x.start != K_VIS
+        token_info.start != K_ITEM
+            && token_info.start != K_STMT
+            && token_info.start != K_META
+            && token_info.start != K_VIS
     } else {
-        match x.kind {
+        match token_info.kind {
             Kind::Name => {
-                !p.is_reserved(x.value)
-                    || p.starts_path()
-                    || p.is_literal()
-                    || x.value == K__
-                    || x.value == K_REF
-                    || x.value == K_MUT
-                    || x.value == K_BOX
-                    || x.value == K_CONST
+                !parser.is_reserved(token_info.value)
+                    || parser.starts_path()
+                    || parser.is_literal()
+                    || token_info.value == K__
+                    || token_info.value == K_REF
+                    || token_info.value == K_MUT
+                    || token_info.value == K_BOX
+                    || token_info.value == K_CONST
             }
             Kind::RawName => true,
-            Kind::Open => x.symbol != b'{',
+            Kind::Open => token_info.symbol != b'{',
             Kind::Symbol => {
-                p.starts_path()
-                    || p.is_range()
-                    || x.symbol == b'&'
-                    || x.symbol == b'-'
-                    || x.symbol == b'!'
-                    || x.symbol == b'|' && part == K_PAT
+                parser.starts_path()
+                    || parser.is_range()
+                    || token_info.symbol == b'&'
+                    || token_info.symbol == b'-'
+                    || token_info.symbol == b'!'
+                    || token_info.symbol == b'|' && part == K_PAT
             }
             Kind::Lifetime => false,
             _ => true,
@@ -396,27 +406,27 @@ unsafe fn can_start_pattern(t: usize, part: u32, edition: u32) -> bool {
 }
 
 unsafe fn can_start_value(t: usize, part: u32, edition: u32) -> bool {
-    let x = token(t);
-    let is_group = x.kind == Kind::Open && x.symbol == 0;
-    let p = new_parser(t, edition);
+    let token_info = token(t);
+    let is_group = token_info.kind == Kind::Open && token_info.symbol == 0;
+    let parser = new_parser(t, edition);
     if is_group {
-        x.start != K_ITEM
-            && x.start != K_STMT
-            && x.start != K_META
-            && x.start != K_VIS
-            && x.start != K_PAT
+        token_info.start != K_ITEM
+            && token_info.start != K_STMT
+            && token_info.start != K_META
+            && token_info.start != K_VIS
+            && token_info.start != K_PAT
     } else {
-        let is_let = x.kind == Kind::Name && x.value == K_LET;
+        let is_let = token_info.kind == Kind::Name && token_info.value == K_LET;
         if is_let {
             return false;
         }
-        let is_new =
-            x.kind == Kind::Name && (x.value == K__ || x.value == K_CONST && is_open(t + 1, b'{'));
+        let is_new = token_info.kind == Kind::Name
+            && (token_info.value == K__ || token_info.value == K_CONST && is_open(t + 1, b'{'));
         let is_refused_value = is_new && (part == K_EXPR_2021 || edition < 2024);
         if is_refused_value {
             return false;
         }
-        p.starts_value()
+        parser.starts_value()
     }
 }
 
@@ -578,35 +588,35 @@ struct Found {
 static mut FOUNDS: *mut Found = 0 as *mut Found;
 static mut FOUNDS_COUNT: u32 = 0;
 
-unsafe fn found<'a>(f: u32) -> &'a mut Found {
-    return &mut *FOUNDS.add(f as usize);
+unsafe fn found<'a>(number: u32) -> &'a mut Found {
+    return &mut *FOUNDS.add(number as usize);
 }
 
-unsafe fn add_found(l: u32, is_list: bool, start: u32, end: u32) -> u32 {
-    let x = location(l);
+unsafe fn add_found(location_number: u32, is_list: bool, start: u32, end: u32) -> u32 {
+    let location_info = location(location_number);
     FOUNDS_COUNT += 1;
-    let f = FOUNDS_COUNT;
-    *found(f) = Found {
+    let new_found = FOUNDS_COUNT;
+    *found(new_found) = Found {
         is_list,
         start,
         end,
         first: 0,
         last: 0,
         next: 0,
-        parent: x.current,
+        parent: location_info.current,
     };
-    if x.current == 0 {
-        x.found = f;
+    if location_info.current == 0 {
+        location_info.found = new_found;
     } else {
-        let list = found(x.current);
+        let list = found(location_info.current);
         if list.first == 0 {
-            list.first = f;
+            list.first = new_found;
         } else {
-            found(list.last).next = f;
+            found(list.last).next = new_found;
         }
-        list.last = f;
+        list.last = new_found;
     }
-    return f;
+    return new_found;
 }
 
 // Start or end of a repetition, for a part that is inside
@@ -697,12 +707,12 @@ struct Copier {
 
 impl Copier {
     unsafe fn context(&self, parent: u32) -> u32 {
-        let mut c = CONTEXTS_COUNT;
-        while c >= self.first_context {
-            if (*CONTEXTS.add(c as usize)).parent == parent {
-                return c;
+        let mut new_context = CONTEXTS_COUNT;
+        while new_context >= self.first_context {
+            if (*CONTEXTS.add(new_context as usize)).parent == parent {
+                return new_context;
             }
-            c -= 1;
+            new_context -= 1;
         }
         CONTEXTS_COUNT += 1;
         *CONTEXTS.add(CONTEXTS_COUNT as usize) = Context {
@@ -715,28 +725,29 @@ impl Copier {
 
     // What $name is in the current repetition, 0 if it is not a part of the rule
     unsafe fn find(&self, name: u32) -> u32 {
-        let mut l = (*RULES.add(self.rule as usize)).first;
-        while location(l).place != Place::Finish {
-            let is_found = location(l).place == Place::Part && location(l).name == name;
+        let mut location_number = (*RULES.add(self.rule as usize)).first;
+        while location(location_number).place != Place::Finish {
+            let is_found = location(location_number).place == Place::Part
+                && location(location_number).name == name;
             if is_found {
-                return l;
+                return location_number;
             }
-            l += 1;
+            location_number += 1;
         }
         return 0;
     }
 
-    unsafe fn current(&self, l: u32) -> u32 {
-        let mut f = location(l).found;
+    unsafe fn current(&self, location_number: u32) -> u32 {
+        let mut location_info = location(location_number).found;
         let mut level: usize = 0;
-        while found(f).is_list && level < self.level {
-            let mut n = self.turns[level];
-            f = found(f).first;
-            while n > 0 && f != 0 {
-                f = found(f).next;
-                n -= 1;
+        while found(location_info).is_list && level < self.level {
+            let mut found_number = self.turns[level];
+            location_info = found(location_info).first;
+            while found_number > 0 && location_info != 0 {
+                location_info = found(location_info).next;
+                found_number -= 1;
             }
-            if f == 0 {
+            if location_info == 0 {
                 fail_at(
                     token(self.call as usize).file,
                     token(self.call as usize).start as usize,
@@ -745,17 +756,17 @@ impl Copier {
             }
             level += 1;
         }
-        return f;
+        return location_info;
     }
 
-    unsafe fn count(&self, f: u32) -> u32 {
-        let mut n: u32 = 0;
-        let mut x = found(f).first;
-        while x != 0 {
-            n += 1;
-            x = found(x).next;
+    unsafe fn count(&self, found_number: u32) -> u32 {
+        let mut index: u32 = 0;
+        let mut part_found = found(found_number).first;
+        while part_found != 0 {
+            index += 1;
+            part_found = found(part_found).next;
         }
-        return n;
+        return index;
     }
 
     // Count of repetitions of $( ), from the lists that are used inside. !0 if
@@ -768,11 +779,11 @@ impl Copier {
                 && (is_symbol(t - 1, b'$')
                     || is_open(t - 1, b'(') && is_open(t - 3, b'{') && is_symbol(t - 4, b'$'));
             if is_part_name {
-                let l = self.find(token(t).value);
-                if l != 0 {
-                    let f = self.current(l);
-                    if found(f).is_list {
-                        return self.count(f);
+                let location_number = self.find(token(t).value);
+                if location_number != 0 {
+                    let found_number = self.current(location_number);
+                    if found(found_number).is_list {
+                        return self.count(found_number);
                     }
                 }
             }
@@ -781,33 +792,34 @@ impl Copier {
         return !0;
     }
 
-    unsafe fn copy_found(&self, l: u32) {
-        let x = found(self.current(l));
-        if x.is_list {
+    unsafe fn copy_found(&self, location_number: u32) {
+        let found_info = found(self.current(location_number));
+        if found_info.is_list {
             fail_at(
                 token(self.call as usize).file,
                 token(self.call as usize).start as usize,
                 b"a part of a macro needs $( )*",
             );
         }
-        let mut part = location(l).other;
+        let mut part = location(location_number).other;
         if part == K_EXPR_2021 {
             part = K_EXPR;
         }
         if part == K_PAT_PARAM {
             part = K_PAT;
         }
-        let size = x.end - x.start;
-        let first = token(x.start as usize);
-        let is_group = first.kind == Kind::Open && first.symbol == 0 && first.value + 1 == x.end;
+        let size = found_info.end - found_info.start;
+        let first = token(found_info.start as usize);
+        let is_group =
+            first.kind == Kind::Open && first.symbol == 0 && first.value + 1 == found_info.end;
         let with_brackets =
             size > 0 && !is_group && part != K_TT && part != K_IDENT && part != K_LIFETIME;
         let is_seen = size > 1 && (part == K_EXPR || part == K_TY || part == K_LITERAL);
         if with_brackets {
             add_part_bracket(Kind::Open, part, is_seen);
         }
-        let mut t = x.start;
-        while t < x.end {
+        let mut t = found_info.start;
+        while t < found_info.end {
             add_token_copy(t as usize);
             t += 1;
         }
@@ -965,17 +977,17 @@ impl Copier {
         if level == 32 {
             stop(b"too many levels in a macro");
         }
-        let mut n: u32 = 0;
-        while n < count {
-            let needs_separator = n > 0 && with_separator;
+        let mut index: u32 = 0;
+        while index < count {
+            let needs_separator = index > 0 && with_separator;
             if needs_separator {
                 self.copy(separator, operator);
             }
-            self.turns[level] = n;
+            self.turns[level] = index;
             self.level = level + 1;
             self.copy(open + 1, close);
             self.level = level;
-            n += 1;
+            index += 1;
         }
         return operator + 1;
     }
@@ -990,15 +1002,15 @@ unsafe fn add_all_text(text: &[u8]) {
 }
 
 unsafe fn copy_token(t: usize) -> Token {
-    let x = token(t);
+    let token_info = token(t);
     return Token {
-        kind: x.kind,
-        symbol: x.symbol,
-        file: x.file,
-        context: x.context,
-        start: x.start,
-        end: x.end,
-        value: x.value,
+        kind: token_info.kind,
+        symbol: token_info.symbol,
+        file: token_info.file,
+        context: token_info.context,
+        start: token_info.start,
+        end: token_info.end,
+        value: token_info.value,
     };
 }
 
@@ -1023,25 +1035,29 @@ unsafe fn finish_tokens(first: usize) {
     let mut open: usize = 0;
     let mut t = first;
     while t < TOKENS_COUNT {
-        let x = token(t);
-        if x.kind == Kind::Open {
-            x.value = open as u32;
+        let token_info = token(t);
+        if token_info.kind == Kind::Open {
+            token_info.value = open as u32;
             open = t + 1;
-        } else if x.kind == Kind::Close {
+        } else if token_info.kind == Kind::Close {
             if open == 0 {
                 stop(b"wrong brackets in a macro");
             }
             let other = open - 1;
             open = token(other).value as usize;
             token(other).value = t as u32;
-            x.value = other as u32;
+            token_info.value = other as u32;
         }
         t += 1;
     }
-    let x = token(TOKENS_COUNT - 1);
-    let file = if TOKENS_COUNT > first { x.file } else { 0 };
-    let place = if TOKENS_COUNT > first && x.symbol != 0 {
-        x.end
+    let token_info = token(TOKENS_COUNT - 1);
+    let file = if TOKENS_COUNT > first {
+        token_info.file
+    } else {
+        0
+    };
+    let place = if TOKENS_COUNT > first && token_info.symbol != 0 {
+        token_info.end
     } else {
         0
     };
@@ -1058,33 +1074,33 @@ unsafe fn finish_tokens(first: usize) {
 
 // open is the bracket of the call. The result is the first new token
 unsafe fn expand_rules(code: u32, open: usize, call: u32) -> usize {
-    let m = &mut *MACROS_.add(code as usize);
-    if m.first_rule == 0 {
+    let macro_info = &mut *MACROS_.add(code as usize);
+    if macro_info.first_rule == 0 {
         compile_macro(code);
     }
     let from = open + 1;
     let to = token(open).value as usize;
-    let edition = crate_(m.owner).edition;
-    let mut r = m.first_rule;
-    while r != 0 {
-        let last = match_rule(r, from, to, edition);
+    let edition = crate_(macro_info.owner).edition;
+    let mut rule = macro_info.first_rule;
+    while rule != 0 {
+        let last = match_rule(rule, from, to, edition);
         if last != 0 {
-            read_events(r, last);
+            read_events(rule, last);
             let first = TOKENS_COUNT;
-            let body = (*RULES.add(r as usize)).body as usize;
-            let mut c = Copier {
+            let body = (*RULES.add(rule as usize)).body as usize;
+            let mut copier = Copier {
                 code,
-                rule: r,
+                rule,
                 call,
                 first_context: CONTEXTS_COUNT + 1,
                 turns: [0; 32],
                 level: 0,
             };
-            c.copy(body + 1, token(body).value as usize);
+            copier.copy(body + 1, token(body).value as usize);
             finish_tokens(first);
             return first;
         }
-        r = (*RULES.add(r as usize)).next;
+        rule = (*RULES.add(rule as usize)).next;
     }
     fail_at(
         token(call as usize).file,

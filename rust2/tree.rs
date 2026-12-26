@@ -314,11 +314,11 @@ unsafe fn tree_from(kind: Node, first: u32) -> u32 {
 }
 
 unsafe fn add_child(parent: u32, child: u32) {
-    let p = tree(parent);
-    if p.first == 0 {
-        p.first = child;
+    let path = tree(parent);
+    if path.first == 0 {
+        path.first = child;
     } else {
-        tree(p.last).next = child;
+        tree(path.last).next = child;
     }
-    p.last = child;
+    path.last = child;
 }

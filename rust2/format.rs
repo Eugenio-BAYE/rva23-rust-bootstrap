@@ -78,16 +78,16 @@ unsafe fn new_format<'a>(t: u32) -> Format<'a> {
     };
 }
 
-unsafe fn format_value(c: u32) -> u32 {
-    return if tree(c).kind == Node::StructField {
-        tree(c).first
+unsafe fn format_value(format_call: u32) -> u32 {
+    return if tree(format_call).kind == Node::StructField {
+        tree(format_call).first
     } else {
-        c
+        format_call
     };
 }
 
-fn align_flag(c: u8) -> u32 {
-    return match c {
+fn align_flag(character: u8) -> u32 {
+    return match character {
         b'<' => 0,
         b'>' => ALIGN_RIGHT,
         b'^' => ALIGN_CENTER,
@@ -105,8 +105,8 @@ impl Format<'_> {
         };
     }
 
-    fn accept(&mut self, c: u8) -> bool {
-        if self.now() != c {
+    fn accept(&mut self, character: u8) -> bool {
+        if self.now() != character {
             return false;
         }
         self.at += 1;
@@ -115,37 +115,37 @@ impl Format<'_> {
 
     // The next character, 0 if a placeholder starts after a {, and 0 at the end
     fn character(&mut self) -> u8 {
-        let c = self.now();
+        let found_character = self.now();
         self.at += 1;
-        let starts_placeholder = c == b'{' && !self.accept(b'{');
+        let starts_placeholder = found_character == b'{' && !self.accept(b'{');
         if starts_placeholder {
             return 0;
         }
-        if c == b'}' {
+        if found_character == b'}' {
             self.at += 1;
         }
-        return c;
+        return found_character;
     }
 
     fn number(&mut self) -> u32 {
-        let mut n: u32 = 0;
+        let mut value: u32 = 0;
         while is_digit(self.now()) {
-            n = n * 10 + (self.now() - b'0') as u32;
+            value = value * 10 + (self.now() - b'0') as u32;
             self.at += 1;
         }
-        return n;
+        return value;
     }
 
     unsafe fn named_value(&self, name: u32) -> u32 {
-        let mut n: u32 = 0;
-        let mut c = tree(tree(self.tree).first).next;
-        while c != 0 {
-            let is_found = tree(c).kind == Node::StructField && tree(c).value == name;
+        let mut index: u32 = 0;
+        let mut current = tree(tree(self.tree).first).next;
+        while current != 0 {
+            let is_found = tree(current).kind == Node::StructField && tree(current).value == name;
             if is_found {
-                return n;
+                return index;
             }
-            n += 1;
-            c = tree(c).next;
+            index += 1;
+            current = tree(current).next;
         }
         tree_fail(self.tree, b"unknown name in the text");
         return 0;
@@ -182,9 +182,9 @@ impl Format<'_> {
 
     unsafe fn read_count(&mut self) -> u32 {
         if self.is_named_count() {
-            let n = self.read_value();
+            let number = self.read_value();
             self.at += 1;
-            return n;
+            return number;
         }
         return if is_digit(self.now()) {
             self.number()
@@ -302,15 +302,15 @@ impl Format<'_> {
     }
 
     // If the value n is a width or a precision. Reads all the text
-    unsafe fn is_count(&mut self, n: u32) -> bool {
+    unsafe fn is_count(&mut self, number: u32) -> bool {
         let mut found = false;
         self.at = 0;
         self.next = 0;
         while self.at < self.text.len() {
             if self.character() == 0 {
                 self.placeholder();
-                let is_used = self.is_width_value && self.width == n
-                    || self.is_precision_value && self.precision == n;
+                let is_used = self.is_width_value && self.width == number
+                    || self.is_precision_value && self.precision == number;
                 if is_used {
                     found = true;
                 }
@@ -321,8 +321,8 @@ impl Format<'_> {
 }
 
 impl Template {
-    unsafe fn put(&mut self, n: u32, size: usize) {
-        write_number(self.text.add(self.length), n as u64, size as u64);
+    unsafe fn put(&mut self, byte: u32, size: usize) {
+        write_number(self.text.add(self.length), byte as u64, size as u64);
         self.length += size;
     }
 
@@ -334,53 +334,53 @@ impl Template {
         self.length = self.piece;
         let mut from: usize = 0;
         while left > 0 {
-            let mut n = left;
-            if n > LONGEST_PIECE {
-                n = LONGEST_PIECE;
-                while *copy.add(from + n) & 0xC0 == 0x80 {
-                    n -= 1;
+            let mut size = left;
+            if size > LONGEST_PIECE {
+                size = LONGEST_PIECE;
+                while *copy.add(from + size) & 0xC0 == 0x80 {
+                    size -= 1;
                 }
             }
-            if n < LONG_PIECE {
-                self.put(n as u32, 1);
+            if size < LONG_PIECE {
+                self.put(size as u32, 1);
             } else {
                 self.put(LONG_PIECE as u32, 1);
-                self.put(n as u32, 2);
+                self.put(size as u32, 2);
             }
-            copy_bytes(self.text.add(self.length), copy.add(from), n as u64);
-            self.length += n;
-            from += n;
-            left -= n;
+            copy_bytes(self.text.add(self.length), copy.add(from), size as u64);
+            self.length += size;
+            from += size;
+            left -= size;
         }
     }
 }
 
 // Type in a module of a module of core
 unsafe fn core_type_in(module: &[u8], inside: &[u8], name: &[u8]) -> u32 {
-    let b = find_binding(core_item(module, inside), TYPES, name_number(name));
-    return (*BINDINGS.add(b as usize)).definition;
+    let binding = find_binding(core_item(module, inside), TYPES, name_number(name));
+    return (*BINDINGS.add(binding as usize)).definition;
 }
 
 // First tree of the next crate
-unsafe fn crate_after(c: u32) -> u32 {
-    return if c == CRATES_COUNT {
+unsafe fn crate_after(number: u32) -> u32 {
+    return if number == CRATES_COUNT {
         TREES_COUNT + 1
     } else {
-        crate_(c + 1).trees
+        crate_(number + 1).trees
     };
 }
 
 // Function of an impl of core, by a name that only one type has
 unsafe fn core_method(name: &[u8]) -> u32 {
-    let mut n = *MEMBER_FIRST.add(name_number(name) as usize);
-    while n != 0 {
-        let m = &*MEMBERS.add(n as usize);
+    let mut member_number = *MEMBER_FIRST.add(name_number(name) as usize);
+    while member_number != 0 {
+        let member = &*MEMBERS.add(member_number as usize);
         let is_method_of_core =
-            tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE));
+            tree(member.owner).kind == Node::Impl && member.tree < crate_after(find_crate(K_CORE));
         if is_method_of_core {
-            return m.tree;
+            return member.tree;
         }
-        n = m.next;
+        member_number = member.next;
     }
     stop(b"function of core not found");
     return 0;
@@ -450,59 +450,73 @@ impl Builder {
         self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);
     }
 
-    unsafe fn placeholder_code(&mut self, f: &Format, m: &mut Template) {
-        m.end_piece();
-        let has_flags = f.flags != NO_ALIGN || f.fill != b' ' as u32;
-        let has_width = f.width != NO_COUNT;
-        let has_precision = f.precision != NO_COUNT;
-        let width = if f.is_width_value {
-            self.format_argument(f.tree, m, f.width, b"from_usize")
+    unsafe fn placeholder_code(&mut self, format: &Format, template: &mut Template) {
+        template.end_piece();
+        let has_flags = format.flags != NO_ALIGN || format.fill != b' ' as u32;
+        let has_width = format.width != NO_COUNT;
+        let has_precision = format.precision != NO_COUNT;
+        let width = if format.is_width_value {
+            self.format_argument(format.tree, template, format.width, b"from_usize")
         } else {
-            f.width
+            format.width
         };
-        let precision = if f.is_precision_value {
-            self.format_argument(f.tree, m, f.precision, b"from_usize")
+        let precision = if format.is_precision_value {
+            self.format_argument(format.tree, template, format.precision, b"from_usize")
         } else {
-            f.precision
+            format.precision
         };
-        let index = self.format_argument(f.tree, m, f.value, f.function);
+        let index = self.format_argument(format.tree, template, format.value, format.function);
         // The index is always written
-        m.put(
+        template.put(
             EVERY_PIECE
                 | HAS_INDEX
                 | has_flags as u32
                 | (has_width as u32) << 1
                 | (has_precision as u32) << 2
-                | (f.is_width_value as u32) << 4
-                | (f.is_precision_value as u32) << 5,
+                | (format.is_width_value as u32) << 4
+                | (format.is_precision_value as u32) << 5,
             1,
         );
         if has_flags {
-            m.put(f.flags | f.fill, 4);
+            template.put(format.flags | format.fill, 4);
         }
         if has_width {
-            m.put(width, 2);
+            template.put(width, 2);
         }
         if has_precision {
-            m.put(precision, 2);
+            template.put(precision, 2);
         }
-        m.put(index, 2);
-        m.piece = m.length;
+        template.put(index, 2);
+        template.piece = template.length;
     }
 
     // Add an Argument for the value n, and give its place in the list
-    unsafe fn format_argument(&mut self, t: u32, m: &mut Template, n: u32, function: &[u8]) -> u32 {
-        let c = child(t, n + 1);
-        let kind = self.final_kind(format_value(c));
+    unsafe fn format_argument(
+        &mut self,
+        t: u32,
+        template: &mut Template,
+        number: u32,
+        function: &[u8],
+    ) -> u32 {
+        let value = child(t, number + 1);
+        let kind = self.final_kind(format_value(value));
         let start = begin_arguments();
-        push_argument(m.addresses + n * 8, type_of(Is::Reference, 0, kind));
+        push_argument(
+            template.addresses + number * 8,
+            type_of(Is::Reference, 0, kind),
+        );
         let first = STACK_COUNT;
         if !same_text(function, b"from_usize") {
             push(kind);
         }
-        let f = new_type(Is::FunctionItem, core_method(function), 0, first);
-        self.call_function(f, start, m.list + m.count * m.size, m.kind);
-        m.count += 1;
-        return m.count - 1;
+        let method = new_type(Is::FunctionItem, core_method(function), 0, first);
+        self.call_function(
+            method,
+            start,
+            template.list + template.count * template.size,
+            template.kind,
+        );
+        template.count += 1;
+        return template.count - 1;
     }
 }
