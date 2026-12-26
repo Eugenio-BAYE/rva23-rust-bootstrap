@@ -41,7 +41,9 @@ static mut COMPARE_AT: usize = 0;
 static mut STOP_AT: usize = 0;
 
 unsafe fn need(n: u32) {
-    if *IS_NEEDED.add(n as usize) != 0 { return; }
+    if *IS_NEEDED.add(n as usize) != 0 {
+        return;
+    }
     *IS_NEEDED.add(n as usize) = 1;
     *NEEDED.add(NEEDED_COUNT) = n;
     NEEDED_COUNT += 1;
@@ -56,19 +58,47 @@ unsafe fn call_place(at: usize) {
 
 fn load_of(size: u64, is_signed: bool) -> u32 {
     return match size {
-        1 => if is_signed { LB } else { LBU },
-        2 => if is_signed { LH } else { LHU },
-        4 => if is_signed { LW } else { LWU },
+        1 => {
+            if is_signed {
+                LB
+            } else {
+                LBU
+            }
+        }
+        2 => {
+            if is_signed {
+                LH
+            } else {
+                LHU
+            }
+        }
+        4 => {
+            if is_signed {
+                LW
+            } else {
+                LWU
+            }
+        }
         _ => LD,
     };
 }
 
 fn store_of(size: u64) -> u32 {
-    return match size { 1 => SB, 2 => SH, 4 => SW, _ => SD };
+    return match size {
+        1 => SB,
+        2 => SH,
+        4 => SW,
+        _ => SD,
+    };
 }
 
 fn size_bits(size: u64) -> u32 {
-    return match size { 1 => 0, 2 => 1, 4 => 2, _ => 3 };
+    return match size {
+        1 => 0,
+        2 => 1,
+        4 => 2,
+        _ => 3,
+    };
 }
 
 // Copy up to 64 bytes between two addresses in registers
@@ -76,7 +106,15 @@ unsafe fn copy_near(to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
     let mut done: u64 = 0;
     while done < size {
         let left = size - done;
-        let one = if left >= 8 { 8 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 };
+        let one = if left >= 8 {
+            8
+        } else if left >= 4 {
+            4
+        } else if left >= 2 {
+            2
+        } else {
+            1
+        };
         put_i(load_of(one, false), A0, from, from_at + done as i64);
         put_s(store_of(one), A0, to, to_at + done as i64);
         done += one;
@@ -86,7 +124,9 @@ unsafe fn copy_near(to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
 impl Machine {
     // Distance of a place from sp
     fn at(&self, place: u32) -> i64 {
-        if place < self.arguments_end { return (self.frame + place as u64) as i64; }
+        if place < self.arguments_end {
+            return (self.frame + place as u64) as i64;
+        }
         return (self.out + place as u64 - (self.arguments_end & 0xfffffff0) as u64) as i64;
     }
 
@@ -127,7 +167,9 @@ impl Machine {
 
     // Copy between two addresses: register + distance
     unsafe fn copy_any(&self, to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
-        if size == 0 { return; }
+        if size == 0 {
+            return;
+        }
         if size > 64 {
             // The registers of the bases are SP, A3 or A4
             self.add_far(A0, to, to_at);
@@ -164,7 +206,10 @@ impl Machine {
 
     unsafe fn call(&self, n: u32) {
         need(n);
-        *CALLS_LATER.add(CALLS_LATER_COUNT) = Later32 { at: TEXT_SIZE as u32, to: n };
+        *CALLS_LATER.add(CALLS_LATER_COUNT) = Later32 {
+            at: TEXT_SIZE as u32,
+            to: n,
+        };
         CALLS_LATER_COUNT += 1;
         word(AUIPC | RA << 7);
         put_i(JALR, RA, RA, 0);
@@ -181,7 +226,9 @@ impl Machine {
             at += one.size as u64;
             p += 1;
         }
-        if c.op == Op::Call { self.call(c.a); } else {
+        if c.op == Op::Call {
+            self.call(c.a);
+        } else {
             self.read(T6, c.a, 8, false);
             put_i(JALR, RA, T6, 0);
         }
@@ -189,7 +236,10 @@ impl Machine {
     }
 
     unsafe fn jump_code(&mut self, to: u32) {
-        *JUMPS.add(self.jumps_count) = Later32 { at: TEXT_SIZE as u32, to };
+        *JUMPS.add(self.jumps_count) = Later32 {
+            at: TEXT_SIZE as u32,
+            to,
+        };
         self.jumps_count += 1;
         word(JAL);
     }
@@ -225,7 +275,9 @@ impl Machine {
                     load_number(A0, if size >= 8 { n } else { with_sign(n, size) });
                 }
                 self.write(from, c.a, size);
-                if size == 16 { self.write(ZERO, c.a + 8, 8); }
+                if size == 16 {
+                    self.write(ZERO, c.a + 8, 8);
+                }
             }
             Op::Copy => self.copy_any(SP, self.at(c.a), SP, self.at(c.b), c.c as u64),
             Op::Address => {
@@ -298,15 +350,29 @@ impl Machine {
             Op::Fence => word(FENCE),
             Op::Return => {
                 self.read_with(LD, RA, self.frame as i64 - 8);
-                if is_near(self.frame as i64) { put_i(ADDI, SP, SP, self.frame as i64); } else {
+                if is_near(self.frame as i64) {
+                    put_i(ADDI, SP, SP, self.frame as i64);
+                } else {
                     load_number(T6, self.frame);
                     put_r(ADD, SP, SP, T6);
                 }
                 put_i(JALR, ZERO, RA, 0);
             }
             Op::Stop => self.stop_with((c.b as u64 | (c.c as u64) << 32) as *mut u8, c.a as usize),
-            Op::Not | Op::Negate | Op::CountOnes | Op::LeadingZeros | Op::TrailingZeros | Op::SwapBytes | Op::ReverseBits => {
-                if c.flag & WITH_FLOAT != 0 { self.float_code(c); } else if size == 16 { self.wide_unary(c); } else { self.unary_code(c.op, c.a, c.b, size); }
+            Op::Not
+            | Op::Negate
+            | Op::CountOnes
+            | Op::LeadingZeros
+            | Op::TrailingZeros
+            | Op::SwapBytes
+            | Op::ReverseBits => {
+                if c.flag & WITH_FLOAT != 0 {
+                    self.float_code(c);
+                } else if size == 16 {
+                    self.wide_unary(c);
+                } else {
+                    self.unary_code(c.op, c.a, c.b, size);
+                }
             }
             _ => {
                 if c.flag & WITH_FLOAT != 0 {
@@ -338,8 +404,21 @@ impl Machine {
             Op::Or => put_r(OR, A2, A0, A1),
             Op::Xor => put_r(XOR, A2, A0, A1),
             Op::ShiftLeft | Op::ShiftRight => {
-                if size < 8 { put_i(ANDI, A1, A1, size as i64 * 8 - 1); }
-                put_r(if op == Op::ShiftLeft { SLL } else if is_signed { SRA } else { SRL }, A2, A0, A1);
+                if size < 8 {
+                    put_i(ANDI, A1, A1, size as i64 * 8 - 1);
+                }
+                put_r(
+                    if op == Op::ShiftLeft {
+                        SLL
+                    } else if is_signed {
+                        SRA
+                    } else {
+                        SRL
+                    },
+                    A2,
+                    A0,
+                    A1,
+                );
             }
             Op::Equal => {
                 put_r(XOR, A2, A0, A1);
@@ -360,7 +439,13 @@ impl Machine {
 
     // a2 = 1 if a0 op a1 does not fit
     unsafe fn overflow_code(&self, op: Op, size: u64, is_signed: bool) {
-        let code = if op == Op::AddOverflow { ADD } else if op == Op::SubOverflow { SUB } else { MUL };
+        let code = if op == Op::AddOverflow {
+            ADD
+        } else if op == Op::SubOverflow {
+            SUB
+        } else {
+            MUL
+        };
         put_r(code, A2, A0, A1);
         if size < 8 {
             // The whole result is there. Is it the same after a cut?
@@ -381,10 +466,18 @@ impl Machine {
             return;
         }
         if !is_signed {
-            if op == Op::AddOverflow { put_r(SLTU, A2, A2, A0); } else { put_r(SLTU, A2, A0, A1); }
+            if op == Op::AddOverflow {
+                put_r(SLTU, A2, A2, A0);
+            } else {
+                put_r(SLTU, A2, A0, A1);
+            }
             return;
         }
-        if op == Op::AddOverflow { put_r(SLT, A3, A2, A0); } else { put_r(SLT, A3, A0, A2); }
+        if op == Op::AddOverflow {
+            put_r(SLT, A3, A2, A0);
+        } else {
+            put_r(SLT, A3, A0, A2);
+        }
         put_r(SLT, A4, A1, ZERO);
         put_r(XOR, A2, A3, A4);
     }
@@ -506,10 +599,23 @@ impl Machine {
     unsafe fn wide_code(&mut self, c: &Code) {
         let is_signed = c.flag & WITH_SIGN != 0;
         match c.op {
-            Op::Div => return self.wide_call(if is_signed { b"__divti3" } else { b"__udivti3" }, c),
-            Op::Rem => return self.wide_call(if is_signed { b"__modti3" } else { b"__umodti3" }, c),
-            Op::MulOverflow => return self.wide_call(if is_signed { b"__rust_i128_mulo" } else { b"__rust_u128_mulo" }, c),
-            _ => { }
+            Op::Div => {
+                return self.wide_call(if is_signed { b"__divti3" } else { b"__udivti3" }, c)
+            }
+            Op::Rem => {
+                return self.wide_call(if is_signed { b"__modti3" } else { b"__umodti3" }, c)
+            }
+            Op::MulOverflow => {
+                return self.wide_call(
+                    if is_signed {
+                        b"__rust_i128_mulo"
+                    } else {
+                        b"__rust_u128_mulo"
+                    },
+                    c,
+                )
+            }
+            _ => {}
         }
         self.read_pair(A0, c.b);
         self.read_pair(A2, c.c);
@@ -530,12 +636,20 @@ impl Machine {
                 put_r(MUL, A0, A0, A2);
             }
             Op::And | Op::Or | Op::Xor => {
-                let code = if c.op == Op::And { AND } else if c.op == Op::Or { OR } else { XOR };
+                let code = if c.op == Op::And {
+                    AND
+                } else if c.op == Op::Or {
+                    OR
+                } else {
+                    XOR
+                };
                 put_r(code, A0, A0, A2);
                 put_r(code, A1, A1, A3);
             }
             Op::ShiftLeft => self.wide_shift(A0, A1, SLL, SRL, false),
-            Op::ShiftRight => self.wide_shift(A1, A0, if is_signed { SRA } else { SRL }, SLL, is_signed),
+            Op::ShiftRight => {
+                self.wide_shift(A1, A0, if is_signed { SRA } else { SRL }, SLL, is_signed)
+            }
             _ => {
                 self.wide_test(c.op, is_signed);
                 self.write(A0, c.a, 1);
@@ -557,7 +671,11 @@ impl Machine {
         put_i(ANDI, A4, A2, 64);
         let small = branch(BEQ, A4, ZERO, 0);
         put_r(code, to, from, A2);
-        if is_signed { put_i(SRAI, from, from, 63); } else { put_i(ADDI, from, ZERO, 0); }
+        if is_signed {
+            put_i(SRAI, from, from, 63);
+        } else {
+            put_i(ADDI, from, ZERO, 0);
+        }
         let end = jump_to(0);
         end_branch(small);
         // The bits that change of register: 1, then 63 - count
@@ -585,7 +703,11 @@ impl Machine {
             put_r(XOR, A0, A0, A2);
             put_r(XOR, A1, A1, A3);
             put_r(OR, A0, A0, A1);
-            if op == Op::Equal { put_i(SLTIU, A0, A0, 1); } else { put_r(SLTU, A0, ZERO, A0); }
+            if op == Op::Equal {
+                put_i(SLTIU, A0, A0, 1);
+            } else {
+                put_r(SLTU, A0, ZERO, A0);
+            }
         } else if op == Op::Less || op == Op::SubOverflow && !is_signed {
             self.wide_less_code(is_signed);
         } else if op == Op::LessEqual {
@@ -603,7 +725,9 @@ impl Machine {
             put_r(ADD, A0, A0, A2);
             put_r(SLTU, A4, A0, A2);
             put_r(ADD, A1, A1, A3);
-            if !is_signed { put_r(SLTU, A5, A1, A3); }
+            if !is_signed {
+                put_r(SLTU, A5, A1, A3);
+            }
             put_r(ADD, A1, A1, A4);
             if is_signed {
                 // The sign is not the one of the two numbers
@@ -647,18 +771,24 @@ impl Machine {
 
     unsafe fn read_float(&self, to: u32, place: u32, size: u64) {
         self.read_with(FLOAT_LOAD | size_bits(size) << 12, to, self.at(place));
-        if size == 2 { put_r(FLOAT_TO_FLOAT, to, to, 2); }
+        if size == 2 {
+            put_r(FLOAT_TO_FLOAT, to, to, 2);
+        }
     }
 
     unsafe fn write_float(&self, from: u32, place: u32, size: u64) {
-        if size == 2 { put_r(FLOAT_TO_FLOAT | DOUBLE * 2, from, from, 0); }
+        if size == 2 {
+            put_r(FLOAT_TO_FLOAT | DOUBLE * 2, from, from, 0);
+        }
         self.write_with(FLOAT_STORE | size_bits(size) << 12, from, self.at(place));
     }
 
     unsafe fn float_code(&mut self, c: &Code) {
         let size = c.size as u64;
         if c.op == Op::Negate {
-            if size == 16 { self.copy_any(SP, self.at(c.a), SP, self.at(c.b), 8); }
+            if size == 16 {
+                self.copy_any(SP, self.at(c.a), SP, self.at(c.b), 8);
+            }
             let last = size as u32 - if size == 16 { 8 } else { size as u32 };
             let bytes = if size == 16 { 8 } else { size };
             self.read(A0, c.b + last, bytes, false);
@@ -668,15 +798,27 @@ impl Machine {
             self.write(A0, c.a + last, bytes);
             return;
         }
-        if size == 16 { return self.long_float(c); }
+        if size == 16 {
+            return self.long_float(c);
+        }
         let kind = if size == 8 { DOUBLE } else { 0 };
-        if c.op == Op::Rem { return self.float_rest(c); }
-        if c.op == Op::MulAdd && size == 2 { return self.small_multiply_add(c); }
+        if c.op == Op::Rem {
+            return self.float_rest(c);
+        }
+        if c.op == Op::MulAdd && size == 2 {
+            return self.small_multiply_add(c);
+        }
         self.read_float(A0, c.b, size);
         match c.op {
             Op::Root => put_r(FSQRT | kind, A2, A0, 0),
             Op::Round => {
-                let how = match c.c { TO_FLOOR => 2, TO_CEILING => 3, TO_ZERO => 1, TO_EVEN => 0, _ => 4 };
+                let how = match c.c {
+                    TO_FLOOR => 2,
+                    TO_CEILING => 3,
+                    TO_ZERO => 1,
+                    TO_EVEN => 0,
+                    _ => 4,
+                };
                 put_r(FROUND | kind | how << 12, A2, A0, 4);
             }
             Op::MulAdd => {
@@ -687,9 +829,17 @@ impl Machine {
             _ => self.read_float(A1, c.c, size),
         }
         if is_test(c.op) {
-            let code = if c.op == Op::Less { FLT } else if c.op == Op::LessEqual { FLE } else { FEQ };
+            let code = if c.op == Op::Less {
+                FLT
+            } else if c.op == Op::LessEqual {
+                FLE
+            } else {
+                FEQ
+            };
             put_r(code | kind, A2, A0, A1);
-            if c.op == Op::NotEqual { put_i(XORI, A2, A2, 1); }
+            if c.op == Op::NotEqual {
+                put_i(XORI, A2, A2, 1);
+            }
             self.write(A2, c.a, 1);
             return;
         }
@@ -698,7 +848,7 @@ impl Machine {
             Op::Sub => put_r(FSUB | kind, A2, A0, A1),
             Op::Mul => put_r(FMUL | kind, A2, A0, A1),
             Op::Div => put_r(FDIV | kind, A2, A0, A1),
-            _ => { }
+            _ => {}
         }
         self.write_float(A2, c.a, size);
     }
@@ -748,10 +898,26 @@ impl Machine {
         };
         // The result of a comparison is a number that is compared with 0
         let first: i64 = 16;
-        let count: i64 = if c.op == Op::MulAdd { 3 } else if c.op == Op::Root { 1 } else { 2 };
+        let count: i64 = if c.op == Op::MulAdd {
+            3
+        } else if c.op == Op::Root {
+            1
+        } else {
+            2
+        };
         self.copy_any(SP, first, SP, self.at(c.b), 16);
-        if count > 1 { self.copy_any(SP, first + 16, SP, self.at(if c.op == Op::MulAdd { c.b + 16 } else { c.c }), 16); }
-        if count > 2 { self.copy_any(SP, first + 32, SP, self.at(c.b + 32), 16); }
+        if count > 1 {
+            self.copy_any(
+                SP,
+                first + 16,
+                SP,
+                self.at(if c.op == Op::MulAdd { c.b + 16 } else { c.c }),
+                16,
+            );
+        }
+        if count > 2 {
+            self.copy_any(SP, first + 32, SP, self.at(c.b + 32), 16);
+        }
         self.call_symbol(name);
         if !is_order {
             self.copy_any(SP, self.at(c.a), SP, 0, 16);
@@ -783,9 +949,22 @@ impl Machine {
         if from_float && to_float {
             self.read_float(A0, c.b, size);
             // From and to f32, except for f64
-            if size == 8 && to != 8 { put_r(FLOAT_TO_FLOAT | if to == 2 { DOUBLE * 2 } else { 0 }, A0, A0, 1); }
-            if size != 8 && to == 8 { put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0, A0, 0); }
-            if size == 8 && to == 2 { self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a)); } else { self.write_float(A0, c.a, to); }
+            if size == 8 && to != 8 {
+                put_r(
+                    FLOAT_TO_FLOAT | if to == 2 { DOUBLE * 2 } else { 0 },
+                    A0,
+                    A0,
+                    1,
+                );
+            }
+            if size != 8 && to == 8 {
+                put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0, A0, 0);
+            }
+            if size == 8 && to == 2 {
+                self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a));
+            } else {
+                self.write_float(A0, c.a, to);
+            }
             return;
         }
         if from_float {
@@ -795,13 +974,24 @@ impl Machine {
         self.read(A0, c.b, if size == 16 { 8 } else { size }, is_signed);
         if to_float {
             let kind = if to == 8 { DOUBLE } else { 0 };
-            put_r(INTEGER_TO_FLOAT | kind, A0, A0, if is_signed { 2 } else { 3 });
+            put_r(
+                INTEGER_TO_FLOAT | kind,
+                A0,
+                A0,
+                if is_signed { 2 } else { 3 },
+            );
             self.write_float(A0, c.a, to);
             return;
         }
         self.write(A0, c.a, if to == 16 { 8 } else { to });
         if to == 16 {
-            if size == 16 { self.read(A0, c.b + 8, 8, false); } else if is_signed { put_i(SRAI, A0, A0, 63); } else { put_i(ADDI, A0, ZERO, 0); }
+            if size == 16 {
+                self.read(A0, c.b + 8, 8, false);
+            } else if is_signed {
+                put_i(SRAI, A0, A0, 63);
+            } else {
+                put_i(ADDI, A0, ZERO, 0);
+            }
             self.write(A0, c.a + 8, 8);
         }
     }
@@ -811,7 +1001,12 @@ impl Machine {
         let is_signed = c.c & TO_SIGNED != 0;
         let kind = if size == 8 { DOUBLE } else { 0 };
         self.read_float(A0, c.b, size);
-        put_r(FLOAT_TO_INTEGER | kind, A0, A0, if is_signed { 2 } else { 3 });
+        put_r(
+            FLOAT_TO_INTEGER | kind,
+            A0,
+            A0,
+            if is_signed { 2 } else { 3 },
+        );
         if to < 8 {
             let bits = to * 8 - is_signed as u64;
             load_number(A1, (1 << bits) - 1);
@@ -832,10 +1027,22 @@ impl Machine {
     unsafe fn convert_with_call(&mut self, c: &Code, size: u64, to: u64) {
         let from_float = c.flag & WITH_FLOAT != 0;
         let to_float = c.c & TO_FLOAT != 0;
-        let is_signed = if from_float { c.c & TO_SIGNED != 0 } else { c.flag & WITH_SIGN != 0 };
+        let is_signed = if from_float {
+            c.c & TO_SIGNED != 0
+        } else {
+            c.flag & WITH_SIGN != 0
+        };
         let mut name: [u8; 16] = [0; 16];
         let mut n: usize = 0;
-        let start: &[u8] = if !to_float { b"__fix" } else if !from_float { b"__float" } else if size < to { b"__extend" } else { b"__trunc" };
+        let start: &[u8] = if !to_float {
+            b"__fix"
+        } else if !from_float {
+            b"__float"
+        } else if size < to {
+            b"__extend"
+        } else {
+            b"__trunc"
+        };
         while n < start.len() {
             name[n] = start[n];
             n += 1;
@@ -853,8 +1060,20 @@ impl Machine {
         }
         // An integer that is small becomes 64 bits. There is no function between f16 and
         // an integer, so f16 becomes f32
-        let given = if !from_float && size < 8 { 8 } else if size == 2 && !to_float { 4 } else { size };
-        let result = if !to_float && to < 8 { 8 } else if to == 2 && !from_float { 4 } else { to };
+        let given = if !from_float && size < 8 {
+            8
+        } else if size == 2 && !to_float {
+            4
+        } else {
+            size
+        };
+        let result = if !to_float && to < 8 {
+            8
+        } else if to == 2 && !from_float {
+            4
+        } else {
+            to
+        };
         name[n] = size_letter(given, from_float);
         name[n + 1] = if from_float { b'f' } else { b'i' };
         name[n + 2] = size_letter(result, to_float);
@@ -880,7 +1099,9 @@ impl Machine {
             self.write_float(A0, c.a, to);
             return;
         }
-        if !to_float && to < 8 { self.limit_code(to, is_signed); }
+        if !to_float && to < 8 {
+            self.limit_code(to, is_signed);
+        }
         self.copy_any(SP, self.at(c.a), SP, 0, to);
     }
 
@@ -905,8 +1126,15 @@ impl Machine {
         let wide = if size == 8 { 0x1000 } else { 0 };
         let shift = 64 - size as i64 * 8;
         self.read(A0, c.b, 8, false);
-        if is_exchange { self.read(A1, c.c, size, is_signed); }
-        self.read(A2, if is_exchange { c.c + size as u32 } else { c.c }, size, is_signed);
+        if is_exchange {
+            self.read(A1, c.c, size, is_signed);
+        }
+        self.read(
+            A2,
+            if is_exchange { c.c + size as u32 } else { c.c },
+            size,
+            is_signed,
+        );
         if is_small {
             // The 4 bytes around, and where the value starts in them
             put_i(ANDI, A4, A0, 3);
@@ -953,13 +1181,22 @@ impl Machine {
         }
         put_r(SC | wide, A7, A0, A7);
         branch(BNE, A7, ZERO, again);
-        if is_exchange { end_branch(stop); }
+        if is_exchange {
+            end_branch(stop);
+        }
         self.write(A6, c.a, size);
     }
 }
 
 fn size_letter(size: u64, is_float: bool) -> u8 {
-    if is_float { return match size { 2 => b'h', 4 => b's', 8 => b'd', _ => b't' }; }
+    if is_float {
+        return match size {
+            2 => b'h',
+            4 => b's',
+            8 => b'd',
+            _ => b't',
+        };
+    }
     return if size == 16 { b't' } else { b'd' };
 }
 
@@ -970,7 +1207,13 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
     let mut i: usize = 0;
     while i < count {
         let c = &*first.add(i);
-        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & 255 == 16 { 80 } else if c.flag & WITH_FLOAT != 0 { 32 } else { 0 };
+        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & 255 == 16 {
+            80
+        } else if c.flag & WITH_FLOAT != 0 {
+            32
+        } else {
+            0
+        };
         if c.op == Op::Call || c.op == Op::CallPointer {
             let mut p = c.b as usize;
             one = (*PASSED.add(p)).size as u64;
@@ -981,22 +1224,34 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
                 p += 1;
             }
         }
-        if one > most { most = one; }
+        if one > most {
+            most = one;
+        }
         i += 1;
     }
     return round_up(most, 16);
 }
 
 unsafe fn make_machine_code(n: u32, places: *mut u32) {
-    if (*INSTANCES.add(n as usize)).code as u64 == 0 { make_code(n); }
+    if (*INSTANCES.add(n as usize)).code as u64 == 0 {
+        make_code(n);
+    }
     let i = &*INSTANCES.add(n as usize);
     let count = i.code_count as usize;
     let out = out_size(i.code, count);
     let own = i.frame as u64 - (i.arguments_end & 0xfffffff0) as u64;
-    let mut m = Machine { frame: round_up(out + own + 8, 16), out, arguments_end: i.arguments_end, places, jumps_count: 0 };
+    let mut m = Machine {
+        frame: round_up(out + own + 8, 16),
+        out,
+        arguments_end: i.arguments_end,
+        places,
+        jumps_count: 0,
+    };
     *MADE_AT.add(n as usize) = TEXT_SIZE as u32;
     let frame = m.frame as i64;
-    if is_near(0 - frame) { put_i(ADDI, SP, SP, 0 - frame); } else {
+    if is_near(0 - frame) {
+        put_i(ADDI, SP, SP, 0 - frame);
+    } else {
         load_number(T6, m.frame);
         put_r(SUB, SP, SP, T6);
     }
@@ -1011,7 +1266,9 @@ unsafe fn make_machine_code(n: u32, places: *mut u32) {
     while k < m.jumps_count {
         let j = &*JUMPS.add(k);
         let distance = *places.add(j.to as usize) as i64 - j.at as i64;
-        if distance >= 0x100000 || distance < -0x100000 { stop(b"a function is too long"); }
+        if distance >= 0x100000 || distance < -0x100000 {
+            stop(b"a function is too long");
+        }
         *text_word(j.at as usize) |= jump_bits(distance);
         k += 1;
     }
@@ -1121,7 +1378,13 @@ unsafe fn make_start(entry: u32) {
     put_s(SD, A0, SP, 8);
     put_i(ADDI, A0, S0, 8);
     put_s(SD, A0, SP, 16);
-    let m = Machine { frame: 0, out: 0, arguments_end: 0, places: 0 as *mut u32, jumps_count: 0 };
+    let m = Machine {
+        frame: 0,
+        out: 0,
+        arguments_end: 0,
+        places: 0 as *mut u32,
+        jumps_count: 0,
+    };
     m.call(entry);
     put_i(LD, A0, SP, 0);
     put_i(ADDI, A7, ZERO, 94);

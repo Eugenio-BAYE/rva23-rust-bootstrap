@@ -67,11 +67,19 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
         let after = c.next;
         let mut same: u32 = 0;
         if c.variable == variable {
-            while same < c.steps_count && same < own_count && *STEPS_TO.add((c.steps + same) as usize) == *STEPS_TO.add((steps + same) as usize) { same += 1; }
+            while same < c.steps_count
+                && same < own_count
+                && *STEPS_TO.add((c.steps + same) as usize)
+                    == *STEPS_TO.add((steps + same) as usize)
+            {
+                same += 1;
+            }
         }
         if c.variable == variable && (same == c.steps_count || same == own_count) {
             // One place is inside the other one: only the larger one stays
-            if c.mode > own_mode { own_mode = c.mode; }
+            if c.mode > own_mode {
+                own_mode = c.mode;
+            }
             own_count = same;
             if place == 0 {
                 place = n;
@@ -88,7 +96,11 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
         CAPTURES_COUNT += 1;
         place = CAPTURES_COUNT;
         (*CAPTURES.add(place as usize)).next = 0;
-        if last == 0 { *list = place; } else { (*CAPTURES.add(last as usize)).next = place; }
+        if last == 0 {
+            *list = place;
+        } else {
+            (*CAPTURES.add(last as usize)).next = place;
+        }
     }
     let c = &mut *CAPTURES.add(place as usize);
     c.variable = variable;
@@ -104,7 +116,9 @@ unsafe fn edition_of(t: u32) -> u32 {
 // A place in a variable is used. The closures that are inside the
 // scope of the variable take it
 unsafe fn use_variable(variable: u32, mode: u32) {
-    if OPEN_CLOSURES_COUNT == 0 { return; }
+    if OPEN_CLOSURES_COUNT == 0 {
+        return;
+    }
     let steps = STEPS_TO_COUNT;
     let mut n = OUTER_COUNT;
     while n > OUTER_START {
@@ -124,19 +138,37 @@ unsafe fn use_variable(variable: u32, mode: u32) {
     while i > 0 {
         i -= 1;
         let c = OPEN_CLOSURES[i];
-        if is_tree_inside(variable, c) { return; }
-        if own == BY_COPY { *IS_ONCE.add(c as usize) = 1; }
-        if tree(c).flags & FLAG_MOVE != 0 { own = BY_COPY; }
-        if edition_of(c) < 2021 { count = 0; }
+        if is_tree_inside(variable, c) {
+            return;
+        }
+        if own == BY_COPY {
+            *IS_ONCE.add(c as usize) = 1;
+        }
+        if tree(c).flags & FLAG_MOVE != 0 {
+            own = BY_COPY;
+        }
+        if edition_of(c) < 2021 {
+            count = 0;
+        }
         let mut k: u32 = 0;
         while k < count {
             let one = *STEPS_TO.add((steps + k) as usize);
-            if one == STEP_END || one == STEP_DEREF && own == BY_COPY { count = k; }
+            if one == STEP_END || one == STEP_DEREF && own == BY_COPY {
+                count = k;
+            }
             k += 1;
         }
         add_capture(c, variable, own, steps, count);
         // The copy that the closure inside takes only reads the variable
-        if own == BY_COPY && is_copy(place_type(*VARIABLE_TYPES.add(variable as usize), steps, count)) { own = BY_REFERENCE; }
+        if own == BY_COPY
+            && is_copy(place_type(
+                *VARIABLE_TYPES.add(variable as usize),
+                steps,
+                count,
+            ))
+        {
+            own = BY_REFERENCE;
+        }
     }
 }
 
@@ -145,7 +177,11 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
     let mut i: u32 = 0;
     while i < count {
         let one = *STEPS_TO.add((steps + i) as usize);
-        if one == STEP_DEREF { t = part(t, 0); } else if type_(t).is == Is::Tuple { t = part(t, one); } else {
+        if one == STEP_DEREF {
+            t = part(t, 0);
+        } else if type_(t).is == Is::Tuple {
+            t = part(t, one);
+        } else {
             let mut f = tree(child(type_tree(t), 3)).first;
             let mut n = one;
             while n > 0 {
@@ -163,7 +199,9 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
 // The places in the source do not say it, because of the macros
 unsafe fn is_tree_inside(t: u32, outside: u32) -> bool {
     let mut c = *VARIABLE_CLOSURE.add(t as usize);
-    while c != 0 && c != outside { c = *CLOSURE_OUTSIDE.add(c as usize); }
+    while c != 0 && c != outside {
+        c = *CLOSURE_OUTSIDE.add(c as usize);
+    }
     return c == outside;
 }
 
@@ -173,13 +211,17 @@ static mut CLOSURE_OUTSIDE: *mut u32 = 0 as *mut u32;
 
 unsafe fn note_variables(t: u32, closure: u32) {
     let kind = tree(t).kind;
-    if is_item(kind) { return; }
+    if is_item(kind) {
+        return;
+    }
     let mut inside = closure;
     if kind == Node::Closure {
         *CLOSURE_OUTSIDE.add(t as usize) = closure;
         inside = t;
     }
-    if kind == Node::PatternName { *VARIABLE_CLOSURE.add(t as usize) = inside; }
+    if kind == Node::PatternName {
+        *VARIABLE_CLOSURE.add(t as usize) = inside;
+    }
     let mut c = tree(t).first;
     while c != 0 {
         note_variables(c, inside);
@@ -193,7 +235,9 @@ unsafe fn pattern_mode(p: u32) -> u32 {
     if tree(p).kind == Node::PatternName {
         let own = *BORROW.add(p as usize);
         if own != 0 {
-            if type_(known(own)).a != 0 { mode = BY_MUT; }
+            if type_(known(own)).a != 0 {
+                mode = BY_MUT;
+            }
         } else if !is_copy(*TREE_TYPES.add(p as usize)) {
             mode = BY_COPY;
         }
@@ -202,7 +246,9 @@ unsafe fn pattern_mode(p: u32) -> u32 {
     while c != 0 {
         if is_pattern(tree(c).kind) {
             let one = pattern_mode(c);
-            if one > mode { mode = one; }
+            if one > mode {
+                mode = one;
+            }
         }
         c = tree(c).next;
     }
@@ -225,7 +271,9 @@ unsafe fn use_other(v: u32, count: u32, mode: u32) {
 }
 
 unsafe fn push_step(step: u32) {
-    if OUTER_COUNT == 256 { stop(b"too many fields inside each other"); }
+    if OUTER_COUNT == 256 {
+        stop(b"too many fields inside each other");
+    }
     OUTER_STEPS[OUTER_COUNT] = step;
     OUTER_COUNT += 1;
 }
@@ -244,9 +292,16 @@ unsafe fn type_after(v: u32, count: u32) -> u32 {
 // Number of a field in the source, or STEP_END if the closure cannot take it alone
 unsafe fn field_step(t: u32, v: u32) -> u32 {
     let x = type_(t);
-    if x.is == Is::Tuple { return tuple_field_number(v); }
-    if x.is != Is::Named || definition(x.a).kind != Def::Struct || repr_of(type_tree(t)).packed != 0 { return STEP_END; }
-    if tree(v).kind == Node::TupleField { return tuple_field_number(v); }
+    if x.is == Is::Tuple {
+        return tuple_field_number(v);
+    }
+    if x.is != Is::Named || definition(x.a).kind != Def::Struct || repr_of(type_tree(t)).packed != 0
+    {
+        return STEP_END;
+    }
+    if tree(v).kind == Node::TupleField {
+        return tuple_field_number(v);
+    }
     return field_number(t, tree(v).value);
 }
 
@@ -256,7 +311,10 @@ unsafe fn use_place(v: u32, mode: u32) {
     match x.kind {
         Node::Paren => use_adjusted(x.first, mode),
         Node::FieldValue | Node::TupleField => {
-            push_step(field_step(type_after(x.first, *DEREFS.add(x.first as usize) as u32), v));
+            push_step(field_step(
+                type_after(x.first, *DEREFS.add(x.first as usize) as u32),
+                v,
+            ));
             use_adjusted(x.first, mode);
             OUTER_COUNT -= 1;
         }
@@ -265,11 +323,22 @@ unsafe fn use_place(v: u32, mode: u32) {
             use_value(child(v, 1));
         }
         Node::Unary => {
-            if x.value as u8 == b'*' { use_deref(x.first, type_after(x.first, *DEREFS.add(x.first as usize) as u32), *DEREFS.add(x.first as usize) as u32, mode); } else { use_plain_value(v); }
+            if x.value as u8 == b'*' {
+                use_deref(
+                    x.first,
+                    type_after(x.first, *DEREFS.add(x.first as usize) as u32),
+                    *DEREFS.add(x.first as usize) as u32,
+                    mode,
+                );
+            } else {
+                use_plain_value(v);
+            }
         }
         Node::ValuePath => {
             let p = tree(x.first);
-            if p.kind == Node::Path && p.value == MEANS_VARIABLE { use_variable(p.other, mode); }
+            if p.kind == Node::Path && p.value == MEANS_VARIABLE {
+                use_variable(p.other, mode);
+            }
         }
         _ => use_plain_value(v),
     }
@@ -277,7 +346,19 @@ unsafe fn use_place(v: u32, mode: u32) {
 
 // A place that is not a part of the one around
 unsafe fn use_new(v: u32, mode: u32) {
-    if *BORROW.add(v as usize) != 0 { use_other(v, *DEREFS.add(v as usize) as u32, if type_(known(*BORROW.add(v as usize))).a != 0 { BY_MUT } else { BY_REFERENCE }); } else { use_other(v, *DEREFS.add(v as usize) as u32, mode); }
+    if *BORROW.add(v as usize) != 0 {
+        use_other(
+            v,
+            *DEREFS.add(v as usize) as u32,
+            if type_(known(*BORROW.add(v as usize))).a != 0 {
+                BY_MUT
+            } else {
+                BY_REFERENCE
+            },
+        );
+    } else {
+        use_other(v, *DEREFS.add(v as usize) as u32, mode);
+    }
 }
 
 // mode is what is done with *v, after count derefs that give the type t
@@ -290,9 +371,19 @@ unsafe fn use_deref(v: u32, t: u32, count: u32, mode: u32) {
         return;
     }
     let mut own = mode;
-    if is_pointer && (x.a == 0 || mode == BY_COPY || x.is == Is::Pointer) { own = BY_REFERENCE; }
-    push_step(if x.is == Is::Pointer { STEP_END } else { STEP_DEREF });
-    if *BORROW.add(v as usize) != 0 { use_new(v, own); } else { use_derefs(v, count, own); }
+    if is_pointer && (x.a == 0 || mode == BY_COPY || x.is == Is::Pointer) {
+        own = BY_REFERENCE;
+    }
+    push_step(if x.is == Is::Pointer {
+        STEP_END
+    } else {
+        STEP_DEREF
+    });
+    if *BORROW.add(v as usize) != 0 {
+        use_new(v, own);
+    } else {
+        use_derefs(v, count, own);
+    }
     OUTER_COUNT -= 1;
 }
 
@@ -312,16 +403,27 @@ unsafe fn use_deref_of(v: u32, count: u32, mode: u32) {
 }
 
 unsafe fn use_adjusted(v: u32, mode: u32) {
-    if *BORROW.add(v as usize) != 0 { use_new(v, mode); } else { use_derefs(v, *DEREFS.add(v as usize) as u32, mode); }
+    if *BORROW.add(v as usize) != 0 {
+        use_new(v, mode);
+    } else {
+        use_derefs(v, *DEREFS.add(v as usize) as u32, mode);
+    }
 }
 
 // The value v is given to a pattern
 unsafe fn use_pattern(v: u32, p: u32) {
     let x = tree(p);
     let t = known(*TREE_TYPES.add(p as usize));
-    let can_split = *DEREFS.add(p as usize) == 0 && *BORROW.add(v as usize) == 0 && *CHANGE.add(v as usize) == 0 && is_place(v);
-    let is_struct = type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Struct && repr_of(type_tree(t)).packed == 0;
-    if can_split && x.kind == Node::PatternAny { return; }
+    let can_split = *DEREFS.add(p as usize) == 0
+        && *BORROW.add(v as usize) == 0
+        && *CHANGE.add(v as usize) == 0
+        && is_place(v);
+    let is_struct = type_(t).is == Is::Named
+        && definition(type_(t).a).kind == Def::Struct
+        && repr_of(type_tree(t)).packed == 0;
+    if can_split && x.kind == Node::PatternAny {
+        return;
+    }
     if can_split && x.kind == Node::PatternParen {
         use_pattern(v, x.first);
         return;
@@ -331,15 +433,31 @@ unsafe fn use_pattern(v: u32, p: u32) {
         use_new(v, pattern_mode(p));
         return;
     }
-    let first = if x.kind == Node::PatternTuple { x.first } else { tree(x.first).next };
+    let first = if x.kind == Node::PatternTuple {
+        x.first
+    } else {
+        tree(x.first).next
+    };
     let count = patterns_count(first);
-    let total = if x.kind == Node::PatternTuple { type_(t).count } else { children_count(child(type_tree(t), 3)) };
+    let total = if x.kind == Node::PatternTuple {
+        type_(t).count
+    } else {
+        children_count(child(type_tree(t), 3))
+    };
     let mut n: u32 = 0;
     let mut c = first;
     while c != 0 {
-        if is_list && tree(c).kind == Node::PatternRest { n = total - (count - n); } else if is_list || tree(c).kind == Node::PatternField {
-            if INNER_COUNT == 256 { stop(b"too many fields inside each other"); }
-            INNER_STEPS[INNER_COUNT] = if is_list { n } else { field_number(t, tree(c).value) };
+        if is_list && tree(c).kind == Node::PatternRest {
+            n = total - (count - n);
+        } else if is_list || tree(c).kind == Node::PatternField {
+            if INNER_COUNT == 256 {
+                stop(b"too many fields inside each other");
+            }
+            INNER_STEPS[INNER_COUNT] = if is_list {
+                n
+            } else {
+                field_number(t, tree(c).value)
+            };
             INNER_COUNT += 1;
             use_part(v, if is_list { c } else { tree(c).first });
             INNER_COUNT -= 1;
@@ -351,7 +469,13 @@ unsafe fn use_pattern(v: u32, p: u32) {
 
 unsafe fn use_part(v: u32, p: u32) {
     let x = tree(p);
-    if *DEREFS.add(p as usize) == 0 && (x.kind == Node::PatternAny || x.kind == Node::PatternParen || x.kind == Node::PatternTuple || x.kind == Node::PatternTupleStruct || x.kind == Node::PatternStruct) {
+    if *DEREFS.add(p as usize) == 0
+        && (x.kind == Node::PatternAny
+            || x.kind == Node::PatternParen
+            || x.kind == Node::PatternTuple
+            || x.kind == Node::PatternTupleStruct
+            || x.kind == Node::PatternStruct)
+    {
         use_pattern_in(v, p);
         return;
     }
@@ -362,7 +486,9 @@ unsafe fn use_pattern_in(v: u32, p: u32) {
     let t = known(*TREE_TYPES.add(p as usize));
     let kind = tree(p).kind;
     let is_enum = type_(t).is == Is::Named && definition(type_(t).a).kind != Def::Struct;
-    if (kind == Node::PatternTupleStruct || kind == Node::PatternStruct) && (is_enum || repr_of(type_tree(t)).packed != 0) {
+    if (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
+        && (is_enum || repr_of(type_tree(t)).packed != 0)
+    {
         use_derefs(v, *DEREFS.add(v as usize) as u32, pattern_mode(p));
         return;
     }
@@ -385,7 +511,9 @@ unsafe fn is_place(v: u32) -> bool {
     return match x.kind {
         Node::Paren | Node::FieldValue | Node::TupleField => is_place(x.first),
         Node::Unary => x.value as u8 == b'*' && is_place(x.first),
-        Node::ValuePath => tree(x.first).kind == Node::Path && tree(x.first).value == MEANS_VARIABLE,
+        Node::ValuePath => {
+            tree(x.first).kind == Node::Path && tree(x.first).value == MEANS_VARIABLE
+        }
         _ => false,
     };
 }
@@ -393,9 +521,20 @@ unsafe fn is_place(v: u32) -> bool {
 unsafe fn use_value(v: u32) {
     let x = tree(v);
     let kind = x.kind;
-    if is_item(kind) || is_type(kind) || kind == Node::Nothing { return; }
+    if is_item(kind) || is_type(kind) || kind == Node::Nothing {
+        return;
+    }
     if *BORROW.add(v as usize) != 0 || *DEREFS.add(v as usize) != 0 {
-        use_new(v, if *BORROW.add(v as usize) == 0 && is_copy(type_after(v, *DEREFS.add(v as usize) as u32)) { BY_REFERENCE } else { BY_COPY });
+        use_new(
+            v,
+            if *BORROW.add(v as usize) == 0
+                && is_copy(type_after(v, *DEREFS.add(v as usize) as u32))
+            {
+                BY_REFERENCE
+            } else {
+                BY_COPY
+            },
+        );
         return;
     }
     use_plain_value(v);
@@ -406,17 +545,40 @@ unsafe fn use_plain_value(v: u32) {
     let x = tree(v);
     match x.kind {
         Node::ValuePath | Node::FieldValue | Node::TupleField | Node::Index => {
-            use_other(v, 0, if is_copy(*TREE_TYPES.add(v as usize)) { BY_REFERENCE } else { BY_COPY });
+            use_other(
+                v,
+                0,
+                if is_copy(*TREE_TYPES.add(v as usize)) {
+                    BY_REFERENCE
+                } else {
+                    BY_COPY
+                },
+            );
             return;
         }
         Node::Unary => {
             if x.value as u8 == b'*' {
-                use_other(v, 0, if is_copy(*TREE_TYPES.add(v as usize)) { BY_REFERENCE } else { BY_COPY });
+                use_other(
+                    v,
+                    0,
+                    if is_copy(*TREE_TYPES.add(v as usize)) {
+                        BY_REFERENCE
+                    } else {
+                        BY_COPY
+                    },
+                );
                 return;
             }
         }
         Node::Reference => {
-            use_new(x.first, if x.flags & FLAG_MUT != 0 { BY_MUT } else { BY_REFERENCE });
+            use_new(
+                x.first,
+                if x.flags & FLAG_MUT != 0 {
+                    BY_MUT
+                } else {
+                    BY_REFERENCE
+                },
+            );
             return;
         }
         Node::Assign | Node::AssignOperator => {
@@ -434,9 +596,13 @@ unsafe fn use_plain_value(v: u32) {
         }
         Node::Match => {
             let mut arm = tree(x.first).next;
-            if !is_place(x.first) { use_value(x.first); }
+            if !is_place(x.first) {
+                use_value(x.first);
+            }
             while arm != 0 {
-                if is_place(x.first) { use_pattern(x.first, tree(arm).first); }
+                if is_place(x.first) {
+                    use_pattern(x.first, tree(arm).first);
+                }
                 use_value(child(arm, 1));
                 use_value(child(arm, 2));
                 arm = tree(arm).next;
@@ -449,7 +615,9 @@ unsafe fn use_plain_value(v: u32) {
         }
         Node::Let => {
             let value = child(v, 2);
-            if tree(value).kind != Node::Nothing { use_pattern(value, x.first); }
+            if tree(value).kind != Node::Nothing {
+                use_pattern(value, x.first);
+            }
             use_value(child(v, 3));
             return;
         }
@@ -457,7 +625,11 @@ unsafe fn use_plain_value(v: u32) {
             // The trait of the call is not known here: a closure can change its variables
             let t = known(*TREE_TYPES.add(x.first as usize));
             let is = type_(t).is;
-            if is == Is::FunctionItem || is == Is::FunctionPointer { use_value(x.first); } else { use_new(x.first, call_mode(t)); }
+            if is == Is::FunctionItem || is == Is::FunctionPointer {
+                use_value(x.first);
+            } else {
+                use_new(x.first, call_mode(t));
+            }
             let mut a = tree(x.first).next;
             while a != 0 {
                 use_value(a);
@@ -474,18 +646,22 @@ unsafe fn use_plain_value(v: u32) {
             return;
         }
         Node::Closure => {
-            if OPEN_CLOSURES_COUNT == 64 { stop(b"too many closures inside each other"); }
+            if OPEN_CLOSURES_COUNT == 64 {
+                stop(b"too many closures inside each other");
+            }
             OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = v;
             OPEN_CLOSURES_COUNT += 1;
             use_value(child(v, 3));
             OPEN_CLOSURES_COUNT -= 1;
             return;
         }
-        _ => { }
+        _ => {}
     }
     let mut c = x.first;
     while c != 0 {
-        if !is_pattern(tree(c).kind) { use_value(c); }
+        if !is_pattern(tree(c).kind) {
+            use_value(c);
+        }
         c = tree(c).next;
     }
 }
@@ -493,14 +669,22 @@ unsafe fn use_plain_value(v: u32) {
 // How f is used in f(x)
 unsafe fn call_mode(t: u32) -> u32 {
     let mut k = known(t);
-    if type_(k).is == Is::Reference { return if type_(k).a != 0 { BY_MUT } else { BY_REFERENCE }; }
+    if type_(k).is == Is::Reference {
+        return if type_(k).a != 0 {
+            BY_MUT
+        } else {
+            BY_REFERENCE
+        };
+    }
     if type_(k).is == Is::Closure {
         // Like what it does with its own variables
         let mut mode = BY_REFERENCE;
         let mut n = *CAPTURE_FIRST.add(type_(k).a as usize);
         while n != 0 {
             let c = &*CAPTURES.add(n as usize);
-            if c.mode == BY_MUT { mode = BY_MUT; }
+            if c.mode == BY_MUT {
+                mode = BY_MUT;
+            }
             n = c.next;
         }
         return mode;
@@ -522,7 +706,9 @@ static mut FN_TRAIT: u32 = 0;
 static mut FN_MUT_TRAIT: u32 = 0;
 
 unsafe fn find_captures(body: u32) {
-    if !HAS_CLOSURE { return; }
+    if !HAS_CLOSURE {
+        return;
+    }
     note_variables(body, 0);
     use_value(body);
 }
@@ -535,13 +721,17 @@ unsafe fn use_assigned(v: u32) {
     let x = tree(v);
     match x.kind {
         Node::Tuple | Node::Array | Node::Call | Node::StructValue | Node::StructField => {
-            let mut c = if x.kind == Node::Call || x.kind == Node::StructValue { tree(x.first).next } else { x.first };
+            let mut c = if x.kind == Node::Call || x.kind == Node::StructValue {
+                tree(x.first).next
+            } else {
+                x.first
+            };
             while c != 0 {
                 use_assigned(c);
                 c = tree(c).next;
             }
         }
-        Node::AnyPlace | Node::Range | Node::Nothing => { }
+        Node::AnyPlace | Node::Range | Node::Nothing => {}
         _ => use_new(v, BY_MUT),
     }
 }

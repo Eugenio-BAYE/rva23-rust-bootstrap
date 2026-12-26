@@ -83,12 +83,21 @@ unsafe fn definition<'a>(d: u32) -> &'a mut Definition {
 
 unsafe fn define(kind: Def, name: u32, parent: u32, tree: u32) -> u32 {
     DEFINITIONS_COUNT += 1;
-    *definition(DEFINITIONS_COUNT) = Definition { kind, name, parent, owner: definition(parent).owner, tree, code: 0, folder: 0 };
+    *definition(DEFINITIONS_COUNT) = Definition {
+        kind,
+        name,
+        parent,
+        owner: definition(parent).owner,
+        tree,
+        code: 0,
+        folder: 0,
+    };
     return DEFINITIONS_COUNT;
 }
 
 fn binding_list(module: u32, space: u32, name: u32) -> usize {
-    let hash = (module as u64 * 4 + space as u64) * 0x9E3779B97F4A7C15 ^ name as u64 * 0xC2B2AE3D27D4EB4F;
+    let hash =
+        (module as u64 * 4 + space as u64) * 0x9E3779B97F4A7C15 ^ name as u64 * 0xC2B2AE3D27D4EB4F;
     return (hash >> 32) as usize % BINDING_LISTS;
 }
 
@@ -97,7 +106,9 @@ unsafe fn find_binding(module: u32, space: u32, name: u32) -> u32 {
     let mut b = *BINDING_FIRST.add(binding_list(module, space, name));
     while b != 0 {
         let x = &*BINDINGS.add(b as usize);
-        if x.module == module && x.name == name && x.space == space { return b; }
+        if x.module == module && x.name == name && x.space == space {
+            return b;
+        }
         b = x.next;
     }
     return 0;
@@ -106,7 +117,9 @@ unsafe fn find_binding(module: u32, space: u32, name: u32) -> u32 {
 unsafe fn is_inside(module: u32, outside: u32) -> bool {
     let mut m = module;
     while m != 0 {
-        if m == outside { return true; }
+        if m == outside {
+            return true;
+        }
         m = definition(m).parent;
     }
     return false;
@@ -118,21 +131,39 @@ unsafe fn is_visible(visibility: u32, from: u32) -> bool {
 
 // The one that is visible in fewer places
 unsafe fn smallest(a: u32, b: u32) -> u32 {
-    if a == 0 { return b; }
-    if b == 0 || is_inside(a, b) { return a; }
+    if a == 0 {
+        return b;
+    }
+    if b == 0 || is_inside(a, b) {
+        return a;
+    }
     return b;
 }
 
 // True if something changed. A name from * never replaces another one
-unsafe fn bind(module: u32, space: u32, name: u32, d: u32, visibility: u32, import: u32, is_star: bool) -> bool {
+unsafe fn bind(
+    module: u32,
+    space: u32,
+    name: u32,
+    d: u32,
+    visibility: u32,
+    import: u32,
+    is_star: bool,
+) -> bool {
     let old = find_binding(module, space, name);
     if old != 0 {
         let x = &mut *BINDINGS.add(old as usize);
-        if is_star && !x.is_star { return false; }
-        if is_star && x.definition != d && x.import != import { return false; }
+        if is_star && !x.is_star {
+            return false;
+        }
+        if is_star && x.definition != d && x.import != import {
+            return false;
+        }
         if x.definition == d && x.is_star == is_star {
             // The same thing by two ways: the largest visibility
-            if x.visibility == visibility || smallest(x.visibility, visibility) == visibility { return false; }
+            if x.visibility == visibility || smallest(x.visibility, visibility) == visibility {
+                return false;
+            }
             x.visibility = visibility;
             return true;
         }
@@ -144,7 +175,17 @@ unsafe fn bind(module: u32, space: u32, name: u32, d: u32, visibility: u32, impo
     }
     BINDINGS_COUNT += 1;
     let first = BINDING_FIRST.add(binding_list(module, space, name));
-    *BINDINGS.add(BINDINGS_COUNT as usize) = Binding { module, name, space, definition: d, visibility, import, is_star, next: *first, after: *INSIDE.add(module as usize) };
+    *BINDINGS.add(BINDINGS_COUNT as usize) = Binding {
+        module,
+        name,
+        space,
+        definition: d,
+        visibility,
+        import,
+        is_star,
+        next: *first,
+        after: *INSIDE.add(module as usize),
+    };
     *first = BINDINGS_COUNT;
     *INSIDE.add(module as usize) = BINDINGS_COUNT;
     return true;
@@ -153,7 +194,9 @@ unsafe fn bind(module: u32, space: u32, name: u32, d: u32, visibility: u32, impo
 // The module around, without blocks, enums and traits
 unsafe fn real_module(d: u32) -> u32 {
     let mut m = d;
-    while definition(m).kind != Def::Module { m = definition(m).parent; }
+    while definition(m).kind != Def::Module {
+        m = definition(m).parent;
+    }
     return m;
 }
 
@@ -176,7 +219,9 @@ unsafe fn add_step(name: u32, t: u32) {
 // The segments of a Path are put in STEPS. The result is the first one
 unsafe fn path_steps(path: u32) -> usize {
     let first = STEPS_COUNT;
-    if tree(path).flags & FLAG_GLOBAL != 0 { add_step(0, tree(path).token); }
+    if tree(path).flags & FLAG_GLOBAL != 0 {
+        add_step(0, tree(path).token);
+    }
     let mut s = tree(path).first;
     while s != 0 {
         add_step(tree(s).value, tree(s).token);
@@ -187,7 +232,9 @@ unsafe fn path_steps(path: u32) -> usize {
 
 unsafe fn extern_crate(owner: u32, name: u32) -> u32 {
     let s = find_setting(Subject::Use, owner, name);
-    if s == 0 { return 0; }
+    if s == 0 {
+        return 0;
+    }
     let other = (*SETTINGS.add(s - 1)).value;
     return crate_(find_crate(if other == 0 { name } else { other })).root;
 }
@@ -206,7 +253,9 @@ unsafe fn find_scope(scope: u32, name: u32) -> u32 {
     let mut s = scope;
     while s != 0 {
         let x = &*SCOPES.add(s as usize);
-        if x.name == name { return x.code; }
+        if x.name == name {
+            return x.code;
+        }
         s = x.before;
     }
     return 0;
@@ -218,19 +267,27 @@ static mut PRIMITIVES: [u32; 32] = [0; 32];
 unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     if space == MACROS {
         let code = find_scope(scope, name);
-        if code != 0 { return code; }
+        if code != 0 {
+            return code;
+        }
     }
     let mut m = module;
     loop {
         let b = find_binding(m, space, name);
-        if b != 0 { return (*BINDINGS.add(b as usize)).definition; }
-        if definition(m).kind == Def::Module { break; }
+        if b != 0 {
+            return (*BINDINGS.add(b as usize)).definition;
+        }
+        if definition(m).kind == Def::Module {
+            break;
+        }
         m = definition(m).parent;
     }
     let owner = definition(module).owner;
     if space == TYPES {
         let root = extern_crate(owner, name);
-        if root != 0 { return root; }
+        if root != 0 {
+            return root;
+        }
     }
     if space == MACROS {
         // The macros with macro_export of core and std
@@ -239,7 +296,9 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
             let word = crate_(c).name;
             if (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0 {
                 let b = find_binding(crate_(c).root, MACROS, name);
-                if b != 0 && (*BINDINGS.add(b as usize)).visibility == 0 { return (*BINDINGS.add(b as usize)).definition; }
+                if b != 0 && (*BINDINGS.add(b as usize)).visibility == 0 {
+                    return (*BINDINGS.add(b as usize)).definition;
+                }
             }
             c += 1;
         }
@@ -247,9 +306,13 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     let prelude = crate_(owner).prelude;
     if prelude != 0 {
         let b = find_binding(prelude, space, name);
-        if b != 0 { return (*BINDINGS.add(b as usize)).definition; }
+        if b != 0 {
+            return (*BINDINGS.add(b as usize)).definition;
+        }
     }
-    if space == TYPES && name >= K_BOOL && name <= K_F128 { return PRIMITIVES[(name - K_BOOL) as usize]; }
+    if space == TYPES && name >= K_BOOL && name <= K_F128 {
+        return PRIMITIVES[(name - K_BOOL) as usize];
+    }
     return 0;
 }
 
@@ -260,14 +323,23 @@ unsafe fn macro_module(t: u32) -> u32 {
     while c != 0 {
         let x = &*CONTEXTS.add(c as usize);
         let m = &*MACROS_.add(x.code as usize);
-        if m.tree != 0 && tree(m.tree).kind == Node::Macro { return m.module; }
+        if m.tree != 0 && tree(m.tree).kind == Node::Macro {
+            return m.module;
+        }
         c = x.parent;
     }
     return 0;
 }
 
 // Steps from first to end, 0 if it is not found
-unsafe fn find_path(first: usize, end: usize, module: u32, space: u32, scope: u32, is_use: bool) -> u32 {
+unsafe fn find_path(
+    first: usize,
+    end: usize,
+    module: u32,
+    space: u32,
+    scope: u32,
+    is_use: bool,
+) -> u32 {
     let step = &*STEPS.add(first);
     let owner = definition(module).owner;
     let mut i = first + 1;
@@ -283,20 +355,38 @@ unsafe fn find_path(first: usize, end: usize, module: u32, space: u32, scope: u3
         d = real_module(definition(real_module(module)).parent);
     } else if step.name == 0 || is_use && crate_(owner).edition < 2018 {
         // ::name is a crate, or before 2018, a name of the first module
-        if step.name != 0 { i = first; }
-        let name = (*STEPS.add(i)).name;
-        if name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF { return find_path(i, end, module, space, scope, false); }
-        if i == end { return crate_(owner).root; }
-        if crate_(owner).edition < 2018 {
-            let b = find_binding(crate_(owner).root, if i + 1 == end { space } else { TYPES }, name);
-            if b != 0 { d = (*BINDINGS.add(b as usize)).definition; }
+        if step.name != 0 {
+            i = first;
         }
-        if d == 0 && (i + 1 < end || space == TYPES) { d = extern_crate(owner, name); }
+        let name = (*STEPS.add(i)).name;
+        if name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF {
+            return find_path(i, end, module, space, scope, false);
+        }
+        if i == end {
+            return crate_(owner).root;
+        }
+        if crate_(owner).edition < 2018 {
+            let b = find_binding(
+                crate_(owner).root,
+                if i + 1 == end { space } else { TYPES },
+                name,
+            );
+            if b != 0 {
+                d = (*BINDINGS.add(b as usize)).definition;
+            }
+        }
+        if d == 0 && (i + 1 < end || space == TYPES) {
+            d = extern_crate(owner, name);
+        }
         i += 1;
     } else {
         let place = macro_module(step.token);
-        if place != 0 { d = find_name(step.name, place, first_space, 0); }
-        if d == 0 { d = find_name(step.name, module, first_space, scope); }
+        if place != 0 {
+            d = find_name(step.name, place, first_space, 0);
+        }
+        if d == 0 {
+            d = find_name(step.name, module, first_space, scope);
+        }
     }
     while i < end && d != 0 {
         let name = (*STEPS.add(i)).name;
@@ -304,7 +394,11 @@ unsafe fn find_path(first: usize, end: usize, module: u32, space: u32, scope: u3
             d = definition(d).parent;
         } else if name != K_SELF {
             let b = find_binding(d, if i + 1 == end { space } else { TYPES }, name);
-            d = if b == 0 { 0 } else { (*BINDINGS.add(b as usize)).definition };
+            d = if b == 0 {
+                0
+            } else {
+                (*BINDINGS.add(b as usize)).definition
+            };
         }
         i += 1;
     }
@@ -337,13 +431,25 @@ static mut IMPORTS_DONE: u32 = 0;
 
 unsafe fn resolve_star(n: u32, i: &Import) -> bool {
     let d = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-    if d == 0 || d == i.module { return false; }
+    if d == 0 || d == i.module {
+        return false;
+    }
     let mut changed = false;
     let mut b = *INSIDE.add(d as usize);
     while b != 0 {
         let x = &*BINDINGS.add(b as usize);
         if x.name != K__ && is_visible(x.visibility, i.module) {
-            if bind(i.module, x.space, x.name, x.definition, smallest(i.visibility, x.visibility), n, true) { changed = true; }
+            if bind(
+                i.module,
+                x.space,
+                x.name,
+                x.definition,
+                smallest(i.visibility, x.visibility),
+                n,
+                true,
+            ) {
+                changed = true;
+            }
         }
         b = x.after;
     }
@@ -352,11 +458,17 @@ unsafe fn resolve_star(n: u32, i: &Import) -> bool {
 
 unsafe fn resolve_import(n: u32) -> bool {
     let i = &mut *IMPORTS.add(n as usize);
-    if i.is_star { return resolve_star(n, i); }
+    if i.is_star {
+        return resolve_star(n, i);
+    }
     if i.name == K__ {
-        if i.definition != 0 { return false; }
+        if i.definition != 0 {
+            return false;
+        }
         i.definition = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-        if i.definition == 0 { return false; }
+        if i.definition == 0 {
+            return false;
+        }
         i.after = *UNNAMED.add(i.module as usize);
         *UNNAMED.add(i.module as usize) = n;
         return true;
@@ -368,8 +480,12 @@ unsafe fn resolve_import(n: u32) -> bool {
         if d != 0 {
             let old = find_binding(i.module, space, i.name);
             // use a::b in a module that has its own b: the import found itself
-            let is_other = old != 0 && !(*BINDINGS.add(old as usize)).is_star && (*BINDINGS.add(old as usize)).import != n;
-            if !is_other && bind(i.module, space, i.name, d, i.visibility, n, false) { changed = true; }
+            let is_other = old != 0
+                && !(*BINDINGS.add(old as usize)).is_star
+                && (*BINDINGS.add(old as usize)).import != n;
+            if !is_other && bind(i.module, space, i.name, d, i.visibility, n, false) {
+                changed = true;
+            }
         }
         space += 1;
     }
@@ -382,9 +498,13 @@ unsafe fn resolve_imports() {
         let mut changed = false;
         let mut n = IMPORTS_DONE + 1;
         while n <= IMPORTS_COUNT {
-            if resolve_import(n) { changed = true; }
+            if resolve_import(n) {
+                changed = true;
+            }
             n += 1;
         }
-        if !changed { return; }
+        if !changed {
+            return;
+        }
     }
 }

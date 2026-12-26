@@ -24,10 +24,17 @@ fn literal_kind(text: &str) -> char {
     let bytes = text.as_bytes();
     if bytes[0].is_ascii_digit() {
         let based = text.starts_with("0x") || text.starts_with("0o") || text.starts_with("0b");
-        let digits_end = text.find(|c: char| !c.is_ascii_digit() && c != '_').unwrap_or(text.len());
+        let digits_end = text
+            .find(|c: char| !c.is_ascii_digit() && c != '_')
+            .unwrap_or(text.len());
         let rest = &text[digits_end..];
-        let exponent = rest.starts_with(['e', 'E']) && rest[1..].contains(|c: char| c.is_ascii_digit());
-        return if !based && (rest.starts_with('.') || exponent) { 'f' } else { 'i' };
+        let exponent =
+            rest.starts_with(['e', 'E']) && rest[1..].contains(|c: char| c.is_ascii_digit());
+        return if !based && (rest.starts_with('.') || exponent) {
+            'f'
+        } else {
+            'i'
+        };
     }
     match (bytes[0], bytes[1]) {
         (b'\'', _) => 'c',
@@ -44,8 +51,12 @@ fn literal_value(literal: &Literal) -> Vec<u8> {
         't' => literal.str_value().unwrap().into_bytes(),
         'u' => literal.byte_str_value().unwrap(),
         'v' => literal.cstr_value().unwrap(),
-        'c' => (literal.character_value().unwrap() as u32).to_le_bytes().to_vec(),
-        'b' => (literal.byte_character_value().unwrap() as u32).to_le_bytes().to_vec(),
+        'c' => (literal.character_value().unwrap() as u32)
+            .to_le_bytes()
+            .to_vec(),
+        'b' => (literal.byte_character_value().unwrap() as u32)
+            .to_le_bytes()
+            .to_vec(),
         'i' => {
             let (base, digits) = match text.get(..2) {
                 Some("0x") => (16, &text[2..]),
@@ -53,7 +64,9 @@ fn literal_value(literal: &Literal) -> Vec<u8> {
                 Some("0b") => (2, &text[2..]),
                 _ => (10, &text[..]),
             };
-            let end = digits.find(|c: char| !c.is_digit(base) && c != '_').unwrap_or(digits.len());
+            let end = digits
+                .find(|c: char| !c.is_digit(base) && c != '_')
+                .unwrap_or(digits.len());
             let value = u128::from_str_radix(&digits[..end].replace('_', ""), base).unwrap();
             [&value.to_le_bytes(), digits[end..].as_bytes()].concat()
         }
@@ -63,11 +76,17 @@ fn literal_value(literal: &Literal) -> Vec<u8> {
 
 fn add(kind: char, span: Span, value: Vec<u8>, to: &mut Vec<Token>) {
     let range = span.byte_range();
-    to.push(Token { kind, start: range.start, end: range.end, value });
+    to.push(Token {
+        kind,
+        start: range.start,
+        end: range.end,
+        value,
+    });
 }
 
 fn is_comment(span: Span) -> bool {
-    span.source_text().is_some_and(|text| text.starts_with("//") || text.starts_with("/*"))
+    span.source_text()
+        .is_some_and(|text| text.starts_with("//") || text.starts_with("/*"))
 }
 
 fn flatten(stream: TokenStream, to: &mut Vec<Token>) {
@@ -94,14 +113,31 @@ fn flatten(stream: TokenStream, to: &mut Vec<Token>) {
                 match quote.take() {
                     Some(start) => {
                         let end = name.span().byte_range().end;
-                        to.push(Token { kind: 'l', start, end, value: plain.into_bytes() });
+                        to.push(Token {
+                            kind: 'l',
+                            start,
+                            end,
+                            value: plain.into_bytes(),
+                        });
                     }
-                    None => add(if text.starts_with("r#") { 'r' } else { 'n' }, name.span(), plain.into_bytes(), to),
+                    None => add(
+                        if text.starts_with("r#") { 'r' } else { 'n' },
+                        name.span(),
+                        plain.into_bytes(),
+                        to,
+                    ),
                 }
             }
-            TokenTree::Punct(symbol) if symbol.as_char() == '\'' => quote = Some(symbol.span().byte_range().start),
+            TokenTree::Punct(symbol) if symbol.as_char() == '\'' => {
+                quote = Some(symbol.span().byte_range().start)
+            }
             TokenTree::Punct(symbol) => add('s', symbol.span(), Vec::new(), to),
-            TokenTree::Literal(literal) => add(literal_kind(&literal.to_string()), literal.span(), literal_value(&literal), to),
+            TokenTree::Literal(literal) => add(
+                literal_kind(&literal.to_string()),
+                literal.span(),
+                literal_value(&literal),
+                to,
+            ),
         }
     }
 }
@@ -121,7 +157,11 @@ pub fn write(input: TokenStream) -> TokenStream {
     let mut hash = 0;
     for token in &tokens {
         let (from, to) = (token.start - start, token.end - start);
-        let value: String = token.value.iter().map(|byte| format!("{byte:02X}")).collect();
+        let value: String = token
+            .value
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect();
         result += &format!("{} {from} {to} {value}\n", token.kind);
         hash = mix(mix(mix(hash, token.kind as u64), from as u64), to as u64);
         for byte in &token.value {
@@ -132,7 +172,11 @@ pub fn write(input: TokenStream) -> TokenStream {
         result = format!("{number} {hash}\n");
     }
     let path = std::env::var("RESULT").unwrap();
-    let mut file = std::fs::File::options().create(true).append(true).open(path).unwrap();
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
     file.write_all(result.as_bytes()).unwrap();
     TokenStream::new()
 }

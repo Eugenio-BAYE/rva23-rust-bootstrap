@@ -18,14 +18,27 @@ unsafe fn write_source(text: &[u8]) -> u32 {
 }
 
 unsafe fn add_source_token(kind: Kind, start: u32, value: u32) {
-    add_token(Token { kind, symbol: 0, file: 0, context: 0, start, end: (*FILES).size as u32, value });
+    add_token(Token {
+        kind,
+        symbol: 0,
+        file: 0,
+        context: 0,
+        start,
+        end: (*FILES).size as u32,
+        value,
+    });
 }
 
 // Tokens of a small text. $crate is core
 unsafe fn emit(text: &[u8]) {
     let first = TOKENS_COUNT;
     let start = write_source(text);
-    let mut lexer = Lexer { file: 0, text: file_text(0), at: start as usize, open: 0 };
+    let mut lexer = Lexer {
+        file: 0,
+        text: file_text(0),
+        at: start as usize,
+        open: 0,
+    };
     lexer.all_open();
     // So that two texts never touch
     write_source(b" ");
@@ -44,7 +57,15 @@ unsafe fn emit(text: &[u8]) {
 }
 
 unsafe fn crate_token(owner: u32) -> Token {
-    return Token { kind: Kind::Name, symbol: 0, file: 0, context: 0, start: 0, end: owner, value: K_DOLLAR_CRATE };
+    return Token {
+        kind: Kind::Name,
+        symbol: 0,
+        file: 0,
+        context: 0,
+        start: 0,
+        end: owner,
+        value: K_DOLLAR_CRATE,
+    };
 }
 
 unsafe fn emit_name(name: u32) {
@@ -65,7 +86,9 @@ unsafe fn add_number_token(n: u64, call: u32) {
         at -= 1;
         digits[at] = b'0' + (rest % 10) as u8;
         rest = rest / 10;
-        if rest == 0 { break; }
+        if rest == 0 {
+            break;
+        }
     }
     let start = write_source(&digits[at..20]);
     add_source_token(Kind::Integer, start, 0);
@@ -83,7 +106,12 @@ unsafe fn add_text_token(kind: Kind, text: &[u8]) {
             write_source(b"\\");
             write_source(&text[i..i + 1]);
         } else if c == b'\r' || c >= 0x80 && kind == Kind::ByteText {
-            let code = [b'\\', b'x', digits[(c >> 4) as usize], digits[(c & 15) as usize]];
+            let code = [
+                b'\\',
+                b'x',
+                digits[(c >> 4) as usize],
+                digits[(c & 15) as usize],
+            ];
             write_source(&code);
         } else {
             write_source(&text[i..i + 1]);
@@ -110,11 +138,17 @@ impl Parser {
     unsafe fn condition(&mut self, owner: u32) -> bool {
         let name = self.token(0).value;
         let kind = self.token(0).kind;
-        if kind != Kind::Name && kind != Kind::RawName { self.fail(b"wrong cfg"); }
+        if kind != Kind::Name && kind != Kind::RawName {
+            self.fail(b"wrong cfg");
+        }
         self.next();
         if !self.is(b'(') {
-            if name == K_TRUE || name == K_FALSE { return name == K_TRUE; }
-            if !self.accept_operator(op(b'=', 0, 0)) { return has_option(owner, name, 0); }
+            if name == K_TRUE || name == K_FALSE {
+                return name == K_TRUE;
+            }
+            if !self.accept_operator(op(b'=', 0, 0)) {
+                return has_option(owner, name, 0);
+            }
             let start = TEXTS_SIZE;
             let value = name_number(text_value(Kind::Text, token_text(self.token(0))));
             self.next();
@@ -128,8 +162,14 @@ impl Parser {
         let mut all = true;
         let mut any = false;
         while !self.is(b')') {
-            if self.condition(owner) { any = true; } else { all = false; }
-            if !self.accept(b',') { break; }
+            if self.condition(owner) {
+                any = true;
+            } else {
+                all = false;
+            }
+            if !self.accept(b',') {
+                break;
+            }
         }
         self.expect(b')');
         return match name {
@@ -158,7 +198,9 @@ impl Parser {
         } else if self.accept_operator(op(b'=', 0, 0)) {
             self.value();
         }
-        if is_group { self.expect(b')'); }
+        if is_group {
+            self.expect(b')');
+        }
         return self.close(m);
     }
 }
@@ -166,13 +208,22 @@ impl Parser {
 // unsafe(no_mangle) is no_mangle
 unsafe fn meta_place(a: u32) -> usize {
     let t = tree(a).other as usize;
-    return if token(t).kind == Kind::Name && token(t).value == K_UNSAFE && token(t + 1).kind == Kind::Open { t + 2 } else { t };
+    return if token(t).kind == Kind::Name
+        && token(t).value == K_UNSAFE
+        && token(t + 1).kind == Kind::Open
+    {
+        t + 2
+    } else {
+        t
+    };
 }
 
 unsafe fn meta_name(a: u32) -> u32 {
     let t = tree(a).other as usize;
     // rustc_diagnostic::x has no meaning here
-    if is_symbol(t + 1, b':') && is_symbol(t + 2, b':') { return 0; }
+    if is_symbol(t + 1, b':') && is_symbol(t + 2, b':') {
+        return 0;
+    }
     return token(meta_place(a)).value;
 }
 
@@ -180,7 +231,9 @@ unsafe fn meta_name(a: u32) -> u32 {
 unsafe fn find_attribute(t: u32, name: u32) -> usize {
     let mut a = tree(t).attributes;
     while a != 0 {
-        if meta_name(a) == name { return meta_place(a) + 1; }
+        if meta_name(a) == name {
+            return meta_place(a) + 1;
+        }
         a = tree(a).next;
     }
     return 0;
@@ -192,14 +245,20 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
     let mut before: u32 = 0;
     while a != 0 {
         // The brackets of $( #[$m] )* are not a name
-        while is_hidden(token(tree(a).other as usize)) { tree(a).other += 1; }
+        while is_hidden(token(tree(a).other as usize)) {
+            tree(a).other += 1;
+        }
         let open = tree(a).other as usize + 1;
         let name = meta_name(a);
         if name == K_CFG && is_open(open, b'(') {
             let mut p = new_parser(open + 1, 2021);
-            if !p.condition(owner) { return false; }
+            if !p.condition(owner) {
+                return false;
+            }
         }
-        if name == K_TEST || name == K_BENCH || name == K_TEST_CASE { return false; }
+        if name == K_TEST || name == K_BENCH || name == K_TEST_CASE {
+            return false;
+        }
         let after = tree(a).next;
         if name == K_CFG_ATTR {
             let mut p = new_parser(open + 1, 2021);
@@ -208,11 +267,23 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
             let mut first: u32 = 0;
             while is_true && p.accept(b',') && !p.is(b')') {
                 let m = p.meta();
-                if first == 0 { first = m; } else { tree(last).next = m; }
+                if first == 0 {
+                    first = m;
+                } else {
+                    tree(last).next = m;
+                }
                 last = m;
             }
-            if first == 0 { first = after; } else { tree(last).next = after; }
-            if before == 0 { tree(t).attributes = first; } else { tree(before).next = first; }
+            if first == 0 {
+                first = after;
+            } else {
+                tree(last).next = after;
+            }
+            if before == 0 {
+                tree(t).attributes = first;
+            } else {
+                tree(before).next = first;
+            }
             a = first;
             continue;
         }
@@ -226,8 +297,12 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
 
 // Like rustc: a . b is a.b
 fn needs_space(a: &Token, b: &Token) -> bool {
-    if a.symbol == b'.' && b.kind != Kind::Symbol { return false; }
-    if (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol { return false; }
+    if a.symbol == b'.' && b.kind != Kind::Symbol {
+        return false;
+    }
+    if (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol {
+        return false;
+    }
     return a.symbol != b'(' && a.symbol != b'[' && b.symbol != b')' && b.symbol != b']';
 }
 
@@ -240,8 +315,17 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
         let x = token(t);
         let is_part = x.symbol == 0 && (x.kind == Kind::Open || x.kind == Kind::Close);
         if !is_part {
-            if before != 0 && (token(before).file != x.file || token(before).end != x.start) && needs_space(token(before), x) { add_text(b' '); }
-            add_all_text(if x.kind == Kind::Name { name_text(x.value) } else { token_text(x) });
+            if before != 0
+                && (token(before).file != x.file || token(before).end != x.start)
+                && needs_space(token(before), x)
+            {
+                add_text(b' ');
+            }
+            add_all_text(if x.kind == Kind::Name {
+                name_text(x.value)
+            } else {
+                token_text(x)
+            });
             before = t;
         }
         t += 1;
@@ -252,7 +336,9 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
 // Token of the source where the first of the calls is
 unsafe fn first_call<'a>(call: u32) -> &'a Token {
     let mut t = token(call as usize);
-    while t.context != 0 { t = token((*CONTEXTS.add(t.context as usize)).call as usize); }
+    while t.context != 0 {
+        t = token((*CONTEXTS.add(t.context as usize)).call as usize);
+    }
     return t;
 }
 
@@ -265,9 +351,13 @@ unsafe fn call_fail(call: u32, message: &[u8]) {
 unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
     let path = (*FILES.add(file as usize)).path;
     let mut size = length(path);
-    while size > 0 && *path.add(size - 1) != b'/' { size -= 1; }
+    while size > 0 && *path.add(size - 1) != b'/' {
+        size -= 1;
+    }
     let start = TEXTS_SIZE;
-    if name.len() == 0 || name[0] != b'/' { add_all_text(bytes(path, size)); }
+    if name.len() == 0 || name[0] != b'/' {
+        add_all_text(bytes(path, size));
+    }
     add_all_text(name);
     add_text(0);
     return TEXTS.add(start);
@@ -285,15 +375,21 @@ unsafe fn add_literal_text(v: u32, call: u32) {
         add_literal_text(tree(v).first, call);
         return;
     }
-    if kind != Node::Literal { call_fail(call, b"concat!() needs literals"); }
+    if kind != Node::Literal {
+        call_fail(call, b"concat!() needs literals");
+    }
     let t = token(tree(v).value as usize);
     let text = token_text(t);
     match t.kind {
-        Kind::Text => { text_value(Kind::Text, text); }
+        Kind::Text => {
+            text_value(Kind::Text, text);
+        }
         Kind::Character => add_character(character_value(text, 1).value),
         Kind::Integer => {
             let n = integer_value(text);
-            if n.high != 0 { call_fail(call, b"number too large for concat!()"); }
+            if n.high != 0 {
+                call_fail(call, b"number too large for concat!()");
+            }
             add_number_token(n.low, call);
             TOKENS_COUNT -= 1;
             add_all_text(token_text(token(TOKENS_COUNT)));
@@ -303,7 +399,9 @@ unsafe fn add_literal_text(v: u32, call: u32) {
             // Without its type
             let mut i: usize = 0;
             while i < text.len() && text[i] != b'f' {
-                if text[i] != b'_' { add_text(text[i]); }
+                if text[i] != b'_' {
+                    add_text(text[i]);
+                }
                 i += 1;
             }
         }
@@ -341,14 +439,28 @@ unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
     emit_crate(owner);
     emit(b"::panic::");
     let is_new = call_edition(call) >= 2021;
-    emit(if is_panic { if is_new { b"panic_2021!" } else { b"panic_2015!" } } else { if is_new { b"unreachable_2021!" } else { b"unreachable_2015!" } });
+    emit(if is_panic {
+        if is_new {
+            b"panic_2021!"
+        } else {
+            b"panic_2015!"
+        }
+    } else {
+        if is_new {
+            b"unreachable_2021!"
+        } else {
+            b"unreachable_2015!"
+        }
+    });
 }
 
 unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
     let close = token(open).value as usize;
     let end = part_end(open + 1, K_EXPR, call_edition(call));
     let mut message = end;
-    if is_symbol(message, b',') { message += 1; }
+    if is_symbol(message, b',') {
+        message += 1;
+    }
     emit(b"if !");
     add_part_bracket(Kind::Open, K_EXPR, true);
     copy_tokens(open + 1, end);
@@ -375,7 +487,11 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
 unsafe fn emit_select(open: usize, owner: u32, call: u32) {
     let mut p = new_parser(open + 1, call_edition(call));
     while p.token(0).kind != Kind::Close {
-        let is_true = if p.accept_word(K__) { true } else { p.condition(owner) };
+        let is_true = if p.accept_word(K__) {
+            true
+        } else {
+            p.condition(owner)
+        };
         p.expect_operator(op(b'=', b'>', 0));
         let start = p.at;
         if p.is(b'{') {
@@ -409,7 +525,11 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_ASSERT => emit_assert(m.owner, open, call),
         K_CFG => {
             let mut p = new_parser(open + 1, 2021);
-            emit(if p.condition(definition(module).owner) { b"true" } else { b"false" });
+            emit(if p.condition(definition(module).owner) {
+                b"true"
+            } else {
+                b"false"
+            });
         }
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
         K_STRINGIFY => add_text_token(Kind::Text, tokens_text(open + 1, close)),
@@ -431,7 +551,9 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
                 } else {
                     add_literal_text(v, call);
                 }
-                if !p.accept(b',') { break; }
+                if !p.accept(b',') {
+                    break;
+                }
             }
             add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
         }
@@ -461,25 +583,47 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         }
         K_INCLUDE_STR | K_INCLUDE_BYTES => {
             let text = read_file(path_near(place.file, text_argument(open, module, call)));
-            add_text_token(if m.builtin == K_INCLUDE_STR { Kind::Text } else { Kind::ByteText }, text);
+            add_text_token(
+                if m.builtin == K_INCLUDE_STR {
+                    Kind::Text
+                } else {
+                    Kind::ByteText
+                },
+                text,
+            );
         }
         K_ENV | K_OPTION_ENV => {
-            let s = find_setting(Subject::Env, definition(module).owner, name_number(text_argument(open, module, call)));
+            let s = find_setting(
+                Subject::Env,
+                definition(module).owner,
+                name_number(text_argument(open, module, call)),
+            );
             let is_option = m.builtin == K_OPTION_ENV;
             if is_option {
                 emit_crate(m.owner);
-                emit(if s == 0 { b"::option::Option::None::<&'static str>" } else { b"::option::Option::Some" });
+                emit(if s == 0 {
+                    b"::option::Option::None::<&'static str>"
+                } else {
+                    b"::option::Option::Some"
+                });
             }
-            if s == 0 && !is_option { call_fail(call, b"unknown name in env!()"); }
+            if s == 0 && !is_option {
+                call_fail(call, b"unknown name in env!()");
+            }
             if s != 0 {
-                if is_option { emit(b"("); }
+                if is_option {
+                    emit(b"(");
+                }
                 add_text_token(Kind::Text, name_text((*SETTINGS.add(s - 1)).value));
-                if is_option { emit(b")"); }
+                if is_option {
+                    emit(b")");
+                }
             }
         }
         K_COMPILE_ERROR => call_fail(call, text_argument(open, module, call)),
-        K_LOG_SYNTAX | K_TRACE_MACROS => { }
-        K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM | K_NAKED_ASM | K_PATTERN_TYPE => return false,
+        K_LOG_SYNTAX | K_TRACE_MACROS => {}
+        K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM
+        | K_NAKED_ASM | K_PATTERN_TYPE => return false,
         _ => {
             write(2, name_text(m.builtin));
             call_fail(call, b"this macro is not possible for now");

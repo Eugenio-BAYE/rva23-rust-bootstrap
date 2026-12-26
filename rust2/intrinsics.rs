@@ -25,51 +25,110 @@ unsafe fn operation_of(name: &[u8]) -> Op {
     let mut i: usize = 0;
     while name[i] != b'_' {
         i += 1;
-        if i == name.len() { return NO_OPERATION; }
+        if i == name.len() {
+            return NO_OPERATION;
+        }
     }
     let first = &name[..i];
-    if !same_text(first, b"unchecked") && !same_text(first, b"wrapping") && !same_text(first, b"exact") { return NO_OPERATION; }
+    if !same_text(first, b"unchecked")
+        && !same_text(first, b"wrapping")
+        && !same_text(first, b"exact")
+    {
+        return NO_OPERATION;
+    }
     let last = &name[i + 1..];
-    if same_text(last, b"add") { return Op::Add; }
-    if same_text(last, b"sub") { return Op::Sub; }
-    if same_text(last, b"mul") { return Op::Mul; }
-    if same_text(last, b"div") { return Op::Div; }
-    if same_text(last, b"rem") { return Op::Rem; }
-    if same_text(last, b"shl") { return Op::ShiftLeft; }
-    if same_text(last, b"shr") { return Op::ShiftRight; }
+    if same_text(last, b"add") {
+        return Op::Add;
+    }
+    if same_text(last, b"sub") {
+        return Op::Sub;
+    }
+    if same_text(last, b"mul") {
+        return Op::Mul;
+    }
+    if same_text(last, b"div") {
+        return Op::Div;
+    }
+    if same_text(last, b"rem") {
+        return Op::Rem;
+    }
+    if same_text(last, b"shl") {
+        return Op::ShiftLeft;
+    }
+    if same_text(last, b"shr") {
+        return Op::ShiftRight;
+    }
     return NO_OPERATION;
 }
 
 const NO_ROUNDING: u32 = 5;
 
 unsafe fn rounding_of(name: &[u8]) -> u32 {
-    if starts_with(name, b"floorf") { return TO_FLOOR; }
-    if starts_with(name, b"ceilf") { return TO_CEILING; }
-    if starts_with(name, b"truncf") { return TO_ZERO; }
-    if starts_with(name, b"round_ties_even_f") { return TO_EVEN; }
-    if starts_with(name, b"roundf") { return TO_NEAREST; }
+    if starts_with(name, b"floorf") {
+        return TO_FLOOR;
+    }
+    if starts_with(name, b"ceilf") {
+        return TO_CEILING;
+    }
+    if starts_with(name, b"truncf") {
+        return TO_ZERO;
+    }
+    if starts_with(name, b"round_ties_even_f") {
+        return TO_EVEN;
+    }
+    if starts_with(name, b"roundf") {
+        return TO_NEAREST;
+    }
     return NO_ROUNDING;
 }
 
 unsafe fn unary_of(name: &[u8]) -> Op {
-    if same_text(name, b"ctpop") { return Op::CountOnes; }
-    if starts_with(name, b"ctlz") { return Op::LeadingZeros; }
-    if starts_with(name, b"cttz") { return Op::TrailingZeros; }
-    if same_text(name, b"bswap") { return Op::SwapBytes; }
-    if same_text(name, b"bitreverse") { return Op::ReverseBits; }
+    if same_text(name, b"ctpop") {
+        return Op::CountOnes;
+    }
+    if starts_with(name, b"ctlz") {
+        return Op::LeadingZeros;
+    }
+    if starts_with(name, b"cttz") {
+        return Op::TrailingZeros;
+    }
+    if same_text(name, b"bswap") {
+        return Op::SwapBytes;
+    }
+    if same_text(name, b"bitreverse") {
+        return Op::ReverseBits;
+    }
     return NO_OPERATION;
 }
 
 unsafe fn atomic_of(name: &[u8]) -> u8 {
-    if same_text(name, b"xchg") { return SWAP; }
-    if same_text(name, b"xadd") { return FETCH_ADD; }
-    if same_text(name, b"and") { return FETCH_AND; }
-    if same_text(name, b"or") { return FETCH_OR; }
-    if same_text(name, b"xor") { return FETCH_XOR; }
-    if same_text(name, b"max") { return FETCH_MAX; }
-    if same_text(name, b"min") { return FETCH_MIN; }
-    if same_text(name, b"umax") { return FETCH_UMAX; }
-    if same_text(name, b"umin") { return FETCH_UMIN; }
+    if same_text(name, b"xchg") {
+        return SWAP;
+    }
+    if same_text(name, b"xadd") {
+        return FETCH_ADD;
+    }
+    if same_text(name, b"and") {
+        return FETCH_AND;
+    }
+    if same_text(name, b"or") {
+        return FETCH_OR;
+    }
+    if same_text(name, b"xor") {
+        return FETCH_XOR;
+    }
+    if same_text(name, b"max") {
+        return FETCH_MAX;
+    }
+    if same_text(name, b"min") {
+        return FETCH_MIN;
+    }
+    if same_text(name, b"umax") {
+        return FETCH_UMAX;
+    }
+    if same_text(name, b"umin") {
+        return FETCH_UMIN;
+    }
     return FETCH_NAND;
 }
 
@@ -111,7 +170,11 @@ impl Builder {
             return;
         }
         if x.is == Is::Slice || is_primitive(kind, K_STR) {
-            let one = if x.is == Is::Slice { layout(part(kind, 0)).size } else { 1 };
+            let one = if x.is == Is::Slice {
+                layout(part(kind, 0)).size
+            } else {
+                1
+            };
             self.with_number(Op::Mul, 0, size, extra, one);
             return;
         }
@@ -140,7 +203,9 @@ impl Builder {
         let mut i: u32 = 0;
         while i + 1 < count {
             let one = field_offset(kind, 0, i) + layout(field_kind(kind, 0, i)).size;
-            if one > end { end = one; }
+            if one > end {
+                end = one;
+            }
             i += 1;
         }
         return end;
@@ -175,7 +240,11 @@ impl Builder {
         let x = if count > 0 { ARGUMENTS[start] } else { 0 };
         let y = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
         let z = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
-        let t = if type_(arguments).count > 0 { part(arguments, 0) } else { UNIT };
+        let t = if type_(arguments).count > 0 {
+            part(arguments, 0)
+        } else {
+            UNIT
+        };
         if same_text(name, b"const_eval_select") {
             self.select_code(start, to, result);
             return;
@@ -222,7 +291,12 @@ impl Builder {
             self.emit(Op::MulAdd, size, WITH_FLOAT, to, all, 0);
             return;
         }
-        if self.memory_intrinsic(name, t, x, y, z, to, result) || self.type_intrinsic(name, t, x, y, to, result) || self.number_intrinsic(name, t, x, y, to, result) { return; }
+        if self.memory_intrinsic(name, t, x, y, z, to, result)
+            || self.type_intrinsic(name, t, x, y, to, result)
+            || self.number_intrinsic(name, t, x, y, to, result)
+        {
+            return;
+        }
         if tree(child(f, 5)).kind == Node::Block {
             // The arguments are still there
             ARGUMENTS_COUNT = start + count * 2;
@@ -275,7 +349,14 @@ impl Builder {
             self.copy(both + size as u32, z, size);
             let old = to + field_offset(result, 0, 0) as u32;
             self.emit(Op::CompareExchange, size, 0, old, x, both);
-            self.emit(Op::Equal, size, 0, to + field_offset(result, 0, 1) as u32, old, both);
+            self.emit(
+                Op::Equal,
+                size,
+                0,
+                to + field_offset(result, 0, 1) as u32,
+                old,
+                both,
+            );
         } else if same_text(name, b"xsub") {
             let value = self.space(size, size);
             self.emit(Op::Negate, size, 0, value, y, 0);
@@ -287,13 +368,29 @@ impl Builder {
 
     // Each of the next functions says if it knows the name
 
-    unsafe fn memory_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, z: u32, to: u32, result: u32) -> bool {
-        if same_text(name, b"read_via_copy") || same_text(name, b"volatile_load") || same_text(name, b"unaligned_volatile_load") {
+    unsafe fn memory_intrinsic(
+        &mut self,
+        name: &[u8],
+        t: u32,
+        x: u32,
+        y: u32,
+        z: u32,
+        to: u32,
+        result: u32,
+    ) -> bool {
+        if same_text(name, b"read_via_copy")
+            || same_text(name, b"volatile_load")
+            || same_text(name, b"unaligned_volatile_load")
+        {
             let p = new_place(true, x, t);
             self.load(&p, to);
             return true;
         }
-        if same_text(name, b"write_via_move") || same_text(name, b"volatile_store") || same_text(name, b"unaligned_volatile_store") || same_text(name, b"nontemporal_store") {
+        if same_text(name, b"write_via_move")
+            || same_text(name, b"volatile_store")
+            || same_text(name, b"unaligned_volatile_store")
+            || same_text(name, b"nontemporal_store")
+        {
             let p = new_place(true, x, t);
             self.store(&p, y);
             return true;
@@ -304,7 +401,9 @@ impl Builder {
             self.emit(Op::CopyMemory, 0, 0, y, x, bytes);
             return true;
         }
-        if same_text(name, b"volatile_copy_memory") || same_text(name, b"volatile_copy_nonoverlapping_memory") {
+        if same_text(name, b"volatile_copy_memory")
+            || same_text(name, b"volatile_copy_nonoverlapping_memory")
+        {
             let bytes = self.space(8, 8);
             self.with_number(Op::Mul, 0, bytes, z, layout(t).size);
             self.emit(Op::CopyMemory, 0, 0, x, y, bytes);
@@ -336,7 +435,11 @@ impl Builder {
             return true;
         }
         if same_text(name, b"offset") || same_text(name, b"arith_offset") {
-            let one = if same_text(name, b"offset") { part(t, 0) } else { t };
+            let one = if same_text(name, b"offset") {
+                part(t, 0)
+            } else {
+                t
+            };
             let bytes = self.space(8, 8);
             self.with_number(Op::Mul, 0, bytes, y, layout(one).size);
             self.emit(Op::Add, 8, 0, to, x, bytes);
@@ -359,16 +462,27 @@ impl Builder {
         }
         if same_text(name, b"aggregate_raw_ptr") {
             self.copy(to, x, 8);
-            if extra_of(part(result, 0)) != THIN { self.copy(to + 8, y, 8); }
+            if extra_of(part(result, 0)) != THIN {
+                self.copy(to + 8, y, 8);
+            }
             return true;
         }
         if same_text(name, b"ptr_metadata") {
-            if extra_of(t) != THIN { self.copy(to, x + 8, 8); }
+            if extra_of(t) != THIN {
+                self.copy(to, x + 8, 8);
+            }
             return true;
         }
-        if same_text(name, b"transmute") || same_text(name, b"transmute_unchecked") || same_text(name, b"black_box") {
+        if same_text(name, b"transmute")
+            || same_text(name, b"transmute_unchecked")
+            || same_text(name, b"black_box")
+        {
             let size = layout(result).size;
-            if layout(t).size != size { self.stop_here(b"transmute with two sizes"); } else { self.copy(to, x, size); }
+            if layout(t).size != size {
+                self.stop_here(b"transmute with two sizes");
+            } else {
+                self.copy(to, x, size);
+            }
             return true;
         }
         if same_text(name, b"write_box_via_move") {
@@ -379,22 +493,51 @@ impl Builder {
             return true;
         }
         if same_text(name, b"drop_glue") {
-            let p = Slot { is_address: true, at: x, offset: 0, extra: x + 8, kind: t, path: 0, is_virtual: false };
+            let p = Slot {
+                is_address: true,
+                at: x,
+                offset: 0,
+                extra: x + 8,
+                kind: t,
+                path: 0,
+                is_virtual: false,
+            };
             self.drop_place(&p);
             return true;
         }
-        if same_text(name, b"forget") || same_text(name, b"assert_inhabited") || same_text(name, b"assert_zero_valid") || same_text(name, b"assert_mem_uninitialized_valid") { return true; }
-        if same_text(name, b"abort") || same_text(name, b"unreachable") || same_text(name, b"breakpoint") {
+        if same_text(name, b"forget")
+            || same_text(name, b"assert_inhabited")
+            || same_text(name, b"assert_zero_valid")
+            || same_text(name, b"assert_mem_uninitialized_valid")
+        {
+            return true;
+        }
+        if same_text(name, b"abort")
+            || same_text(name, b"unreachable")
+            || same_text(name, b"breakpoint")
+        {
             self.stop_here(name);
             return true;
         }
         return false;
     }
 
-    unsafe fn type_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, to: u32, result: u32) -> bool {
+    unsafe fn type_intrinsic(
+        &mut self,
+        name: &[u8],
+        t: u32,
+        x: u32,
+        y: u32,
+        to: u32,
+        result: u32,
+    ) -> bool {
         if same_text(name, b"size_of") || same_text(name, b"align_of") {
             let l = layout(t);
-            let n = if same_text(name, b"size_of") { l.size } else { l.align };
+            let n = if same_text(name, b"size_of") {
+                l.size
+            } else {
+                l.align
+            };
             self.number(to, n, 8);
             return true;
         }
@@ -409,7 +552,15 @@ impl Builder {
             return true;
         }
         if same_text(name, b"vtable_size") || same_text(name, b"vtable_align") {
-            self.table_word(x, if same_text(name, b"vtable_size") { TABLE_SIZE_WORD } else { TABLE_ALIGN_WORD }, to);
+            self.table_word(
+                x,
+                if same_text(name, b"vtable_size") {
+                    TABLE_SIZE_WORD
+                } else {
+                    TABLE_ALIGN_WORD
+                },
+                to,
+            );
             return true;
         }
         if same_text(name, b"needs_drop") {
@@ -439,7 +590,9 @@ impl Builder {
         }
         if same_text(name, b"type_name") {
             let start = OUTPUT_SIZE;
-            if start + 0x1000 > OUTPUT.len() { flush(); }
+            if start + 0x1000 > OUTPUT.len() {
+                flush();
+            }
             let first = OUTPUT_SIZE;
             put_type(t);
             let text = &OUTPUT[first..OUTPUT_SIZE];
@@ -449,19 +602,63 @@ impl Builder {
             return true;
         }
         if same_text(name, b"caller_location") {
-            if self.own_site == NO_PLACE { self.memory_address(to, call_location(if self.site == 0 { self.item } else { self.site })); } else { self.copy(to, self.own_site, 8); }
+            if self.own_site == NO_PLACE {
+                self.memory_address(
+                    to,
+                    call_location(if self.site == 0 { self.item } else { self.site }),
+                );
+            } else {
+                self.copy(to, self.own_site, 8);
+            }
             return true;
         }
         return false;
     }
 
-    unsafe fn number_intrinsic(&mut self, name: &[u8], t: u32, x: u32, y: u32, to: u32, result: u32) -> bool {
+    unsafe fn number_intrinsic(
+        &mut self,
+        name: &[u8],
+        t: u32,
+        x: u32,
+        y: u32,
+        to: u32,
+        result: u32,
+    ) -> bool {
         let is_add = starts_with(name, b"add_") || same_text(name, b"saturating_add");
-        if same_text(name, b"add_with_overflow") || same_text(name, b"sub_with_overflow") || same_text(name, b"mul_with_overflow") {
+        if same_text(name, b"add_with_overflow")
+            || same_text(name, b"sub_with_overflow")
+            || same_text(name, b"mul_with_overflow")
+        {
             let is_sub = starts_with(name, b"sub_");
             let size = layout(t).size;
-            self.emit(if is_add { Op::Add } else if is_sub { Op::Sub } else { Op::Mul }, size, flag_of(t), to + field_offset(result, 0, 0) as u32, x, y);
-            self.emit(if is_add { Op::AddOverflow } else if is_sub { Op::SubOverflow } else { Op::MulOverflow }, size, flag_of(t), to + field_offset(result, 0, 1) as u32, x, y);
+            self.emit(
+                if is_add {
+                    Op::Add
+                } else if is_sub {
+                    Op::Sub
+                } else {
+                    Op::Mul
+                },
+                size,
+                flag_of(t),
+                to + field_offset(result, 0, 0) as u32,
+                x,
+                y,
+            );
+            self.emit(
+                if is_add {
+                    Op::AddOverflow
+                } else if is_sub {
+                    Op::SubOverflow
+                } else {
+                    Op::MulOverflow
+                },
+                size,
+                flag_of(t),
+                to + field_offset(result, 0, 1) as u32,
+                x,
+                y,
+            );
             return true;
         }
         if starts_with(name, b"saturating_") {
@@ -470,11 +667,26 @@ impl Builder {
             let is_over = self.space(1, 1);
             let end = self.new_label();
             self.emit(if is_add { Op::Add } else { Op::Sub }, size, flag, to, x, y);
-            self.emit(if is_add { Op::AddOverflow } else { Op::SubOverflow }, size, flag, is_over, x, y);
+            self.emit(
+                if is_add {
+                    Op::AddOverflow
+                } else {
+                    Op::SubOverflow
+                },
+                size,
+                flag,
+                is_over,
+                x,
+                y,
+            );
             self.jump_if_zero(is_over, end);
-            if flag == WITH_SIGN { self.limit(to, x, size); } else {
+            if flag == WITH_SIGN {
+                self.limit(to, x, size);
+            } else {
                 self.number(to, 0, size);
-                if is_add { self.emit(Op::Not, size, 0, to, to, 0); }
+                if is_add {
+                    self.emit(Op::Not, size, 0, to, to, 0);
+                }
             }
             self.label(end);
             return true;
@@ -497,17 +709,39 @@ impl Builder {
             return true;
         }
         let mut code = NO_OPERATION;
-        if starts_with(name, b"fadd_") { code = Op::Add; }
-        if starts_with(name, b"fsub_") { code = Op::Sub; }
-        if starts_with(name, b"fmul_") { code = Op::Mul; }
-        if starts_with(name, b"fdiv_") { code = Op::Div; }
-        if starts_with(name, b"frem_") { code = Op::Rem; }
+        if starts_with(name, b"fadd_") {
+            code = Op::Add;
+        }
+        if starts_with(name, b"fsub_") {
+            code = Op::Sub;
+        }
+        if starts_with(name, b"fmul_") {
+            code = Op::Mul;
+        }
+        if starts_with(name, b"fdiv_") {
+            code = Op::Div;
+        }
+        if starts_with(name, b"frem_") {
+            code = Op::Rem;
+        }
         if code != NO_OPERATION {
             self.emit(code, layout(t).size, WITH_FLOAT, to, x, y);
             return true;
         }
         if same_text(name, b"float_to_int_unchecked") {
-            self.emit(Op::Convert, layout(t).size, WITH_FLOAT, to, x, layout(result).size as u32 | if flag_of(result) == WITH_SIGN { TO_SIGNED } else { 0 });
+            self.emit(
+                Op::Convert,
+                layout(t).size,
+                WITH_FLOAT,
+                to,
+                x,
+                layout(result).size as u32
+                    | if flag_of(result) == WITH_SIGN {
+                        TO_SIGNED
+                    } else {
+                        0
+                    },
+            );
             return true;
         }
         return false;

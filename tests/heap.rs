@@ -20,7 +20,7 @@ unsafe impl core::alloc::GlobalAlloc for Heap {
             start as *mut u8
         }
     }
-    unsafe fn dealloc(&self, _p: *mut u8, _l: core::alloc::Layout) { }
+    unsafe fn dealloc(&self, _p: *mut u8, _l: core::alloc::Layout) {}
 }
 
 #[global_allocator]

@@ -26,7 +26,9 @@ unsafe fn put(text: *mut u8) {
 }
 
 unsafe fn put_number(n: u64) {
-    if n > 9 { put_number(n / 10); }
+    if n > 9 {
+        put_number(n / 10);
+    }
     *OUTPUT.add(SIZE) = b'0' + (n % 10) as u8;
     SIZE = SIZE + 1;
 }
@@ -63,10 +65,18 @@ struct Type {
     fields: [u64; 6],
 }
 
-static mut TYPES: [Type; 20] = [Type { count: 0, is_array: false, is_enum: false, leaves: 1, fields: [0; 6] }; 20];
+static mut TYPES: [Type; 20] = [Type {
+    count: 0,
+    is_array: false,
+    is_enum: false,
+    leaves: 1,
+    fields: [0; 6],
+}; 20];
 
 unsafe fn random_type() -> u64 {
-    if random(4) == 0 && LAST_TYPE > 11 { return 11 + random(LAST_TYPE - 11); }
+    if random(4) == 0 && LAST_TYPE > 11 {
+        return 11 + random(LAST_TYPE - 11);
+    }
     return random(11);
 }
 
@@ -84,8 +94,12 @@ unsafe fn add_type() {
     TYPES[t].count = 1 + random(5);
     while i < TYPES[t].count {
         let mut field = random_type();
-        if TYPES[t].is_array && i > 0 { field = TYPES[t].fields[0]; }
-        if leaves + TYPES[field as usize].leaves > 30 { field = random(11); }
+        if TYPES[t].is_array && i > 0 {
+            field = TYPES[t].fields[0];
+        }
+        if leaves + TYPES[field as usize].leaves > 30 {
+            field = random(11);
+        }
         if TYPES[t].is_array && i > 0 && field != TYPES[t].fields[0] {
             TYPES[t].count = i;
             break;
@@ -112,7 +126,11 @@ unsafe fn put_type(t: u64) {
         put_number(t);
         return;
     }
-    put_one(b"u64  i64  u8   usizebool u16  u32  i8   i16  i32  isize".as_ptr() as *mut u8, 5, t);
+    put_one(
+        b"u64  i64  u8   usizebool u16  u32  i8   i16  i32  isize".as_ptr() as *mut u8,
+        5,
+        t,
+    );
 }
 
 unsafe fn is_signed(t: u64) -> bool {
@@ -120,9 +138,15 @@ unsafe fn is_signed(t: u64) -> bool {
 }
 
 unsafe fn bits(t: u64) -> u64 {
-    if t == 2 || t == 7 { return 8; }
-    if t == 5 || t == 8 { return 16; }
-    if t == 6 || t == 9 { return 32; }
+    if t == 2 || t == 7 {
+        return 8;
+    }
+    if t == 5 || t == 8 {
+        return 16;
+    }
+    if t == 6 || t == 9 {
+        return 32;
+    }
     return 64;
 }
 
@@ -155,8 +179,12 @@ unsafe fn find_variable(t: u64) -> usize {
     while tries < 8 && VARIABLES > 0 {
         let i: usize = random(VARIABLES as u64) as usize;
         let mut last: usize = VARIABLES - 1;
-        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) { last = last - 1; }
-        if last == i && (t == 99 || *VARIABLE_TYPE.add(i) == t) { return i + 1; }
+        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) {
+            last = last - 1;
+        }
+        if last == i && (t == 99 || *VARIABLE_TYPE.add(i) == t) {
+            return i + 1;
+        }
         tries = tries + 1;
     }
     return 0;
@@ -171,11 +199,23 @@ unsafe fn put_variant(t: u64, i: u64) {
 // The pattern of a variant, with a variable for its field
 unsafe fn put_variant_pattern(t: u64, i: u64, name: u64, mutable: bool) {
     put_variant(t, i);
-    if i % 3 == 0 { return; }
-    if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); } else { put(b" { x: \0".as_ptr() as *mut u8); }
-    if mutable { put(b"mut \0".as_ptr() as *mut u8); }
+    if i % 3 == 0 {
+        return;
+    }
+    if i % 3 == 1 {
+        put(b"(\0".as_ptr() as *mut u8);
+    } else {
+        put(b" { x: \0".as_ptr() as *mut u8);
+    }
+    if mutable {
+        put(b"mut \0".as_ptr() as *mut u8);
+    }
     put_variable(name);
-    if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
+    if i % 3 == 1 {
+        put(b")\0".as_ptr() as *mut u8);
+    } else {
+        put(b" }\0".as_ptr() as *mut u8);
+    }
 }
 
 // Write a value of a large type, only with numbers for a static
@@ -186,8 +226,14 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
         i = random(TYPES[t as usize].count);
         let field = TYPES[t as usize].fields[i as usize];
         put_variant(t, i);
-        if i % 3 == 0 { return; }
-        if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); } else { put(b" { x: \0".as_ptr() as *mut u8); }
+        if i % 3 == 0 {
+            return;
+        }
+        if i % 3 == 1 {
+            put(b"(\0".as_ptr() as *mut u8);
+        } else {
+            put(b" { x: \0".as_ptr() as *mut u8);
+        }
         if !is_static {
             expression(field, depth, 0);
         } else if is_large(field) {
@@ -195,7 +241,11 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
         } else {
             put_literal(field);
         }
-        if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
+        if i % 3 == 1 {
+            put(b")\0".as_ptr() as *mut u8);
+        } else {
+            put(b" }\0".as_ptr() as *mut u8);
+        }
         return;
     }
     if !array && !is_static && random(2) == 0 {
@@ -227,7 +277,9 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
         } else if is_large(field) {
             put_large(field, 0, true);
         } else {
-            if is_signed(field) && random(2) == 0 { put(b"-\0".as_ptr() as *mut u8); }
+            if is_signed(field) && random(2) == 0 {
+                put(b"-\0".as_ptr() as *mut u8);
+            }
             put_literal(field);
         }
         if array && i == 0 && random(3) == 0 {
@@ -235,10 +287,16 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
             put_number(TYPES[t as usize].count);
             break;
         }
-        if i + 1 < TYPES[t as usize].count || random(4) == 0 { put(b", \0".as_ptr() as *mut u8); }
+        if i + 1 < TYPES[t as usize].count || random(4) == 0 {
+            put(b", \0".as_ptr() as *mut u8);
+        }
         i += 1;
     }
-    if array { put(b"]\0".as_ptr() as *mut u8); } else { put(b" }\0".as_ptr() as *mut u8); }
+    if array {
+        put(b"]\0".as_ptr() as *mut u8);
+    } else {
+        put(b" }\0".as_ptr() as *mut u8);
+    }
 }
 
 // Write the place of a number in a large variable or static, and return its
@@ -246,10 +304,14 @@ unsafe fn put_large(t: u64, depth: u64, is_static: bool) {
 unsafe fn put_part(most: u64, read: bool) -> u64 {
     let mut depth = most;
     let mut t = 11 + random(LAST_TYPE - 11);
-    if !read && TYPES[t as usize].is_enum { t = 11; }
+    if !read && TYPES[t as usize].is_enum {
+        t = 11;
+    }
     let v = find_variable(t);
     let form = random(8);
-    if form == 0 { put(b"(*(&raw mut \0".as_ptr() as *mut u8); }
+    if form == 0 {
+        put(b"(*(&raw mut \0".as_ptr() as *mut u8);
+    }
     if form == 1 && TYPES[t as usize].is_array {
         put(b"part\0".as_ptr() as *mut u8);
         put_number(t);
@@ -274,16 +336,28 @@ unsafe fn put_part(most: u64, read: bool) -> u64 {
     } else {
         put_variable(*VARIABLE_NAME.add(v - 1));
     }
-    if form == 1 && TYPES[t as usize].is_array && random(2) == 0 { put(b"[..]\0".as_ptr() as *mut u8); }
-    if form == 0 { put(b"))\0".as_ptr() as *mut u8); }
-    if form == 1 || form == 2 { put(b")\0".as_ptr() as *mut u8); }
+    if form == 1 && TYPES[t as usize].is_array && random(2) == 0 {
+        put(b"[..]\0".as_ptr() as *mut u8);
+    }
+    if form == 0 {
+        put(b"))\0".as_ptr() as *mut u8);
+    }
+    if form == 1 || form == 2 {
+        put(b")\0".as_ptr() as *mut u8);
+    }
     while is_large(t) && (read || !TYPES[t as usize].is_enum) {
         let i = random(TYPES[t as usize].count);
         if !TYPES[t as usize].is_array {
             let getter = read && (random(3) == 0 || TYPES[t as usize].is_enum);
-            if getter { put(b".get\0".as_ptr() as *mut u8); } else { put(b".f\0".as_ptr() as *mut u8); }
+            if getter {
+                put(b".get\0".as_ptr() as *mut u8);
+            } else {
+                put(b".f\0".as_ptr() as *mut u8);
+            }
             put_number(i);
-            if getter { put(b"()\0".as_ptr() as *mut u8); }
+            if getter {
+                put(b"()\0".as_ptr() as *mut u8);
+            }
         } else if depth == 0 || random(2) == 0 {
             put(b"[\0".as_ptr() as *mut u8);
             put_number(i);
@@ -328,7 +402,11 @@ unsafe fn put_literal(t: u64) {
     if t == 4 {
         put_one(b"false true  ".as_ptr() as *mut u8, 6, random(2));
     } else if t == 2 && form == 0 {
-        put_one(b"b'x' b'\\n'b'\\''b'\\\\'b'\"' b',' b'\\0'".as_ptr() as *mut u8, 5, random(7));
+        put_one(
+            b"b'x' b'\\n'b'\\''b'\\\\'b'\"' b',' b'\\0'".as_ptr() as *mut u8,
+            5,
+            random(7),
+        );
     } else {
         put_digits(t, form);
     }
@@ -336,7 +414,9 @@ unsafe fn put_literal(t: u64) {
 
 unsafe fn put_digits(t: u64, form: u64) {
     let mut size = bits(t);
-    if is_signed(t) { size -= 1; }
+    if is_signed(t) {
+        size -= 1;
+    }
     let max: u64 = !0 >> 64 - size;
     if form == 0 {
         put_number(random(100));
@@ -352,8 +432,12 @@ unsafe fn put_digits(t: u64, form: u64) {
 // A number without its type, sometimes with ! or -
 unsafe fn put_free_literal(t: u64) {
     let form: u64 = random(6);
-    if form == 0 { put(b"!\0".as_ptr() as *mut u8); }
-    if form == 1 && is_signed(t) { put(b"-\0".as_ptr() as *mut u8); }
+    if form == 0 {
+        put(b"!\0".as_ptr() as *mut u8);
+    }
+    if form == 1 && is_signed(t) {
+        put(b"-\0".as_ptr() as *mut u8);
+    }
     put_literal(t);
 }
 
@@ -375,7 +459,11 @@ unsafe fn put_static(t: u64) {
         put_number(t);
         return;
     }
-    put_one(b"SU64  SI64  SU8   SUSIZESBOOL SU16  SU32  SI8   SI16  SI32  SISIZE".as_ptr() as *mut u8, 6, t);
+    put_one(
+        b"SU64  SI64  SU8   SUSIZESBOOL SU16  SU32  SI8   SI16  SI32  SISIZE".as_ptr() as *mut u8,
+        6,
+        t,
+    );
 }
 
 // Call a method that changes a static. Not possible if the type is not a struct
@@ -383,9 +471,13 @@ unsafe fn put_set(t: u64, depth: u64) -> bool {
     let owner = 11 + random(LAST_TYPE - 11);
     let i = random(TYPES[owner as usize].count);
     let field = TYPES[owner as usize].fields[i as usize];
-    if TYPES[owner as usize].is_array || is_large(field) { return false; }
+    if TYPES[owner as usize].is_array || is_large(field) {
+        return false;
+    }
     put(b"(\0".as_ptr() as *mut u8);
-    if random(2) == 0 { put_static(owner); } else {
+    if random(2) == 0 {
+        put_static(owner);
+    } else {
         put(b"r\0".as_ptr() as *mut u8);
         put_number(owner);
     }
@@ -394,7 +486,9 @@ unsafe fn put_set(t: u64, depth: u64) -> bool {
     put(b"(\0".as_ptr() as *mut u8);
     expression(field, depth, 0);
     put(b")\0".as_ptr() as *mut u8);
-    if field == 4 { put(b" as u8\0".as_ptr() as *mut u8); }
+    if field == 4 {
+        put(b" as u8\0".as_ptr() as *mut u8);
+    }
     put(b" as \0".as_ptr() as *mut u8);
     put_type(t);
     put(b")\0".as_ptr() as *mut u8);
@@ -406,9 +500,13 @@ unsafe fn put_range(length: u64) -> u64 {
     let start = random(length);
     let end = start + 1 + random(length - start);
     put(b"[\0".as_ptr() as *mut u8);
-    if start > 0 || random(2) == 0 { put_number(start); }
+    if start > 0 || random(2) == 0 {
+        put_number(start);
+    }
     put(b"..\0".as_ptr() as *mut u8);
-    if end < length || random(2) == 0 { put_number(end); }
+    if end < length || random(2) == 0 {
+        put_number(end);
+    }
     put(b"]\0".as_ptr() as *mut u8);
     return end - start;
 }
@@ -419,7 +517,9 @@ unsafe fn put_item(t: u64, depth: u64) -> bool {
     let item = TYPES[array as usize].fields[0];
     let form = random(4);
     let mut borrowed = false;
-    if !TYPES[array as usize].is_array || is_large(item) || t == 4 { return false; }
+    if !TYPES[array as usize].is_array || is_large(item) || t == 4 {
+        return false;
+    }
     put(b"(item\0".as_ptr() as *mut u8);
     put_number(array);
     put(b"(&\0".as_ptr() as *mut u8);
@@ -428,8 +528,14 @@ unsafe fn put_item(t: u64, depth: u64) -> bool {
     } else {
         let v = find_variable(array);
         borrowed = v != 0;
-        if form == 1 { put(b"(&\0".as_ptr() as *mut u8); }
-        if v == 0 { put_static(array); } else { put_variable(*VARIABLE_NAME.add(v - 1)); }
+        if form == 1 {
+            put(b"(&\0".as_ptr() as *mut u8);
+        }
+        if v == 0 {
+            put_static(array);
+        } else {
+            put_variable(*VARIABLE_NAME.add(v - 1));
+        }
         let size = put_range(TYPES[array as usize].count);
         if form == 1 {
             put(b")\0".as_ptr() as *mut u8);
@@ -438,9 +544,15 @@ unsafe fn put_item(t: u64, depth: u64) -> bool {
     }
     put(b", \0".as_ptr() as *mut u8);
     // A variable cannot be changed while the slice is used
-    if borrowed { put_number(random(50)); } else { expression(3, depth, 0); }
+    if borrowed {
+        put_number(random(50));
+    } else {
+        expression(3, depth, 0);
+    }
     put(b")\0".as_ptr() as *mut u8);
-    if item == 4 { put(b" as u8\0".as_ptr() as *mut u8); }
+    if item == 4 {
+        put(b" as u8\0".as_ptr() as *mut u8);
+    }
     put(b" as \0".as_ptr() as *mut u8);
     put_type(t);
     put(b")\0".as_ptr() as *mut u8);
@@ -463,7 +575,11 @@ unsafe fn put_case(t: u64, depth: u64, last: bool) {
         if IN_LOOP && random(2) == 0 {
             put(b"if \0".as_ptr() as *mut u8);
             expression(4, depth, 0);
-            if random(2) == 0 { put(b" { break; } \0".as_ptr() as *mut u8); } else { put(b" { continue } \0".as_ptr() as *mut u8); }
+            if random(2) == 0 {
+                put(b" { break; } \0".as_ptr() as *mut u8);
+            } else {
+                put(b" { continue } \0".as_ptr() as *mut u8);
+            }
         }
         put(b"let mut \0".as_ptr() as *mut u8);
         put_variable(name);
@@ -491,7 +607,9 @@ unsafe fn put_if_value(t: u64, depth: u64) {
         put(b" = (\0".as_ptr() as *mut u8);
         expression(u, depth, 0);
         put(b")\0".as_ptr() as *mut u8);
-        if i % 3 > 0 { add_variable(name, TYPES[u as usize].fields[i as usize]); }
+        if i % 3 > 0 {
+            add_variable(name, TYPES[u as usize].fields[i as usize]);
+        }
     } else {
         expression(4, depth, 0);
     }
@@ -507,7 +625,9 @@ unsafe fn put_match(t: u64, depth: u64) {
     let mut u = random_type();
     let variables = VARIABLES;
     let mut i: u64 = 0;
-    if is_large(u) && !TYPES[u as usize].is_enum || u == 4 { u = 1; }
+    if is_large(u) && !TYPES[u as usize].is_enum || u == 4 {
+        u = 1;
+    }
     put(b"(match (\0".as_ptr() as *mut u8);
     expression(u, depth, 0);
     put(b") { \0".as_ptr() as *mut u8);
@@ -517,7 +637,9 @@ unsafe fn put_match(t: u64, depth: u64) {
         if is_large(u) {
             if i < TYPES[u as usize].count {
                 put_variant_pattern(u, i, name, true);
-                if i % 3 > 0 { add_variable(name, TYPES[u as usize].fields[i as usize]); }
+                if i % 3 > 0 {
+                    add_variable(name, TYPES[u as usize].fields[i as usize]);
+                }
             } else {
                 break;
             }
@@ -603,11 +725,19 @@ unsafe fn put_simple(t: u64, depth: u64) {
         put(b"))\0".as_ptr() as *mut u8);
         return;
     }
-    if depth > 0 && !is_large(t) && random(5) == 0 && put_item(t, depth - 1) { return; }
-    if depth > 0 && t != 4 && !is_large(t) && random(8) == 0 && put_set(t, depth - 1) { return; }
+    if depth > 0 && !is_large(t) && random(5) == 0 && put_item(t, depth - 1) {
+        return;
+    }
+    if depth > 0 && t != 4 && !is_large(t) && random(8) == 0 && put_set(t, depth - 1) {
+        return;
+    }
     if is_large(t) {
         put(b"(\0".as_ptr() as *mut u8);
-        if depth > 1 { put_large(t, 1, false); } else { put_large(t, 0, false); }
+        if depth > 1 {
+            put_large(t, 1, false);
+        } else {
+            put_large(t, 0, false);
+        }
         put(b")\0".as_ptr() as *mut u8);
         return;
     }
@@ -670,24 +800,48 @@ unsafe fn operands(t: u64, depth: u64, left: u64, right: u64, operator: *mut u8)
 }
 
 unsafe fn put_operation(t: u64, depth: u64, p: u64) {
-    if p == 1 { operands(4, depth, 0, 1, b" || \0".as_ptr() as *mut u8); }
-    if p == 2 { operands(4, depth, 1, 2, b" && \0".as_ptr() as *mut u8); }
+    if p == 1 {
+        operands(4, depth, 0, 1, b" || \0".as_ptr() as *mut u8);
+    }
+    if p == 2 {
+        operands(4, depth, 1, 2, b" && \0".as_ptr() as *mut u8);
+    }
     if p == 3 {
         let form: u64 = random(6);
         let mut operator: *mut u8 = b" == \0".as_ptr() as *mut u8;
-        if form == 1 { operator = b" != \0".as_ptr() as *mut u8; }
-        if form == 2 { operator = b" < \0".as_ptr() as *mut u8; }
-        if form == 3 { operator = b" > \0".as_ptr() as *mut u8; }
-        if form == 4 { operator = b" <= \0".as_ptr() as *mut u8; }
-        if form == 5 { operator = b" >= \0".as_ptr() as *mut u8; }
+        if form == 1 {
+            operator = b" != \0".as_ptr() as *mut u8;
+        }
+        if form == 2 {
+            operator = b" < \0".as_ptr() as *mut u8;
+        }
+        if form == 3 {
+            operator = b" > \0".as_ptr() as *mut u8;
+        }
+        if form == 4 {
+            operator = b" <= \0".as_ptr() as *mut u8;
+        }
+        if form == 5 {
+            operator = b" >= \0".as_ptr() as *mut u8;
+        }
         operands(random(11), depth, 3, 3, operator);
     }
-    if p == 4 { operands(t, depth, 3, 4, b" | \0".as_ptr() as *mut u8); }
-    if p == 5 { operands(t, depth, 4, 5, b" ^ \0".as_ptr() as *mut u8); }
-    if p == 6 { operands(t, depth, 5, 6, b" & \0".as_ptr() as *mut u8); }
+    if p == 4 {
+        operands(t, depth, 3, 4, b" | \0".as_ptr() as *mut u8);
+    }
+    if p == 5 {
+        operands(t, depth, 4, 5, b" ^ \0".as_ptr() as *mut u8);
+    }
+    if p == 6 {
+        operands(t, depth, 5, 6, b" & \0".as_ptr() as *mut u8);
+    }
     if p == 7 {
         expression(t, depth, 6);
-        if random(2) == 0 { put(b" << \0".as_ptr() as *mut u8); } else { put(b" >> \0".as_ptr() as *mut u8); }
+        if random(2) == 0 {
+            put(b" << \0".as_ptr() as *mut u8);
+        } else {
+            put(b" >> \0".as_ptr() as *mut u8);
+        }
         put_number(random(bits(t)));
     }
     if p == 8 {
@@ -705,7 +859,11 @@ unsafe fn put_operation(t: u64, depth: u64, p: u64) {
         }
         // Never divide by 0 or by -1
         expression(t, depth, 8);
-        if form == 1 { put(b" / ((\0".as_ptr() as *mut u8); } else { put(b" % ((\0".as_ptr() as *mut u8); }
+        if form == 1 {
+            put(b" / ((\0".as_ptr() as *mut u8);
+        } else {
+            put(b" % ((\0".as_ptr() as *mut u8);
+        }
         expression(t, depth, 0);
         put(b") & 63 | 1)\0".as_ptr() as *mut u8);
     }
@@ -738,11 +896,17 @@ unsafe fn expression(t: u64, depth: u64, min: u64) {
         return;
     }
     let mut p: u64 = 4 + random(6);
-    if t == 4 { p = 1 + random(6); }
+    if t == 4 {
+        p = 1 + random(6);
+    }
     let parentheses: bool = p <= min || random(10) == 0;
-    if parentheses { put(b"(\0".as_ptr() as *mut u8); }
+    if parentheses {
+        put(b"(\0".as_ptr() as *mut u8);
+    }
     put_operation(t, depth - 1, p);
-    if parentheses { put(b")\0".as_ptr() as *mut u8); }
+    if parentheses {
+        put(b")\0".as_ptr() as *mut u8);
+    }
 }
 
 // Statements
@@ -822,7 +986,9 @@ unsafe fn put_while(depth: u64) {
     COUNTERS = COUNTERS + 1;
     put(b"let mut n\0".as_ptr() as *mut u8);
     put_number(counter);
-    if random(2) == 0 { put(b": u64\0".as_ptr() as *mut u8); }
+    if random(2) == 0 {
+        put(b": u64\0".as_ptr() as *mut u8);
+    }
     put(b" = 0;\0".as_ptr() as *mut u8);
     put_line(depth);
     if random(3) == 0 {
@@ -873,7 +1039,9 @@ unsafe fn put_while(depth: u64) {
 // The end of an assignment
 unsafe fn put_assignment(t: u64) {
     let mut form = random(16);
-    if is_large(t) { form = 15; }
+    if is_large(t) {
+        form = 15;
+    }
     if t == 4 && form < 9 {
         put_one(b" &=  |=  ^= ".as_ptr() as *mut u8, 4, form / 3);
         put(b" \0".as_ptr() as *mut u8);
@@ -896,7 +1064,11 @@ unsafe fn put_assignment(t: u64) {
         put(b") & 63 | 1);\0".as_ptr() as *mut u8);
         return;
     } else if form < 10 && t != 4 {
-        if form == 8 { put(b" <<= \0".as_ptr() as *mut u8); } else { put(b" >>= \0".as_ptr() as *mut u8); }
+        if form == 8 {
+            put(b" <<= \0".as_ptr() as *mut u8);
+        } else {
+            put(b" >>= \0".as_ptr() as *mut u8);
+        }
         put_number(random(bits(t)));
         put(b";\0".as_ptr() as *mut u8);
         return;
@@ -926,7 +1098,11 @@ unsafe fn put_statement(depth: u64, in_loop: bool) {
     } else if form == 10 && in_loop {
         put(b"if \0".as_ptr() as *mut u8);
         expression(4, 2, 0);
-        if random(2) == 0 { put(b" { break; }\0".as_ptr() as *mut u8); } else { put(b" { continue; }\0".as_ptr() as *mut u8); }
+        if random(2) == 0 {
+            put(b" { break; }\0".as_ptr() as *mut u8);
+        } else {
+            put(b" { continue; }\0".as_ptr() as *mut u8);
+        }
     } else if form == 11 && FUNCTION < FUNCTIONS {
         put(b"if \0".as_ptr() as *mut u8);
         expression(4, 2, 0);
@@ -940,7 +1116,11 @@ unsafe fn put_statement(depth: u64, in_loop: bool) {
         put_assignment(put_part(2, false));
     } else {
         let t = random_type();
-        if (t == 0 || t == 2) && random(2) == 0 { put_memory(t, 2); } else { put_static(t); }
+        if (t == 0 || t == 2) && random(2) == 0 {
+            put_memory(t, 2);
+        } else {
+            put_static(t);
+        }
         put_assignment(t);
     }
 }
@@ -1031,7 +1211,9 @@ unsafe fn put_helpers(t: u64) {
     put(b") -> \0".as_ptr() as *mut u8);
     put_type(t);
     put(b" { return *r; }\n\0".as_ptr() as *mut u8);
-    if !is_large(t) { return; }
+    if !is_large(t) {
+        return;
+    }
     put(b"unsafe fn point\0".as_ptr() as *mut u8);
     put_number(t);
     put(b"<'a>(r: &'a mut \0".as_ptr() as *mut u8);
@@ -1050,8 +1232,12 @@ unsafe fn put_enum_methods(t: u64) {
     put(b" {\n    fn tag(&self) -> u64 { match *self { \0".as_ptr() as *mut u8);
     while i < TYPES[t as usize].count {
         put_variant(t, i);
-        if i % 3 == 1 { put(b"(..)\0".as_ptr() as *mut u8); }
-        if i % 3 == 2 { put(b" { .. }\0".as_ptr() as *mut u8); }
+        if i % 3 == 1 {
+            put(b"(..)\0".as_ptr() as *mut u8);
+        }
+        if i % 3 == 2 {
+            put(b" { .. }\0".as_ptr() as *mut u8);
+        }
         put(b" => \0".as_ptr() as *mut u8);
         put_number(i * 3 + 1);
         put(b", \0".as_ptr() as *mut u8);
@@ -1094,7 +1280,11 @@ unsafe fn put_enum_methods(t: u64) {
 }
 
 unsafe fn put_large_or_number(t: u64) {
-    if is_large(t) { put_large(t, 0, true); } else { put_literal(t); }
+    if is_large(t) {
+        put_large(t, 0, true);
+    } else {
+        put_literal(t);
+    }
 }
 
 unsafe fn put_methods(t: u64) {
@@ -1123,7 +1313,11 @@ unsafe fn put_methods(t: u64) {
     while i < TYPES[t as usize].count {
         put(b"    fn get\0".as_ptr() as *mut u8);
         put_number(i);
-        if random(2) == 0 { put(b"(&self) -> \0".as_ptr() as *mut u8); } else { put(b"(self) -> \0".as_ptr() as *mut u8); }
+        if random(2) == 0 {
+            put(b"(&self) -> \0".as_ptr() as *mut u8);
+        } else {
+            put(b"(self) -> \0".as_ptr() as *mut u8);
+        }
         put_type(TYPES[t as usize].fields[i as usize]);
         put(b" { return self.f\0".as_ptr() as *mut u8);
         put_number(i);
@@ -1159,11 +1353,21 @@ unsafe fn put_types() {
             while i < TYPES[t as usize].count {
                 put(b"V\0".as_ptr() as *mut u8);
                 put_number(i);
-                if i % 3 == 1 { put(b"(\0".as_ptr() as *mut u8); }
-                if i % 3 == 2 { put(b" { x: \0".as_ptr() as *mut u8); }
-                if i % 3 > 0 { put_type(TYPES[t as usize].fields[i as usize]); }
-                if i % 3 == 1 { put(b")\0".as_ptr() as *mut u8); }
-                if i % 3 == 2 { put(b" }\0".as_ptr() as *mut u8); }
+                if i % 3 == 1 {
+                    put(b"(\0".as_ptr() as *mut u8);
+                }
+                if i % 3 == 2 {
+                    put(b" { x: \0".as_ptr() as *mut u8);
+                }
+                if i % 3 > 0 {
+                    put_type(TYPES[t as usize].fields[i as usize]);
+                }
+                if i % 3 == 1 {
+                    put(b")\0".as_ptr() as *mut u8);
+                }
+                if i % 3 == 2 {
+                    put(b" }\0".as_ptr() as *mut u8);
+                }
                 put(b", \0".as_ptr() as *mut u8);
                 i += 1;
             }
@@ -1270,7 +1474,9 @@ unsafe fn put_entry() {
     put(b" as u64 ^ SU64 ^ SI64 as u64 ^ SUSIZE as u64;\n    h = h ^ SU16 as u64 ^ (SU32 as u64) << 3 ^ (SI8 as u64) << 6 ^ (SI16 as u64) << 8 ^ (SI32 as u64) << 5 ^ (SISIZE as u64) << 10;\n    h = h ^ (SU8 as u64) << 9 ^ (SBOOL as u64) << 20;\0".as_ptr() as *mut u8);
     while i < VARIABLES {
         let mut last: usize = VARIABLES - 1;
-        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) { last = last - 1; }
+        while *VARIABLE_NAME.add(last) != *VARIABLE_NAME.add(i) {
+            last = last - 1;
+        }
         let start = SIZE;
         put_variable(*VARIABLE_NAME.add(last));
         move_to_path(start);
@@ -1296,7 +1502,9 @@ unsafe fn alloc(size: u64) -> *mut u8 {
 }
 
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
-    if argc != 2 { return 2; }
+    if argc != 2 {
+        return 2;
+    }
     let text: *mut u8 = *argv.add(1);
     let mut i: usize = 0;
     let mut seed: u64 = 0;
@@ -1311,7 +1519,9 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     FUNCTION_TYPE = alloc(4096) as *mut u64;
     FUNCTION_COUNT = FUNCTION_TYPE.add(16);
     PARAMETER_TYPE = FUNCTION_TYPE.add(32);
-    while LAST_TYPE < 11 + LARGE_TYPES { add_type(); }
+    while LAST_TYPE < 11 + LARGE_TYPES {
+        add_type();
+    }
     i = 0;
     while i < 32 {
         *PARAMETER_TYPE.add(i) = random_type();
@@ -1321,7 +1531,9 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     while i < 4 {
         *FUNCTION_TYPE.add(i) = random_type();
         // The first one gives a number
-        if i == 0 { *FUNCTION_TYPE = random(11); }
+        if i == 0 {
+            *FUNCTION_TYPE = random(11);
+        }
         *FUNCTION_COUNT.add(i) = random(7);
         i = i + 1;
     }
@@ -1332,6 +1544,8 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         FUNCTION = FUNCTION + 1;
     }
     put_entry();
-    if syscall(64, 1, OUTPUT as u64, SIZE as u64, 0, 0, 0) != SIZE as i64 { return 1; }
+    if syscall(64, 1, OUTPUT as u64, SIZE as u64, 0, 0, 0) != SIZE as i64 {
+        return 1;
+    }
     return 0;
 }

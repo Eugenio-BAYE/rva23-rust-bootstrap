@@ -47,7 +47,8 @@ fn main() {
         if text.starts_with('}') && parts.last().is_some_and(|part| part.indent == indent) {
             let part = parts.pop().unwrap();
             // Parts that are not written in the source
-            let is_hidden = part.is_hidden || matches!(part.kind.as_str(), "ImplicitSelf" | "Infer" | "Missing");
+            let is_hidden = part.is_hidden
+                || matches!(part.kind.as_str(), "ImplicitSelf" | "Infer" | "Missing");
             if part.kind == "ImplicitSelf" {
                 // &self is a reference for rustc
                 if let Some(parent) = parts.last_mut().filter(|parent| parent.kind == "Ref") {
@@ -63,7 +64,11 @@ fn main() {
         if let Some(part) = parts.last_mut() {
             if indent == part.indent + 4 {
                 if let Some(kind) = text.strip_prefix("kind: ") {
-                    part.kind = kind.split(|c: char| !c.is_alphanumeric()).next().unwrap().to_string();
+                    part.kind = kind
+                        .split(|c: char| !c.is_alphanumeric())
+                        .next()
+                        .unwrap()
+                        .to_string();
                     // A type in a trait has another name
                     if part.name == "Item" && part.kind == "Type" {
                         part.kind = "TyAlias".to_string();
@@ -76,10 +81,20 @@ fn main() {
                 part.is_hidden = true;
             }
         }
-        let opened = text.strip_suffix(" {").map(|text| text.rsplit(' ').next().unwrap());
-        let name = ["Item", "Ty", "Pat", "Stmt", "Expr", "Block"].into_iter().find(|name| opened == Some(name));
+        let opened = text
+            .strip_suffix(" {")
+            .map(|text| text.rsplit(' ').next().unwrap());
+        let name = ["Item", "Ty", "Pat", "Stmt", "Expr", "Block"]
+            .into_iter()
+            .find(|name| opened == Some(name));
         if let Some(name) = name {
-            parts.push(Part { indent, name, kind: String::new(), place: String::new(), is_hidden: false });
+            parts.push(Part {
+                indent,
+                name,
+                kind: String::new(),
+                place: String::new(),
+                is_hidden: false,
+            });
         }
     }
 }

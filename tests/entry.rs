@@ -9,11 +9,15 @@ unsafe extern "C" {
 }
 
 fn print(text: &[u8]) {
-    unsafe { linux_call(64, 1, text.as_ptr() as u64, text.len() as u64, 0, 0, 0); }
+    unsafe {
+        linux_call(64, 1, text.as_ptr() as u64, text.len() as u64, 0, 0, 0);
+    }
 }
 
 fn print_number(number: u64) {
-    if number > 9 { print_number(number / 10); }
+    if number > 9 {
+        print_number(number / 10);
+    }
     print(&[b'0' + (number % 10) as u8]);
 }
 
@@ -39,10 +43,16 @@ impl core::fmt::Write for Output {
 #[panic_handler]
 fn stop(info: &core::panic::PanicInfo) -> ! {
     let _ = core::fmt::Write::write_fmt(&mut Output, format_args!("{info}\n"));
-    loop { unsafe { linux_call(94, 101, 0, 0, 0, 0, 0); } }
+    loop {
+        unsafe {
+            linux_call(94, 101, 0, 0, 0, 0, 0);
+        }
+    }
 }
 
 // For the interpreter, that only gives one number
 pub fn test() -> u64 {
-    PROGRAMS.iter().fold(0, |all: u64, (_, program)| all.wrapping_mul(1000003).wrapping_add(program()))
+    PROGRAMS.iter().fold(0, |all: u64, (_, program)| {
+        all.wrapping_mul(1000003).wrapping_add(program())
+    })
 }

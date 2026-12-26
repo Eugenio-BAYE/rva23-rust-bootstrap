@@ -147,11 +147,22 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
     let mut n = *list;
     while n != 0 {
         let i = &*INSTANCES.add(n as usize);
-        if i.kind == kind && i.item == item && i.arguments == arguments { return n; }
+        if i.kind == kind && i.item == item && i.arguments == arguments {
+            return n;
+        }
         n = i.next;
     }
     INSTANCES_COUNT += 1;
-    *INSTANCES.add(INSTANCES_COUNT as usize) = Instance { kind, item, arguments, next: *list, code: 0 as *mut Code, code_count: 0, frame: 0, arguments_end: 0 };
+    *INSTANCES.add(INSTANCES_COUNT as usize) = Instance {
+        kind,
+        item,
+        arguments,
+        next: *list,
+        code: 0 as *mut Code,
+        code_count: 0,
+        frame: 0,
+        arguments_end: 0,
+    };
     *list = INSTANCES_COUNT;
     return INSTANCES_COUNT;
 }
@@ -177,11 +188,25 @@ static mut PROGRAM_START: u64 = 0;
 unsafe fn init_program_memory(is_second: bool) {
     let own = &raw mut MEMORY_SIZE as u64;
     let is_mine = own >= FIRST_PROGRAM && own < SECOND_PROGRAM;
-    PROGRAM_START = if is_mine || is_second { SECOND_PROGRAM } else { FIRST_PROGRAM };
+    PROGRAM_START = if is_mine || is_second {
+        SECOND_PROGRAM
+    } else {
+        FIRST_PROGRAM
+    };
     // At this address only, and like in reserve
     let wanted = PROGRAM_START + MEMORY_PLACE;
-    let address = syscall(222, wanted, FRAMES_PLACE - MEMORY_PLACE + TABLE_SIZE, 3, 0x104022, -1 as i64 as u64, 0) as u64;
-    if address != wanted { stop(b"the memory of the program is not free"); }
+    let address = syscall(
+        222,
+        wanted,
+        FRAMES_PLACE - MEMORY_PLACE + TABLE_SIZE,
+        3,
+        0x104022,
+        -1 as i64 as u64,
+        0,
+    ) as u64;
+    if address != wanted {
+        stop(b"the memory of the program is not free");
+    }
     MEMORY = address as *mut u8;
     FRAMES = (PROGRAM_START + FRAMES_PLACE) as *mut u8;
 }
@@ -255,7 +280,9 @@ unsafe fn read_number(p: *mut u8, size: u64) -> u64 {
 }
 
 fn with_sign(n: u64, size: u64) -> u64 {
-    if size >= 8 { return n; }
+    if size >= 8 {
+        return n;
+    }
     let shift = 64 - size * 8;
     return ((n << shift) as i64 >> shift) as u64;
 }
@@ -266,7 +293,11 @@ unsafe fn write_number(p: *mut u8, n: u64, size: u64) {
 }
 
 fn cut(n: u64, size: u64) -> u64 {
-    return if size >= 8 { n } else { n & (1 << size * 8) - 1 };
+    return if size >= 8 {
+        n
+    } else {
+        n & (1 << size * 8) - 1
+    };
 }
 
 fn count_ones(n: u64) -> u64 {
@@ -281,7 +312,9 @@ fn count_ones(n: u64) -> u64 {
 
 fn leading_zeros(n: u64, bits: u64) -> u64 {
     let mut count: u64 = 0;
-    while count < bits && n >> bits - 1 - count & 1 == 0 { count += 1; }
+    while count < bits && n >> bits - 1 - count & 1 == 0 {
+        count += 1;
+    }
     return count;
 }
 
@@ -321,20 +354,42 @@ unsafe fn has_overflow(op: Op, a: u64, b: u64, size: u64, is_signed: bool) -> bo
         let y = b as i64;
         if op == Op::MulOverflow {
             let p = a * b;
-            if size < 8 { return with_sign(p, size) != p; }
-            if x == 0 || y == 0 { return false; }
-            if x == -1 { return b == 1 << 63; }
-            if y == -1 { return a == 1 << 63; }
+            if size < 8 {
+                return with_sign(p, size) != p;
+            }
+            if x == 0 || y == 0 {
+                return false;
+            }
+            if x == -1 {
+                return b == 1 << 63;
+            }
+            if y == -1 {
+                return a == 1 << 63;
+            }
             return p as i64 / y != x;
         }
         let r = if op == Op::AddOverflow { a + b } else { a - b };
-        if size < 8 { return with_sign(r, size) != r; }
-        return if op == Op::AddOverflow { ((r as i64) < x) != (y < 0) } else { (r as i64 > x) != (y < 0) };
+        if size < 8 {
+            return with_sign(r, size) != r;
+        }
+        return if op == Op::AddOverflow {
+            ((r as i64) < x) != (y < 0)
+        } else {
+            (r as i64 > x) != (y < 0)
+        };
     }
-    if op == Op::SubOverflow { return a < b; }
+    if op == Op::SubOverflow {
+        return a < b;
+    }
     let r = if op == Op::AddOverflow { a + b } else { a * b };
-    if size < 8 { return r >> size * 8 != 0; }
-    return if op == Op::AddOverflow { r < a } else { high_product(a, b) != 0 };
+    if size < 8 {
+        return r >> size * 8 != 0;
+    }
+    return if op == Op::AddOverflow {
+        r < a
+    } else {
+        high_product(a, b) != 0
+    };
 }
 
 unsafe fn compute(op: Op, a: u64, b: u64, size: u64, is_signed: bool) -> u64 {
@@ -343,20 +398,48 @@ unsafe fn compute(op: Op, a: u64, b: u64, size: u64, is_signed: bool) -> u64 {
         Op::Sub => return a - b,
         Op::Mul => return a * b,
         Op::Div | Op::Rem => {
-            if b == 0 { stop(b"division by 0"); }
-            if !is_signed { return if op == Op::Div { a / b } else { a % b }; }
-            if b as i64 == -1 { return if op == Op::Div { 0 - a } else { 0 }; }
-            return if op == Op::Div { (a as i64 / b as i64) as u64 } else { (a as i64 % b as i64) as u64 };
+            if b == 0 {
+                stop(b"division by 0");
+            }
+            if !is_signed {
+                return if op == Op::Div { a / b } else { a % b };
+            }
+            if b as i64 == -1 {
+                return if op == Op::Div { 0 - a } else { 0 };
+            }
+            return if op == Op::Div {
+                (a as i64 / b as i64) as u64
+            } else {
+                (a as i64 % b as i64) as u64
+            };
         }
         Op::And => return a & b,
         Op::Or => return a | b,
         Op::Xor => return a ^ b,
         Op::ShiftLeft => return a << (b & size * 8 - 1),
-        Op::ShiftRight => return if is_signed { (a as i64 >> (b & size * 8 - 1)) as u64 } else { a >> (b & size * 8 - 1) },
+        Op::ShiftRight => {
+            return if is_signed {
+                (a as i64 >> (b & size * 8 - 1)) as u64
+            } else {
+                a >> (b & size * 8 - 1)
+            }
+        }
         Op::Equal => return (a == b) as u64,
         Op::NotEqual => return (a != b) as u64,
-        Op::Less => return if is_signed { (a as i64) < b as i64 } else { a < b } as u64,
-        Op::LessEqual => return if is_signed { a as i64 <= b as i64 } else { a <= b } as u64,
+        Op::Less => {
+            return if is_signed {
+                (a as i64) < b as i64
+            } else {
+                a < b
+            } as u64
+        }
+        Op::LessEqual => {
+            return if is_signed {
+                a as i64 <= b as i64
+            } else {
+                a <= b
+            } as u64
+        }
         _ => return has_overflow(op, a, b, size, is_signed) as u64,
     }
 }
@@ -367,14 +450,29 @@ fn is_test(op: Op) -> bool {
 
 unsafe fn enter(n: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
     let i = &*INSTANCES.add(n as usize);
-    if i.code as u64 == 0 { make_code(n); }
+    if i.code as u64 == 0 {
+        make_code(n);
+    }
     let mut own = frame;
     let mut after = frame;
     // References to the temporary values of a constant stay valid
-    if i.kind == VALUE { own = new_memory(i.frame as u64, 16); } else { after = frame.add(round_up(i.frame as u64, 16) as usize); }
-    *RUNNING.add(RUNNING_COUNT) = Running { code: i.code, frame: own, result, result_size, instance: n, after };
+    if i.kind == VALUE {
+        own = new_memory(i.frame as u64, 16);
+    } else {
+        after = frame.add(round_up(i.frame as u64, 16) as usize);
+    }
+    *RUNNING.add(RUNNING_COUNT) = Running {
+        code: i.code,
+        frame: own,
+        result,
+        result_size,
+        instance: n,
+        after,
+    };
     RUNNING_COUNT += 1;
-    if RUNNING_COUNT > 0x1000000 { too_many_calls(); }
+    if RUNNING_COUNT > 0x1000000 {
+        too_many_calls();
+    }
 }
 
 unsafe fn too_many_calls() {
@@ -400,7 +498,9 @@ unsafe fn run(n: u32, result: *mut u8, size: u64) {
         frame = (*RUNNING.add(first - 1)).after.add(0x10000);
     }
     enter(n, frame, result, size);
-    while RUNNING_COUNT > first { step(&mut *RUNNING.add(RUNNING_COUNT - 1)); }
+    while RUNNING_COUNT > first {
+        step(&mut *RUNNING.add(RUNNING_COUNT - 1));
+    }
 }
 
 unsafe fn begin_call(r: &Running, n: u32, passed: u32) {
@@ -410,13 +510,24 @@ unsafe fn begin_call(r: &Running, n: u32, passed: u32) {
     let mut p = passed + 1;
     loop {
         let one = &*PASSED.add(p as usize);
-        if one.align == 0 { break; }
+        if one.align == 0 {
+            break;
+        }
         at = round_up(at, one.align as u64);
-        copy_bytes(frame.add(at as usize), r.frame.add(one.place as usize), one.size as u64);
+        copy_bytes(
+            frame.add(at as usize),
+            r.frame.add(one.place as usize),
+            one.size as u64,
+        );
         at += one.size as u64;
         p += 1;
     }
-    enter(n, frame, r.frame.add(result.place as usize), result.size as u64);
+    enter(
+        n,
+        frame,
+        r.frame.add(result.place as usize),
+        result.size as u64,
+    );
 }
 
 // Run instructions until a call or a return
@@ -429,14 +540,24 @@ unsafe fn step(r: &mut Running) {
         let a = frame.add(c.a as usize);
         let b = frame.add(c.b as usize);
         let is_signed = c.flag & WITH_SIGN != 0;
-        if size == 16 && c.flag & WITH_FLOAT == 0 && c.op as u32 >= Op::Not as u32 && c.op as u32 <= Op::ReverseBits as u32 {
+        if size == 16
+            && c.flag & WITH_FLOAT == 0
+            && c.op as u32 >= Op::Not as u32
+            && c.op as u32 <= Op::ReverseBits as u32
+        {
             wide_step(c, frame);
             continue;
         }
         match c.op {
             Op::Number => {
-                write_number(a, c.b as u64 | (c.c as u64) << 32, if size > 8 { 8 } else { size });
-                if size == 16 { write_number(a.add(8), 0, 8); }
+                write_number(
+                    a,
+                    c.b as u64 | (c.c as u64) << 32,
+                    if size > 8 { 8 } else { size },
+                );
+                if size == 16 {
+                    write_number(a.add(8), 0, 8);
+                }
             }
             Op::Copy => copy_bytes(a, b, c.c as u64),
             Op::Address => write_number(a, b as u64, 8),
@@ -444,10 +565,20 @@ unsafe fn step(r: &mut Running) {
             Op::Store => copy_bytes(read_number(a, 8) as *mut u8, b, c.c as u64),
             Op::Move => write_number(a, read_number(b, 8) + c.c as u64, 8),
             Op::Not => write_number(a, !read_number(b, size), size),
-            Op::Negate => if c.flag & WITH_FLOAT != 0 { float_step(c, frame); } else { write_number(a, 0 - read_number(b, size), size); },
+            Op::Negate => {
+                if c.flag & WITH_FLOAT != 0 {
+                    float_step(c, frame);
+                } else {
+                    write_number(a, 0 - read_number(b, size), size);
+                }
+            }
             Op::CountOnes => write_number(a, count_ones(read_number(b, size)), 4),
             Op::LeadingZeros => write_number(a, leading_zeros(read_number(b, size), size * 8), 4),
-            Op::TrailingZeros => write_number(a, leading_zeros(reverse_bits(read_number(b, size), size * 8), size * 8), 4),
+            Op::TrailingZeros => write_number(
+                a,
+                leading_zeros(reverse_bits(read_number(b, size), size * 8), size * 8),
+                4,
+            ),
             Op::SwapBytes => write_number(a, swap_bytes(read_number(b, size), size), size),
             Op::ReverseBits => write_number(a, reverse_bits(read_number(b, size), size * 8), size),
             Op::Convert => {
@@ -455,14 +586,34 @@ unsafe fn step(r: &mut Running) {
                     float_convert(c, a, b);
                     continue;
                 }
-                let n = if is_signed { with_sign(read_number(b, size), size) } else { read_number(b, size) };
+                let n = if is_signed {
+                    with_sign(read_number(b, size), size)
+                } else {
+                    read_number(b, size)
+                };
                 let to = c.c as u64 & 255;
                 write_number(a, n, if to > 8 { 8 } else { to });
-                if to == 16 { write_number(a.add(8), if size == 16 { read_number(b.add(8), 8) } else { if is_signed && (n as i64) < 0 { 0xffffffffffffffff } else { 0 } }, 8); }
+                if to == 16 {
+                    write_number(
+                        a.add(8),
+                        if size == 16 {
+                            read_number(b.add(8), 8)
+                        } else {
+                            if is_signed && (n as i64) < 0 {
+                                0xffffffffffffffff
+                            } else {
+                                0
+                            }
+                        },
+                        8,
+                    );
+                }
             }
             Op::Jump => r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize),
             Op::JumpIfZero => {
-                if *b == 0 { r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize); }
+                if *b == 0 {
+                    r.code = (*INSTANCES.add(r.instance as usize)).code.add(c.a as usize);
+                }
             }
             Op::Call => {
                 begin_call(r, c.a, c.b);
@@ -474,7 +625,11 @@ unsafe fn step(r: &mut Running) {
             }
             Op::Function => write_number(a, address_of(c.b), 8),
             Op::Memory => write_number(a, c.b as u64 | (c.c as u64) << 32, 8),
-            Op::CopyMemory => copy_bytes(read_number(a, 8) as *mut u8, read_number(b, 8) as *mut u8, read_number(frame.add(c.c as usize), 8)),
+            Op::CopyMemory => copy_bytes(
+                read_number(a, 8) as *mut u8,
+                read_number(b, 8) as *mut u8,
+                read_number(frame.add(c.c as usize), 8),
+            ),
             Op::SetMemory => {
                 let to = read_number(a, 8) as *mut u8;
                 let count = read_number(frame.add(c.c as usize), 8);
@@ -489,14 +644,36 @@ unsafe fn step(r: &mut Running) {
                 let y = read_number(b.add(8), 8) as *mut u8;
                 let count = read_number(frame.add(c.c as usize), 8);
                 let mut i: usize = 0;
-                while i < count as usize && *x.add(i) == *y.add(i) { i += 1; }
-                let answer: i32 = if i == count as usize { 0 } else { if *x.add(i) < *y.add(i) { -1 } else { 1 } };
+                while i < count as usize && *x.add(i) == *y.add(i) {
+                    i += 1;
+                }
+                let answer: i32 = if i == count as usize {
+                    0
+                } else {
+                    if *x.add(i) < *y.add(i) {
+                        -1
+                    } else {
+                        1
+                    }
+                };
                 write_number(a, answer as u64, 4);
             }
             Op::IsConstant => *a = (IN_CONSTANT != 0) as u8,
             Op::LinuxCall => {
                 let n = b as *mut u64;
-                write_number(a, syscall(*n, *n.add(1), *n.add(2), *n.add(3), *n.add(4), *n.add(5), *n.add(6)) as u64, 8);
+                write_number(
+                    a,
+                    syscall(
+                        *n,
+                        *n.add(1),
+                        *n.add(2),
+                        *n.add(3),
+                        *n.add(4),
+                        *n.add(5),
+                        *n.add(6),
+                    ) as u64,
+                    8,
+                );
             }
             Op::Return => {
                 RUNNING_COUNT -= 1;
@@ -506,22 +683,36 @@ unsafe fn step(r: &mut Running) {
             Op::Stop => {
                 flush();
                 put_calls();
-                stop(bytes((c.b as u64 | (c.c as u64) << 32) as *mut u8, c.a as usize));
+                stop(bytes(
+                    (c.b as u64 | (c.c as u64) << 32) as *mut u8,
+                    c.a as usize,
+                ));
             }
             Op::Atomic => {
                 let p = read_number(b, 8) as *mut u8;
                 let old = read_number(p, size);
-                write_number(p, change_number(c.flag, old, read_number(frame.add(c.c as usize), size), size), size);
+                write_number(
+                    p,
+                    change_number(
+                        c.flag,
+                        old,
+                        read_number(frame.add(c.c as usize), size),
+                        size,
+                    ),
+                    size,
+                );
                 write_number(a, old, size);
             }
             Op::CompareExchange => {
                 let p = read_number(b, 8) as *mut u8;
                 let old = read_number(p, size);
                 let both = frame.add(c.c as usize);
-                if old == read_number(both, size) { copy_bytes(p, both.add(size as usize), size); }
+                if old == read_number(both, size) {
+                    copy_bytes(p, both.add(size as usize), size);
+                }
                 write_number(a, old, size);
             }
-            Op::Fence => { }
+            Op::Fence => {}
             _ => {
                 if c.flag & WITH_FLOAT != 0 {
                     float_step(c, frame);
@@ -537,22 +728,42 @@ unsafe fn step(r: &mut Running) {
                     x = with_sign(x, size);
                     y = with_sign(y, size);
                 }
-                write_number(a, compute(c.op, x, y, size, is_signed), if is_test(c.op) { 1 } else { size });
+                write_number(
+                    a,
+                    compute(c.op, x, y, size, is_signed),
+                    if is_test(c.op) { 1 } else { size },
+                );
             }
         }
     }
 }
 
 fn change_number(how: u8, old: u64, n: u64, size: u64) -> u64 {
-    let is_less = if how == FETCH_MAX || how == FETCH_MIN { (with_sign(old, size) as i64) < with_sign(n, size) as i64 } else { old < n };
+    let is_less = if how == FETCH_MAX || how == FETCH_MIN {
+        (with_sign(old, size) as i64) < with_sign(n, size) as i64
+    } else {
+        old < n
+    };
     return match how {
         FETCH_ADD => old + n,
         FETCH_AND => old & n,
         FETCH_OR => old | n,
         FETCH_XOR => old ^ n,
         FETCH_NAND => !(old & n),
-        FETCH_MAX | FETCH_UMAX => if is_less { n } else { old },
-        FETCH_MIN | FETCH_UMIN => if is_less { old } else { n },
+        FETCH_MAX | FETCH_UMAX => {
+            if is_less {
+                n
+            } else {
+                old
+            }
+        }
+        FETCH_MIN | FETCH_UMIN => {
+            if is_less {
+                old
+            } else {
+                n
+            }
+        }
         _ => n,
     };
 }
@@ -587,13 +798,23 @@ unsafe fn address_of(n: u32) -> u64 {
 
 unsafe fn function_at(address: u64) -> u32 {
     let n = (address - PROGRAM_START) / 16;
-    if address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0 { stop(b"call of an address that is not a function"); }
+    if address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0 {
+        stop(b"call of an address that is not a function");
+    }
     return *STUBS.add(n as usize);
 }
 
 unsafe fn instance_name<'a>(n: u32) -> &'a [u8] {
     let i = &*INSTANCES.add(n as usize);
-    if i.kind == DROP { return b"drop"; }
-    if i.kind == SHIM || i.kind == POINTER_SHIM { return b"shim"; }
-    return if i.kind == CLOSURE { b"closure" } else { name_text(tree(i.item).value) };
+    if i.kind == DROP {
+        return b"drop";
+    }
+    if i.kind == SHIM || i.kind == POINTER_SHIM {
+        return b"shim";
+    }
+    return if i.kind == CLOSURE {
+        b"closure"
+    } else {
+        name_text(tree(i.item).value)
+    };
 }

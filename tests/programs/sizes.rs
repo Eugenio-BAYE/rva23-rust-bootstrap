@@ -2,22 +2,84 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 #![no_std]
-use core::num::*; use core::cell::*; use core::ptr::NonNull; use core::mem::*; use core::ops::*; use core::time::Duration; use core::cmp::Ordering;
-struct S1 { a: u8, b: u32, c: u16 }
-#[repr(C)] struct S2 { a: u8, b: u32, c: u16 }
-#[repr(C, packed)] struct S3 { a: u8, b: u32, c: u16 }
-#[repr(align(64))] struct S4 { a: u8 }
-enum E1 { A, B, C }
-enum E2 { A(u32), B(u8), C }
-enum E3 { A(bool), B, C, D }
-#[repr(u16)] enum E4 { A = 5, B, C }
-#[repr(C)] enum E5 { A(u8), B(u64) }
-enum E6 { A = -1, B = 200 }
-enum E7 { A = 300, B }
-enum E8 { A(E1), B, C }
+use core::cell::*;
+use core::cmp::Ordering;
+use core::mem::*;
+use core::num::*;
+use core::ops::*;
+use core::ptr::NonNull;
+use core::time::Duration;
+struct S1 {
+    a: u8,
+    b: u32,
+    c: u16,
+}
+#[repr(C)]
+struct S2 {
+    a: u8,
+    b: u32,
+    c: u16,
+}
+#[repr(C, packed)]
+struct S3 {
+    a: u8,
+    b: u32,
+    c: u16,
+}
+#[repr(align(64))]
+struct S4 {
+    a: u8,
+}
+enum E1 {
+    A,
+    B,
+    C,
+}
+enum E2 {
+    A(u32),
+    B(u8),
+    C,
+}
+enum E3 {
+    A(bool),
+    B,
+    C,
+    D,
+}
+#[repr(u16)]
+enum E4 {
+    A = 5,
+    B,
+    C,
+}
+#[repr(C)]
+enum E5 {
+    A(u8),
+    B(u64),
+}
+enum E6 {
+    A = -1,
+    B = 200,
+}
+enum E7 {
+    A = 300,
+    B,
+}
+enum E8 {
+    A(E1),
+    B,
+    C,
+}
 enum Void {}
-struct Tail<T: ?Sized> { a: u16, b: u8, c: T }
-union U1 { a: u8, b: u32 }
+struct Tail<T: ?Sized> {
+    a: u16,
+    b: u8,
+    c: T,
+}
+union U1 {
+    a: u8,
+    b: u32,
+}
 type T1 = S1;
 type T2 = S2;
 type T3 = S3;
@@ -32,7 +94,8 @@ type T11 = E7;
 type T12 = E8;
 type T13 = Void;
 type T14 = Tail<u32>;
-type T15 = Tail<[u32; 3]>; type T16 = U1;
+type T15 = Tail<[u32; 3]>;
+type T16 = U1;
 type T17 = Option<&'static u8>;
 type T18 = Option<&'static [u8]>;
 type T19 = &'static str;
@@ -47,7 +110,8 @@ type T27 = Result<u32, ()>;
 type T28 = Result<(), core::fmt::Error>;
 type T29 = Cell<bool>;
 type T30 = Option<Cell<bool>>;
-type T31 = MaybeUninit<[u16; 5]>; type T32 = (u8, u64, u16, u8);
+type T31 = MaybeUninit<[u16; 5]>;
+type T32 = (u8, u64, u16, u8);
 type T33 = Option<Duration>;
 type T34 = Duration;
 type T35 = Option<Ordering>;
@@ -56,7 +120,8 @@ type T37 = fn(u8) -> u8;
 type T38 = Option<fn()>;
 type T39 = RefCell<u8>;
 type T40 = Option<Range<usize>>;
-type T41 = [Option<u16>; 7]; type T42 = u128;
+type T41 = [Option<u16>; 7];
+type T42 = u128;
 type T43 = Option<u128>;
 type T44 = Option<S1>;
 type T45 = Option<(u8, bool)>;

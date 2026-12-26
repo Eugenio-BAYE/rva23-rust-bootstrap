@@ -11,150 +11,150 @@ enum Node {
     File, // items...
 
     // Items. The value is the name, and the first child is Visibility or Nothing
-    Function, // visibility, Generics, Parameters, type of the result, Where, Block
-    Constant, // visibility, Generics, type, value, Where
-    Static, // visibility, type, value
-    TypeAlias, // visibility, Generics, Bounds, type, Where, Where after the type
-    Struct, // visibility, Generics, Where, Fields
-    Union, // the same
-    Enum, // visibility, Generics, Where, Variant...
-    Trait, // visibility, Generics, Bounds, Where, items...
-    TraitAlias, // visibility, Generics, Bounds, Where
-    Impl, // visibility, Generics, TraitName, type, Where, items...
-    Module, // visibility, items... FLAG_OUTSIDE if they are in another file
+    Function,    // visibility, Generics, Parameters, type of the result, Where, Block
+    Constant,    // visibility, Generics, type, value, Where
+    Static,      // visibility, type, value
+    TypeAlias,   // visibility, Generics, Bounds, type, Where, Where after the type
+    Struct,      // visibility, Generics, Where, Fields
+    Union,       // the same
+    Enum,        // visibility, Generics, Where, Variant...
+    Trait,       // visibility, Generics, Bounds, Where, items...
+    TraitAlias,  // visibility, Generics, Bounds, Where
+    Impl,        // visibility, Generics, TraitName, type, Where, items...
+    Module,      // visibility, items... FLAG_OUTSIDE if they are in another file
     ExternBlock, // visibility, items...
     ExternCrate, // visibility. The value is the name of the crate, other the new one
-    Use, // visibility, UseTree
-    MacroRules, // visibility. other is the token that opens the rules
-    MacroItem, // visibility, Path. other is the token that opens the arguments
-    Macro, // visibility. macro name, other is the first token after the name
-    Items, // items that a macro made
-    Assembly, // AssemblyOperand...
+    Use,         // visibility, UseTree
+    MacroRules,  // visibility. other is the token that opens the rules
+    MacroItem,   // visibility, Path. other is the token that opens the arguments
+    Macro,       // visibility. macro name, other is the first token after the name
+    Items,       // items that a macro made
+    Assembly,    // AssemblyOperand...
     // value... The value is the word at the start, or 0 for the text. other is the
     // token that opens the register or the options, rest is the name
     AssemblyOperand,
 
-    Visibility, // Path or nothing for pub(crate), pub(in a::b). None for pub
-    UseTree, // Path, UseTree... Flags STAR and LIST, other is the name after as
-    Fields, // Field... Flags PAREN and BRACE
-    Field, // visibility, type, default value
-    Variant, // visibility, Fields, number
-    Generics, // LifetimeParameter, TypeParameter or ConstParameter...
+    Visibility,        // Path or nothing for pub(crate), pub(in a::b). None for pub
+    UseTree,           // Path, UseTree... Flags STAR and LIST, other is the name after as
+    Fields,            // Field... Flags PAREN and BRACE
+    Field,             // visibility, type, default value
+    Variant,           // visibility, Fields, number
+    Generics,          // LifetimeParameter, TypeParameter or ConstParameter...
     LifetimeParameter, // Bounds
-    TypeParameter, // Bounds, default type
-    ConstParameter, // type, default value
-    Where, // Predicate...
-    Predicate, // Generics after for, type or Lifetime, Bounds
-    Bounds, // TraitBound, Lifetime or UseBound...
-    TraitBound, // Generics after for, Path
-    UseBound, // GenericArguments
+    TypeParameter,     // Bounds, default type
+    ConstParameter,    // type, default value
+    Where,             // Predicate...
+    Predicate,         // Generics after for, type or Lifetime, Bounds
+    Bounds,            // TraitBound, Lifetime or UseBound...
+    TraitBound,        // Generics after for, Path
+    UseBound,          // GenericArguments
     Lifetime,
-    Parameters, // SelfParameter first, Parameter...
+    Parameters,    // SelfParameter first, Parameter...
     SelfParameter, // Lifetime, type
-    Parameter, // pattern, type
-    TraitName, // the path of the trait of an impl: Path or QualifiedPath
-    Attribute, // other is its first token after [, FLAG_INNER for #![
+    Parameter,     // pattern, type
+    TraitName,     // the path of the trait of an impl: Path or QualifiedPath
+    Attribute,     // other is its first token after [, FLAG_INNER for #![
 
     // Paths
-    Path, // Segment...
-    Segment, // GenericArguments, ParenArguments or Nothing
-    QualifiedPath, // type, Path. The value is the count of segments of the trait
+    Path,             // Segment...
+    Segment,          // GenericArguments, ParenArguments or Nothing
+    QualifiedPath,    // type, Path. The value is the count of segments of the trait
     GenericArguments, // Lifetime, type, value or Constraint...
-    ParenArguments, // Parameters with types only, type of the result
-    Constraint, // arguments of the name, Bounds, or type or value after =
+    ParenArguments,   // Parameters with types only, type of the result
+    Constraint,       // arguments of the name, Bounds, or type or value after =
 
     // Types
-    TypePath, // Path or QualifiedPath
+    TypePath,      // Path or QualifiedPath
     TypeReference, // Lifetime, type
-    TypePointer, // type
-    TypeSlice, // type
-    TypeArray, // type, length
-    TypeTuple, // types...
-    TypeParen, // type
-    TypeFunction, // Generics after for, Parameters, type of the result
+    TypePointer,   // type
+    TypeSlice,     // type
+    TypeArray,     // type, length
+    TypeTuple,     // types...
+    TypeParen,     // type
+    TypeFunction,  // Generics after for, Parameters, type of the result
     TypeNever,
     TypeInfer,
-    TypeImpl, // Bounds
-    TypeDyn, // Bounds
-    TypeMacro, // Path
+    TypeImpl,   // Bounds
+    TypeDyn,    // Bounds
+    TypeMacro,  // Path
     TypeBinder, // Generics, type
     TypeVariadic,
     TypePattern, // type, pattern. pattern_type!(u32 is 1..)
 
     // Patterns
     PatternAny,
-    PatternName, // pattern after @. Flags REF and MUT
-    PatternPath, // Path or QualifiedPath
-    PatternStruct, // Path, PatternField... FLAG_REST for ..
-    PatternField, // pattern. FLAG_SHORT if the name is also the variable
+    PatternName,        // pattern after @. Flags REF and MUT
+    PatternPath,        // Path or QualifiedPath
+    PatternStruct,      // Path, PatternField... FLAG_REST for ..
+    PatternField,       // pattern. FLAG_SHORT if the name is also the variable
     PatternTupleStruct, // Path, patterns...
-    PatternTuple, // patterns...
-    PatternParen, // pattern
-    PatternSlice, // patterns...
-    PatternReference, // pattern
-    PatternBox, // pattern
-    PatternOr, // patterns...
-    PatternValue, // value
-    PatternRange, // first value, last value. The value is the operator
+    PatternTuple,       // patterns...
+    PatternParen,       // pattern
+    PatternSlice,       // patterns...
+    PatternReference,   // pattern
+    PatternBox,         // pattern
+    PatternOr,          // patterns...
+    PatternValue,       // value
+    PatternRange,       // first value, last value. The value is the operator
     PatternRest,
     PatternNever,
     PatternMacro, // Path
 
     // Statements
-    Block, // statements...
-    Let, // pattern, type, value, Block after else
-    StatementItem, // item
-    StatementValue, // value, without ;
+    Block,              // statements...
+    Let,                // pattern, type, value, Block after else
+    StatementItem,      // item
+    StatementValue,     // value, without ;
     StatementSemicolon, // value
-    StatementMacro, // Path
+    StatementMacro,     // Path
     StatementEmpty,
 
     // Values
-    Literal, // the value is its token
-    ValuePath, // Path or QualifiedPath
-    Binary, // left, right. The value is the operator
-    Assign, // place, value
+    Literal,        // the value is its token
+    ValuePath,      // Path or QualifiedPath
+    Binary,         // left, right. The value is the operator
+    Assign,         // place, value
     AssignOperator, // place, value. The value is the operator with =
-    Unary, // value. The value is the operator: - ! *
-    Reference, // value. Flags MUT, RAW
-    Cast, // value, type
-    Range, // first, last. The value is the operator
-    Call, // function, arguments...
-    MethodCall, // value, Segment, arguments...
-    FieldValue, // value. The value is the name
-    TupleField, // value. The value is the token of the number, other is 0 or, for
+    Unary,          // value. The value is the operator: - ! *
+    Reference,      // value. Flags MUT, RAW
+    Cast,           // value, type
+    Range,          // first, last. The value is the operator
+    Call,           // function, arguments...
+    MethodCall,     // value, Segment, arguments...
+    FieldValue,     // value. The value is the name
+    TupleField,     // value. The value is the token of the number, other is 0 or, for
     // the parts of 0.1, 1 or 2
-    Index, // value, index
-    Try, // value
-    Await, // value
-    Paren, // value
-    Tuple, // values...
-    Array, // values...
-    Repeat, // value, count
-    StructValue, // Path, StructField..., base after .. at the end with FLAG_REST
-    StructField, // value. FLAG_SHORT if the name is also the variable
-    BlockValue, // Block. Flag UNSAFE, and the value is the label
-    ConstBlock, // Block
-    AsyncBlock, // Block. Flags MOVE, ASYNC and GEN
-    TryBlock, // Block, type
-    If, // condition, Block, value after else
-    LetCondition, // pattern, value
-    While, // condition, Block. For the loops, the value is the label
-    For, // pattern, value, Block
-    Loop, // Block
-    Match, // value, Arm...
-    Arm, // pattern, condition, value
-    Closure, // Generics after for, Parameters, type of the result, value
-    Return, // value
-    Break, // value. The value is the label
-    Continue, // the value is the label
-    Yield, // value
-    Yeet, // value
-    Become, // value
-    AnyPlace, // _ = value
-    MacroValue, // Path. other is the token that opens the arguments
+    Index,           // value, index
+    Try,             // value
+    Await,           // value
+    Paren,           // value
+    Tuple,           // values...
+    Array,           // values...
+    Repeat,          // value, count
+    StructValue,     // Path, StructField..., base after .. at the end with FLAG_REST
+    StructField,     // value. FLAG_SHORT if the name is also the variable
+    BlockValue,      // Block. Flag UNSAFE, and the value is the label
+    ConstBlock,      // Block
+    AsyncBlock,      // Block. Flags MOVE, ASYNC and GEN
+    TryBlock,        // Block, type
+    If,              // condition, Block, value after else
+    LetCondition,    // pattern, value
+    While,           // condition, Block. For the loops, the value is the label
+    For,             // pattern, value, Block
+    Loop,            // Block
+    Match,           // value, Arm...
+    Arm,             // pattern, condition, value
+    Closure,         // Generics after for, Parameters, type of the result, value
+    Return,          // value
+    Break,           // value. The value is the label
+    Continue,        // the value is the label
+    Yield,           // value
+    Yeet,            // value
+    Become,          // value
+    AnyPlace,        // _ = value
+    MacroValue,      // Path. other is the token that opens the arguments
     FormatArguments, // text, values... StructField if they have a name
-    BuiltinValue, // builtin # name( ). The value is the name, other the token that opens
+    BuiltinValue,    // builtin # name( ). The value is the name, other the token that opens
 }
 
 const FLAG_MUT: u32 = 1;
@@ -220,9 +220,25 @@ unsafe fn tree<'a>(t: u32) -> &'a mut Tree {
 }
 
 unsafe fn new_tree(kind: Node, start: u32) -> u32 {
-    if TREES_COUNT as u64 > TABLE_SIZE / 64 { stop(b"too many trees"); }
+    if TREES_COUNT as u64 > TABLE_SIZE / 64 {
+        stop(b"too many trees");
+    }
     TREES_COUNT += 1;
-    *TREES.add(TREES_COUNT as usize) = Tree { kind, token: 0, token_end: 0, start, end: start, value: 0, other: 0, flags: 0, first: 0, last: 0, next: 0, attributes: 0, rest: 0 };
+    *TREES.add(TREES_COUNT as usize) = Tree {
+        kind,
+        token: 0,
+        token_end: 0,
+        start,
+        end: start,
+        value: 0,
+        other: 0,
+        flags: 0,
+        first: 0,
+        last: 0,
+        next: 0,
+        attributes: 0,
+        rest: 0,
+    };
     return TREES_COUNT;
 }
 
@@ -235,6 +251,10 @@ unsafe fn tree_from(kind: Node, first: u32) -> u32 {
 
 unsafe fn add_child(parent: u32, child: u32) {
     let p = tree(parent);
-    if p.first == 0 { p.first = child; } else { tree(p.last).next = child; }
+    if p.first == 0 {
+        p.first = child;
+    } else {
+        tree(p.last).next = child;
+    }
     p.last = child;
 }

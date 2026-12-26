@@ -76,7 +76,9 @@ unsafe fn token_text<'a>(t: &Token) -> &'a [u8] {
 }
 
 unsafe fn add_token(t: Token) {
-    if TOKENS_COUNT as u64 > TABLE_SIZE / 32 { stop(b"too many tokens"); }
+    if TOKENS_COUNT as u64 > TABLE_SIZE / 32 {
+        stop(b"too many tokens");
+    }
     *TOKENS.add(TOKENS_COUNT) = t;
     TOKENS_COUNT += 1;
 }
@@ -84,11 +86,23 @@ unsafe fn add_token(t: Token) {
 // Read a file, and add its tokens. The result is the first one
 unsafe fn read_tokens(path: *mut u8, edition: u32) -> usize {
     let text = read_file(path);
-    if FILES_COUNT == FILES_MAX { stop(b"too many files"); }
-    *FILES.add(FILES_COUNT) = File { path, text: text.as_ptr() as *mut u8, size: text.len(), edition };
+    if FILES_COUNT == FILES_MAX {
+        stop(b"too many files");
+    }
+    *FILES.add(FILES_COUNT) = File {
+        path,
+        text: text.as_ptr() as *mut u8,
+        size: text.len(),
+        edition,
+    };
     FILES_COUNT += 1;
     let first = TOKENS_COUNT;
-    let mut lexer = Lexer { file: (FILES_COUNT - 1) as u16, text, at: 0, open: 0 };
+    let mut lexer = Lexer {
+        file: (FILES_COUNT - 1) as u16,
+        text,
+        at: 0,
+        open: 0,
+    };
     lexer.skip_first_line();
     lexer.all();
     return first;
@@ -100,7 +114,9 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     let mut line: u64 = 1;
     let mut i: usize = 0;
     while i < place && i < text.len() {
-        if text[i] == b'\n' { line += 1; }
+        if text[i] == b'\n' {
+            line += 1;
+        }
         i += 1;
     }
     flush();
@@ -112,9 +128,15 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     put(message);
     put(b"\n");
     // The text there, without the end of a long line
-    let mut end = if place < text.len() { place } else { text.len() };
+    let mut end = if place < text.len() {
+        place
+    } else {
+        text.len()
+    };
     let start = end;
-    while end < text.len() && end - start < 100 && text[end] != b'\n' { end += 1; }
+    while end < text.len() && end - start < 100 && text[end] != b'\n' {
+        end += 1;
+    }
     put(&text[start..end]);
     put(b"\n");
     write(2, &OUTPUT[..OUTPUT_SIZE]);
@@ -151,7 +173,11 @@ unsafe fn line_of(file: u16, place: u32) -> u32 {
     let mut end = *count;
     while end - first > 1 {
         let middle = (first + end) / 2;
-        if *(*lines).add(middle as usize) <= place { first = middle; } else { end = middle; }
+        if *(*lines).add(middle as usize) <= place {
+            first = middle;
+        } else {
+            end = middle;
+        }
     }
     return first + 1;
 }
@@ -162,7 +188,9 @@ unsafe fn column_of(file: u16, place: u32, line: u32) -> u64 {
     let mut i = *(*FILE_LINES.add(file as usize)).add(line as usize - 1) as usize;
     let mut column: u64 = 1;
     while i < place as usize {
-        if text[i] & 0xc0 != 0x80 { column += 1; }
+        if text[i] & 0xc0 != 0x80 {
+            column += 1;
+        }
         i += 1;
     }
     return column;
@@ -182,7 +210,10 @@ fn is_digit(c: u8) -> bool {
 
 // Letters outside ASCII are accepted without a check
 fn starts_name(c: u8) -> bool {
-    return match c { b'a'..=b'z' | b'A'..=b'Z' | b'_' | 128..=255 => true, _ => false };
+    return match c {
+        b'a'..=b'z' | b'A'..=b'Z' | b'_' | 128..=255 => true,
+        _ => false,
+    };
 }
 
 fn is_in_name(c: u8) -> bool {
@@ -192,7 +223,11 @@ fn is_in_name(c: u8) -> bool {
 impl<'a> Lexer<'a> {
     // A character further in the file, 0 after the end
     fn peek(&self, n: usize) -> u8 {
-        if self.at + n < self.text.len() { self.text[self.at + n] } else { 0 }
+        if self.at + n < self.text.len() {
+            self.text[self.at + n]
+        } else {
+            0
+        }
     }
 
     unsafe fn fail(&self, message: &[u8]) {
@@ -204,11 +239,21 @@ impl<'a> Lexer<'a> {
         match self.peek(0) {
             b' ' | 9..=13 => 1,
             // U+0085
-            0xC2 => if self.peek(1) == 0x85 { 2 } else { 0 },
+            0xC2 => {
+                if self.peek(1) == 0x85 {
+                    2
+                } else {
+                    0
+                }
+            }
             // U+200E, U+200F, U+2028 and U+2029
             0xE2 => {
                 let c = self.peek(2);
-                if self.peek(1) == 0x80 && (c == 0x8E || c == 0x8F || c == 0xA8 || c == 0xA9) { 3 } else { 0 }
+                if self.peek(1) == 0x80 && (c == 0x8E || c == 0x8F || c == 0xA8 || c == 0xA9) {
+                    3
+                } else {
+                    0
+                }
             }
             _ => 0,
         }
@@ -218,14 +263,18 @@ impl<'a> Lexer<'a> {
     unsafe fn skip_comment(&mut self) {
         let mut depth: u64 = 0;
         loop {
-            if self.at >= self.text.len() { self.fail(b"comment without end"); }
+            if self.at >= self.text.len() {
+                self.fail(b"comment without end");
+            }
             if self.peek(0) == b'/' && self.peek(1) == b'*' {
                 depth += 1;
                 self.at += 2;
             } else if self.peek(0) == b'*' && self.peek(1) == b'/' {
                 depth -= 1;
                 self.at += 2;
-                if depth == 0 { return; }
+                if depth == 0 {
+                    return;
+                }
             } else {
                 self.at += 1;
             }
@@ -238,7 +287,9 @@ impl<'a> Lexer<'a> {
             if space > 0 {
                 self.at += space;
             } else if self.peek(0) == b'/' && self.peek(1) == b'/' {
-                while self.at < self.text.len() && self.peek(0) != b'\n' { self.at += 1; }
+                while self.at < self.text.len() && self.peek(0) != b'\n' {
+                    self.at += 1;
+                }
             } else if self.peek(0) == b'/' && self.peek(1) == b'*' {
                 self.skip_comment();
             } else {
@@ -249,8 +300,12 @@ impl<'a> Lexer<'a> {
 
     // The first line can be #!, for a script
     unsafe fn skip_first_line(&mut self) {
-        if self.peek(0) == 0xEF && self.peek(1) == 0xBB && self.peek(2) == 0xBF { self.at = 3; }
-        if self.peek(0) != b'#' || self.peek(1) != b'!' { return; }
+        if self.peek(0) == 0xEF && self.peek(1) == 0xBB && self.peek(2) == 0xBF {
+            self.at = 3;
+        }
+        if self.peek(0) != b'#' || self.peek(1) != b'!' {
+            return;
+        }
         let start = self.at;
         self.at += 2;
         self.skip_spaces();
@@ -259,19 +314,27 @@ impl<'a> Lexer<'a> {
             return;
         }
         self.at = start;
-        while self.at < self.text.len() && self.peek(0) != b'\n' { self.at += 1; }
+        while self.at < self.text.len() && self.peek(0) != b'\n' {
+            self.at += 1;
+        }
     }
 
     // Nothing is skipped if there is no name
     fn skip_name(&mut self) {
-        while is_in_name(self.peek(0)) && self.space_size() == 0 { self.at += 1; }
+        while is_in_name(self.peek(0)) && self.space_size() == 0 {
+            self.at += 1;
+        }
     }
 
     // After the first " or '
     unsafe fn skip_text(&mut self, end: u8) {
         while self.peek(0) != end {
-            if self.at >= self.text.len() { self.fail(b"text without end"); }
-            if self.peek(0) == b'\\' { self.at += 1; }
+            if self.at >= self.text.len() {
+                self.fail(b"text without end");
+            }
+            if self.peek(0) == b'\\' {
+                self.at += 1;
+            }
             self.at += 1;
         }
         self.at += 1;
@@ -286,12 +349,16 @@ impl<'a> Lexer<'a> {
         }
         self.at += 1;
         loop {
-            if self.at >= self.text.len() { self.fail(b"text without end"); }
+            if self.at >= self.text.len() {
+                self.fail(b"text without end");
+            }
             let c = self.peek(0);
             self.at += 1;
             if c == b'"' {
                 let mut n: usize = 0;
-                while n < count && self.peek(n) == b'#' { n += 1; }
+                while n < count && self.peek(n) == b'#' {
+                    n += 1;
+                }
                 if n == count {
                     self.at += count;
                     return;
@@ -303,20 +370,30 @@ impl<'a> Lexer<'a> {
     // True for " and for # that are followed by "
     fn is_raw_text(&self, from: usize) -> bool {
         let mut n = from;
-        while self.peek(n) == b'#' { n += 1; }
+        while self.peek(n) == b'#' {
+            n += 1;
+        }
         return self.peek(n) == b'"';
     }
 
     fn skip_digits(&mut self) {
-        while is_digit(self.peek(0)) || self.peek(0) == b'_' { self.at += 1; }
+        while is_digit(self.peek(0)) || self.peek(0) == b'_' {
+            self.at += 1;
+        }
     }
 
     // True if e is followed by a number
     fn is_exponent(&self) -> bool {
-        if self.peek(0) != b'e' && self.peek(0) != b'E' { return false; }
+        if self.peek(0) != b'e' && self.peek(0) != b'E' {
+            return false;
+        }
         let mut n: usize = 1;
-        if self.peek(1) == b'+' || self.peek(1) == b'-' { n = 2; }
-        while self.peek(n) == b'_' { n += 1; }
+        if self.peek(1) == b'+' || self.peek(1) == b'-' {
+            n = 2;
+        }
+        while self.peek(n) == b'_' {
+            n += 1;
+        }
         return is_digit(self.peek(n));
     }
 
@@ -333,7 +410,9 @@ impl<'a> Lexer<'a> {
         if self.peek(0) == b'.' && self.peek(1) != b'.' && !starts_name(self.peek(1)) {
             kind = Kind::Float;
             self.at += 1;
-            if is_digit(self.peek(0)) { self.skip_digits(); }
+            if is_digit(self.peek(0)) {
+                self.skip_digits();
+            }
         }
         if self.is_exponent() {
             kind = Kind::Float;
@@ -346,7 +425,12 @@ impl<'a> Lexer<'a> {
 
     // Size of the character at this place, in UTF-8
     fn character_size(&self, n: usize) -> usize {
-        match self.peek(n) { 0xC0..=0xDF => 2, 0xE0..=0xEF => 3, 0xF0..=0xFF => 4, _ => 1 }
+        match self.peek(n) {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xFF => 4,
+            _ => 1,
+        }
     }
 
     // 'c' or 'name
@@ -357,8 +441,12 @@ impl<'a> Lexer<'a> {
             self.skip_text(b'\'');
             return Kind::Character;
         }
-        if self.peek(0) == b'r' && self.peek(1) == b'#' { self.at += 2; }
-        if !starts_name(self.peek(0)) { self.fail(b"name expected after '"); }
+        if self.peek(0) == b'r' && self.peek(1) == b'#' {
+            self.at += 2;
+        }
+        if !starts_name(self.peek(0)) {
+            self.fail(b"name expected after '");
+        }
         self.skip_name();
         return Kind::Lifetime;
     }
@@ -383,7 +471,11 @@ impl<'a> Lexer<'a> {
             return Kind::Byte;
         }
         if first == b'b' || first == b'c' {
-            let kind = if first == b'b' { Kind::ByteText } else { Kind::CText };
+            let kind = if first == b'b' {
+                Kind::ByteText
+            } else {
+                Kind::CText
+            };
             if second == b'"' {
                 self.at += 2;
                 self.skip_text(b'"');
@@ -403,20 +495,36 @@ impl<'a> Lexer<'a> {
     // before it, + 1
     unsafe fn bracket(&mut self, c: u8) -> Kind {
         self.at += 1;
-        if c == b'(' || c == b'[' || c == b'{' { return Kind::Open; }
+        if c == b'(' || c == b'[' || c == b'{' {
+            return Kind::Open;
+        }
         // In a text of rust2, the brackets are linked later
-        if self.file == 0 && FILES_COUNT > 1 { return Kind::Close; }
-        if self.open == 0 { self.fail(b"bracket without start"); }
+        if self.file == 0 && FILES_COUNT > 1 {
+            return Kind::Close;
+        }
+        if self.open == 0 {
+            self.fail(b"bracket without start");
+        }
         let first = token(self.open - 1).symbol;
-        let right = match first { b'(' => b')', b'[' => b']', _ => b'}' };
-        if c != right { self.fail(b"wrong bracket"); }
+        let right = match first {
+            b'(' => b')',
+            b'[' => b']',
+            _ => b'}',
+        };
+        if c != right {
+            self.fail(b"wrong bracket");
+        }
         return Kind::Close;
     }
 
     unsafe fn token(&mut self) -> Kind {
         let c = self.peek(0);
-        if is_digit(c) { return self.number(); }
-        if starts_name(c) { return self.word(); }
+        if is_digit(c) {
+            return self.number();
+        }
+        if starts_name(c) {
+            return self.word();
+        }
         match c {
             b'\'' => self.quote(),
             b'"' => {
@@ -425,7 +533,8 @@ impl<'a> Lexer<'a> {
                 Kind::Text
             }
             b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.bracket(c),
-            b';' | b',' | b'.' | b'@' | b'#' | b'~' | b'?' | b':' | b'$' | b'=' | b'!' | b'<' | b'>' | b'-' | b'&' | b'|' | b'+' | b'*' | b'/' | b'^' | b'%' => {
+            b';' | b',' | b'.' | b'@' | b'#' | b'~' | b'?' | b':' | b'$' | b'=' | b'!' | b'<'
+            | b'>' | b'-' | b'&' | b'|' | b'+' | b'*' | b'/' | b'^' | b'%' => {
                 self.at += 1;
                 Kind::Symbol
             }
@@ -441,7 +550,9 @@ impl<'a> Lexer<'a> {
             Kind::Name => name_number(&self.text[start..self.at]),
             Kind::RawName => name_number(&self.text[start + 2..self.at]),
             Kind::Lifetime => {
-                let raw = self.text[start + 1] == b'r' && self.at > start + 2 && self.text[start + 2] == b'#';
+                let raw = self.text[start + 1] == b'r'
+                    && self.at > start + 2
+                    && self.text[start + 2] == b'#';
                 name_number(&self.text[start + (if raw { 3 } else { 1 })..self.at])
             }
             Kind::Open => {
@@ -450,7 +561,9 @@ impl<'a> Lexer<'a> {
                 before as u32
             }
             Kind::Close => {
-                if self.open == 0 { return 0; }
+                if self.open == 0 {
+                    return 0;
+                }
                 let other = self.open - 1;
                 self.open = token(other).value as usize;
                 token(other).value = TOKENS_COUNT as u32;
@@ -462,8 +575,18 @@ impl<'a> Lexer<'a> {
 
     unsafe fn all(&mut self) {
         self.all_open();
-        if self.open != 0 { self.fail(b"bracket without end"); }
-        add_token(Token { kind: Kind::End, symbol: 0, file: self.file, context: 0, start: self.at as u32, end: self.at as u32, value: 0 });
+        if self.open != 0 {
+            self.fail(b"bracket without end");
+        }
+        add_token(Token {
+            kind: Kind::End,
+            symbol: 0,
+            file: self.file,
+            context: 0,
+            start: self.at as u32,
+            end: self.at as u32,
+            value: 0,
+        });
     }
 
     // Add all the tokens of the text to TOKENS. Brackets can be not closed
@@ -471,17 +594,34 @@ impl<'a> Lexer<'a> {
         loop {
             self.skip_spaces();
             let start = self.at;
-            if start >= self.text.len() { return; }
+            if start >= self.text.len() {
+                return;
+            }
             let kind = self.token();
             match kind {
                 // A type can follow, like after a number
-                Kind::Character | Kind::Byte | Kind::Text | Kind::ByteText | Kind::CText => self.skip_name(),
-                _ => { }
+                Kind::Character | Kind::Byte | Kind::Text | Kind::ByteText | Kind::CText => {
+                    self.skip_name()
+                }
+                _ => {}
             }
-            if self.at > self.text.len() { self.fail(b"text without end"); }
+            if self.at > self.text.len() {
+                self.fail(b"text without end");
+            }
             let value = self.value(kind, start);
-            let symbol = match kind { Kind::Symbol | Kind::Open | Kind::Close => self.text[start], _ => 0 };
-            add_token(Token { kind, symbol, file: self.file, context: 0, start: start as u32, end: self.at as u32, value });
+            let symbol = match kind {
+                Kind::Symbol | Kind::Open | Kind::Close => self.text[start],
+                _ => 0,
+            };
+            add_token(Token {
+                kind,
+                symbol,
+                file: self.file,
+                context: 0,
+                start: start as u32,
+                end: self.at as u32,
+                value,
+            });
         }
     }
 }

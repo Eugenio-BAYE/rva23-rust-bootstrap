@@ -21,21 +21,36 @@ fn digit(c: u8) -> u8 {
 }
 
 unsafe fn integer_value(text: &[u8]) -> Integer {
-    let mut n = Integer { low: 0, high: 0, suffix: 0 };
+    let mut n = Integer {
+        low: 0,
+        high: 0,
+        suffix: 0,
+    };
     let mut base: u64 = 10;
     if text.len() > 2 && text[0] == b'0' {
-        base = match text[1] { b'x' => 16, b'o' => 8, b'b' => 2, _ => 10 };
-        if base != 10 { n.suffix = 2; }
+        base = match text[1] {
+            b'x' => 16,
+            b'o' => 8,
+            b'b' => 2,
+            _ => 10,
+        };
+        if base != 10 {
+            n.suffix = 2;
+        }
     }
     while n.suffix < text.len() {
         let c = text[n.suffix];
         if c != b'_' {
             let d = digit(c) as u64;
-            if d >= base { break; }
+            if d >= base {
+                break;
+            }
             // By parts of 32 bits, to have what goes from low to high
             let first = (n.low & 0xFFFFFFFF) * base + d;
             let second = (n.low >> 32) * base + (first >> 32);
-            if n.high > (!0 - (second >> 32)) / base { stop(b"number too large"); }
+            if n.high > (!0 - (second >> 32)) / base {
+                stop(b"number too large");
+            }
             n.low = second << 32 | first & 0xFFFFFFFF;
             n.high = n.high * base + (second >> 32);
         }
@@ -54,31 +69,55 @@ struct Escape {
 unsafe fn character_value(text: &[u8], at: usize) -> Escape {
     let c = text[at];
     if c >= 0x80 {
-        let size: usize = if c >= 0xF0 { 4 } else if c >= 0xE0 { 3 } else { 2 };
+        let size: usize = if c >= 0xF0 {
+            4
+        } else if c >= 0xE0 {
+            3
+        } else {
+            2
+        };
         let mut value = c as u32 & (0x7F >> size);
         let mut i: usize = 1;
         while i < size {
             value = value << 6 | text[at + i] as u32 & 0x3F;
             i += 1;
         }
-        return Escape { value, end: at + size };
+        return Escape {
+            value,
+            end: at + size,
+        };
     }
-    if c != b'\\' { return Escape { value: c as u32, end: at + 1 }; }
+    if c != b'\\' {
+        return Escape {
+            value: c as u32,
+            end: at + 1,
+        };
+    }
     let value: u32 = match text[at + 1] {
         b'n' => 10,
         b'r' => 13,
         b't' => 9,
         b'0' => 0,
-        b'x' => return Escape { value: digit(text[at + 2]) as u32 * 16 + digit(text[at + 3]) as u32, end: at + 4 },
+        b'x' => {
+            return Escape {
+                value: digit(text[at + 2]) as u32 * 16 + digit(text[at + 3]) as u32,
+                end: at + 4,
+            }
+        }
         b'u' => {
             // \u{1F600}
             let mut n: u32 = 0;
             let mut i = at + 3;
             while text[i] != b'}' {
-                if text[i] != b'_' { n = n * 16 + digit(text[i]) as u32; }
+                if text[i] != b'_' {
+                    n = n * 16 + digit(text[i]) as u32;
+                }
                 i += 1;
             }
-            return Escape { value: n, end: i + 1 };
+            return Escape {
+                value: n,
+                end: i + 1,
+            };
         }
         b'\\' | b'\'' | b'"' => text[at + 1] as u32,
         _ => {
@@ -92,12 +131,16 @@ unsafe fn character_value(text: &[u8], at: usize) -> Escape {
 // Place of the first ' or " of a token
 fn quote_place(text: &[u8]) -> usize {
     let mut i: usize = 0;
-    while text[i] != b'"' && text[i] != b'\'' { i += 1; }
+    while text[i] != b'"' && text[i] != b'\'' {
+        i += 1;
+    }
     return i;
 }
 
 unsafe fn add_text(c: u8) {
-    if TEXTS_SIZE as u64 == TABLE_SIZE { stop(b"too much text"); }
+    if TEXTS_SIZE as u64 == TABLE_SIZE {
+        stop(b"too much text");
+    }
     *TEXTS.add(TEXTS_SIZE) = c;
     TEXTS_SIZE += 1;
 }
@@ -129,7 +172,9 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
     let first = quote_place(text);
     let is_raw = first > 0 && text[first - 1] != b'b' && text[first - 1] != b'c';
     let mut end = text.len() - 1;
-    while text[end] != b'"' { end -= 1; }
+    while text[end] != b'"' {
+        end -= 1;
+    }
     let mut i = first + 1;
     while i < end {
         let c = text[i];
@@ -141,13 +186,21 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
             i += 1;
         } else if text[i + 1] == b'\n' || text[i + 1] == b'\r' {
             i += 1;
-            while text[i] == b' ' || text[i] == b'\n' || text[i] == b'\t' || text[i] == b'\r' { i += 1; }
+            while text[i] == b' ' || text[i] == b'\n' || text[i] == b'\t' || text[i] == b'\r' {
+                i += 1;
+            }
         } else {
             let escape = character_value(text, i);
-            if text[i + 1] == b'u' { add_character(escape.value); } else { add_text(escape.value as u8); }
+            if text[i + 1] == b'u' {
+                add_character(escape.value);
+            } else {
+                add_text(escape.value as u8);
+            }
             i = escape.end;
         }
     }
-    if kind == Kind::CText { add_text(0); }
+    if kind == Kind::CText {
+        add_text(0);
+    }
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }

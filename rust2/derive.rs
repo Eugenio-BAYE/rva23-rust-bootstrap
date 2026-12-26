@@ -25,7 +25,15 @@ unsafe fn emit_many(first: &[u8], n: u32) {
     // Without the space that add_number_token writes
     let end = (*FILES).size as u32 - 1;
     let text = &file_text(0)[start as usize..end as usize];
-    add_token(Token { kind: Kind::Name, symbol: 0, file: 0, context: 0, start, end, value: name_number(text) });
+    add_token(Token {
+        kind: Kind::Name,
+        symbol: 0,
+        file: 0,
+        context: 0,
+        start,
+        end,
+        value: name_number(text),
+    });
 }
 
 // Copy a part of the source. A hidden bracket is only copied with its pair
@@ -38,7 +46,9 @@ unsafe fn emit_range(from: usize, to: usize) {
     while t < to {
         let x = token(t);
         let is_bracket = x.kind == Kind::Open || x.kind == Kind::Close;
-        if !is_bracket || x.value as usize >= from && (x.value as usize) < to { add_token_copy(t); }
+        if !is_bracket || x.value as usize >= from && (x.value as usize) < to {
+            add_token_copy(t);
+        }
         t += 1;
     }
 }
@@ -83,7 +93,9 @@ impl Derive {
     unsafe fn is_parameter(&self, name: u32) -> bool {
         let mut p = tree(child(self.item, 1)).first;
         while p != 0 {
-            if tree(p).kind == Node::TypeParameter && tree(p).value == name { return true; }
+            if tree(p).kind == Node::TypeParameter && tree(p).value == name {
+                return true;
+            }
             p = tree(p).next;
         }
         return false;
@@ -99,16 +111,29 @@ impl Derive {
             // Without the default value
             let last = tree(p).last;
             let with_default = kind != Node::LifetimeParameter && tree(last).kind != Node::Nothing;
-            emit_range(tree(p).token as usize, if with_default { tree(last).token as usize - 1 } else { tree(p).token_end as usize });
+            emit_range(
+                tree(p).token as usize,
+                if with_default {
+                    tree(last).token as usize - 1
+                } else {
+                    tree(p).token_end as usize
+                },
+            );
             if kind == Node::TypeParameter && with_bounds {
-                emit(if tree(tree(p).first).kind == Node::Nothing { b":" } else { b"+" });
+                emit(if tree(tree(p).first).kind == Node::Nothing {
+                    b":"
+                } else {
+                    b"+"
+                });
                 emit(derive_path(self.name));
             }
             emit(b",");
             p = tree(p).next;
         }
         emit(b">");
-        if self.is_constant { emit(b"const"); }
+        if self.is_constant {
+            emit(b"const");
+        }
         emit(path);
         emit(b"for");
         self.emit_type();
@@ -142,7 +167,11 @@ impl Derive {
         emit(b"<");
         let mut p = tree(child(self.item, 1)).first;
         while p != 0 {
-            if tree(p).kind == Node::LifetimeParameter { add_token_copy(tree(p).token as usize); } else { copy_name(p); }
+            if tree(p).kind == Node::LifetimeParameter {
+                add_token_copy(tree(p).token as usize);
+            } else {
+                copy_name(p);
+            }
             emit(b",");
             p = tree(p).next;
         }
@@ -168,7 +197,9 @@ impl Derive {
 
     unsafe fn emit_variant(&self, v: u32) {
         emit(b"Self");
-        if v == self.item { return; }
+        if v == self.item {
+            return;
+        }
         emit(b"::");
         copy_name(v);
     }
@@ -185,7 +216,11 @@ impl Derive {
     }
 
     unsafe fn first_variant(&self) -> u32 {
-        return if tree(self.item).kind == Node::Enum { child(self.item, 3) } else { self.item };
+        return if tree(self.item).kind == Node::Enum {
+            child(self.item, 3)
+        } else {
+            self.item
+        };
     }
 
     unsafe fn next_variant(&self, v: u32) -> u32 {
@@ -229,8 +264,16 @@ impl Derive {
     unsafe fn emit_default(&self) {
         emit(b"#[inline] fn default() -> Self {");
         let mut v = self.first_variant();
-        while v != self.item && v != 0 && find_attribute(v, K_DEFAULT) == 0 { v = self.next_variant(v); }
-        if v == 0 { fail_at(token(tree(self.item).token as usize).file, tree(self.item).start as usize, b"no default variant"); }
+        while v != self.item && v != 0 && find_attribute(v, K_DEFAULT) == 0 {
+            v = self.next_variant(v);
+        }
+        if v == 0 {
+            fail_at(
+                token(tree(self.item).token as usize).file,
+                tree(self.item).start as usize,
+                b"no default variant",
+            );
+        }
         self.emit_variant(v);
         emit(b"{");
         let mut f = tree(variant_fields(v)).first;
@@ -252,7 +295,15 @@ impl Derive {
             self.emit_pattern(v, b"x");
             let with_names = tree(fields).flags & FLAG_BRACE != 0;
             let is_empty = tree(fields).first == 0;
-            emit(if is_empty { b"=> $crate::fmt::Formatter::write_str(f," } else { if with_names { b"=> $crate::fmt::Formatter::debug_struct(f," } else { b"=> $crate::fmt::Formatter::debug_tuple(f," } });
+            emit(if is_empty {
+                b"=> $crate::fmt::Formatter::write_str(f,"
+            } else {
+                if with_names {
+                    b"=> $crate::fmt::Formatter::debug_struct(f,"
+                } else {
+                    b"=> $crate::fmt::Formatter::debug_tuple(f,"
+                }
+            });
             add_text_token(Kind::Text, name_text(tree(v).value));
             emit(b")");
             let mut f = tree(fields).first;
@@ -277,7 +328,11 @@ impl Derive {
 
     unsafe fn emit_hash(&self) {
         emit(b"fn hash<__H: $crate::hash::Hasher>(&self, state: &mut __H) {");
-        if self.has_many() { emit(b"$crate::hash::Hash::hash(&$crate::intrinsics::discriminant_value(self), state);"); }
+        if self.has_many() {
+            emit(
+                b"$crate::hash::Hash::hash(&$crate::intrinsics::discriminant_value(self), state);",
+            );
+        }
         emit(b"match *self {");
         let mut v = self.first_variant();
         while v != 0 {
@@ -302,8 +357,14 @@ impl Derive {
     unsafe fn emit_compare(&self) {
         let is_equal = self.name == K_DERIVE_PARTIAL_EQ;
         let is_partial = self.name == K_DERIVE_PARTIAL_ORD;
-        emit(if is_equal { b"#[inline] fn eq(&self, other: &Self) -> bool { match *self {" } else {
-            if is_partial { b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> { match *self {" } else { b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering { match *self {" }
+        emit(if is_equal {
+            b"#[inline] fn eq(&self, other: &Self) -> bool { match *self {"
+        } else {
+            if is_partial {
+                b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> { match *self {"
+            } else {
+                b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering { match *self {"
+            }
         });
         let mut v = self.first_variant();
         while v != 0 {
@@ -321,24 +382,46 @@ impl Derive {
                     self.emit_field(b"y", n);
                     emit(b"&&");
                 } else {
-                    emit(if is_partial { b"match $crate::cmp::PartialOrd::partial_cmp(" } else { b"match $crate::cmp::Ord::cmp(" });
+                    emit(if is_partial {
+                        b"match $crate::cmp::PartialOrd::partial_cmp("
+                    } else {
+                        b"match $crate::cmp::Ord::cmp("
+                    });
                     self.emit_field(b"x", n);
                     emit(b",");
                     self.emit_field(b"y", n);
-                    emit(if is_partial { b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>" } else { b") { $crate::cmp::Ordering::Equal =>" });
+                    emit(if is_partial {
+                        b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>"
+                    } else {
+                        b") { $crate::cmp::Ordering::Equal =>"
+                    });
                 }
                 f = tree(f).next;
                 n += 1;
             }
-            emit(if is_equal { b"true" } else { if is_partial { b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)" } else { b"$crate::cmp::Ordering::Equal" } });
+            emit(if is_equal {
+                b"true"
+            } else {
+                if is_partial {
+                    b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)"
+                } else {
+                    b"$crate::cmp::Ordering::Equal"
+                }
+            });
             while n > 0 && !is_equal {
                 emit(b", result => result }");
                 n -= 1;
             }
             emit(b",");
             if self.has_many() {
-                emit(if is_equal { b"_ => false," } else {
-                    if is_partial { b"_ => $crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))," } else { b"_ => $crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))," }
+                emit(if is_equal {
+                    b"_ => false,"
+                } else {
+                    if is_partial {
+                        b"_ => $crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
+                    } else {
+                        b"_ => $crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other)),"
+                    }
                 });
             }
             emit(b"},");
@@ -360,7 +443,7 @@ impl Derive {
             K_DERIVE_DEBUG => self.emit_debug(),
             K_DERIVE_HASH => self.emit_hash(),
             K_DERIVE_PARTIAL_EQ | K_DERIVE_PARTIAL_ORD | K_DERIVE_ORD => self.emit_compare(),
-            _ => { }
+            _ => {}
         }
         emit(b"}");
         read_items(first, self.module);
@@ -373,7 +456,11 @@ unsafe fn read_items(first: usize, module: u32) {
     let mut p = new_parser(first, 2021);
     let f = p.file();
     collect_items(f, module);
-    *DERIVED.add(DERIVED_COUNT) = Later { item: f, module, scope: 0 };
+    *DERIVED.add(DERIVED_COUNT) = Later {
+        item: f,
+        module,
+        scope: 0,
+    };
     DERIVED_COUNT += 1;
 }
 
@@ -405,7 +492,11 @@ unsafe fn add_allocator(item: u32, module: u32) {
 // The name of a struct, a variant or a parameter, with its context
 unsafe fn copy_name(t: u32) {
     let mut n = tree(t).token as usize;
-    while token(n).kind != Kind::Name && token(n).kind != Kind::RawName || token(n).value != tree(t).value { n += 1; }
+    while token(n).kind != Kind::Name && token(n).kind != Kind::RawName
+        || token(n).value != tree(t).value
+    {
+        n += 1;
+    }
     add_token_copy(n);
 }
 
@@ -414,15 +505,23 @@ unsafe fn variant_fields(v: u32) -> u32 {
 }
 
 unsafe fn emit_field_name(v: u32, f: u32, n: u32) {
-    if tree(variant_fields(v)).flags & FLAG_BRACE != 0 { emit_name(tree(f).value); } else { add_number_token(n as u64, 0); }
+    if tree(variant_fields(v)).flags & FLAG_BRACE != 0 {
+        emit_name(tree(f).value);
+    } else {
+        add_number_token(n as u64, 0);
+    }
 }
 
 unsafe fn is_packed(item: u32) -> bool {
     let open = find_attribute(item, K_REPR);
-    if open == 0 { return false; }
+    if open == 0 {
+        return false;
+    }
     let mut t = open;
     while t < token(open).value as usize {
-        if token(t).value == K_PACKED && token(t).kind == Kind::Name { return true; }
+        if token(t).value == K_PACKED && token(t).kind == Kind::Name {
+            return true;
+        }
         t += 1;
     }
     return false;
@@ -443,9 +542,19 @@ unsafe fn expand_derives(item: u32, module: u32) {
                     let name = token(t).value;
                     if derive_path(name).len() == 0 {
                         write(2, name_text(name));
-                        fail_at(token(t).file, token(t).start as usize, b": this derive is not possible for now");
+                        fail_at(
+                            token(t).file,
+                            token(t).start as usize,
+                            b": this derive is not possible for now",
+                        );
                     }
-                    let d = Derive { item, name, module, is_packed: is_packed(item), is_constant: word == K_DERIVE_CONST };
+                    let d = Derive {
+                        item,
+                        name,
+                        module,
+                        is_packed: is_packed(item),
+                        is_constant: word == K_DERIVE_CONST,
+                    };
                     d.add();
                 }
                 t += 1;

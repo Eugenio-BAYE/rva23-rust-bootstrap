@@ -54,7 +54,7 @@ unsafe fn token_value<'a>(t: &Token) -> &'a [u8] {
                 i += 1;
             }
         }
-        _ => { }
+        _ => {}
     }
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }
@@ -84,7 +84,10 @@ unsafe fn put_tokens(with_hash: bool) {
             put_number(t.end as u64);
             put(b" ");
         }
-        hash = mix(mix(mix(hash, kind_letter(t.kind) as u64), t.start as u64), t.end as u64);
+        hash = mix(
+            mix(mix(hash, kind_letter(t.kind) as u64), t.start as u64),
+            t.end as u64,
+        );
         let mut j: usize = 0;
         while j < value.len() {
             hash = mix(hash, value[j] as u64);
@@ -94,7 +97,9 @@ unsafe fn put_tokens(with_hash: bool) {
             }
             j += 1;
         }
-        if !with_hash { put(b"\n"); }
+        if !with_hash {
+            put(b"\n");
+        }
         i += 1;
     }
     if with_hash {
@@ -110,18 +115,25 @@ unsafe fn load_program(path: *mut u8, with_names: bool) {
     while c <= CRATES_COUNT {
         LAST_CRATE_TREE = TREES_COUNT;
         load_crate(c);
-        if with_names { resolve_crate(c); }
+        if with_names {
+            resolve_crate(c);
+        }
         c += 1;
     }
 }
 
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if argc < 3 {
-        write(2, b"usage: rust2 tokens|hash file... or rust2 tree edition file...\n");
+        write(
+            2,
+            b"usage: rust2 tokens|hash file... or rust2 tree edition file...\n",
+        );
         return 2;
     }
     // rust2 build program.txt output second: at the other place
-    init_program_memory(argc > 4 && same_text(bytes(*argv.add(4), length(*argv.add(4))), b"second"));
+    init_program_memory(
+        argc > 4 && same_text(bytes(*argv.add(4), length(*argv.add(4))), b"second"),
+    );
     TEXTS = reserve_large();
     NAMES = reserve() as *mut Name;
     NAME_FIRST = reserve() as *mut u32;
@@ -160,7 +172,9 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         return 0;
     }
     if same_text(command, b"build") {
-        if argc < 4 { stop(b"usage: rust2 build program.txt output"); }
+        if argc < 4 {
+            stop(b"usage: rust2 build program.txt output");
+        }
         load_program(*argv.add(2), true);
         build(*argv.add(3));
         return 0;
@@ -183,8 +197,12 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     let mut i: usize = 2;
     if with_tree {
         let year = *argv.add(2);
-        while *year.add(edition as usize) != 0 { edition += 1; }
-        if edition != 4 { stop(b"wrong edition"); }
+        while *year.add(edition as usize) != 0 {
+            edition += 1;
+        }
+        if edition != 4 {
+            stop(b"wrong edition");
+        }
         edition = 2000 + (*year.add(2) - b'0') as u32 * 10 + (*year.add(3) - b'0') as u32;
         i = 3;
     }
@@ -197,7 +215,11 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         if with_tree {
             let mut parser = new_parser(0, edition);
             let f = parser.file();
-            if with_shape { put_shape(f, 0); } else { put_tree(f, 0); }
+            if with_shape {
+                put_shape(f, 0);
+            } else {
+                put_tree(f, 0);
+            }
         } else {
             put_tokens(with_hash);
         }

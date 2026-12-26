@@ -149,7 +149,14 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
     let mut t = *TYPE_FIRST.add(list);
     while t != 0 {
         let x = type_(t);
-        if x.is == is && x.a == a && x.b == b && x.count == count && same_parts(x.first, start, count) { return t; }
+        if x.is == is
+            && x.a == a
+            && x.b == b
+            && x.count == count
+            && same_parts(x.first, start, count)
+        {
+            return t;
+        }
         t = x.next;
     }
     let first = PARTS_COUNT;
@@ -160,7 +167,15 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
     }
     PARTS_COUNT += count;
     TYPES_COUNT += 1;
-    *type_(TYPES_COUNT) = Type { is, a, b, first, count, next: *TYPE_FIRST.add(list), has };
+    *type_(TYPES_COUNT) = Type {
+        is,
+        a,
+        b,
+        first,
+        count,
+        next: *TYPE_FIRST.add(list),
+        has,
+    };
     *TYPE_FIRST.add(list) = TYPES_COUNT;
     return TYPES_COUNT;
 }
@@ -168,7 +183,9 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
 unsafe fn same_parts(first: u32, start: usize, count: u32) -> bool {
     let mut i: usize = 0;
     while i < count as usize {
-        if *PARTS.add(first as usize + i) != *STACK.add(start + i) { return false; }
+        if *PARTS.add(first as usize + i) != *STACK.add(start + i) {
+            return false;
+        }
         i += 1;
     }
     return true;
@@ -199,10 +216,18 @@ unsafe fn push_parts(t: u32) {
 
 // Replace the parameters: the one of place n is the part n of arguments
 unsafe fn replace(t: u32, arguments: u32) -> u32 {
-    if type_(t).has & HAS_PARAMETER == 0 { return t; }
+    if type_(t).has & HAS_PARAMETER == 0 {
+        return t;
+    }
     let is = type_(t).is;
     let a = type_(t).a;
-    if is == Is::Parameter { return if a < type_(arguments).count { part(arguments, a) } else { t }; }
+    if is == Is::Parameter {
+        return if a < type_(arguments).count {
+            part(arguments, a)
+        } else {
+            t
+        };
+    }
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < type_(t).count {
@@ -218,14 +243,26 @@ unsafe fn replace(t: u32, arguments: u32) -> u32 {
 
 unsafe fn has_generics(kind: Node) -> bool {
     return match kind {
-        Node::Function | Node::Constant | Node::TypeAlias | Node::Struct | Node::Union | Node::Enum | Node::Trait | Node::TraitAlias | Node::Impl => true,
+        Node::Function
+        | Node::Constant
+        | Node::TypeAlias
+        | Node::Struct
+        | Node::Union
+        | Node::Enum
+        | Node::Trait
+        | Node::TraitAlias
+        | Node::Impl => true,
         _ => false,
     };
 }
 
 // Generics of an item, or 0
 unsafe fn item_generics(item: u32) -> u32 {
-    return if item != 0 && has_generics(tree(item).kind) { child(item, 1) } else { 0 };
+    return if item != 0 && has_generics(tree(item).kind) {
+        child(item, 1)
+    } else {
+        0
+    };
 }
 
 unsafe fn outside_item(item: u32) -> u32 {
@@ -241,7 +278,9 @@ unsafe fn parameters_count(item: u32) -> u32 {
 // Value of a constant or of a static, or 0
 unsafe fn constant_value(t: u32) -> u32 {
     let kind = tree(t).kind;
-    if kind != Node::Constant && kind != Node::Static { return 0; }
+    if kind != Node::Constant && kind != Node::Static {
+        return 0;
+    }
     let v = child(t, if kind == Node::Constant { 3 } else { 2 });
     return if tree(v).kind == Node::Nothing { 0 } else { v };
 }
@@ -252,8 +291,12 @@ unsafe fn number_items(t: u32, owner: u32) {
     let mut inside: u32 = 0;
     if has_generics(kind) {
         number_parameters(t, owner);
-        if kind == Node::Impl || kind == Node::Trait { inside = t; }
-        if kind == Node::Trait { add_members(t, t); }
+        if kind == Node::Impl || kind == Node::Trait {
+            inside = t;
+        }
+        if kind == Node::Trait {
+            add_members(t, t);
+        }
         if kind == Node::Impl {
             *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = t;
             IMPL_TREES_COUNT += 1;
@@ -267,7 +310,9 @@ unsafe fn number_items(t: u32, owner: u32) {
         *CONSTANTS.add(CONSTANTS_COUNT as usize) = t;
         CONSTANTS_COUNT += 1;
     }
-    if kind == Node::Items { inside = owner; }
+    if kind == Node::Items {
+        inside = owner;
+    }
     let mut c = tree(t).first;
     while c != 0 {
         number_items(c, inside);
@@ -279,7 +324,9 @@ unsafe fn number_parameters(item: u32, owner: u32) {
     let g = child(item, 1);
     let mut n = parameters_count(owner);
     // Self
-    if tree(item).kind == Node::Trait || tree(item).kind == Node::TraitAlias { n += 1; }
+    if tree(item).kind == Node::Trait || tree(item).kind == Node::TraitAlias {
+        n += 1;
+    }
     tree(g).other = owner;
     tree(g).value = n;
     let mut p = tree(g).first;
@@ -290,7 +337,9 @@ unsafe fn number_parameters(item: u32, owner: u32) {
         }
         p = tree(p).next;
     }
-    if tree(item).kind == Node::Function { n = number_impl(child(item, 2), n); }
+    if tree(item).kind == Node::Function {
+        n = number_impl(child(item, 2), n);
+    }
     tree(g).rest = n;
 }
 
@@ -313,20 +362,30 @@ unsafe fn number_impl(t: u32, first: u32) -> u32 {
 // The parameters themselves, as arguments
 unsafe fn push_own_parameters(item: u32) {
     let g = item_generics(item);
-    if g == 0 { return; }
+    if g == 0 {
+        return;
+    }
     push_own_parameters(tree(g).other);
     let kind = tree(item).kind;
-    if kind == Node::Trait || kind == Node::TraitAlias { push(simple_type(Is::Parameter, 0, K_SELF_TYPE)); }
+    if kind == Node::Trait || kind == Node::TraitAlias {
+        push(simple_type(Is::Parameter, 0, K_SELF_TYPE));
+    }
     let mut p = tree(g).first;
     while p != 0 {
-        if tree(p).kind != Node::LifetimeParameter { push(simple_type(Is::Parameter, tree(p).other, tree(p).value)); }
+        if tree(p).kind != Node::LifetimeParameter {
+            push(simple_type(Is::Parameter, tree(p).other, tree(p).value));
+        }
         p = tree(p).next;
     }
-    if kind == Node::Function { push_impl_parameters(child(item, 2)); }
+    if kind == Node::Function {
+        push_impl_parameters(child(item, 2));
+    }
 }
 
 unsafe fn push_impl_parameters(t: u32) {
-    if tree(t).kind == Node::TypeImpl { push(simple_type(Is::Parameter, tree(t).value - 1, K_IMPL)); }
+    if tree(t).kind == Node::TypeImpl {
+        push(simple_type(Is::Parameter, tree(t).value - 1, K_IMPL));
+    }
     let mut c = tree(t).first;
     while c != 0 {
         push_impl_parameters(c);
@@ -355,8 +414,16 @@ unsafe fn type_from(t: u32, item: u32) -> u32 {
     let start = STACK_COUNT;
     match x.kind {
         Node::TypePath => return path_type(x.first, item),
-        Node::TypeReference => return type_of(Is::Reference, x.flags & FLAG_MUT, type_from(child(t, 1), item)),
-        Node::TypePointer => return type_of(Is::Pointer, x.flags & FLAG_MUT, type_from(x.first, item)),
+        Node::TypeReference => {
+            return type_of(
+                Is::Reference,
+                x.flags & FLAG_MUT,
+                type_from(child(t, 1), item),
+            )
+        }
+        Node::TypePointer => {
+            return type_of(Is::Pointer, x.flags & FLAG_MUT, type_from(x.first, item))
+        }
         Node::TypeSlice => return type_of(Is::Slice, 0, type_from(x.first, item)),
         Node::TypeArray => {
             push(type_from(x.first, item));
@@ -377,11 +444,18 @@ unsafe fn type_from(t: u32, item: u32) -> u32 {
                 p = tree(p).next;
             }
             push(result_from(tree(parameters).next, item));
-            return new_type(Is::FunctionPointer, x.flags & FLAG_UNSAFE, abi_name(t), start);
+            return new_type(
+                Is::FunctionPointer,
+                x.flags & FLAG_UNSAFE,
+                abi_name(t),
+                start,
+            );
         }
         Node::TypeNever => return NEVER,
         Node::TypeImpl => {
-            if x.value != 0 { return simple_type(Is::Parameter, x.value - 1, K_IMPL); }
+            if x.value != 0 {
+                return simple_type(Is::Parameter, x.value - 1, K_IMPL);
+            }
             x.other = item;
             push_own_parameters(item);
             return new_type(Is::Opaque, t, 0, start);
@@ -401,17 +475,29 @@ unsafe fn push_types(first: u32, item: u32) {
 }
 
 unsafe fn result_from(t: u32, item: u32) -> u32 {
-    return if tree(t).kind == Node::Nothing { UNIT } else { type_from(t, item) };
+    return if tree(t).kind == Node::Nothing {
+        UNIT
+    } else {
+        type_from(t, item)
+    };
 }
 
 // Name of the text after extern, 0 for Rust
 unsafe fn abi_name(t: u32) -> u32 {
     let x = tree(t);
-    if x.flags & FLAG_EXTERN == 0 { return 0; }
-    if x.other == 0 { return name_number(b"C"); }
+    if x.flags & FLAG_EXTERN == 0 {
+        return 0;
+    }
+    if x.other == 0 {
+        return name_number(b"C");
+    }
     let text = token_text(token(x.other as usize));
     let name = name_number(&text[1..text.len() - 1]);
-    return if name == name_number(b"Rust") { 0 } else { name };
+    return if name == name_number(b"Rust") {
+        0
+    } else {
+        name
+    };
 }
 
 unsafe fn is_trait(d: u32) -> bool {
@@ -421,7 +507,9 @@ unsafe fn is_trait(d: u32) -> bool {
 // The Path of a bound, or 0 for a lifetime. A path can have the kind QualifiedPath,
 // but not in a bound
 unsafe fn bound_path(b: u32) -> u32 {
-    if tree(b).kind != Node::TraitBound || tree(b).flags & (FLAG_MAYBE | FLAG_NOT) != 0 { return 0; }
+    if tree(b).kind != Node::TraitBound || tree(b).flags & (FLAG_MAYBE | FLAG_NOT) != 0 {
+        return 0;
+    }
     return child(b, 1);
 }
 
@@ -429,7 +517,9 @@ unsafe fn bound_path(b: u32) -> u32 {
 unsafe fn is_after(a: u32, b: u32) -> bool {
     let x = type_(a);
     let y = type_(b);
-    if x.is != Is::TraitUse || y.is != Is::TraitUse || x.a <= y.a { return false; }
+    if x.is != Is::TraitUse || y.is != Is::TraitUse || x.a <= y.a {
+        return false;
+    }
     return tree(definition(x.a).tree).flags & tree(definition(y.a).tree).flags & FLAG_AUTO != 0;
 }
 
@@ -474,13 +564,21 @@ unsafe fn push_equal(path: u32, item: u32) {
     let d = tree(path).other;
     if tree(arguments).kind == Node::ParenArguments {
         let output = trait_name(d, K_OUTPUT);
-        push(type_of(Is::Equal, output, result_from(child(arguments, 1), item)));
+        push(type_of(
+            Is::Equal,
+            output,
+            result_from(child(arguments, 1), item),
+        ));
         return;
     }
     let mut a = tree(arguments).first;
     while a != 0 {
         if tree(a).kind == Node::Constraint && tree(child(a, 1)).kind != Node::Bounds {
-            push(type_of(Is::Equal, trait_name(d, tree(a).value), argument_from(child(a, 1), item)));
+            push(type_of(
+                Is::Equal,
+                trait_name(d, tree(a).value),
+                argument_from(child(a, 1), item),
+            ));
         }
         a = tree(a).next;
     }
@@ -489,14 +587,18 @@ unsafe fn push_equal(path: u32, item: u32) {
 // The type Name of a trait or of the traits that it needs, or 0
 unsafe fn trait_name(d: u32, name: u32) -> u32 {
     let b = find_binding(d, TYPES, name);
-    if b != 0 { return (*BINDINGS.add(b as usize)).definition; }
+    if b != 0 {
+        return (*BINDINGS.add(b as usize)).definition;
+    }
     let t = definition(d).tree;
     let mut bound = tree(child(t, 2)).first;
     while bound != 0 {
         let path = bound_path(bound);
         if path != 0 {
             let found = trait_name(tree(path).other, name);
-            if found != 0 { return found; }
+            if found != 0 {
+                return found;
+            }
         }
         bound = tree(bound).next;
     }
@@ -508,7 +610,9 @@ unsafe fn trait_name(d: u32, name: u32) -> u32 {
                 let path = bound_path(bound);
                 if path != 0 {
                     let found = trait_name(tree(path).other, name);
-                    if found != 0 { return found; }
+                    if found != 0 {
+                        return found;
+                    }
                 }
                 bound = tree(bound).next;
             }
@@ -519,7 +623,9 @@ unsafe fn trait_name(d: u32, name: u32) -> u32 {
 }
 
 unsafe fn is_self_path(t: u32) -> bool {
-    if tree(t).kind != Node::TypePath || tree(tree(t).first).kind != Node::Path { return false; }
+    if tree(t).kind != Node::TypePath || tree(tree(t).first).kind != Node::Path {
+        return false;
+    }
     let path = tree(tree(t).first);
     return path.value == MEANS_SELF && path.rest == 0;
 }
@@ -528,13 +634,25 @@ unsafe fn is_self_path(t: u32) -> bool {
 unsafe fn trait_use(path: u32, self_type: u32, item: u32) -> u32 {
     let start = STACK_COUNT;
     let d = tree(path).other;
-    if self_type != 0 { push(self_type); }
-    push_arguments(definition(d).tree, tree(path).last, start, self_type == 0, item);
+    if self_type != 0 {
+        push(self_type);
+    }
+    push_arguments(
+        definition(d).tree,
+        tree(path).last,
+        start,
+        self_type == 0,
+        item,
+    );
     return new_type(Is::TraitUse, d, 0, start);
 }
 
 unsafe fn argument_from(t: u32, item: u32) -> u32 {
-    return if is_type(tree(t).kind) { type_from(t, item) } else { constant_from(t, item) };
+    return if is_type(tree(t).kind) {
+        type_from(t, item)
+    } else {
+        constant_from(t, item)
+    };
 }
 
 fn is_type(kind: Node) -> bool {
@@ -546,12 +664,16 @@ fn is_type(kind: Node) -> bool {
 // can use the arguments from start. without_self is for dyn Trait: there is no Self
 unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: bool, item: u32) {
     let g = item_generics(target);
-    if g == 0 { return; }
+    if g == 0 {
+        return;
+    }
     let list = tree(segment).first;
     if tree(list).kind == Node::ParenArguments {
         // Fn(A, B)
         let types = STACK_COUNT;
-        if tree(list).flags & FLAG_REST == 0 { push_types(tree(tree(list).first).first, item); }
+        if tree(list).flags & FLAG_REST == 0 {
+            push_types(tree(tree(list).first).first, item);
+        }
         push(new_type(Is::Tuple, 0, 0, types));
         return;
     }
@@ -563,7 +685,9 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
     let mut p = tree(g).first;
     while p != 0 {
         if tree(p).kind != Node::LifetimeParameter {
-            while a != 0 && tree(a).kind == Node::Lifetime { a = tree(a).next; }
+            while a != 0 && tree(a).kind == Node::Lifetime {
+                a = tree(a).next;
+            }
             if a != 0 && tree(a).kind != Node::Constraint {
                 push(argument_from(a, item));
                 a = tree(a).next;
@@ -581,11 +705,21 @@ static mut IN_VALUE: bool = false;
 
 unsafe fn default_argument(target: u32, p: u32, start: usize, without_self: bool) -> u32 {
     let t = child(p, 1);
-    if IN_VALUE || tree(t).kind == Node::Nothing { return UNKNOWN; }
+    if IN_VALUE || tree(t).kind == Node::Nothing {
+        return UNKNOWN;
+    }
     let end = STACK_COUNT;
-    let known = if tree(p).kind == Node::ConstParameter { constant_from(t, target) } else { type_from(t, target) };
-    if type_(known).has & HAS_PARAMETER == 0 { return known; }
-    if without_self { push(UNKNOWN); }
+    let known = if tree(p).kind == Node::ConstParameter {
+        constant_from(t, target)
+    } else {
+        type_from(t, target)
+    };
+    if type_(known).has & HAS_PARAMETER == 0 {
+        return known;
+    }
+    if without_self {
+        push(UNKNOWN);
+    }
     let mut i = start;
     while i < end {
         push(*STACK.add(i));
@@ -601,7 +735,9 @@ unsafe fn path_type(p: u32, item: u32) -> u32 {
         let path = tree(p).last;
         let mut after = tree(path).first;
         let mut n = tree(p).value;
-        if n == 0 { return named_types(base, after, item); }
+        if n == 0 {
+            return named_types(base, after, item);
+        }
         while n > 1 {
             after = tree(after).next;
             n -= 1;
@@ -638,7 +774,11 @@ unsafe fn path_type(p: u32, item: u32) -> u32 {
         if after != 0 && tree(x.other).kind == Node::Impl {
             // Self::Name in the impl of a trait
             let of = impl_trait(x.other);
-            let d = if of == 0 { 0 } else { trait_name(type_(of).a, tree(after).value) };
+            let d = if of == 0 {
+                0
+            } else {
+                trait_name(type_(of).a, tree(after).value)
+            };
             if d != 0 {
                 base = projection(climb(of, d), d, after, item);
                 after = tree(after).next;
@@ -652,15 +792,21 @@ unsafe fn path_type(p: u32, item: u32) -> u32 {
 
 unsafe fn self_type(t: u32) -> u32 {
     let kind = tree(t).kind;
-    if kind == Node::Impl { return type_from(child(t, 3), t); }
-    if kind == Node::Trait || kind == Node::TraitAlias { return simple_type(Is::Parameter, 0, K_SELF_TYPE); }
+    if kind == Node::Impl {
+        return type_from(child(t, 3), t);
+    }
+    if kind == Node::Trait || kind == Node::TraitAlias {
+        return simple_type(Is::Parameter, 0, K_SELF_TYPE);
+    }
     return own_type(tree(t).other);
 }
 
 // The trait of an impl with its arguments, or 0
 unsafe fn impl_trait(t: u32) -> u32 {
     let name = child(t, 2);
-    if tree(name).kind == Node::Nothing { return 0; }
+    if tree(name).kind == Node::Nothing {
+        return 0;
+    }
     return trait_use(tree(name).first, type_from(child(t, 3), t), t);
 }
 
@@ -691,7 +837,9 @@ unsafe fn named_types(base: u32, first: u32, item: u32) -> u32 {
     let mut s = first;
     while s != 0 {
         let of = find_bound(t, tree(s).value, item);
-        if of == 0 { return UNKNOWN; }
+        if of == 0 {
+            return UNKNOWN;
+        }
         t = projection(of, trait_name(type_(of).a, tree(s).value), s, item);
         s = tree(s).next;
     }
@@ -709,12 +857,16 @@ unsafe fn projection(of: u32, d: u32, segment: u32, item: u32) -> u32 {
 // From the use of a trait, find the trait that defines d
 unsafe fn climb(of: u32, d: u32) -> u32 {
     let wanted = definition(d).parent;
-    if type_(of).a == wanted { return of; }
+    if type_(of).a == wanted {
+        return of;
+    }
     let t = definition(type_(of).a).tree;
     let mut found = climb_bounds(child(t, 2), of, d);
     let mut p = tree(child(t, 3)).first;
     while p != 0 && found == 0 {
-        if is_self_path(child(p, 1)) { found = climb_bounds(child(p, 2), of, d); }
+        if is_self_path(child(p, 1)) {
+            found = climb_bounds(child(p, 2), of, d);
+        }
         p = tree(p).next;
     }
     return found;
@@ -740,7 +892,9 @@ unsafe fn find_bound(t: u32, name: u32, item: u32) -> u32 {
     let mut owner = item;
     while owner != 0 {
         let of = item_bound(t, name, owner);
-        if of != 0 { return of; }
+        if of != 0 {
+            return of;
+        }
         owner = outside_item(owner);
     }
     if is == Is::Projection {
@@ -748,9 +902,13 @@ unsafe fn find_bound(t: u32, name: u32, item: u32) -> u32 {
         let x = definition(type_(t).a);
         let own = own_projection(type_(t).a);
         let of = bounds_with(child(x.tree, 2), own, name, x.tree);
-        if of != 0 { return replace(of, t); }
+        if of != 0 {
+            return replace(of, t);
+        }
     }
-    if is == Is::Opaque { return bounds_with(tree(type_(t).a).first, t, name, item); }
+    if is == Is::Opaque {
+        return bounds_with(tree(type_(t).a).first, t, name, item);
+    }
     return 0;
 }
 
@@ -766,7 +924,9 @@ unsafe fn bounds_with(bounds: u32, t: u32, name: u32, item: u32) -> u32 {
         let path = bound_path(b);
         if path != 0 {
             let d = trait_name(tree(path).other, name);
-            if d != 0 { return climb(trait_use(path, t, item), d); }
+            if d != 0 {
+                return climb(trait_use(path, t, item), d);
+            }
         }
         b = tree(b).next;
     }
@@ -775,7 +935,9 @@ unsafe fn bounds_with(bounds: u32, t: u32, name: u32, item: u32) -> u32 {
 
 unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
     let g = item_generics(item);
-    if g == 0 { return 0; }
+    if g == 0 {
+        return 0;
+    }
     let kind = tree(item).kind;
     if type_(t).is == Is::Parameter {
         if kind == Node::Trait && type_(t).a == 0 {
@@ -790,13 +952,17 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
         while p != 0 {
             if tree(p).kind == Node::TypeParameter && tree(p).other == type_(t).a {
                 let of = bounds_with(tree(p).first, t, name, item);
-                if of != 0 { return of; }
+                if of != 0 {
+                    return of;
+                }
             }
             p = tree(p).next;
         }
         if kind == Node::Function && type_(t).b == K_IMPL {
             let of = impl_bound(child(item, 2), t, name, item);
-            if of != 0 { return of; }
+            if of != 0 {
+                return of;
+            }
         }
     }
     let mut w = tree(item).first;
@@ -806,7 +972,9 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
             while p != 0 {
                 if can_be(child(p, 1), t) && type_from(child(p, 1), item) == t {
                     let of = bounds_with(child(p, 2), t, name, item);
-                    if of != 0 { return of; }
+                    if of != 0 {
+                        return of;
+                    }
                 }
                 p = tree(p).next;
             }
@@ -817,11 +985,15 @@ unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
 }
 
 unsafe fn impl_bound(t: u32, wanted: u32, name: u32, item: u32) -> u32 {
-    if tree(t).kind == Node::TypeImpl && tree(t).value == type_(wanted).a + 1 { return bounds_with(tree(t).first, wanted, name, item); }
+    if tree(t).kind == Node::TypeImpl && tree(t).value == type_(wanted).a + 1 {
+        return bounds_with(tree(t).first, wanted, name, item);
+    }
     let mut c = tree(t).first;
     while c != 0 {
         let of = impl_bound(c, wanted, name, item);
-        if of != 0 { return of; }
+        if of != 0 {
+            return of;
+        }
         c = tree(c).next;
     }
     return 0;
@@ -830,12 +1002,21 @@ unsafe fn impl_bound(t: u32, wanted: u32, name: u32, item: u32) -> u32 {
 // If the type in a Where can be t. To know T::A, the bounds of T are needed, and it
 // must not start again with T::A
 unsafe fn can_be(tree_type: u32, t: u32) -> bool {
-    if tree(tree_type).kind != Node::TypePath { return type_(t).is != Is::Parameter && type_(t).is != Is::Projection && is_type(tree(tree_type).kind); }
+    if tree(tree_type).kind != Node::TypePath {
+        return type_(t).is != Is::Parameter
+            && type_(t).is != Is::Projection
+            && is_type(tree(tree_type).kind);
+    }
     let p = tree(tree_type).first;
     let is_long = tree(p).kind == Node::QualifiedPath || tree(p).rest > 0;
-    if type_(t).is == Is::Parameter { return !is_long; }
-    if type_(t).is != Is::Projection || !is_long { return !is_long; }
-    return tree(tree(p).last).value == definition(type_(t).a).name || tree(p).kind == Node::QualifiedPath;
+    if type_(t).is == Is::Parameter {
+        return !is_long;
+    }
+    if type_(t).is != Is::Projection || !is_long {
+        return !is_long;
+    }
+    return tree(tree(p).last).value == definition(type_(t).a).name
+        || tree(p).kind == Node::QualifiedPath;
 }
 
 // Constants in types: a number, a parameter or a value that is not computed yet
@@ -850,17 +1031,25 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
         Node::Paren => return constant_from(x.first, item),
         Node::Literal => {
             let t = token(x.value as usize);
-            if t.kind == Kind::Integer { return number(integer_value(token_text(t)).low); }
-            if t.kind == Kind::Name { return number((t.value == K_TRUE) as u64); }
+            if t.kind == Kind::Integer {
+                return number(integer_value(token_text(t)).low);
+            }
+            if t.kind == Kind::Name {
+                return number((t.value == K_TRUE) as u64);
+            }
         }
         Node::BlockValue | Node::ConstBlock | Node::Block => {
             let inside = x.first;
-            if inside != 0 && tree(inside).next == 0 && x.other == 0 { return constant_from(inside, item); }
+            if inside != 0 && tree(inside).next == 0 && x.other == 0 {
+                return constant_from(inside, item);
+            }
         }
         Node::StatementValue => return constant_from(x.first, item),
         Node::Cast => {
             let c = constant_from(x.first, item);
-            if type_(c).is == Is::Number { return c; }
+            if type_(c).is == Is::Number {
+                return c;
+            }
         }
         Node::Binary => {
             let a = constant_from(x.first, item);
@@ -868,23 +1057,39 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
             if type_(a).is == Is::Number && type_(b).is == Is::Number {
                 let left = number_value(a);
                 let right = number_value(b);
-                if x.value == op(b'+', 0, 0) { return number(left + right); }
-                if x.value == op(b'-', 0, 0) { return number(left - right); }
-                if x.value == op(b'*', 0, 0) { return number(left * right); }
-                if x.value == op(b'/', 0, 0) && right != 0 { return number(left / right); }
-                if x.value == op(b'<', b'<', 0) && right < 64 { return number(left << right); }
+                if x.value == op(b'+', 0, 0) {
+                    return number(left + right);
+                }
+                if x.value == op(b'-', 0, 0) {
+                    return number(left - right);
+                }
+                if x.value == op(b'*', 0, 0) {
+                    return number(left * right);
+                }
+                if x.value == op(b'/', 0, 0) && right != 0 {
+                    return number(left / right);
+                }
+                if x.value == op(b'<', b'<', 0) && right < 64 {
+                    return number(left << right);
+                }
             }
         }
         Node::ValuePath => {
             let p = tree(x.first);
-            if p.kind == Node::Path && p.value == MEANS_PARAMETER && p.rest == 0 { return simple_type(Is::Parameter, tree(p.other).other, tree(p.other).value); }
-            if p.kind == Node::Path && p.value == MEANS_DEFINITION && p.rest == 0 && definition(p.other).kind == Def::Constant {
+            if p.kind == Node::Path && p.value == MEANS_PARAMETER && p.rest == 0 {
+                return simple_type(Is::Parameter, tree(p.other).other, tree(p.other).value);
+            }
+            if p.kind == Node::Path
+                && p.value == MEANS_DEFINITION
+                && p.rest == 0
+                && definition(p.other).kind == Def::Constant
+            {
                 let c = definition(p.other).tree;
                 return constant_from(child(c, 3), c);
             }
         }
         Node::TypeInfer => return UNKNOWN,
-        _ => { }
+        _ => {}
     }
     let start = STACK_COUNT;
     push_own_parameters(item);
@@ -901,11 +1106,21 @@ unsafe fn number_value(t: u32) -> u64 {
 unsafe fn self_parameter_type(p: u32, item: u32) -> u32 {
     let x = tree(p);
     let written = child(p, 1);
-    if tree(written).kind != Node::Nothing { return type_from(written, item); }
+    if tree(written).kind != Node::Nothing {
+        return type_from(written, item);
+    }
     let t = self_type(outside_item(item));
-    return if x.flags & FLAG_REF != 0 { type_of(Is::Reference, x.flags & FLAG_MUT, t) } else { t };
+    return if x.flags & FLAG_REF != 0 {
+        type_of(Is::Reference, x.flags & FLAG_MUT, t)
+    } else {
+        t
+    };
 }
 
 unsafe fn parameter_type(p: u32, item: u32) -> u32 {
-    return if tree(p).kind == Node::SelfParameter { self_parameter_type(p, item) } else { type_from(child(p, 1), item) };
+    return if tree(p).kind == Node::SelfParameter {
+        self_parameter_type(p, item)
+    } else {
+        type_from(child(p, 1), item)
+    };
 }

@@ -18,10 +18,14 @@ static mut NAMES_COUNT: u32 = 0;
 static mut NAME_FIRST: *mut u32 = 0 as *mut u32;
 
 unsafe fn same_text(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() { return false; }
+    if a.len() != b.len() {
+        return false;
+    }
     let mut i: usize = 0;
     while i < a.len() {
-        if a[i] != b[i] { return false; }
+        if a[i] != b[i] {
+            return false;
+        }
         i += 1;
     }
     return true;
@@ -44,11 +48,17 @@ unsafe fn name_number(text: &[u8]) -> u32 {
     let first = NAME_FIRST.add(hash as usize % NAME_LISTS);
     let mut name = *first;
     while name != 0 {
-        if same_text(name_text(name), text) { return name; }
+        if same_text(name_text(name), text) {
+            return name;
+        }
         name = (*NAMES.add(name as usize)).next;
     }
     NAMES_COUNT += 1;
-    *NAMES.add(NAMES_COUNT as usize) = Name { text: text.as_ptr() as *mut u8, size: text.len() as u32, next: *first };
+    *NAMES.add(NAMES_COUNT as usize) = Name {
+        text: text.as_ptr() as *mut u8,
+        size: text.len() as u32,
+        next: *first,
+    };
     *first = NAMES_COUNT;
     return NAMES_COUNT;
 }

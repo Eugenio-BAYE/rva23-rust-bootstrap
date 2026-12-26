@@ -51,27 +51,57 @@ struct Template {
 
 unsafe fn new_format<'a>(t: u32) -> Format<'a> {
     let mut literal = tree(t).first;
-    while tree(literal).kind == Node::Paren { literal = tree(literal).first; }
+    while tree(literal).kind == Node::Paren {
+        literal = tree(literal).first;
+    }
     let text = text_value(Kind::Text, token_text(token(tree(literal).value as usize)));
-    return Format { text, at: 0, tree: t, next: 0, value: 0, flags: 0, fill: 0, width: 0, precision: 0, is_width_value: false, is_precision_value: false, function: b"" };
+    return Format {
+        text,
+        at: 0,
+        tree: t,
+        next: 0,
+        value: 0,
+        flags: 0,
+        fill: 0,
+        width: 0,
+        precision: 0,
+        is_width_value: false,
+        is_precision_value: false,
+        function: b"",
+    };
 }
 
 unsafe fn format_value(c: u32) -> u32 {
-    return if tree(c).kind == Node::StructField { tree(c).first } else { c };
+    return if tree(c).kind == Node::StructField {
+        tree(c).first
+    } else {
+        c
+    };
 }
 
 fn align_flag(c: u8) -> u32 {
-    return match c { b'<' => 0, b'>' => 0x20000000, b'^' => 0x40000000, _ => NO_ALIGN };
+    return match c {
+        b'<' => 0,
+        b'>' => 0x20000000,
+        b'^' => 0x40000000,
+        _ => NO_ALIGN,
+    };
 }
 
 impl Format<'_> {
     // The character here, 0 after the end
     fn now(&self) -> u8 {
-        return if self.at < self.text.len() { self.text[self.at] } else { 0 };
+        return if self.at < self.text.len() {
+            self.text[self.at]
+        } else {
+            0
+        };
     }
 
     fn accept(&mut self, c: u8) -> bool {
-        if self.now() != c { return false; }
+        if self.now() != c {
+            return false;
+        }
         self.at += 1;
         return true;
     }
@@ -80,8 +110,12 @@ impl Format<'_> {
     fn character(&mut self) -> u8 {
         let c = self.now();
         self.at += 1;
-        if c == b'{' && !self.accept(b'{') { return 0; }
-        if c == b'}' { self.at += 1; }
+        if c == b'{' && !self.accept(b'{') {
+            return 0;
+        }
+        if c == b'}' {
+            self.at += 1;
+        }
         return c;
     }
 
@@ -98,7 +132,9 @@ impl Format<'_> {
         let mut n: u32 = 0;
         let mut c = tree(tree(self.tree).first).next;
         while c != 0 {
-            if tree(c).kind == Node::StructField && tree(c).value == name { return n; }
+            if tree(c).kind == Node::StructField && tree(c).value == name {
+                return n;
+            }
             n += 1;
             c = tree(c).next;
         }
@@ -108,10 +144,16 @@ impl Format<'_> {
 
     // Name or number of a value, NO_COUNT if there is none
     unsafe fn read_value(&mut self) -> u32 {
-        if is_digit(self.now()) { return self.number(); }
+        if is_digit(self.now()) {
+            return self.number();
+        }
         let start = self.at;
-        while is_in_name(self.now()) { self.at += 1; }
-        if self.at == start { return NO_COUNT; }
+        while is_in_name(self.now()) {
+            self.at += 1;
+        }
+        if self.at == start {
+            return NO_COUNT;
+        }
         return self.named_value(name_number(&self.text[start..self.at]));
     }
 
@@ -123,7 +165,9 @@ impl Format<'_> {
     // 5 or name$, for a width or a precision
     fn is_named_count(&self) -> bool {
         let mut i = self.at;
-        while i < self.text.len() && is_in_name(self.text[i]) { i += 1; }
+        while i < self.text.len() && is_in_name(self.text[i]) {
+            i += 1;
+        }
         return i > self.at && i < self.text.len() && self.text[i] == b'$';
     }
 
@@ -133,7 +177,11 @@ impl Format<'_> {
             self.at += 1;
             return n;
         }
-        return if is_digit(self.now()) { self.number() } else { NO_COUNT };
+        return if is_digit(self.now()) {
+            self.number()
+        } else {
+            NO_COUNT
+        };
     }
 
     // After {
@@ -146,15 +194,23 @@ impl Format<'_> {
         self.is_width_value = false;
         self.is_precision_value = false;
         self.function = b"new_display";
-        if self.accept(b':') { self.options(); }
-        while self.accept(b' ') { }
-        if !self.accept(b'}') { tree_fail(self.tree, b"wrong text"); }
-        if self.value == NO_COUNT { self.value = self.next_value(); }
+        if self.accept(b':') {
+            self.options();
+        }
+        while self.accept(b' ') {}
+        if !self.accept(b'}') {
+            tree_fail(self.tree, b"wrong text");
+        }
+        if self.value == NO_COUNT {
+            self.value = self.next_value();
+        }
     }
 
     // [[fill]align][+|-][#][0][width][.precision][type]
     unsafe fn options(&mut self) {
-        if self.now() == b'}' { return; }
+        if self.now() == b'}' {
+            return;
+        }
         let c = character_value(self.text, self.at);
         if c.end < self.text.len() && align_flag(self.text[c.end]) != NO_ALIGN {
             self.fill = c.value;
@@ -164,15 +220,25 @@ impl Format<'_> {
             self.flags = align_flag(self.now());
             self.at += 1;
         }
-        if self.accept(b'+') { self.flags |= PLUS_BIT; }
-        if self.accept(b'-') { self.flags |= MINUS_BIT; }
-        if self.accept(b'#') { self.flags |= OTHER_BIT; }
+        if self.accept(b'+') {
+            self.flags |= PLUS_BIT;
+        }
+        if self.accept(b'-') {
+            self.flags |= MINUS_BIT;
+        }
+        if self.accept(b'#') {
+            self.flags |= OTHER_BIT;
+        }
         // 0$ is the value 0
         let is_value = self.at + 1 < self.text.len() && self.text[self.at + 1] == b'$';
-        if !is_value && self.accept(b'0') { self.flags |= ZERO_BIT; }
+        if !is_value && self.accept(b'0') {
+            self.flags |= ZERO_BIT;
+        }
         self.is_width_value = self.is_named_count();
         self.width = self.read_count();
-        if self.width != NO_COUNT { self.flags |= WIDTH_BIT; }
+        if self.width != NO_COUNT {
+            self.flags |= WIDTH_BIT;
+        }
         if self.accept(b'.') {
             if self.accept(b'*') {
                 self.is_precision_value = true;
@@ -181,21 +247,31 @@ impl Format<'_> {
                 self.is_precision_value = self.is_named_count();
                 self.precision = self.read_count();
             }
-            if self.precision != NO_COUNT { self.flags |= PRECISION_BIT; }
+            if self.precision != NO_COUNT {
+                self.flags |= PRECISION_BIT;
+            }
         }
         let start = self.at;
-        while self.now() != b'}' && self.now() != b' ' && self.now() != 0 { self.at += 1; }
+        while self.now() != b'}' && self.now() != b' ' && self.now() != 0 {
+            self.at += 1;
+        }
         self.read_type(start);
     }
 
     unsafe fn read_type(&mut self, start: usize) {
         let word = &self.text[start..self.at];
-        if word.len() == 0 { return; }
+        if word.len() == 0 {
+            return;
+        }
         let last = word[word.len() - 1];
         if last == b'?' {
             self.function = b"new_debug";
-            if word[0] == b'x' { self.flags |= LOWER_HEX_BIT; }
-            if word[0] == b'X' { self.flags |= UPPER_HEX_BIT; }
+            if word[0] == b'x' {
+                self.flags |= LOWER_HEX_BIT;
+            }
+            if word[0] == b'X' {
+                self.flags |= UPPER_HEX_BIT;
+            }
             return;
         }
         self.function = match last {
@@ -208,7 +284,9 @@ impl Format<'_> {
             b'p' => b"new_pointer",
             _ => b"",
         };
-        if self.function.len() == 0 { tree_fail(self.tree, b"unknown type in the text"); }
+        if self.function.len() == 0 {
+            tree_fail(self.tree, b"unknown type in the text");
+        }
     }
 
     // If the value n is a width or a precision. Reads all the text
@@ -219,7 +297,11 @@ impl Format<'_> {
         while self.at < self.text.len() {
             if self.character() == 0 {
                 self.placeholder();
-                if self.is_width_value && self.width == n || self.is_precision_value && self.precision == n { found = true; }
+                if self.is_width_value && self.width == n
+                    || self.is_precision_value && self.precision == n
+                {
+                    found = true;
+                }
             }
         }
         return found;
@@ -243,9 +325,13 @@ impl Template {
             let mut n = left;
             if n > 65535 {
                 n = 65535;
-                while *copy.add(from + n) & 0xC0 == 0x80 { n -= 1; }
+                while *copy.add(from + n) & 0xC0 == 0x80 {
+                    n -= 1;
+                }
             }
-            if n < 128 { self.put(n as u32, 1); } else {
+            if n < 128 {
+                self.put(n as u32, 1);
+            } else {
                 self.put(128, 1);
                 self.put(n as u32, 2);
             }
@@ -265,7 +351,11 @@ unsafe fn core_type_in(module: &[u8], inside: &[u8], name: &[u8]) -> u32 {
 
 // First tree of the next crate
 unsafe fn crate_after(c: u32) -> u32 {
-    return if c == CRATES_COUNT { TREES_COUNT + 1 } else { crate_(c + 1).trees };
+    return if c == CRATES_COUNT {
+        TREES_COUNT + 1
+    } else {
+        crate_(c + 1).trees
+    };
 }
 
 // Function of an impl of core, by a name that only one type has
@@ -273,7 +363,9 @@ unsafe fn core_method(name: &[u8]) -> u32 {
     let mut n = *MEMBER_FIRST.add(name_number(name) as usize);
     while n != 0 {
         let m = &*MEMBERS.add(n as usize);
-        if tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE)) { return m.tree; }
+        if tree(m.owner).kind == Node::Impl && m.tree < crate_after(find_crate(K_CORE)) {
+            return m.tree;
+        }
         n = m.next;
     }
     stop(b"function of core not found");
@@ -300,22 +392,37 @@ impl Builder {
         let mut placeholders: u64 = 0;
         let mut i: usize = 0;
         while i < f.text.len() {
-            if f.text[i] == b'{' { placeholders += 1; }
+            if f.text[i] == b'{' {
+                placeholders += 1;
+            }
             i += 1;
         }
         // The value, the width and the precision
         let list = self.space(size * placeholders * 3, 8);
         let text = new_memory(f.text.len() as u64 * 20 + 64, 1);
-        let mut m = Template { text, length: 0, piece: 0, addresses, list, count: 0, kind, size: size as u32 };
+        let mut m = Template {
+            text,
+            length: 0,
+            piece: 0,
+            addresses,
+            list,
+            count: 0,
+            kind,
+            size: size as u32,
+        };
         while f.at < f.text.len() {
             let c = f.character();
-            if c != 0 { m.put(c as u32, 1); } else {
+            if c != 0 {
+                m.put(c as u32, 1);
+            } else {
                 f.placeholder();
                 self.placeholder_code(&f, &mut m);
             }
         }
         // format_args_nl
-        if tree(v).flags & FLAG_STAR != 0 { m.put(b'\n' as u32, 1); }
+        if tree(v).flags & FLAG_STAR != 0 {
+            m.put(b'\n' as u32, 1);
+        }
         let result = self.kind(v);
         let args = to + field_offset(result, 0, 1) as u32;
         if m.count == 0 {
@@ -334,14 +441,35 @@ impl Builder {
         let has_flags = f.flags != NO_ALIGN || f.fill != b' ' as u32;
         let has_width = f.width != NO_COUNT;
         let has_precision = f.precision != NO_COUNT;
-        let width = if f.is_width_value { self.format_argument(f.tree, m, f.width, b"from_usize") } else { f.width };
-        let precision = if f.is_precision_value { self.format_argument(f.tree, m, f.precision, b"from_usize") } else { f.precision };
+        let width = if f.is_width_value {
+            self.format_argument(f.tree, m, f.width, b"from_usize")
+        } else {
+            f.width
+        };
+        let precision = if f.is_precision_value {
+            self.format_argument(f.tree, m, f.precision, b"from_usize")
+        } else {
+            f.precision
+        };
         let index = self.format_argument(f.tree, m, f.value, f.function);
         // The index is always written
-        m.put(0xC8 | has_flags as u32 | (has_width as u32) << 1 | (has_precision as u32) << 2 | (f.is_width_value as u32) << 4 | (f.is_precision_value as u32) << 5, 1);
-        if has_flags { m.put(f.flags | f.fill, 4); }
-        if has_width { m.put(width, 2); }
-        if has_precision { m.put(precision, 2); }
+        m.put(
+            0xC8 | has_flags as u32
+                | (has_width as u32) << 1
+                | (has_precision as u32) << 2
+                | (f.is_width_value as u32) << 4
+                | (f.is_precision_value as u32) << 5,
+            1,
+        );
+        if has_flags {
+            m.put(f.flags | f.fill, 4);
+        }
+        if has_width {
+            m.put(width, 2);
+        }
+        if has_precision {
+            m.put(precision, 2);
+        }
         m.put(index, 2);
         m.piece = m.length;
     }
@@ -353,7 +481,9 @@ impl Builder {
         let start = begin_arguments();
         push_argument(m.addresses + n * 8, type_of(Is::Reference, 0, kind));
         let first = STACK_COUNT;
-        if !same_text(function, b"from_usize") { push(kind); }
+        if !same_text(function, b"from_usize") {
+            push(kind);
+        }
         let f = new_type(Is::FunctionItem, core_method(function), 0, first);
         self.call_function(f, start, m.list + m.count * m.size, m.kind);
         m.count += 1;

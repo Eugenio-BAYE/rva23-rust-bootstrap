@@ -50,7 +50,9 @@ unsafe fn needs_drop(t: u32) -> bool {
     let n = NEEDS.add(t as usize);
     if *n == 0 {
         *n = 1;
-        if search_drop(t) { *n = 2; }
+        if search_drop(t) {
+            *n = 2;
+        }
     }
     return *n == 2;
 }
@@ -62,11 +64,17 @@ unsafe fn search_drop(t: u32) -> bool {
         Is::Slice => return needs_drop(part(t, 0)),
         Is::Array => return needs_drop(part(t, 0)) && constant_number(part(t, 1)) != 0,
         Is::Named => {
-            if is_core_type(x.a, b"ManuallyDrop") { return false; }
-            if has_drop(t) { return true; }
-            if definition(x.a).kind == Def::Union { return false; }
+            if is_core_type(x.a, b"ManuallyDrop") {
+                return false;
+            }
+            if has_drop(t) {
+                return true;
+            }
+            if definition(x.a).kind == Def::Union {
+                return false;
+            }
         }
-        Is::Tuple | Is::Closure => { }
+        Is::Tuple | Is::Closure => {}
         _ => return false,
     }
     let count = layout(t).count;
@@ -75,7 +83,9 @@ unsafe fn search_drop(t: u32) -> bool {
         let fields = shape_of(t, v).count;
         let mut i: u32 = 0;
         while i < fields {
-            if needs_drop(field_kind(t, v, i)) { return true; }
+            if needs_drop(field_kind(t, v, i)) {
+                return true;
+            }
             i += 1;
         }
         v += 1;
@@ -93,13 +103,17 @@ unsafe fn extend(v: u32) {
         Node::StructValue => {
             let mut f = tree(x.first).next;
             while f != 0 {
-                if tree(f).kind == Node::StructField { extend(tree(f).first); }
+                if tree(f).kind == Node::StructField {
+                    extend(tree(f).first);
+                }
                 f = tree(f).next;
             }
         }
         Node::Call => {
             let t = type_(known(*TREE_TYPES.add(x.first as usize)));
-            if t.is == Is::FunctionItem && t.b == 1 { extend_all(tree(x.first).next); }
+            if t.is == Is::FunctionItem && t.b == 1 {
+                extend_all(tree(x.first).next);
+            }
         }
         Node::FormatArguments => {
             let mut c = tree(x.first).next;
@@ -120,7 +134,7 @@ unsafe fn extend(v: u32) {
                 a = tree(a).next;
             }
         }
-        _ => { }
+        _ => {}
     }
 }
 
@@ -134,7 +148,9 @@ unsafe fn extend_all(first: u32) {
 
 unsafe fn extend_last(b: u32) {
     let s = tree(b).last;
-    if s != 0 && tree(s).kind == Node::StatementValue { extend(tree(s).first); }
+    if s != 0 && tree(s).kind == Node::StatementValue {
+        extend(tree(s).first);
+    }
 }
 
 unsafe fn extend_place(v: u32) {
@@ -143,19 +159,25 @@ unsafe fn extend_place(v: u32) {
     match x.kind {
         Node::FieldValue | Node::TupleField | Node::Index | Node::Paren => extend_place(x.first),
         Node::Unary => {
-            if x.value as u8 == b'*' { extend_place(x.first); }
+            if x.value as u8 == b'*' {
+                extend_place(x.first);
+            }
         }
-        _ => { }
+        _ => {}
     }
     extend(v);
 }
 
 // If a pattern takes the values themselves
 unsafe fn has_reference(p: u32) -> bool {
-    if tree(p).kind == Node::PatternName && tree(p).flags & FLAG_REF != 0 { return true; }
+    if tree(p).kind == Node::PatternName && tree(p).flags & FLAG_REF != 0 {
+        return true;
+    }
     let mut c = tree(p).first;
     while c != 0 {
-        if is_pattern(tree(c).kind) && has_reference(c) { return true; }
+        if is_pattern(tree(c).kind) && has_reference(c) {
+            return true;
+        }
         c = tree(c).next;
     }
     return false;
@@ -171,14 +193,22 @@ impl Builder {
 
     unsafe fn new_path(&mut self, key: u32) -> u32 {
         self.paths_count += 1;
-        *self.paths.add(self.paths_count as usize) = Path { key, first: 0, next: 0, flag: 0, capture: 0 };
+        *self.paths.add(self.paths_count as usize) = Path {
+            key,
+            first: 0,
+            next: 0,
+            flag: 0,
+            capture: 0,
+        };
         return self.paths_count;
     }
 
     // Path of a variable, or of a temporary value that is known by its tree
     unsafe fn root_path(&mut self, t: u32) -> u32 {
         let old = *self.roots.add(t as usize);
-        if old != 0 { return old; }
+        if old != 0 {
+            return old;
+        }
         let n = self.new_path(0);
         *self.roots.add(t as usize) = n;
         *self.used_roots.add(self.used_roots_count) = t;
@@ -187,10 +217,14 @@ impl Builder {
     }
 
     unsafe fn child_path(&mut self, parent: u32, key: u32) -> u32 {
-        if parent == 0 { return 0; }
+        if parent == 0 {
+            return 0;
+        }
         let mut c = (*self.paths.add(parent as usize)).first;
         while c != 0 {
-            if (*self.paths.add(c as usize)).key == key { return c; }
+            if (*self.paths.add(c as usize)).key == key {
+                return c;
+            }
             c = (*self.paths.add(c as usize)).next;
         }
         let n = self.new_path(key);
@@ -211,14 +245,18 @@ impl Builder {
 
     unsafe fn has_flags(&self, path: u32) -> bool {
         let p = &*self.paths.add(path as usize);
-        if p.flag != 0 { return true; }
+        if p.flag != 0 {
+            return true;
+        }
         return self.has_flags_inside(path);
     }
 
     unsafe fn has_flags_inside(&self, path: u32) -> bool {
         let mut c = (*self.paths.add(path as usize)).first;
         while c != 0 {
-            if self.has_flags(c) { return true; }
+            if self.has_flags(c) {
+                return true;
+            }
             c = (*self.paths.add(c as usize)).next;
         }
         return false;
@@ -227,7 +265,9 @@ impl Builder {
     // Nothing is moved now
     unsafe fn reset_flags(&mut self, path: u32) {
         let flag = (*self.paths.add(path as usize)).flag;
-        if flag != 0 { self.number(flag, 0, 1); }
+        if flag != 0 {
+            self.number(flag, 0, 1);
+        }
         let mut c = (*self.paths.add(path as usize)).first;
         while c != 0 {
             self.reset_flags(c);
@@ -236,7 +276,9 @@ impl Builder {
     }
 
     unsafe fn move_out(&mut self, p: &Slot) {
-        if p.path == 0 || !needs_drop(p.kind) { return; }
+        if p.path == 0 || !needs_drop(p.kind) {
+            return;
+        }
         let flag = self.flag_for(p.path);
         self.number(flag, 1, 1);
     }
@@ -245,7 +287,9 @@ impl Builder {
 
     // From now, the value of a variable or of a temporary place is dropped with its scope
     unsafe fn own(&mut self, t: u32, p: &Slot, is_temporary: bool) -> u32 {
-        if !needs_drop(p.kind) { return 0; }
+        if !needs_drop(p.kind) {
+            return 0;
+        }
         let path = self.root_path(t);
         self.own_path(path, p, is_temporary);
         return path;
@@ -258,13 +302,28 @@ impl Builder {
             self.flags_count += 1;
         }
         self.reset_flags(path);
-        *self.owned.add(self.owned_count) = Owned { path, is_address: p.is_address, at: p.at, offset: p.offset, kind: p.kind, is_temporary };
+        *self.owned.add(self.owned_count) = Owned {
+            path,
+            is_address: p.is_address,
+            at: p.at,
+            offset: p.offset,
+            kind: p.kind,
+            is_temporary,
+        };
         self.owned_count += 1;
     }
 
     unsafe fn drop_owned(&mut self, i: usize) {
         let o = &*self.owned.add(i);
-        let p = Slot { is_address: o.is_address, at: o.at, offset: o.offset, extra: NO_PLACE, kind: o.kind, path: o.path, is_virtual: false };
+        let p = Slot {
+            is_address: o.is_address,
+            at: o.at,
+            offset: o.offset,
+            extra: NO_PLACE,
+            kind: o.kind,
+            path: o.path,
+            is_virtual: false,
+        };
         self.drop_tracked(&p);
     }
 
@@ -288,7 +347,14 @@ impl Builder {
         let mut to = start;
         while i < self.owned_count {
             let o = &*self.owned.add(i);
-            *self.owned.add(to) = Owned { path: o.path, is_address: o.is_address, at: o.at, offset: o.offset, kind: o.kind, is_temporary: o.is_temporary };
+            *self.owned.add(to) = Owned {
+                path: o.path,
+                is_address: o.is_address,
+                at: o.at,
+                offset: o.offset,
+                kind: o.kind,
+                is_temporary: o.is_temporary,
+            };
             i += 1;
             to += 1;
         }
@@ -311,7 +377,9 @@ impl Builder {
 
     // Drop a place, but not its parts that are moved
     unsafe fn drop_tracked(&mut self, p: &Slot) {
-        if !needs_drop(p.kind) { return; }
+        if !needs_drop(p.kind) {
+            return;
+        }
         if p.path == 0 {
             self.drop_place(p);
             return;
@@ -325,7 +393,11 @@ impl Builder {
             self.jump(end);
             self.label(is_there);
         }
-        if self.has_flags_inside(p.path) { self.drop_parts(p); } else { self.drop_place(p); }
+        if self.has_flags_inside(p.path) {
+            self.drop_parts(p);
+        } else {
+            self.drop_place(p);
+        }
         self.label(end);
         self.top = top;
     }
@@ -349,11 +421,17 @@ impl Builder {
             return;
         }
         let end = self.new_label();
-        let count = if x.is == Is::Named && definition(x.a).kind == Def::Enum { layout(p.kind).count } else { 1 };
+        let count = if x.is == Is::Named && definition(x.a).kind == Def::Enum {
+            layout(p.kind).count
+        } else {
+            1
+        };
         let mut v: u32 = 0;
         while v < count {
             let next = self.new_label();
-            if count > 1 { self.test_variant(p, v, next); }
+            if count > 1 {
+                self.test_variant(p, v, next);
+            }
             let fields = shape_of(p.kind, v).count;
             let mut i: u32 = 0;
             while i < fields {
@@ -374,12 +452,22 @@ impl Builder {
         let one = part(p.kind, 0);
         let size = layout(one).size as u32;
         let path = self.child_path(p.path, n);
-        return Slot { is_address: p.is_address, at: p.at, offset: p.offset + n * size, extra: NO_PLACE, kind: one, path, is_virtual: false };
+        return Slot {
+            is_address: p.is_address,
+            at: p.at,
+            offset: p.offset + n * size,
+            extra: NO_PLACE,
+            kind: one,
+            path,
+            is_virtual: false,
+        };
     }
 
     // Drop a whole value
     unsafe fn drop_place(&mut self, p: &Slot) {
-        if !needs_drop(p.kind) { return; }
+        if !needs_drop(p.kind) {
+            return;
+        }
         let top = self.top;
         let at = self.space(16, 8);
         self.address(p, at);
@@ -425,11 +513,27 @@ impl Builder {
     unsafe fn drop_code(&mut self, t: u32) {
         let at = self.temporary(type_of(Is::Pointer, 1, t));
         self.arguments_end = self.top;
-        let p = Slot { is_address: true, at, offset: 0, extra: if extra_of(t) != THIN { at + 8 } else { NO_PLACE }, kind: t, path: 0, is_virtual: false };
+        let p = Slot {
+            is_address: true,
+            at,
+            offset: 0,
+            extra: if extra_of(t) != THIN {
+                at + 8
+            } else {
+                NO_PLACE
+            },
+            kind: t,
+            path: 0,
+            is_virtual: false,
+        };
         let x = type_(t);
         if x.is == Is::Array || x.is == Is::Slice {
             let one = part(t, 0);
-            let length = if x.is == Is::Array { self.new_number(constant_number(part(t, 1))) } else { p.extra };
+            let length = if x.is == Is::Array {
+                self.new_number(constant_number(part(t, 1)))
+            } else {
+                p.extra
+            };
             let index = self.new_number(0);
             let is_inside = self.space(1, 1);
             let next = self.new_label();
@@ -450,8 +554,12 @@ impl Builder {
             self.free_box(&p);
             return;
         }
-        if has_drop(t) { self.call_drop(&p); }
-        if x.is == Is::Named && definition(x.a).kind == Def::Union { return; }
+        if has_drop(t) {
+            self.call_drop(&p);
+        }
+        if x.is == Is::Named && definition(x.a).kind == Def::Union {
+            return;
+        }
         self.drop_parts(&p);
     }
 

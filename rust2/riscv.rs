@@ -143,13 +143,24 @@ fn branch_bits(n: i64) -> u32 {
 
 fn jump_bits(n: i64) -> u32 {
     let x = n as u32;
-    return (x >> 12 & 255) << 12 | (x >> 11 & 1) << 20 | (x >> 1 & 0x3ff) << 21 | (x >> 20 & 1) << 31;
+    return (x >> 12 & 255) << 12
+        | (x >> 11 & 1) << 20
+        | (x >> 1 & 0x3ff) << 21
+        | (x >> 20 & 1) << 31;
 }
 
 // Branch to another place of the text. 0 if it is not known: see end_branch
 unsafe fn branch(code: u32, a: u32, b: u32, to: usize) -> usize {
     let at = TEXT_SIZE;
-    word(code | a << 15 | b << 20 | if to == 0 { 0 } else { branch_bits(to as i64 - at as i64) });
+    word(
+        code | a << 15
+            | b << 20
+            | if to == 0 {
+                0
+            } else {
+                branch_bits(to as i64 - at as i64)
+            },
+    );
     return at;
 }
 
@@ -159,7 +170,13 @@ unsafe fn end_branch(at: usize) {
 
 unsafe fn jump_to(to: usize) -> usize {
     let at = TEXT_SIZE;
-    word(JAL | if to == 0 { 0 } else { jump_bits(to as i64 - at as i64) });
+    word(
+        JAL | if to == 0 {
+            0
+        } else {
+            jump_bits(to as i64 - at as i64)
+        },
+    );
     return at;
 }
 
@@ -185,7 +202,9 @@ unsafe fn load_number(to: u32, n: u64) {
     if x == x as i32 as i64 {
         word(LUI | to << 7 | (x - low) as u32 & 0xfffff000);
         // On 32 bits, for the numbers near the largest one
-        if low != 0 { put_i(ADDIW, to, to, low); }
+        if low != 0 {
+            put_i(ADDIW, to, to, low);
+        }
         return;
     }
     let mut high = (x - low) >> 12;
@@ -196,5 +215,7 @@ unsafe fn load_number(to: u32, n: u64) {
     }
     load_number(to, high as u64);
     put_i(SLLI, to, to, shift);
-    if low != 0 { put_i(ADDI, to, to, low); }
+    if low != 0 {
+        put_i(ADDI, to, to, low);
+    }
 }

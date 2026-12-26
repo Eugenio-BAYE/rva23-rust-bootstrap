@@ -127,13 +127,19 @@ unsafe fn put_place(place: u32, text: &[u8]) {
     let mut end = LINES_COUNT;
     while end - first > 1 {
         let middle = (first + end) / 2;
-        if *LINES.add(middle) <= place { first = middle; } else { end = middle; }
+        if *LINES.add(middle) <= place {
+            first = middle;
+        } else {
+            end = middle;
+        }
     }
     let mut column: u64 = 1;
     let mut i = *LINES.add(first) as usize;
     while i < place as usize {
         // Only the first byte of a character counts
-        if text[i] & 0xC0 != 0x80 { column += 1; }
+        if text[i] & 0xC0 != 0x80 {
+            column += 1;
+        }
         i += 1;
     }
     put(b" ");
@@ -166,7 +172,9 @@ unsafe fn put_parts(t: u32, text: &[u8]) {
 
 unsafe fn put_tree(t: u32, file: u16) {
     let text = file_text(file);
-    if LINES as u64 == 0 { LINES = reserve() as *mut u32; }
+    if LINES as u64 == 0 {
+        LINES = reserve() as *mut u32;
+    }
     find_lines(text);
     put_parts(t, text);
 }
@@ -175,16 +183,33 @@ unsafe fn put_tree(t: u32, file: u16) {
 // macros. The ( ) are not the same there, so they are not written
 
 fn is_silent(kind: Node) -> bool {
-    return match kind { Node::Paren | Node::TypeParen | Node::PatternParen | Node::Items | Node::Nothing | Node::StatementEmpty => true, _ => false };
+    return match kind {
+        Node::Paren
+        | Node::TypeParen
+        | Node::PatternParen
+        | Node::Items
+        | Node::Nothing
+        | Node::StatementEmpty => true,
+        _ => false,
+    };
 }
 
 fn has_operator(kind: Node) -> bool {
-    return match kind { Node::Binary | Node::AssignOperator | Node::Unary | Node::Range | Node::PatternRange => true, _ => false };
+    return match kind {
+        Node::Binary | Node::AssignOperator | Node::Unary | Node::Range | Node::PatternRange => {
+            true
+        }
+        _ => false,
+    };
 }
 
 unsafe fn is_assembly_call(t: u32) -> bool {
-    if tree(t).kind == Node::Assembly { return true; }
-    if tree(t).kind != Node::MacroValue { return false; }
+    if tree(t).kind == Node::Assembly {
+        return true;
+    }
+    if tree(t).kind != Node::MacroValue {
+        return false;
+    }
     let name = tree(tree(tree(t).first).last).value;
     return name == K_ASM || name == K_NAKED_ASM;
 }
@@ -192,21 +217,53 @@ unsafe fn is_assembly_call(t: u32) -> bool {
 unsafe fn put_shape(t: u32, depth: u32) {
     let x = tree(t);
     let mut inside = depth;
-    if x.kind == Node::TypeMacro { x.kind = Node::TypePattern; }
+    if x.kind == Node::TypeMacro {
+        x.kind = Node::TypePattern;
+    }
     if x.kind == Node::MacroValue || x.kind == Node::StatementMacro || x.kind == Node::MacroItem {
         // The ones that rustc also keeps
-        let name = tree(tree(if x.kind == Node::MacroItem { child(t, 1) } else { x.first }).last).value;
-        let is_format = name == K_FORMAT_ARGS || name == K_FORMAT_ARGS_NL || name == K_CONST_FORMAT_ARGS;
-        if is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM { x.kind = if is_format { Node::FormatArguments } else { Node::Assembly }; }
+        let name = tree(
+            tree(if x.kind == Node::MacroItem {
+                child(t, 1)
+            } else {
+                x.first
+            })
+            .last,
+        )
+        .value;
+        let is_format =
+            name == K_FORMAT_ARGS || name == K_FORMAT_ARGS_NL || name == K_CONST_FORMAT_ARGS;
+        if is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM {
+            x.kind = if is_format {
+                Node::FormatArguments
+            } else {
+                Node::Assembly
+            };
+        }
     }
-    if x.kind == Node::Segment && x.value == K_DOLLAR_CRATE { 
+    if x.kind == Node::Segment && x.value == K_DOLLAR_CRATE {
         let owner = token(x.token as usize).end;
-        x.value = if owner == CRATES_COUNT { K_CRATE } else { crate_(owner).name };
+        x.value = if owner == CRATES_COUNT {
+            K_CRATE
+        } else {
+            crate_(owner).name
+        };
     }
     // Not the same code as rustc, or added by rustc
-    if x.kind == Node::StatementItem && tree(x.first).kind == Node::Impl && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0 { return; }
-    if x.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 { return; }
-    if x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0 || x.kind == Node::ExternCrate { return; }
+    if x.kind == Node::StatementItem
+        && tree(x.first).kind == Node::Impl
+        && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0
+    {
+        return;
+    }
+    if x.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 {
+        return;
+    }
+    if x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
+        || x.kind == Node::ExternCrate
+    {
+        return;
+    }
     let is_statement = x.kind == Node::StatementValue || x.kind == Node::StatementSemicolon;
     let is_assembly = is_statement && is_assembly_call(x.first);
     if !is_silent(x.kind) && !is_assembly {
@@ -229,7 +286,12 @@ unsafe fn put_shape(t: u32, depth: u32) {
             } else {
                 put(token_text(l));
             }
-        } else if x.value != 0 && x.value <= NAMES_COUNT && x.kind != Node::TupleField && x.kind != Node::QualifiedPath && !has_operator(x.kind) {
+        } else if x.value != 0
+            && x.value <= NAMES_COUNT
+            && x.kind != Node::TupleField
+            && x.kind != Node::QualifiedPath
+            && !has_operator(x.kind)
+        {
             put(name_text(x.value));
         } else if x.kind != Node::TupleField {
             put_number(x.value as u64);
@@ -237,7 +299,9 @@ unsafe fn put_shape(t: u32, depth: u32) {
         put(b"\n");
         inside += 1;
     }
-    if x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern { return; }
+    if x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern {
+        return;
+    }
     let mut c = x.first;
     while c != 0 {
         put_shape(c, inside);
@@ -249,7 +313,9 @@ unsafe fn put_shape(t: u32, depth: u32) {
 unsafe fn put_text(text: &[u8]) {
     let mut i: usize = 0;
     while i < text.len() {
-        if text[i] != b'\n' && text[i] != b' ' { put_byte(text[i]); }
+        if text[i] != b'\n' && text[i] != b' ' {
+            put_byte(text[i]);
+        }
         i += 1;
     }
 }
@@ -261,7 +327,9 @@ unsafe fn put_names() {
     let mut i = LAST_CRATE_TREE;
     while i < TREES_COUNT {
         let x = tree(i);
-        if x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0 { put_name(i); }
+        if x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0 {
+            put_name(i);
+        }
         i += 1;
     }
 }
@@ -284,8 +352,14 @@ unsafe fn put_name(path: u32) {
     }
     s = x.first;
     while count > x.rest {
-        if s != x.first { put(b"::"); }
-        if tree(s).value == K_DOLLAR_CRATE { put(b"$crate"); } else { put(name_text(tree(s).value)); }
+        if s != x.first {
+            put(b"::");
+        }
+        if tree(s).value == K_DOLLAR_CRATE {
+            put(b"$crate");
+        } else {
+            put(name_text(tree(s).value));
+        }
         s = tree(s).next;
         count -= 1;
     }
@@ -293,13 +367,23 @@ unsafe fn put_name(path: u32) {
     let other = tree(x.other);
     if x.value == MEANS_DEFINITION {
         let d = definition(x.other);
-        put(if d.kind == Def::Constructor { b"value " } else if d.kind == Def::Primitive { b"primitive " } else { b"item " });
+        put(if d.kind == Def::Constructor {
+            b"value "
+        } else if d.kind == Def::Primitive {
+            b"primitive "
+        } else {
+            b"item "
+        });
         put_definition(x.other);
     } else if x.value == MEANS_SELF {
         put(b"Self");
     } else {
         put(b"local ");
-        let start = if other.kind == Node::TypeParameter { token(other.token as usize).start } else { other.start };
+        let start = if other.kind == Node::TypeParameter {
+            token(other.token as usize).start
+        } else {
+            other.start
+        };
         // The place is the one of ref or mut, that can be in another file
         let before = other.kind == Node::PatternName && other.flags & (FLAG_REF | FLAG_MUT) != 0;
         put_file_place(other.token - before as u32, start);
@@ -321,12 +405,20 @@ unsafe fn put_definition(d: u32) {
         return;
     }
     if x.parent == 0 {
-        put(if x.kind == Def::Primitive { name_text(x.name) } else { name_text(crate_(x.owner).name) });
+        put(if x.kind == Def::Primitive {
+            name_text(x.name)
+        } else {
+            name_text(crate_(x.owner).name)
+        });
         return;
     }
     put_definition(x.parent);
     put(b"::");
-    if x.kind == Def::Block { put(b"*"); } else { put(name_text(x.name)); }
+    if x.kind == Def::Block {
+        put(b"*");
+    } else {
+        put(name_text(x.name));
+    }
 }
 
 // Types, in a short way: only the last name of a path, and no lifetimes
@@ -334,14 +426,18 @@ unsafe fn put_definition(d: u32) {
 unsafe fn put_types(t: u32, first: u32, end: u32) {
     let mut i = first;
     while i < end {
-        if i > first { put(b", "); }
+        if i > first {
+            put(b", ");
+        }
         put_type(part(t, i));
         i += 1;
     }
 }
 
 unsafe fn put_arguments(t: u32) {
-    if type_(t).count == 0 { return; }
+    if type_(t).count == 0 {
+        return;
+    }
     put(b"<");
     put_types(t, 0, type_(t).count);
     put(b">");
@@ -390,7 +486,11 @@ unsafe fn put_type(t: u32) {
         }
         Is::FunctionItem => {
             put(b"fn ");
-            put(name_text(if x.b == 1 { definition(x.a).name } else { tree(x.a).value }));
+            put(name_text(if x.b == 1 {
+                definition(x.a).name
+            } else {
+                tree(x.a).value
+            }));
             put_arguments(t);
         }
         Is::Closure => put(b"closure"),
@@ -422,18 +522,26 @@ unsafe fn put_type(t: u32) {
 
 // rustc writes the type that is hidden in the function
 unsafe fn has_opaque(t: u32) -> bool {
-    if type_(t).is == Is::Opaque { return true; }
+    if type_(t).is == Is::Opaque {
+        return true;
+    }
     let mut i: u32 = 0;
     while i < type_(t).count {
-        if has_opaque(part(t, i)) { return true; }
+        if has_opaque(part(t, i)) {
+            return true;
+        }
         i += 1;
     }
     return false;
 }
 
 unsafe fn put_typed(t: u32, known: u32) {
-    if has_opaque(known) { return; }
-    if token(tree(t).token as usize).file == 0 { return; }
+    if has_opaque(known) {
+        return;
+    }
+    if token(tree(t).token as usize).file == 0 {
+        return;
+    }
     put_file_place(tree(t).token, tree(t).start);
     put(b" ");
     put_number(tree(t).end as u64);
@@ -452,7 +560,10 @@ unsafe fn put_signatures() {
             let mut p = tree(child(f, 2)).first;
             while p != 0 {
                 let is_self = tree(p).kind == Node::SelfParameter;
-                put_typed(if is_self { p } else { tree(p).first }, normal(parameter_type(p, f)));
+                put_typed(
+                    if is_self { p } else { tree(p).first },
+                    normal(parameter_type(p, f)),
+                );
                 p = tree(p).next;
             }
             put_typed(child(f, 5), normal(result_from(child(f, 3), f)));
@@ -481,7 +592,9 @@ unsafe fn put_value_types(t: u32) {
         }
     }
     let kind = tree(t).kind;
-    if is_item(kind) || kind == Node::Nothing { return; }
+    if is_item(kind) || kind == Node::Nothing {
+        return;
+    }
     let found = *TREE_TYPES.add(t as usize);
     if found != 0 && kind != Node::Paren && kind != Node::PatternParen {
         put_typed(t, known_all(normal(known_all(found))));
@@ -495,8 +608,12 @@ unsafe fn put_value_types(t: u32) {
                 i -= 1;
             }
         }
-        if *BORROW.add(t as usize) != 0 && !is_pattern(kind) { put_typed(t, known_all(normal(known_all(*BORROW.add(t as usize))))); }
-        if *CHANGE.add(t as usize) != 0 { put_typed(t, known_all(normal(known_all(*CHANGE.add(t as usize))))); }
+        if *BORROW.add(t as usize) != 0 && !is_pattern(kind) {
+            put_typed(t, known_all(normal(known_all(*BORROW.add(t as usize)))));
+        }
+        if *CHANGE.add(t as usize) != 0 {
+            put_typed(t, known_all(normal(known_all(*CHANGE.add(t as usize)))));
+        }
     }
     let mut c = tree(t).first;
     while c != 0 {

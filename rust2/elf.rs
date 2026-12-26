@@ -25,8 +25,18 @@ unsafe fn put_segment(header: *mut u8, i: usize, flags: u64, place: u64, address
 unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
     let mut done: u64 = 0;
     while done < size {
-        let n = syscall(64, file, from.add(done as usize) as u64, size - done, 0, 0, 0);
-        if n <= 0 { stop(b"cannot write the program"); }
+        let n = syscall(
+            64,
+            file,
+            from.add(done as usize) as u64,
+            size - done,
+            0,
+            0,
+            0,
+        );
+        if n <= 0 {
+            stop(b"cannot write the program");
+        }
         done += n as u64;
     }
 }
@@ -38,10 +48,22 @@ unsafe fn write_program(path: *mut u8) {
     let mut i: u32 = 0;
     while i < STUBS_COUNT {
         let at = i as u64 * 16;
-        let distance = (PROGRAM_START + TEXT_PLACE) as i64 + *MADE_AT.add(*STUBS.add(i as usize) as usize) as i64 - (PROGRAM_START + at) as i64;
+        let distance = (PROGRAM_START + TEXT_PLACE) as i64
+            + *MADE_AT.add(*STUBS.add(i as usize) as usize) as i64
+            - (PROGRAM_START + at) as i64;
         let low = (distance << 52) >> 52;
-        put_long(functions, at as usize, (AUIPC | T5 << 7) as u64 | (distance - low) as u64 & 0xfffff000, 4);
-        put_long(functions, at as usize + 4, (JALR | T5 << 15) as u64 | (low as u64 & 0xfff) << 20, 4);
+        put_long(
+            functions,
+            at as usize,
+            (AUIPC | T5 << 7) as u64 | (distance - low) as u64 & 0xfffff000,
+            4,
+        );
+        put_long(
+            functions,
+            at as usize + 4,
+            (JALR | T5 << 15) as u64 | (low as u64 & 0xfff) << 20,
+            4,
+        );
         i += 1;
     }
     let functions_size = round_up(STUBS_COUNT as u64 * 16 + 1, PAGE);
@@ -60,11 +82,27 @@ unsafe fn write_program(path: *mut u8) {
     put_long(first, 54, 56, 2);
     put_long(first, 56, 3, 2);
     put_segment(first, 0, 5, PAGE, PROGRAM_START, functions_size);
-    put_segment(first, 1, 5, PAGE + functions_size, PROGRAM_START + TEXT_PLACE, text_size);
-    put_segment(first, 2, 6, PAGE + functions_size + text_size, MEMORY as u64, memory_size);
+    put_segment(
+        first,
+        1,
+        5,
+        PAGE + functions_size,
+        PROGRAM_START + TEXT_PLACE,
+        text_size,
+    );
+    put_segment(
+        first,
+        2,
+        6,
+        PAGE + functions_size + text_size,
+        MEMORY as u64,
+        memory_size,
+    );
     // Write, create, empty: rwxr-xr-x
     let file = syscall(56, -100 as i64 as u64, path as u64, 577, 493, 0, 0);
-    if file < 0 { stop(b"cannot write the program"); }
+    if file < 0 {
+        stop(b"cannot write the program");
+    }
     write_all(file as u64, first, PAGE + functions_size);
     write_all(file as u64, TEXT, text_size);
     write_all(file as u64, MEMORY, memory_size);
@@ -78,7 +116,13 @@ unsafe fn build(path: *mut u8) {
     init_lower();
     init_machine();
     let b = find_binding(crate_(CRATES_COUNT).root, VALUES, name_number(b"entry"));
-    if b == 0 { stop(b"the program has no function entry"); }
-    make_program(instance(PLAIN, definition((*BINDINGS.add(b as usize)).definition).tree, UNIT));
+    if b == 0 {
+        stop(b"the program has no function entry");
+    }
+    make_program(instance(
+        PLAIN,
+        definition((*BINDINGS.add(b as usize)).definition).tree,
+        UNIT,
+    ));
     write_program(path);
 }
