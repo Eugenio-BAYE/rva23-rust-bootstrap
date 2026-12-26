@@ -904,8 +904,12 @@ impl Builder {
         let mut last = kind;
         let mut at = from;
         if *BORROW.add(block as usize) != 0 {
-            let slot = new_place(false, from, kind);
-            let inside = self.behind(&slot, false);
+            let mut inside = new_place(false, from, kind);
+            let mut derefs = *DEREFS.add(block as usize);
+            while derefs > 0 {
+                inside = self.behind(&inside, false);
+                derefs -= 1;
+            }
             last = self.concrete_type(*BORROW.add(block as usize));
             at = self.temporary(last);
             self.address(&inside, at);
