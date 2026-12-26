@@ -13,7 +13,8 @@
 #   .XXXXXXXX  4 bytes to XOR into the next 4
 #   <      zero bytes up to a multiple of 4
 # A name ends with a space, a tab or a new line. Only \n ends a comment.
-# An undefined label stops the program with a segmentation fault.
+# An undefined label stops the program with a segmentation fault. A label that
+# is defined twice, or too far for its instruction, is not detected.
 # Any other character above space outside a comment is an error, not detected.
 
 # The input is processed twice. The first pass fills the label table and writes
