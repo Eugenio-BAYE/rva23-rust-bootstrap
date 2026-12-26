@@ -56,6 +56,7 @@ impl Builder {
         self.site = outside;
     }
 
+    // Choose the function for each kind of value
     unsafe fn site_value(&mut self, v: u32, to: u32) {
         let node = tree(v);
         match node.kind {
@@ -652,6 +653,8 @@ impl Builder {
         self.condition_mark = outside;
     }
 
+    // The code goes on if the condition is true, and jumps to other if not. && and || need
+    // no value: they are only jumps
     unsafe fn condition_part(&mut self, v: u32, other: u32) {
         let node = tree(v);
         if node.kind == Node::Paren {
@@ -1038,6 +1041,8 @@ impl Builder {
         return 0;
     }
 
+    // for x in v { } becomes loop { match iterator.next() { Some(x) => { }, None => break
+    // } }
     unsafe fn for_loop(&mut self, v: u32) {
         let value = child(v, FOR_VALUE);
         let kind = self.final_kind(value);
@@ -1088,6 +1093,8 @@ impl Builder {
         self.label(end);
     }
 
+    // v? calls v.branch(). For Continue(x) the value is x. For Break(r) the function, or
+    // the try block around, ends with from_residual(r)
     unsafe fn try_code(&mut self, v: u32, to: u32) {
         let first = tree(v).first;
         let kind = self.final_kind(first);
@@ -1220,6 +1227,8 @@ impl Builder {
 
     // Change of type
 
+    // Write a value as another type, for a change that the source does not write, like
+    // &[T; 3] to &[T]
     unsafe fn change(&mut self, from: u32, old_kind: u32, to: u32, new_kind: u32) {
         let type_info = type_(old_kind);
         let other_info = type_(new_kind);
@@ -1335,6 +1344,7 @@ impl Builder {
 
     // as
 
+    // v as T
     unsafe fn cast(&mut self, from: u32, old_kind: u32, to: u32, new_kind: u32) {
         let type_info = type_(old_kind);
         let other_info = type_(new_kind);

@@ -238,6 +238,7 @@ impl Derive {
         return first != 0 && self.next_variant(first) != 0;
     }
 
+    // match *self { Name { a: ref x0 } => Name { a: Clone::clone(x0) } }
     unsafe fn emit_clone(&self) {
         emit(b"#[inline] fn clone(&self) -> Self {");
         if tree(self.item).kind == Node::Union {
@@ -293,6 +294,8 @@ impl Derive {
         emit(b"} }");
     }
 
+    // match *self { Name { a: ref x0 } => f.debug_struct("Name").field("a", &x0).finish()
+    // }
     unsafe fn emit_debug(&self) {
         emit(b"fn fmt(&self, f: &mut $crate::fmt::Formatter<'_>) -> $crate::fmt::Result { match *self {");
         let mut v = self.first_variant();

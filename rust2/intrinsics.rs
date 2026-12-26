@@ -21,6 +21,7 @@ unsafe fn starts_with(text: &[u8], start: &[u8]) -> bool {
 // Operation of unchecked_add, wrapping_add, exact_div, NO_OPERATION if there is none
 const NO_OPERATION: Op = Op::Return;
 
+// Intrinsics that are one instruction of the intermediate code
 unsafe fn operation_of(name: &[u8]) -> Op {
     let mut i: usize = 0;
     while name[i] != b'_' {
@@ -235,6 +236,7 @@ impl Builder {
         self.emit(Op::Xor, size, 0, to, to, largest);
     }
 
+    // An intrinsic is a function of core without a body, that the compiler makes itself
     unsafe fn intrinsic(
         &mut self,
         function: u32,
@@ -388,6 +390,7 @@ impl Builder {
 
     // Each of the next functions says if it knows the name
 
+    // Intrinsics that read, write or compare memory
     unsafe fn memory_intrinsic(
         &mut self,
         name: &[u8],
@@ -549,6 +552,7 @@ impl Builder {
         return false;
     }
 
+    // Intrinsics about a type, like size_of. Most of them are numbers that are known here
     unsafe fn type_intrinsic(
         &mut self,
         name: &[u8],
@@ -644,6 +648,7 @@ impl Builder {
         return false;
     }
 
+    // Intrinsics about integers and floats
     unsafe fn number_intrinsic(
         &mut self,
         name: &[u8],

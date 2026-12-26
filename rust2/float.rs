@@ -337,6 +337,7 @@ fn real_multiply(left: &Real, right: &Real) -> Real {
     );
 }
 
+// The last bit of the quotient is 1 if something is left, so that new_real can round it
 fn real_divide(left: &Real, right: &Real) -> Real {
     let is_negative = left.is_negative != right.is_negative;
     let has_no_result = left.class == Class::NotNumber
@@ -583,6 +584,8 @@ fn real_integer(left: &Real, size: u64, is_signed: bool) -> Wide {
 
 // The interpreter
 
+// Between two floats, or between a float and an integer. With WITH_FLOAT the source is a
+// float, with TO_FLOAT the result is one
 unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
     let from = instruction.size as u64;
     let to = instruction.other as u64 & RESULT_SIZE as u64;
@@ -631,6 +634,7 @@ unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
     );
 }
 
+// One instruction on floats, for the interpreter
 unsafe fn float_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
     let left = frame.add(instruction.target as usize);

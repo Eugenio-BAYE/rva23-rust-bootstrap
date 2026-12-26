@@ -245,6 +245,7 @@ impl Parser {
         return operator != op(b':', b':', 0) && operator as u16 != TWO_DOTS as u16;
     }
 
+    // a, mut a, ref a or a @ pattern
     unsafe fn pattern_name(&mut self, pattern: u32) -> u32 {
         tree(pattern).kind = Node::PatternName;
         if self.accept_word(K_MUT) {
@@ -446,6 +447,7 @@ impl Parser {
         return self.close(statement);
     }
 
+    // let pattern: Type = value else { }
     unsafe fn let_parts(&mut self, statement: u32) {
         self.next();
         self.limits = 0;
@@ -566,6 +568,8 @@ impl Parser {
         return self.close(range);
     }
 
+    // Read the operators after a value. lowest is the level of the operator before: an
+    // operator that is done later than it stays for the caller
     unsafe fn operators(&mut self, first: u32, lowest: u32) -> u32 {
         let mut left = first;
         if self.is_complete(left) {
@@ -586,19 +590,19 @@ impl Parser {
                 continue;
             }
             let operator = self.operator();
-            let own_layout = level(operator);
-            let is_operator_later = own_layout == 0 || own_layout < lowest;
+            let own_level = level(operator);
+            let is_operator_later = own_level == 0 || own_level < lowest;
             if is_operator_later {
                 return left;
             }
-            if own_layout == LEVEL_RANGE {
+            if own_level == LEVEL_RANGE {
                 tree(v).kind = Node::Range;
                 left = self.range_end(v);
                 continue;
             }
             self.accept_operator(operator);
             tree(v).value = operator;
-            if own_layout == LEVEL_ASSIGN {
+            if own_level == LEVEL_ASSIGN {
                 tree(v).kind = if operator == op(b'=', 0, 0) {
                     Node::Assign
                 } else {
@@ -606,7 +610,7 @@ impl Parser {
                 };
                 add_child(v, self.value_from(LEVEL_ASSIGN));
             } else {
-                add_child(v, self.value_from(own_layout + 1));
+                add_child(v, self.value_from(own_level + 1));
             }
             left = self.close(v);
         }
@@ -830,6 +834,7 @@ impl Parser {
             && self.is_at(2, b'{');
     }
 
+    // A value without operator before it: a number, a name, ( ), [ ], a block
     unsafe fn primary(&mut self) -> u32 {
         if self.is_literal() {
             return self.literal();
@@ -1011,6 +1016,7 @@ impl Parser {
         self.next();
     }
 
+    // return, break, yield and become, with or without a value
     unsafe fn exit_value(&mut self, v: u32, word: u32) {
         tree(v).kind = match word {
             K_RETURN => Node::Return,

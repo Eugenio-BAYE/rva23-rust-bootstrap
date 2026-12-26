@@ -65,6 +65,7 @@ unsafe fn core_item(module: &[u8], name: &[u8]) -> u32 {
     return bound_definition(binding);
 }
 
+// Find the items of core that the language uses, like Add for +
 unsafe fn find_core() {
     COPY_TRAIT = core_item(b"marker", b"Copy");
     FREEZE_TRAIT = core_item(b"marker", b"Freeze");
@@ -786,6 +787,8 @@ struct Branches {
 }
 
 impl Branches {
+    // Add the type of one branch of an if or a match. The type of the whole is the one
+    // that all the branches can become
     unsafe fn add(&mut self, v: u32, t: u32) {
         aim(v, t, self.cell);
         let known_type = known(t);
@@ -1020,6 +1023,7 @@ fn without_equal(operator: u32) -> u32 {
     };
 }
 
+// Place in CORE of the trait for an operator
 fn operator_trait(operator: u32) -> usize {
     if operator == op(b'+', 0, 0) {
         return C_ADD;

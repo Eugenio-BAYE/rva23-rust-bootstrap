@@ -165,6 +165,8 @@ unsafe fn hidden_type(t: u32) -> u32 {
     return *hidden;
 }
 
+// Make two types equal: give a value to their variables. The result is false if it is not
+// possible, then the caller must go back
 unsafe fn unify(first: u32, second: u32) -> bool {
     let from_type = known(first);
     let to_type = known(second);
@@ -458,6 +460,8 @@ static mut LAST_TURN: u32 = 1;
 // First one that is true now
 static mut FACTS_START: u32 = 0;
 
+// Add something that is true in this item, like T: Ord, then what the trait itself asks
+// for, like T: Eq
 unsafe fn add_fact(left: u32, right: u32) {
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
@@ -491,6 +495,8 @@ unsafe fn add_fact(left: u32, right: u32) {
     }
 }
 
+// Start to work on an item: its conditions, and the ones of the items around, become the
+// facts
 unsafe fn enter_item(item: u32) {
     FACTS_COUNT = 0;
     UNSIZED_COUNT = 0;
@@ -567,6 +573,7 @@ unsafe fn init_traits() {
     KNOWN_USES = reserve_large() as *mut KnownUse;
 }
 
+// Put the new impls in the lists: by trait, or by the names of their members
 unsafe fn collect_impls() {
     while IMPL_TREES_DONE < IMPL_TREES_COUNT {
         let t = *IMPL_TREES.add(IMPL_TREES_DONE as usize);
@@ -894,6 +901,8 @@ unsafe fn solve_use(of: u32) -> u32 {
     return solve_with_impls(of, before);
 }
 
+// Compare the use of a trait with one impl. Then the conditions of the impl must be true.
+// The answer is YES, NO or MAYBE
 unsafe fn try_impl(number: u32, of: u32) -> u32 {
     let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
     let arguments = new_arguments(parameters_count(impl_info.tree));
@@ -974,6 +983,8 @@ unsafe fn is_more_special(first: u32, second: u32) -> bool {
     return pair.answer;
 }
 
+// If each type of the first impl is also in the second one. Then the first one is more
+// special
 unsafe fn is_part_of(first: u32, second: u32) -> bool {
     let impl_info = &mut *TRAIT_IMPLS.add(first as usize);
     load_conditions(impl_info);
@@ -1372,6 +1383,7 @@ unsafe fn normal_parts(t: u32) -> u32 {
     return new_type(type_(t).is, type_(t).subject, type_(t).detail, start);
 }
 
+// The type that <T as Trait>::Name means, from the facts or from the impl for T
 unsafe fn projection_value(t: u32) -> u32 {
     let projection = known_all(t);
     let mut i: u32 = FACTS_START;

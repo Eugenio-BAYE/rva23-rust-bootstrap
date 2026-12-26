@@ -377,6 +377,8 @@ impl Builder {
         return slot;
     }
 
+    // a[i]. If a is not an array or a slice, the place is what index() or index_mut()
+    // gives
     unsafe fn site_index_place(&mut self, v: u32, is_mut: bool) -> Slot {
         let first = tree(v).first;
         let base = self.changed_place(first, is_mut);

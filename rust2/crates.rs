@@ -126,6 +126,8 @@ fn year(text: &[u8]) -> u32 {
     return index;
 }
 
+// Read the description of a program: a line for each crate, with its name, its edition and
+// the path of its first file, and lines for its settings
 unsafe fn read_program(path: *mut u8) {
     let text = read_file(path);
     let mut at: usize = 0;

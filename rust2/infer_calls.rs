@@ -9,6 +9,8 @@
 // give, like T: Clone. Then it looks in the traits that the module can see.
 
 impl Body {
+    // The types of the parameters come from the source, or from the type that the call
+    // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
     unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
         HAS_CLOSURE = true;
         *VALUE_ITEMS.add(v as usize) = self.item;
@@ -245,6 +247,7 @@ impl Body {
         return t;
     }
 
+    // The type of a name or of a path that is used as a value
     unsafe fn path_value(&mut self, v: u32) -> u32 {
         let path = tree(v).first;
         let node = tree(path);
@@ -399,6 +402,7 @@ impl Body {
         return self.constructor_value(node.other, t);
     }
 
+    // Trait::name, where the type is not written: it is a new variable
     unsafe fn trait_member_path(&mut self, v: u32) -> u32 {
         let path = tree(v).first;
         let node = tree(path);
@@ -494,6 +498,8 @@ impl Body {
         return is_trait && self.is_in_scope(tree(member.owner).other, module);
     }
 
+    // Try all the members with this name in one pass. The first sure answer is better than
+    // the ones that are only possible
     unsafe fn best_member(
         &self,
         t: u32,
@@ -586,6 +592,7 @@ impl Body {
         return unify(settle(replace(written, with_own)), t);
     }
 
+    // If a member is for the type t: YES, NO, or MAYBE
     unsafe fn try_member(&self, owner: u32, member: u32, t: u32, is_method: bool) -> u32 {
         FOUND_BOUND = false;
         if !self.unify_member(owner, member, t, is_method) {
@@ -625,6 +632,8 @@ impl Body {
         return YES;
     }
 
+    // If the module can use the methods of a trait: the trait has a name there, in a block
+    // around or in the prelude, or it is the trait of the item
     unsafe fn is_in_scope(&self, meaning: u32, module: u32) -> bool {
         let owner = outside_item(self.item);
         if owner != 0 {
@@ -735,6 +744,8 @@ impl Body {
         return self.find_member(t, name, module, true);
     }
 
+    // Try the type itself, then & and &mut of it. A *mut T also has the methods of *const
+    // T
     unsafe fn find_method(&self, t: u32, name: u32, module: u32) -> u32 {
         if is_unknown(t) {
             return 0;

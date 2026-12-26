@@ -197,6 +197,7 @@ fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
     return wide_less(left, &result, true) != other_negative;
 }
 
+// Divide the numbers without their signs, then give the sign to the result
 unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> Wide {
     if right.low | right.high == 0 {
         stop(b"division by 0");
@@ -235,6 +236,7 @@ unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -
     };
 }
 
+// One instruction on 128 bits, for the interpreter
 unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
     let to = frame.add(instruction.target as usize);
     let left = read_wide(frame.add(instruction.source as usize));

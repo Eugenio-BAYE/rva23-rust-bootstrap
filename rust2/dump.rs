@@ -4,6 +4,7 @@
 // Write the tree for tests/trees.sh: one line for each part that rustc also has,
 // with the name that it has there, and its first and last places
 
+// Name of a tree in the text of rustc -Zunpretty=ast-tree
 fn rustc_name(kind: Node) -> &'static [u8] {
     match kind {
         Node::Block => b"Block",
@@ -215,6 +216,7 @@ unsafe fn is_assembly_call(t: u32) -> bool {
     return name == K_ASM || name == K_NAKED_ASM;
 }
 
+// Write the tree after the macros, to compare it with the one of rustc
 unsafe fn put_shape(t: u32, depth: u32) {
     let node = tree(t);
     let mut inside = depth;
@@ -351,6 +353,7 @@ unsafe fn put_names() {
     }
 }
 
+// Write a path of the source and what it means
 unsafe fn put_name(path: u32) {
     let node = tree(path);
     let is_builtin_name = token(tree(node.first).token as usize).kind == Kind::Text;

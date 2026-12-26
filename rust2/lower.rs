@@ -600,6 +600,8 @@ static mut CALL_PLACES: *mut u64 = 0 as *mut u64;
 // a[i] that calls a method: its place is the one of [
 static mut IS_INDEX_CALL: bool = false;
 
+// The file, the line and the column of a call, for the message of a panic. The result is
+// the address of a Location
 unsafe fn call_location(t: u32) -> u64 {
     let known = CALL_PLACES.add(t as usize);
     if *known != 0 {
@@ -1091,6 +1093,7 @@ const LABELS_PLACE: usize = 0xc0000000;
 const EXITS_PLACE: usize = 0xe0000000;
 const OWNED_PLACE: usize = 0xf0000000;
 
+// Make the intermediate code of an instance, once
 unsafe fn make_code(number: u32) {
     let i = &mut *INSTANCES.add(number as usize);
     if LEVEL == WORKPLACES_MAX {
@@ -1177,6 +1180,8 @@ unsafe fn make_code(number: u32) {
 }
 
 impl Builder {
+    // The code depends on the kind of the instance: a function of the source, or a
+    // function that the compiler makes, like the drop of a type
     unsafe fn instance_code(&mut self, kind: u32, item: u32) {
         if kind == VALUE {
             let is_constant = tree(item).kind == Node::Constant || tree(item).kind == Node::Static;
@@ -1224,6 +1229,8 @@ impl Builder {
         }
     }
 
+    // The start of the frame is the result, then the address of the captures for a
+    // closure, then the parameters. The variables are after them
     unsafe fn function_code(&mut self, kind: u32) {
         need_types(self.item);
         let result = self.result_type();

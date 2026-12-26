@@ -465,6 +465,7 @@ unsafe fn own_type(meaning: u32) -> u32 {
 
 // From trees to types. item is the item where the tree is
 
+// The type that is written in a tree
 unsafe fn type_from(t: u32, item: u32) -> u32 {
     let node = tree(t);
     let start = STACK_COUNT;
@@ -819,6 +820,7 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
     return replace(known, arguments);
 }
 
+// The type of a path, like Vec<u8>, Self::Item or <T as Trait>::Name
 unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
     if tree(path_tree).kind == Node::QualifiedPath {
         let base = type_from(tree(path_tree).first, item);
@@ -1067,6 +1069,7 @@ unsafe fn where_bound(clause: u32, t: u32, name: u32, item: u32) -> u32 {
     return 0;
 }
 
+// Find a trait with this name in the bounds of t: Name in T::Name comes from T: Trait
 unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
     let generics = item_generics(item);
     if generics == 0 {

@@ -275,6 +275,8 @@ impl Machine {
         call_place(STOP_AT);
     }
 
+    // Change one intermediate instruction to RISC-V instructions. No register keeps a
+    // value between two instructions: each one reads the frame and writes the frame
     unsafe fn code(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
         let is_signed = instruction.flag & WITH_SIGN != 0;
@@ -654,6 +656,8 @@ impl Machine {
         self.write_pair(A0, instruction.target);
     }
 
+    // Operations on 128 bits. The low half is in a0 and a2, the high half in a1 and a3.
+    // The long ones call a function of compiler_builtins, like __divti3
     unsafe fn wide_code(&mut self, instruction: &Code) {
         let is_signed = instruction.flag & WITH_SIGN != 0;
         match instruction.op {
@@ -956,6 +960,7 @@ impl Machine {
         self.write_float(A2, instruction.target, size);
     }
 
+    // RVA23 has no instruction for f128: call a function of compiler_builtins
     unsafe fn long_float(&mut self, instruction: &Code) {
         let is_order = is_test(instruction.op);
         let name: &[u8] = match instruction.op {
@@ -1016,6 +1021,7 @@ impl Machine {
         self.write(A0, instruction.target, 1);
     }
 
+    // Between integers and floats. A conversion with 128 bits is a call
     unsafe fn convert(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
         let to = instruction.other as u64 & RESULT_SIZE as u64;
@@ -1506,6 +1512,9 @@ unsafe fn init_machine() {
     NEEDED = reserve() as *mut u32;
 }
 
+// Make the code of the start function, then of each function that this code needs, until
+// there is no new one. The calls are completed at the end, when all the addresses are
+// known
 unsafe fn make_program(entry: u32) {
     let places = reserve() as *mut u32;
     make_start(entry);

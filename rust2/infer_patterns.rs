@@ -105,6 +105,7 @@ impl Body {
         self.pattern(node.first, inside, BY_VALUE);
     }
 
+    // [a, b, ..]
     unsafe fn slice_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
         let node = tree(pattern);
         let known_type = solid(t);
@@ -138,6 +139,7 @@ impl Body {
         }
     }
 
+    // Name(a, b) and Name { a, b }
     unsafe fn variant_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
         let node = tree(pattern);
         let mut fields: u32 = 0;
@@ -281,6 +283,7 @@ impl Body {
         }
     }
 
+    // The fields can be in another order than in the struct
     unsafe fn pattern_fields(&mut self, pattern: u32, fields: u32, own: u32, mode: u32) {
         let mut total: u32 = 0;
         let mut field = tree(fields).first;

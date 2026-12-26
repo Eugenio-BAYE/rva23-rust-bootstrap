@@ -461,6 +461,8 @@ static mut IMPORTS_COUNT: u32 = 0;
 // The ones before are finished, for a block
 static mut IMPORTS_DONE: u32 = 0;
 
+// use a::*: take the names of a that this module can see. The result is true if there is a
+// new one
 unsafe fn resolve_star(import: u32, i: &Import) -> bool {
     let meaning = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
     let has_nothing_new = meaning == 0 || meaning == i.module;
@@ -491,6 +493,8 @@ unsafe fn resolve_star(import: u32, i: &Import) -> bool {
     return changed;
 }
 
+// Try one import again. The result is true if it gives a new name, then the other imports
+// can change too
 unsafe fn resolve_import(import: u32) -> bool {
     let i = &mut *IMPORTS.add(import as usize);
     if i.is_star {

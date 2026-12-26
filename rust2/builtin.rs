@@ -478,6 +478,7 @@ unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
     });
 }
 
+// assert!(a, "text") becomes if !a { panic!("text") }
 unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
     let close = token(open).value as usize;
     let end = part_end(open + 1, K_EXPR, call_edition(call));
@@ -644,6 +645,8 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
     );
 }
 
+// env!("NAME") and option_env!("NAME"). The values come from the description of the
+// program
 unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
     let macro_info = &*MACROS_.add(code as usize);
     let given = text_argument(open, module, call);

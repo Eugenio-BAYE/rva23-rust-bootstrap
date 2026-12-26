@@ -56,6 +56,9 @@ unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
     }
 }
 
+// The file has three parts, each one starts at a new page: the headers and the stubs, the
+// code, then the memory of the constants and of the statics. A stub is a jump to a
+// function: its address is the address of the function for the program
 unsafe fn write_program(path: *mut u8) {
     // The sizes in the file are whole pages, and the memory is 0 after the last byte
     let first = reserve();

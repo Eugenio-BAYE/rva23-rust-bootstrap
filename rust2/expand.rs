@@ -270,6 +270,7 @@ unsafe fn path_attribute<'a>(item: u32) -> &'a [u8] {
     return text_in_token(t + 1);
 }
 
+// mod a; reads a.rs, or a/mod.rs if there is no a.rs
 unsafe fn read_module(item: u32, meaning: u32, module: u32) {
     let folder_name = definition(real_module(module)).folder;
     let folder = name_text(folder_name);
@@ -405,6 +406,7 @@ unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
     }
 }
 
+// Define the names of an item, before the paths of the other items are read
 unsafe fn collect_item(item: u32, module: u32) {
     let visibility = visibility_module(item, module);
     let kind = tree(item).kind;
@@ -484,6 +486,7 @@ unsafe fn collect_item(item: u32, module: u32) {
     add_body(item, module);
 }
 
+// The macros of a module are lost at its end, except with macro_use
 unsafe fn collect_module(item: u32, module: u32) {
     let visibility = visibility_module(item, module);
     let name = tree(item).value;
@@ -518,6 +521,7 @@ unsafe fn collect_module(item: u32, module: u32) {
     }
 }
 
+// extern crate a as b;
 unsafe fn collect_extern_crate(item: u32, module: u32) {
     let visibility = visibility_module(item, module);
     let kind = tree(item).kind;
@@ -653,6 +657,7 @@ unsafe fn remove_disabled(t: u32, owner: u32) {
     tree(t).last = last;
 }
 
+// The names in a trait, for paths like Trait::name
 unsafe fn define_members(t: u32, meaning: u32) {
     let mut item = tree(t).first;
     while item != 0 {
@@ -860,6 +865,7 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
 }
 
 impl Parser {
+    // in(reg) a, const N, options(...) or a text, in asm!()
     unsafe fn assembly_operand(&mut self) -> u32 {
         let operator = self.open(Node::AssemblyOperand);
         let has_name = self.operator_at(1) == op(b'=', 0, 0) && self.token(0).kind != Kind::Text;
@@ -900,6 +906,8 @@ impl Parser {
     }
 }
 
+// Replace a macro in a value, a type or a pattern by what it gives. The tree keeps its
+// number, so the trees around do not change
 unsafe fn expand_value(t: u32, module: u32) {
     let path = tree(t).first;
     let call = tree(path).token;
@@ -1032,6 +1040,8 @@ unsafe fn is_statement_enabled(statement: u32, owner: u32) -> bool {
     return inside == 0 || tree(inside).attributes == 0 || is_enabled(inside, owner);
 }
 
+// Add a statement to a block after its macros. The first item in a block makes a module
+// for the names of this block
 unsafe fn add_statement(block: u32, statement: u32, outside: u32) {
     let kind = tree(statement).kind;
     let module = if BLOCK_MODULE != 0 {
@@ -1064,6 +1074,7 @@ unsafe fn add_statement(block: u32, statement: u32, outside: u32) {
     expand_children(statement, module);
 }
 
+// A macro can give several statements: they go in the block around, in place of the macro
 unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32) {
     let path = tree(statement).first;
     let meaning = macro_or_fail(path, module);
@@ -1179,6 +1190,8 @@ unsafe fn find_prelude(number: u32) {
     STEPS_COUNT = first;
 }
 
+// Read a crate and find what all its names mean. A macro can give imports, and an import
+// can give the name of a macro, so both are repeated until nothing is left
 unsafe fn load_crate(crate_number: u32) {
     let crate_info = crate_(crate_number);
     crate_info.trees = TREES_COUNT;

@@ -13,6 +13,7 @@ impl Body {
         return self.save(v, t);
     }
 
+    // Choose the function for each kind of value
     unsafe fn value_type(&mut self, v: u32, want: u32) -> u32 {
         let node = tree(v);
         let start = STACK_COUNT;
@@ -826,6 +827,8 @@ impl Body {
         return named(CORE[range_kind], if has_first || has_last { t } else { 0 });
     }
 
+    // a[i]. An array or a slice with a number is done here, the other ones use the trait
+    // Index. If a has no such impl, try *a
     unsafe fn index(&mut self, v: u32) -> u32 {
         let base = self.value(tree(v).first, 0);
         let index_type = self.value(child(v, INDEX_NUMBER), 0);
@@ -977,6 +980,7 @@ impl Body {
         return settle(fresh(named));
     }
 
+    // Name { a: 1, ..other }
     unsafe fn struct_value(&mut self, v: u32, want: u32) -> u32 {
         let path = tree(v).first;
         let fields = self.struct_path(path);

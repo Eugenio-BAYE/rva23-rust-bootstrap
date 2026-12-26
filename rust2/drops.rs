@@ -66,6 +66,8 @@ unsafe fn needs_drop(t: u32) -> bool {
     return *answer == 2;
 }
 
+// If the end of a value of this type has something to do: a Drop impl, or a part that
+// needs one
 unsafe fn search_drop(t: u32) -> bool {
     let type_info = type_(t);
     match type_info.is {
@@ -423,6 +425,8 @@ impl Builder {
         self.top = top;
     }
 
+    // Drop the content of a value: what a Box contains, the items of an array, or the
+    // fields. For an enum, the code tests which variant is there
     unsafe fn drop_parts(&mut self, slot: &Slot) {
         let type_info = type_(slot.kind);
         if is_box(type_info) {

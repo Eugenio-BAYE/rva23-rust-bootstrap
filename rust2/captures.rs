@@ -62,6 +62,9 @@ unsafe fn is_copy(t: u32) -> bool {
     return known_type == NEVER || is_true(use_of(COPY_TRAIT, known_type, 0));
 }
 
+// Add a place that a closure uses. steps are the fields from the variable, like .a.b. If
+// two places are one inside the other, only the larger one stays, with the stronger of the
+// two modes
 unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count: u32) {
     let list = CAPTURE_FIRST.add(closure as usize);
     let mut own_mode = mode;

@@ -141,6 +141,7 @@ impl Builder {
         }
     }
 
+    // Copy the value to the variable, or its address with ref
     unsafe fn name_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
         let borrow = *BORROW.add(pattern as usize);
@@ -331,6 +332,7 @@ impl Builder {
         }
     }
 
+    // [a, b, .., c]: the items after .. are counted from the end
     unsafe fn pattern_slice(&mut self, pattern: u32, place: &Slot, other: u32) {
         let first = tree(pattern).first;
         let count = patterns_count(first) as u64;

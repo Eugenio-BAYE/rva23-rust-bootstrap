@@ -440,6 +440,7 @@ impl Parser {
         return self.is_word_at(index, K_SELF) && self.operator_at(index + 1) != op(b':', b':', 0);
     }
 
+    // self, mut self, &self, &'a mut self or self: Type
     unsafe fn self_parameter(&mut self) -> u32 {
         let parameter = self.open(Node::SelfParameter);
         if self.accept(b'&') {
@@ -596,6 +597,7 @@ impl Parser {
         self.add_items(i, true);
     }
 
+    // impl<T> Trait for Type where T: Bound { }
     unsafe fn impl_(&mut self, i: u32) {
         tree(i).kind = Node::Impl;
         // impl <A as B>::C { } has no generics
@@ -641,6 +643,7 @@ impl Parser {
         self.add_items(i, false);
     }
 
+    // a::b, a::{b, c}, a::* or a::b as c
     unsafe fn use_tree(&mut self) -> u32 {
         let new_use = self.open(Node::UseTree);
         let path = self.open(Node::Path);

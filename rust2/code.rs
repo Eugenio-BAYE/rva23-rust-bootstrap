@@ -373,6 +373,7 @@ fn high_product(left: u64, right: u64) -> u64 {
     return (left >> 32) * (right >> 32) + (one >> 32) + (two >> 32);
 }
 
+// If the exact result does not fit in size bytes
 unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> bool {
     if is_signed {
         let signed_left = left as i64;
@@ -447,6 +448,7 @@ unsafe fn divide(op: Op, left: u64, right: u64, is_signed: bool) -> u64 {
     };
 }
 
+// One operator on two numbers that are already read
 unsafe fn compute(op: Op, left: u64, right: u64, size: u64, is_signed: bool) -> u64 {
     match op {
         Op::Add => return left + right,
@@ -701,6 +703,7 @@ unsafe fn write_code_number(instruction: &Code, frame: *mut u8) {
     }
 }
 
+// Change the size of a number, or change between numbers and floats
 unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
     let size = instruction.size as u64;
     let target = frame.add(instruction.target as usize);
@@ -841,6 +844,7 @@ unsafe fn compute_step(instruction: &Code, frame: *mut u8) {
     );
 }
 
+// What an atomic operation writes in place of the old number
 fn change_number(how: u8, old: u64, number: u64, size: u64) -> u64 {
     let is_max_or_min = how == FETCH_MAX || how == FETCH_MIN;
     let is_less = if is_max_or_min {

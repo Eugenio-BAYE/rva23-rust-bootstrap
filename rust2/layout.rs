@@ -446,6 +446,7 @@ fn set_valid(own_layout: &mut Layout, size: u64, first: u64, last: u64) {
 
 // Layout of a type
 
+// Size, alignment and places of the fields of a type. It is computed once
 unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
     let own_layout = &mut *LAYOUTS.add(t as usize);
     if own_layout.state == 2 {
@@ -878,6 +879,9 @@ unsafe fn variant_align(v: u32, t: u32) -> u64 {
     return align;
 }
 
+// Two layouts are tried, and the smaller one stays. The first one has no tag: it uses the
+// values that a field cannot have, like the address 0 for None in Option<&T>. The second
+// one has a tag before the fields
 unsafe fn enum_layout(own_layout: &mut Layout, t: u32, repr: &Repr) {
     let step = variants_summary(t, repr);
     let list = first_variant(type_tree(t));
