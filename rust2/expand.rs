@@ -240,6 +240,7 @@ unsafe fn add_body(item: u32, module: u32) {
 unsafe fn define_type(kind: Def, item: u32, module: u32, visibility: u32) -> u32 {
     let d = define(kind, tree(item).value, module, item);
     bind(module, TYPES, tree(item).value, d, visibility, 0, false);
+    if tree(item).kind != Node::ExternCrate { tree(item).other = d; }
     return d;
 }
 
@@ -885,6 +886,7 @@ unsafe fn init_expand() {
     CONTEXTS = reserve() as *mut Context;
     LATER = reserve() as *mut Later;
     BODIES = reserve() as *mut Later;
+    init_types();
     DERIVED = reserve() as *mut Later;
     RIBS = reserve() as *mut Rib;
     IMPLS = reserve() as *mut Implementation;

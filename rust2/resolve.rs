@@ -608,10 +608,12 @@ unsafe fn resolve_items(first: u32, module: u32) {
 unsafe fn resolve_crate(c: u32) {
     let root = crate_(c).root;
     resolve_items(tree(definition(root).tree).first, root);
+    number_items(definition(root).tree, 0);
     let mut i: usize = 0;
     while i < DERIVED_COUNT {
         let d = &*DERIVED.add(i);
         resolve_items(tree(d.item).first, d.module);
+        number_items(d.item, 0);
         i += 1;
     }
     DERIVED_COUNT = 0;

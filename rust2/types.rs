@@ -1,0 +1,844 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Eugenio BAYE
+
+// Types. The same type always has the same number, so == compares two types.
+// Lifetimes are not kept: rust2 only reads programs that rustc accepts
+
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    Unknown,
+    // a is the name
+    Primitive,
+    Never,
+    // Struct, union, enum or type of another language. a is its definition, and
+    // the parts are the arguments
+    Named,
+    // One part. a is 1 for mut
+    Reference,
+    Pointer,
+    Slice,
+    // Type and length
+    Array,
+    Tuple,
+    // Types of the parameters, and of the result at the end. a is 1 for unsafe, b
+    // is the name of the ABI
+    FunctionPointer,
+    // The type of a function. a is its tree, or the definition of a Constructor if
+    // b is 1. The parts are the arguments
+    FunctionItem,
+    // a is the tree of the closure
+    Closure,
+    // TraitUse first if it is not only Send and Sync, Equal..., TraitUse...
+    Dyn,
+    // Type or constant that is a parameter. a is its place, b its name
+    Parameter,
+    // <T as Trait>::Name. a is the definition of the name, and the parts are T, the
+    // arguments of the trait, and the ones of the name
+    Projection,
+    // Result of a function that is only known by its traits. a is the TypeImpl
+    Opaque,
+    // u32 is 1..=9. One part, a is the tree
+    Pattern,
+    // Trait with its arguments. The first one is Self, but not in Dyn. a is the trait
+    TraitUse,
+    // Name = type, in Dyn. a is the definition of the name
+    Equal,
+    // Constants. a and b are the two halves of the value
+    Number,
+    // Constant that is not computed yet. a is its tree
+    Computation,
+}
+
+struct Type {
+    is: Is,
+    a: u32,
+    b: u32,
+    // Place of the parts in PARTS
+    first: u32,
+    count: u32,
+    // Next type in the same list
+    next: u32,
+    // If it has a Parameter inside
+    is_generic: bool,
+}
+
+const UNKNOWN: u32 = 1;
+const NEVER: u32 = 2;
+const UNIT: u32 = 3;
+
+const TYPE_LISTS: usize = 0x100000;
+
+static mut KNOWN_TYPES: *mut Type = 0 as *mut Type;
+static mut TYPES_COUNT: u32 = 0;
+static mut TYPE_FIRST: *mut u32 = 0 as *mut u32;
+static mut PARTS: *mut u32 = 0 as *mut u32;
+static mut PARTS_COUNT: u32 = 0;
+// Parts of the types that are not finished
+static mut STACK: *mut u32 = 0 as *mut u32;
+static mut STACK_COUNT: usize = 0;
+
+// Impl of the program, and functions with a Block
+static mut IMPL_TREES: *mut u32 = 0 as *mut u32;
+static mut IMPL_TREES_COUNT: u32 = 0;
+static mut FUNCTIONS: *mut u32 = 0 as *mut u32;
+static mut FUNCTIONS_COUNT: u32 = 0;
+
+unsafe fn init_types() {
+    KNOWN_TYPES = reserve() as *mut Type;
+    TYPE_FIRST = reserve() as *mut u32;
+    PARTS = reserve() as *mut u32;
+    STACK = reserve() as *mut u32;
+    IMPL_TREES = reserve() as *mut u32;
+    FUNCTIONS = reserve() as *mut u32;
+    new_type(Is::Unknown, 0, 0, 0);
+    new_type(Is::Never, 0, 0, 0);
+    new_type(Is::Tuple, 0, 0, 0);
+}
+
+unsafe fn type_<'a>(t: u32) -> &'a mut Type {
+    return &mut *KNOWN_TYPES.add(t as usize);
+}
+
+unsafe fn part(t: u32, n: u32) -> u32 {
+    return *PARTS.add((type_(t).first + n) as usize);
+}
+
+unsafe fn push(t: u32) {
+    *STACK.add(STACK_COUNT) = t;
+    STACK_COUNT += 1;
+}
+
+// The parts are on STACK from start, and they are removed
+unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
+    let count = (STACK_COUNT - start) as u32;
+    let mut hash = (is as u32 as u64 * 31 + a as u64) * 0x9E3779B97F4A7C15 ^ b as u64;
+    let mut i: usize = start;
+    let mut is_generic = is == Is::Parameter;
+    while i < STACK_COUNT {
+        let p = *STACK.add(i);
+        hash = (hash ^ hash >> 29 ^ p as u64) * 0xBF58476D1CE4E5B9;
+        if type_(p).is_generic { is_generic = true; }
+        i += 1;
+    }
+    let list = (hash >> 32) as usize % TYPE_LISTS;
+    STACK_COUNT = start;
+    let mut t = *TYPE_FIRST.add(list);
+    while t != 0 {
+        let x = type_(t);
+        if x.is == is && x.a == a && x.b == b && x.count == count && same_parts(x.first, start, count) { return t; }
+        t = x.next;
+    }
+    let first = PARTS_COUNT;
+    i = 0;
+    while i < count as usize {
+        *PARTS.add(first as usize + i) = *STACK.add(start + i);
+        i += 1;
+    }
+    PARTS_COUNT += count;
+    TYPES_COUNT += 1;
+    *type_(TYPES_COUNT) = Type { is, a, b, first, count, next: *TYPE_FIRST.add(list), is_generic };
+    *TYPE_FIRST.add(list) = TYPES_COUNT;
+    return TYPES_COUNT;
+}
+
+unsafe fn same_parts(first: u32, start: usize, count: u32) -> bool {
+    let mut i: usize = 0;
+    while i < count as usize {
+        if *PARTS.add(first as usize + i) != *STACK.add(start + i) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+unsafe fn simple_type(is: Is, a: u32, b: u32) -> u32 {
+    return new_type(is, a, b, STACK_COUNT);
+}
+
+// A type with one part
+unsafe fn type_of(is: Is, a: u32, inside: u32) -> u32 {
+    let start = STACK_COUNT;
+    push(inside);
+    return new_type(is, a, 0, start);
+}
+
+unsafe fn primitive(name: u32) -> u32 {
+    return simple_type(Is::Primitive, name, 0);
+}
+
+unsafe fn push_parts(t: u32) {
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        push(part(t, i));
+        i += 1;
+    }
+}
+
+// Replace the parameters: the one of place n is the part n of arguments
+unsafe fn replace(t: u32, arguments: u32) -> u32 {
+    if !type_(t).is_generic { return t; }
+    let is = type_(t).is;
+    let a = type_(t).a;
+    if is == Is::Parameter { return if a < type_(arguments).count { part(arguments, a) } else { t }; }
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        push(replace(part(t, i), arguments));
+        i += 1;
+    }
+    return new_type(is, a, type_(t).b, start);
+}
+
+// Parameters of the items. An item is known by its tree. In its Generics, other is
+// the impl or trait around, value is the place of the first parameter and rest is
+// the count of parameters with the ones around
+
+unsafe fn has_generics(kind: Node) -> bool {
+    return match kind {
+        Node::Function | Node::Constant | Node::TypeAlias | Node::Struct | Node::Union | Node::Enum | Node::Trait | Node::TraitAlias | Node::Impl => true,
+        _ => false,
+    };
+}
+
+// Generics of an item, or 0
+unsafe fn item_generics(item: u32) -> u32 {
+    return if item != 0 && has_generics(tree(item).kind) { child(item, 1) } else { 0 };
+}
+
+unsafe fn outside_item(item: u32) -> u32 {
+    let g = item_generics(item);
+    return if g == 0 { 0 } else { tree(g).other };
+}
+
+unsafe fn parameters_count(item: u32) -> u32 {
+    let g = item_generics(item);
+    return if g == 0 { 0 } else { tree(g).rest };
+}
+
+// owner is the impl or the trait around, or 0
+unsafe fn number_items(t: u32, owner: u32) {
+    let kind = tree(t).kind;
+    let mut inside: u32 = 0;
+    if has_generics(kind) {
+        number_parameters(t, owner);
+        if kind == Node::Impl || kind == Node::Trait { inside = t; }
+        if kind == Node::Impl {
+            *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = t;
+            IMPL_TREES_COUNT += 1;
+        }
+        if kind == Node::Function && tree(child(t, 5)).kind == Node::Block {
+            *FUNCTIONS.add(FUNCTIONS_COUNT as usize) = t;
+            FUNCTIONS_COUNT += 1;
+        }
+    }
+    if kind == Node::Items { inside = owner; }
+    let mut c = tree(t).first;
+    while c != 0 {
+        number_items(c, inside);
+        c = tree(c).next;
+    }
+}
+
+unsafe fn number_parameters(item: u32, owner: u32) {
+    let g = child(item, 1);
+    let mut n = parameters_count(owner);
+    // Self
+    if tree(item).kind == Node::Trait || tree(item).kind == Node::TraitAlias { n += 1; }
+    tree(g).other = owner;
+    tree(g).value = n;
+    let mut p = tree(g).first;
+    while p != 0 {
+        if tree(p).kind != Node::LifetimeParameter {
+            tree(p).other = n;
+            n += 1;
+        }
+        p = tree(p).next;
+    }
+    if tree(item).kind == Node::Function { n = number_impl(child(item, 2), n); }
+    tree(g).rest = n;
+}
+
+// impl Trait in the parameters of a function is one more parameter. The value of
+// the TypeImpl is its place + 1
+unsafe fn number_impl(t: u32, first: u32) -> u32 {
+    let mut n = first;
+    if tree(t).kind == Node::TypeImpl {
+        n += 1;
+        tree(t).value = n;
+    }
+    let mut c = tree(t).first;
+    while c != 0 {
+        n = number_impl(c, n);
+        c = tree(c).next;
+    }
+    return n;
+}
+
+// The parameters themselves, as arguments
+unsafe fn push_own_parameters(item: u32) {
+    let g = item_generics(item);
+    if g == 0 { return; }
+    push_own_parameters(tree(g).other);
+    let kind = tree(item).kind;
+    if kind == Node::Trait || kind == Node::TraitAlias { push(simple_type(Is::Parameter, 0, K_SELF_TYPE)); }
+    let mut p = tree(g).first;
+    while p != 0 {
+        if tree(p).kind != Node::LifetimeParameter { push(simple_type(Is::Parameter, tree(p).other, tree(p).value)); }
+        p = tree(p).next;
+    }
+    if kind == Node::Function { push_impl_parameters(child(item, 2)); }
+}
+
+unsafe fn push_impl_parameters(t: u32) {
+    if tree(t).kind == Node::TypeImpl { push(simple_type(Is::Parameter, tree(t).value - 1, K_IMPL)); }
+    let mut c = tree(t).first;
+    while c != 0 {
+        push_impl_parameters(c);
+        c = tree(c).next;
+    }
+}
+
+// A Tuple with the parameters of an item
+unsafe fn own_parameters(item: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_own_parameters(item);
+    return new_type(Is::Tuple, 0, 0, start);
+}
+
+// Type of a struct, union or enum in its own code
+unsafe fn own_type(d: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_own_parameters(definition(d).tree);
+    return new_type(Is::Named, d, 0, start);
+}
+
+// From trees to types. item is the item where the tree is
+
+unsafe fn type_from(t: u32, item: u32) -> u32 {
+    let x = tree(t);
+    let start = STACK_COUNT;
+    match x.kind {
+        Node::TypePath => return path_type(x.first, item),
+        Node::TypeReference => return type_of(Is::Reference, x.flags & FLAG_MUT, type_from(child(t, 1), item)),
+        Node::TypePointer => return type_of(Is::Pointer, x.flags & FLAG_MUT, type_from(x.first, item)),
+        Node::TypeSlice => return type_of(Is::Slice, 0, type_from(x.first, item)),
+        Node::TypeArray => {
+            push(type_from(x.first, item));
+            push(constant_from(child(t, 1), item));
+            return new_type(Is::Array, 0, 0, start);
+        }
+        Node::TypeTuple => {
+            push_types(x.first, item);
+            return new_type(Is::Tuple, 0, 0, start);
+        }
+        Node::TypeParen => return type_from(x.first, item),
+        Node::TypeBinder => return type_from(child(t, 1), item),
+        Node::TypeFunction => {
+            let parameters = child(t, 1);
+            let mut p = tree(parameters).first;
+            while p != 0 {
+                push(type_from(child(p, 1), item));
+                p = tree(p).next;
+            }
+            push(result_from(tree(parameters).next, item));
+            return new_type(Is::FunctionPointer, x.flags & FLAG_UNSAFE, abi_name(t), start);
+        }
+        Node::TypeNever => return NEVER,
+        Node::TypeImpl => {
+            if x.value != 0 { return simple_type(Is::Parameter, x.value - 1, K_IMPL); }
+            push_own_parameters(item);
+            return new_type(Is::Opaque, t, 0, start);
+        }
+        Node::TypeDyn => return dyn_type(x.first, item),
+        Node::TypePattern => return type_of(Is::Pattern, t, type_from(x.first, item)),
+        _ => return UNKNOWN,
+    }
+}
+
+unsafe fn push_types(first: u32, item: u32) {
+    let mut c = first;
+    while c != 0 {
+        push(type_from(c, item));
+        c = tree(c).next;
+    }
+}
+
+unsafe fn result_from(t: u32, item: u32) -> u32 {
+    return if tree(t).kind == Node::Nothing { UNIT } else { type_from(t, item) };
+}
+
+// Name of the text after extern, 0 for Rust
+unsafe fn abi_name(t: u32) -> u32 {
+    let x = tree(t);
+    if x.flags & FLAG_EXTERN == 0 { return 0; }
+    if x.other == 0 { return name_number(b"C"); }
+    let text = token_text(token(x.other as usize));
+    let name = name_number(&text[1..text.len() - 1]);
+    return if name == name_number(b"Rust") { 0 } else { name };
+}
+
+unsafe fn is_trait(d: u32) -> bool {
+    return definition(d).kind == Def::Trait || definition(d).kind == Def::TraitAlias;
+}
+
+// The Path of a bound, or 0 for a lifetime. A path can have the kind QualifiedPath,
+// but not in a bound
+unsafe fn bound_path(b: u32) -> u32 {
+    if tree(b).kind != Node::TraitBound || tree(b).flags & (FLAG_MAYBE | FLAG_NOT) != 0 { return 0; }
+    return child(b, 1);
+}
+
+unsafe fn dyn_type(bounds: u32, item: u32) -> u32 {
+    let start = STACK_COUNT;
+    let mut pass: u32 = 0;
+    // The traits like Send are at the end, sorted
+    while pass < 2 {
+        let mut b = tree(bounds).first;
+        while b != 0 {
+            let path = bound_path(b);
+            if path != 0 {
+                let d = tree(path).other;
+                let is_auto = tree(definition(d).tree).flags & FLAG_AUTO != 0;
+                if is_auto == (pass == 1) {
+                    push(trait_use(path, 0, item));
+                    push_equal(path, item);
+                }
+            }
+            b = tree(b).next;
+        }
+        pass += 1;
+    }
+    return new_type(Is::Dyn, 0, 0, start);
+}
+
+// Name = type in the arguments of the path of a trait
+unsafe fn push_equal(path: u32, item: u32) {
+    let arguments = tree(tree(path).last).first;
+    let d = tree(path).other;
+    if tree(arguments).kind == Node::ParenArguments {
+        let output = trait_name(d, K_OUTPUT);
+        push(type_of(Is::Equal, output, result_from(child(arguments, 1), item)));
+        return;
+    }
+    let mut a = tree(arguments).first;
+    while a != 0 {
+        if tree(a).kind == Node::Constraint && tree(child(a, 1)).kind != Node::Bounds {
+            push(type_of(Is::Equal, trait_name(d, tree(a).value), argument_from(child(a, 1), item)));
+        }
+        a = tree(a).next;
+    }
+}
+
+// The type Name of a trait or of the traits that it needs, or 0
+unsafe fn trait_name(d: u32, name: u32) -> u32 {
+    let b = find_binding(d, TYPES, name);
+    if b != 0 { return (*BINDINGS.add(b as usize)).definition; }
+    let t = definition(d).tree;
+    let mut bound = tree(child(t, 2)).first;
+    while bound != 0 {
+        let path = bound_path(bound);
+        if path != 0 {
+            let found = trait_name(tree(path).other, name);
+            if found != 0 { return found; }
+        }
+        bound = tree(bound).next;
+    }
+    let mut p = tree(child(t, 3)).first;
+    while p != 0 {
+        if is_self_path(child(p, 1)) {
+            bound = tree(child(p, 2)).first;
+            while bound != 0 {
+                let path = bound_path(bound);
+                if path != 0 {
+                    let found = trait_name(tree(path).other, name);
+                    if found != 0 { return found; }
+                }
+                bound = tree(bound).next;
+            }
+        }
+        p = tree(p).next;
+    }
+    return 0;
+}
+
+unsafe fn is_self_path(t: u32) -> bool {
+    if tree(t).kind != Node::TypePath || tree(tree(t).first).kind != Node::Path { return false; }
+    let path = tree(tree(t).first);
+    return path.value == MEANS_SELF && path.rest == 0;
+}
+
+// The trait of a path with its arguments. self_type is 0 in dyn Trait
+unsafe fn trait_use(path: u32, self_type: u32, item: u32) -> u32 {
+    let start = STACK_COUNT;
+    let d = tree(path).other;
+    if self_type != 0 { push(self_type); }
+    push_arguments(definition(d).tree, tree(path).last, start, self_type == 0, item);
+    return new_type(Is::TraitUse, d, 0, start);
+}
+
+unsafe fn argument_from(t: u32, item: u32) -> u32 {
+    return if is_type(tree(t).kind) { type_from(t, item) } else { constant_from(t, item) };
+}
+
+fn is_type(kind: Node) -> bool {
+    return kind as u32 >= Node::TypePath as u32 && kind as u32 <= Node::TypePattern as u32;
+}
+
+// Push the arguments of a segment for the parameters of an item, without the ones
+// of the item around. The arguments that are not written have a default type, that
+// can use the arguments from start. without_self is for dyn Trait: there is no Self
+unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: bool, item: u32) {
+    let g = item_generics(target);
+    if g == 0 { return; }
+    let list = tree(segment).first;
+    if tree(list).kind == Node::ParenArguments {
+        // Fn(A, B)
+        let types = STACK_COUNT;
+        if tree(list).flags & FLAG_REST == 0 { push_types(tree(tree(list).first).first, item); }
+        push(new_type(Is::Tuple, 0, 0, types));
+        return;
+    }
+    let mut a = if tree(list).kind == Node::GenericArguments { tree(list).first } else { 0 };
+    let mut p = tree(g).first;
+    while p != 0 {
+        if tree(p).kind != Node::LifetimeParameter {
+            while a != 0 && tree(a).kind == Node::Lifetime { a = tree(a).next; }
+            if a != 0 && tree(a).kind != Node::Constraint {
+                push(argument_from(a, item));
+                a = tree(a).next;
+            } else {
+                push(default_argument(target, p, start, without_self));
+            }
+        }
+        p = tree(p).next;
+    }
+}
+
+unsafe fn default_argument(target: u32, p: u32, start: usize, without_self: bool) -> u32 {
+    let t = child(p, 1);
+    if tree(t).kind == Node::Nothing { return UNKNOWN; }
+    let end = STACK_COUNT;
+    let known = if tree(p).kind == Node::ConstParameter { constant_from(t, target) } else { type_from(t, target) };
+    if !type_(known).is_generic { return known; }
+    if without_self { push(UNKNOWN); }
+    let mut i = start;
+    while i < end {
+        push(*STACK.add(i));
+        i += 1;
+    }
+    let arguments = new_type(Is::Tuple, 0, 0, end);
+    return replace(known, arguments);
+}
+
+unsafe fn path_type(p: u32, item: u32) -> u32 {
+    if tree(p).kind == Node::QualifiedPath {
+        let base = type_from(tree(p).first, item);
+        let path = tree(p).last;
+        let mut after = tree(path).first;
+        let mut n = tree(p).value;
+        if n == 0 { return named_types(base, after, item); }
+        while n > 1 {
+            after = tree(after).next;
+            n -= 1;
+        }
+        // The last segment of the trait has its arguments
+        let start = STACK_COUNT;
+        let name = tree(after).next;
+        let t = definition(definition(tree(path).other).parent).tree;
+        push(base);
+        push_arguments(t, after, start, false, item);
+        push_arguments(definition(tree(path).other).tree, name, start, false, item);
+        let first = new_type(Is::Projection, tree(path).other, 0, start);
+        return named_types(first, tree(name).next, item);
+    }
+    let x = tree(p);
+    let mut last = x.first;
+    let mut n: u32 = 0;
+    let mut s = x.first;
+    while s != 0 {
+        n += 1;
+        s = tree(s).next;
+    }
+    while n > x.rest + 1 {
+        last = tree(last).next;
+        n -= 1;
+    }
+    let mut base = UNKNOWN;
+    let mut after = tree(last).next;
+    if x.value == MEANS_PARAMETER {
+        let g = tree(x.other);
+        base = simple_type(Is::Parameter, g.other, g.value);
+    } else if x.value == MEANS_SELF {
+        base = self_type(x.other);
+        if after != 0 && tree(x.other).kind == Node::Impl {
+            // Self::Name in the impl of a trait
+            let of = impl_trait(x.other);
+            let d = if of == 0 { 0 } else { trait_name(type_(of).a, tree(after).value) };
+            if d != 0 {
+                base = projection(climb(of, d), d, after, item);
+                after = tree(after).next;
+            }
+        }
+    } else if x.value == MEANS_DEFINITION {
+        base = definition_type(x.other, last, item);
+    }
+    return named_types(base, after, item);
+}
+
+unsafe fn self_type(t: u32) -> u32 {
+    let kind = tree(t).kind;
+    if kind == Node::Impl { return type_from(child(t, 3), t); }
+    if kind == Node::Trait || kind == Node::TraitAlias { return simple_type(Is::Parameter, 0, K_SELF_TYPE); }
+    return own_type(tree(t).other);
+}
+
+// The trait of an impl with its arguments, or 0
+unsafe fn impl_trait(t: u32) -> u32 {
+    let name = child(t, 2);
+    if tree(name).kind == Node::Nothing { return 0; }
+    return trait_use(tree(name).first, type_from(child(t, 3), t), t);
+}
+
+unsafe fn definition_type(d: u32, segment: u32, item: u32) -> u32 {
+    let x = definition(d);
+    let start = STACK_COUNT;
+    match x.kind {
+        Def::Primitive => return primitive(x.name),
+        Def::ForeignType => return simple_type(Is::Named, d, 0),
+        Def::Struct | Def::Union | Def::Enum => {
+            push_arguments(x.tree, segment, start, false, item);
+            return new_type(Is::Named, d, 0, start);
+        }
+        Def::TypeAlias => {
+            push_arguments(x.tree, segment, start, false, item);
+            let arguments = new_type(Is::Tuple, 0, 0, start);
+            return replace(type_from(child(x.tree, 3), x.tree), arguments);
+        }
+        // Trait without dyn
+        Def::Trait | Def::TraitAlias => return UNKNOWN,
+        _ => return UNKNOWN,
+    }
+}
+
+// base::A::B, where A is the type of a trait
+unsafe fn named_types(base: u32, first: u32, item: u32) -> u32 {
+    let mut t = base;
+    let mut s = first;
+    while s != 0 {
+        let of = find_bound(t, tree(s).value, item);
+        if of == 0 { return UNKNOWN; }
+        t = projection(of, trait_name(type_(of).a, tree(s).value), s, item);
+        s = tree(s).next;
+    }
+    return t;
+}
+
+// <Self as Trait>::Name from the use of the trait
+unsafe fn projection(of: u32, d: u32, segment: u32, item: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_parts(of);
+    push_arguments(definition(d).tree, segment, start, false, item);
+    return new_type(Is::Projection, d, 0, start);
+}
+
+// From the use of a trait, find the trait that defines d
+unsafe fn climb(of: u32, d: u32) -> u32 {
+    let wanted = definition(d).parent;
+    if type_(of).a == wanted { return of; }
+    let t = definition(type_(of).a).tree;
+    let mut found = climb_bounds(child(t, 2), of, d);
+    let mut p = tree(child(t, 3)).first;
+    while p != 0 && found == 0 {
+        if is_self_path(child(p, 1)) { found = climb_bounds(child(p, 2), of, d); }
+        p = tree(p).next;
+    }
+    return found;
+}
+
+unsafe fn climb_bounds(bounds: u32, of: u32, d: u32) -> u32 {
+    let mut b = tree(bounds).first;
+    while b != 0 {
+        let path = bound_path(b);
+        if path != 0 && trait_name(tree(path).other, definition(d).name) == d {
+            let t = definition(type_(of).a).tree;
+            let next = trait_use(path, simple_type(Is::Parameter, 0, K_SELF_TYPE), t);
+            return climb(replace(next, of), d);
+        }
+        b = tree(b).next;
+    }
+    return 0;
+}
+
+// The trait that gives the type Name of t, from the bounds that are true in an item
+unsafe fn find_bound(t: u32, name: u32, item: u32) -> u32 {
+    let is = type_(t).is;
+    let mut owner = item;
+    while owner != 0 {
+        let of = item_bound(t, name, owner);
+        if of != 0 { return of; }
+        owner = outside_item(owner);
+    }
+    if is == Is::Projection {
+        // type Name: Trait
+        let x = definition(type_(t).a);
+        let own = own_projection(type_(t).a);
+        let of = bounds_with(child(x.tree, 2), own, name, x.tree);
+        if of != 0 { return replace(of, t); }
+    }
+    if is == Is::Opaque { return bounds_with(tree(type_(t).a).first, t, name, item); }
+    return 0;
+}
+
+unsafe fn own_projection(d: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_own_parameters(definition(d).tree);
+    return new_type(Is::Projection, d, 0, start);
+}
+
+unsafe fn bounds_with(bounds: u32, t: u32, name: u32, item: u32) -> u32 {
+    let mut b = tree(bounds).first;
+    while b != 0 {
+        let path = bound_path(b);
+        if path != 0 {
+            let d = trait_name(tree(path).other, name);
+            if d != 0 { return climb(trait_use(path, t, item), d); }
+        }
+        b = tree(b).next;
+    }
+    return 0;
+}
+
+unsafe fn item_bound(t: u32, name: u32, item: u32) -> u32 {
+    let g = item_generics(item);
+    if g == 0 { return 0; }
+    let kind = tree(item).kind;
+    if type_(t).is == Is::Parameter {
+        if kind == Node::Trait && type_(t).a == 0 {
+            let d = trait_name(tree(item).other, name);
+            if d != 0 {
+                let start = STACK_COUNT;
+                push_own_parameters(item);
+                return climb(new_type(Is::TraitUse, tree(item).other, 0, start), d);
+            }
+        }
+        let mut p = tree(g).first;
+        while p != 0 {
+            if tree(p).kind == Node::TypeParameter && tree(p).other == type_(t).a {
+                let of = bounds_with(tree(p).first, t, name, item);
+                if of != 0 { return of; }
+            }
+            p = tree(p).next;
+        }
+        if kind == Node::Function && type_(t).b == K_IMPL {
+            let of = impl_bound(child(item, 2), t, name, item);
+            if of != 0 { return of; }
+        }
+    }
+    let mut w = tree(item).first;
+    while w != 0 {
+        if tree(w).kind == Node::Where {
+            let mut p = tree(w).first;
+            while p != 0 {
+                if can_be(child(p, 1), t) && type_from(child(p, 1), item) == t {
+                    let of = bounds_with(child(p, 2), t, name, item);
+                    if of != 0 { return of; }
+                }
+                p = tree(p).next;
+            }
+        }
+        w = tree(w).next;
+    }
+    return 0;
+}
+
+unsafe fn impl_bound(t: u32, wanted: u32, name: u32, item: u32) -> u32 {
+    if tree(t).kind == Node::TypeImpl && tree(t).value == type_(wanted).a + 1 { return bounds_with(tree(t).first, wanted, name, item); }
+    let mut c = tree(t).first;
+    while c != 0 {
+        let of = impl_bound(c, wanted, name, item);
+        if of != 0 { return of; }
+        c = tree(c).next;
+    }
+    return 0;
+}
+
+// If the type in a Where can be t. To know T::A, the bounds of T are needed, and it
+// must not start again with T::A
+unsafe fn can_be(tree_type: u32, t: u32) -> bool {
+    if tree(tree_type).kind != Node::TypePath { return type_(t).is != Is::Parameter && type_(t).is != Is::Projection && is_type(tree(tree_type).kind); }
+    let p = tree(tree_type).first;
+    let is_long = tree(p).kind == Node::QualifiedPath || tree(p).rest > 0;
+    if type_(t).is == Is::Parameter { return !is_long; }
+    if type_(t).is != Is::Projection || !is_long { return !is_long; }
+    return tree(tree(p).last).value == definition(type_(t).a).name || tree(p).kind == Node::QualifiedPath;
+}
+
+// Constants in types: a number, a parameter or a value that is not computed yet
+
+unsafe fn number(low: u64) -> u32 {
+    return simple_type(Is::Number, low as u32, (low >> 32) as u32);
+}
+
+unsafe fn constant_from(v: u32, item: u32) -> u32 {
+    let x = tree(v);
+    match x.kind {
+        Node::Paren => return constant_from(x.first, item),
+        Node::Literal => {
+            let t = token(x.value as usize);
+            if t.kind == Kind::Integer { return number(integer_value(token_text(t)).low); }
+            if t.kind == Kind::Name { return number((t.value == K_TRUE) as u64); }
+        }
+        Node::BlockValue | Node::ConstBlock | Node::Block => {
+            let inside = x.first;
+            if inside != 0 && tree(inside).next == 0 && x.other == 0 { return constant_from(inside, item); }
+        }
+        Node::StatementValue => return constant_from(x.first, item),
+        Node::Cast => {
+            let c = constant_from(x.first, item);
+            if type_(c).is == Is::Number { return c; }
+        }
+        Node::Binary => {
+            let a = constant_from(x.first, item);
+            let b = constant_from(child(v, 1), item);
+            if type_(a).is == Is::Number && type_(b).is == Is::Number {
+                let left = number_value(a);
+                let right = number_value(b);
+                if x.value == op(b'+', 0, 0) { return number(left + right); }
+                if x.value == op(b'-', 0, 0) { return number(left - right); }
+                if x.value == op(b'*', 0, 0) { return number(left * right); }
+                if x.value == op(b'/', 0, 0) && right != 0 { return number(left / right); }
+                if x.value == op(b'<', b'<', 0) && right < 64 { return number(left << right); }
+            }
+        }
+        Node::ValuePath => {
+            let p = tree(x.first);
+            if p.kind == Node::Path && p.value == MEANS_PARAMETER && p.rest == 0 { return simple_type(Is::Parameter, tree(p.other).other, tree(p.other).value); }
+            if p.kind == Node::Path && p.value == MEANS_DEFINITION && p.rest == 0 && definition(p.other).kind == Def::Constant {
+                let c = definition(p.other).tree;
+                return constant_from(child(c, 3), c);
+            }
+        }
+        Node::TypeInfer => return UNKNOWN,
+        _ => { }
+    }
+    let start = STACK_COUNT;
+    push_own_parameters(item);
+    return new_type(Is::Computation, v, 0, start);
+}
+
+unsafe fn number_value(t: u32) -> u64 {
+    return type_(t).a as u64 | (type_(t).b as u64) << 32;
+}
+
+// Types of the parameters and of the result of a function
+
+unsafe fn self_parameter_type(p: u32, item: u32) -> u32 {
+    let x = tree(p);
+    let written = child(p, 1);
+    if tree(written).kind != Node::Nothing { return type_from(written, item); }
+    let t = self_type(outside_item(item));
+    return if x.flags & FLAG_REF != 0 { type_of(Is::Reference, x.flags & FLAG_MUT, t) } else { t };
+}
+
+unsafe fn parameter_type(p: u32, item: u32) -> u32 {
+    return if tree(p).kind == Node::SelfParameter { self_parameter_type(p, item) } else { type_from(child(p, 1), item) };
+}

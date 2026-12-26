@@ -138,6 +138,12 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         load_program(*argv.add(2), true);
         return 0;
     }
+    if same_text(command, b"types") {
+        load_program(*argv.add(2), true);
+        put_signatures();
+        flush();
+        return 0;
+    }
     if same_text(command, b"names") {
         load_program(*argv.add(2), true);
         put_names();

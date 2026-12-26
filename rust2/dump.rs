@@ -328,3 +328,120 @@ unsafe fn put_definition(d: u32) {
     put(b"::");
     if x.kind == Def::Block { put(b"*"); } else { put(name_text(x.name)); }
 }
+
+// Types, in a short way: only the last name of a path, and no lifetimes
+
+unsafe fn put_types(t: u32, first: u32, end: u32) {
+    let mut i = first;
+    while i < end {
+        if i > first { put(b", "); }
+        put_type(part(t, i));
+        i += 1;
+    }
+}
+
+unsafe fn put_arguments(t: u32) {
+    if type_(t).count == 0 { return; }
+    put(b"<");
+    put_types(t, 0, type_(t).count);
+    put(b">");
+}
+
+unsafe fn put_type(t: u32) {
+    let x = type_(t);
+    match x.is {
+        Is::Unknown => put(b"_"),
+        Is::Primitive => put(name_text(x.a)),
+        Is::Never => put(b"!"),
+        Is::Named | Is::TraitUse | Is::Projection => {
+            put(name_text(definition(x.a).name));
+            put_arguments(t);
+        }
+        Is::Reference => {
+            put(if x.a != 0 { b"&mut " } else { b"&" });
+            put_type(part(t, 0));
+        }
+        Is::Pointer => {
+            put(if x.a != 0 { b"*mut " } else { b"*const " });
+            put_type(part(t, 0));
+        }
+        Is::Slice => {
+            put(b"[");
+            put_type(part(t, 0));
+            put(b"]");
+        }
+        Is::Array => {
+            put(b"[");
+            put_type(part(t, 0));
+            put(b"; ");
+            put_type(part(t, 1));
+            put(b"]");
+        }
+        Is::Tuple => {
+            put(b"(");
+            put_types(t, 0, x.count);
+            put(b")");
+        }
+        Is::FunctionPointer => {
+            put(b"fn(");
+            put_types(t, 0, x.count - 1);
+            put(b") -> ");
+            put_type(part(t, x.count - 1));
+        }
+        Is::FunctionItem => {
+            put(b"fn ");
+            put(name_text(if x.b == 1 { definition(x.a).name } else { tree(x.a).value }));
+            put_arguments(t);
+        }
+        Is::Closure => put(b"closure"),
+        Is::Dyn => {
+            put(b"dyn");
+            let mut i: u32 = 0;
+            while i < x.count {
+                put(b" ");
+                put_type(part(t, i));
+                i += 1;
+            }
+        }
+        Is::Parameter => put(name_text(x.b)),
+        Is::Opaque => put(b"opaque"),
+        Is::Pattern => {
+            put_type(part(t, 0));
+            put(b" is");
+        }
+        Is::Equal => {
+            put(name_text(definition(x.a).name));
+            put(b"=");
+            put_type(part(t, 0));
+        }
+        Is::Number => put_number(number_value(t)),
+        Is::Computation => put(b"?"),
+    }
+}
+
+unsafe fn put_typed(t: u32, known: u32) {
+    if token(tree(t).token as usize).file == 0 { return; }
+    put_file_place(tree(t).token, tree(t).start);
+    put(b" ");
+    put_number(tree(t).end as u64);
+    put(b"\t");
+    put_type(known);
+    put(b"\n");
+}
+
+unsafe fn put_signatures() {
+    let mut i: u32 = 0;
+    while i < FUNCTIONS_COUNT {
+        let f = *FUNCTIONS.add(i as usize);
+        if f > LAST_CRATE_TREE {
+            let mut p = tree(child(f, 2)).first;
+            while p != 0 {
+                let is_self = tree(p).kind == Node::SelfParameter;
+                put_typed(if is_self { p } else { tree(p).first }, parameter_type(p, f));
+                p = tree(p).next;
+            }
+            put_typed(child(f, 5), result_from(child(f, 3), f));
+        }
+        i += 1;
+    }
+}
