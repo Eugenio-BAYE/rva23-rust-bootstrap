@@ -19,6 +19,12 @@ Each tool is made by the tools above it.
 
 The binary files are only there to start the chain and to compare. The tests build each one again from its source.
 
+## Documentation
+
+- `docs/chain.md` follows a small program from hex0 to `rust1`, with commands that you can run.
+- `docs/rust2.md` follows another one through the steps of `rust2`.
+- `docs/verify.md` explains the tests, what they prove, and what they do not prove.
+
 ## How to read it
 
 Start with `hex0_riscv64c.hex0`. Each line has the bytes and the instruction that they make. Then follow the table. The start of each file explains its input, its output, and its limits.

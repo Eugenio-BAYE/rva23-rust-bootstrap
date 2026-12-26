@@ -1,0 +1,207 @@
+# From Rust to RISC-V in rust2
+
+rust2 is the last compiler of the chain today. It reads normal Rust, with generics, traits, macros and closures, and it writes a RISC-V program. This page follows one small program through its steps. The outputs are real, but some are cut.
+
+## Build rust2
+
+First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in the root of the repository:
+
+```
+S=$PWD; cd /tmp/chain
+q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs
+timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
+```
+
+rust1 reads only one file, so `catm` first puts the 41 files together. rust1 needs about two seconds for the 31,000 lines.
+
+## The example
+
+```
+cat > area.rs <<'END'
+#![no_std]
+
+struct Square(u64);
+struct Rectangle(u64, u64);
+
+trait Area {
+    fn area(&self) -> u64;
+}
+
+impl Area for Square {
+    fn area(&self) -> u64 {
+        self.0 * self.0
+    }
+}
+
+impl Area for Rectangle {
+    fn area(&self) -> u64 {
+        self.0 * self.1
+    }
+}
+
+fn total<A: Area, B: Area>(a: A, b: B) -> u64 {
+    a.area() + b.area()
+}
+
+pub unsafe fn entry(_argc: u64, _argv: *mut *mut u8) -> u64 {
+    total(Square(4), Rectangle(2, 13))
+}
+
+#[panic_handler]
+fn stop(_info: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+END
+```
+
+A trait is a list of functions that a type promises to have, and an `impl` gives these functions to one type. rust2 must find which `area` each call uses.
+
+A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. A text file says where everything is:
+
+```
+library=$(rustc --print sysroot)/lib/rustlib/src/rust/library
+{
+    rustc --target riscv64a23-unknown-linux-gnu --print cfg | sed 's/"//g; s/^/option /' | grep -vE 'debug_assertions|ub_checks|overflow_checks'
+    echo "crate core 2024 $library/core/src/lib.rs"
+    echo "crate program 2021 area.rs"
+    echo "use core"
+} > area.txt
+timeout 60 qemu-riscv64 ./rust2 build area.txt area
+qemu-riscv64 -cpu rva23s64 ./area; echo $?
+```
+
+The result is `42`: 4 × 4 + 2 × 13. Here `rustc` does not compile anything. It gives the place of the sources and the list of options for this processor, such as `target_pointer_width=64`. A person can also write this list by hand.
+
+## Step 1: text to tokens
+
+`lexer.rs` cuts the text in tokens: words, numbers and symbols.
+
+```
+qemu-riscv64 ./rust2 tokens area.rs
+```
+
+This is `struct Square(u64);` in the output:
+
+```
+n 12 18 737472756374        struct
+n 19 25 537175617265        Square
+( 25 26
+n 26 29 753634              u64
+) 29 30
+s 30 31                     ;
+```
+
+Each line has the kind (`n` is a name, `s` a symbol), the first byte, the byte after the last one, and the text in hexadecimal. The words at the right are added here.
+
+## Step 2: tokens to a tree
+
+`parser.rs`, `items.rs` and `values.rs` read the tokens and build a tree: each part contains its smaller parts.
+
+```
+qemu-riscv64 ./rust2 tree 2021 area.rs
+```
+
+This is `a.area() + b.area()`, at line 23:
+
+```
+Expr Binary 23:5 23:24          the +
+Expr MethodCall 23:5 23:13      a.area()
+Expr Path 23:5 23:6             a
+Expr MethodCall 23:16 23:24     b.area()
+Expr Path 23:16 23:17           b
+```
+
+The number 2021 is the edition: the version of the Rust rules for this file. The names in the output are the ones of `rustc`, because the tests compare the two trees.
+
+A tree is not a pointer in rust2. It is a number, the place of the tree in one large table. `tree(t)` gives the content of the tree number `t`. Other tables use the same number, for example `TREE_TYPES` has the type of each value. This style comes from rust1, which has no `Vec` and no `Box`.
+
+## Step 3: macros and names
+
+`expand.rs` replaces each macro by the code that it makes. `rules.rs` does it for `macro_rules!`, `builtin.rs` for macros such as `format_args!`, and `derive.rs` for `#[derive]`. The example has no macro, but `core` has thousands.
+
+`resolve.rs` then finds what each name means. The `a` of `a.area()` is the parameter of `total`. The `Area` of `A: Area` is the trait of line 6. A name such as `area` after a point is not found here, because it depends on the type of `a`.
+
+## Step 4: types
+
+`infer.rs` and the files next to it give a type to each value.
+
+```
+qemu-riscv64 ./rust2 values area.txt
+```
+
+These lines are in the output. The two numbers are the first byte and the byte after the last one in the file:
+
+```
+area.rs 329 333    fn area<A>
+area.rs 327 335    u64
+area.rs 327 328    A
+area.rs 327 328    &A
+area.rs 416 421    fn total<Square, Rectangle>
+area.rs 429 430    u64
+```
+
+- `a` has two types. Its own type is `A`, but `area` wants `&self`, a reference. Rust adds the `&` and does not say it. rust2 writes this hidden change here, so the next step has no question.
+- In `total`, the compiler does not know more than "some type `A` with the trait `Area`". At the call, it knows that `A` is `Square` and `B` is `Rectangle`.
+- The `4` of `Square(4)` has no type in the source. It is a `u64` because `Square` contains one. When nothing is known yet, rust2 gives a variable in place of the type, and finds it later.
+
+`traits.rs` answers the questions about traits: "does `Square` have `Area`, and with which `impl`?" This is the most difficult part of the compiler. Its first lines have an example.
+
+## Step 5: intermediate code
+
+`lower.rs` changes the tree of a function to a flat list of small instructions, such as "add the 8 bytes at this place and the 8 bytes at that place". `code.rs` lists the 50 instructions.
+
+There is one list for each instance: a function with real types. `total<Square, Rectangle>` is one instance, and `total<Square, Square>` would be another one. So nothing is generic after this step, and each call has one known target.
+
+Two other jobs are done here:
+
+- `layout.rs` computes the size of each type and the place of its fields, with the same rules as `rustc`.
+- `drops.rs` decides where each value ends, and calls its `Drop` code there. The order has many rules. Most of the bugs that random programs found were in this file.
+
+The same intermediate code can run in an interpreter, with `rust2 run`. rust2 needs it to compute the constants of a program. The tests also use it to compare the two results.
+
+## Step 6: RISC-V
+
+`machine.rs` changes each intermediate instruction to a few RISC-V instructions. This is the `+` of `total`, after the two calls:
+
+```
+1010000214:  ld    a0,40(sp)      result of a.area()
+1010000218:  ld    a1,56(sp)      result of b.area()
+101000021c:  add   a2,a0,a1
+1010000220:  sd    a2,80(sp)      result of total
+```
+
+Every value stays in memory, in the frame of the function. Each instruction reads its values, computes, and writes the result. A good compiler keeps values in registers and would write one `add`. This choice makes slow programs, but one can check each instruction without the ones around it.
+
+And this is `area` for `Square`, without its first and last lines:
+
+```
+1010000238:  ld    a3,40(sp)      the address of the Square
+101000023c:  ld    a0,0(a3)       self.0
+1010000240:  sd    a0,0(sp)
+1010000244:  ld    a3,40(sp)
+1010000248:  ld    a0,0(a3)       self.0 again
+101000024c:  sd    a0,8(sp)
+1010000250:  ld    a0,0(sp)
+1010000254:  ld    a1,8(sp)
+1010000258:  mul   a2,a0,a1
+101000025c:  sd    a2,32(sp)      the result
+```
+
+To see this code, use any RISC-V disassembler, for example the `objdump` of the GNU tools. The file has no list of sections, so you must give the place of the code by hand: it starts at byte 8192 of the file, and at the address `0x1010000000`.
+
+```
+dd if=area of=area.code bs=4096 skip=2 count=1
+riscv64-linux-gnu-objdump -D -b binary -m riscv:rv64 --adjust-vma=0x1010000000 area.code
+```
+
+Some lines are `.insn`: this `objdump` command does not know the vector instructions. rust2 uses them to copy and compare memory. They are in RVA23, and this is why `area` needs `-cpu rva23s64`.
+
+`elf.rs` writes the file. The addresses, such as `0x1000000000`, are a choice of the project. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
+
+## What rust2 does not do
+
+- It does not compile `std`, the full library. `core` and `alloc` work.
+- It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
+- It does not support `asm!`, `async`, procedural macros, and the recovery after a panic.
+- It does not make fast code.
+- If a `match` has an arm that can never be used, and the arm takes a part of an array, the items of the array can be dropped in another order than with `rustc`. `rustc` gives a warning for such an arm.
