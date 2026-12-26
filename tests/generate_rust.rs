@@ -51,15 +51,15 @@ struct Program {
 use Type::*;
 
 impl Program {
-    fn random(&mut self, n: u64) -> u64 {
+    fn random(&mut self, limit: u64) -> u64 {
         self.random ^= self.random << 13;
         self.random ^= self.random >> 7;
         self.random ^= self.random << 17;
-        (self.random >> 20) % n
+        (self.random >> 20) % limit
     }
 
-    fn one_in(&mut self, n: u64) -> bool {
-        self.random(n) == 0
+    fn one_in(&mut self, count: u64) -> bool {
+        self.random(count) == 0
     }
 
     fn name(&mut self) -> String {
@@ -254,9 +254,9 @@ impl Program {
                     .filter(|i| self.functions[*i].result == *t)
                     .collect();
                 if !possible.is_empty() {
-                    let n = possible[self.random(possible.len() as u64) as usize];
-                    let arguments = self.functions[n].arguments.clone();
-                    return format!("g{n}({})", self.values(&arguments, next));
+                    let number = possible[self.random(possible.len() as u64) as usize];
+                    let arguments = self.functions[number].arguments.clone();
+                    return format!("g{number}({})", self.values(&arguments, next));
                 }
             }
             5 | 6 => return self.matching(t, next),
@@ -289,13 +289,15 @@ impl Program {
                     self.value(t, next)
                 )
             }
-            10 => return format!("(*{})", self.value(&Boxed(Box::new(t.clone())), next)),
+            10 => {
+                let boxed = Boxed(Box::new(t.clone()));
+                return format!("(*{})", self.value(&boxed, next));
+            }
             11 => {
-                return format!(
-                    "{}.{}",
-                    self.value(&Pair(Box::new(t.clone()), Box::new(t.clone())), next),
-                    if self.one_in(2) { "swap().a" } else { "b" }
-                )
+                let pair_type = Pair(Box::new(t.clone()), Box::new(t.clone()));
+                let pair = self.value(&pair_type, next);
+                let part = if self.one_in(2) { "swap().a" } else { "b" };
+                return format!("{pair}.{part}");
             }
             12 => {
                 let label = self.name();
@@ -324,18 +326,22 @@ impl Program {
                 }
                 1 => format!("({} + &{})", self.value(t, next), self.value(t, next)),
                 2 => {
-                    let n = self.random(12) as usize;
+                    let integer = self.random(12) as usize;
                     let how = [
                         "{}", "{:>9}", "{:<+7}|", "{:^12}", "{:#x}", "{:08b}", "{:#o}",
                     ][self.random(7) as usize];
-                    format!("format!(\"{how}\", {})", self.value(&Integer(n), next))
+                    format!(
+                        "format!(\"{how}\", {})",
+                        self.value(&Integer(integer), next)
+                    )
                 }
                 _ => format!("{}.chars().rev().collect::<String>()", self.value(t, next)),
             },
             Maybe(of) if self.one_in(2) => {
                 let from = self.some_type(1);
                 let name = self.name();
-                let given = self.value(&Maybe(Box::new(from.clone())), next);
+                let given_type = Maybe(Box::new(from.clone()));
+                let given = self.value(&given_type, next);
                 self.variables.push(Variable {
                     name: name.clone(),
                     kind: from,
@@ -438,7 +444,8 @@ impl Program {
             }
             13 => format!("(!{})", self.value(&t, depth)),
             14 => {
-                let list = self.value(&List(Box::new(t.clone())), depth);
+                let list_type = List(Box::new(t.clone()));
+                let list = self.value(&list_type, depth);
                 let name = self.name();
                 self.variables.push(Variable {
                     name: name.clone(),
@@ -761,9 +768,11 @@ impl Program {
             self.structs.push(fields);
         }
         for n in 0..2 {
-            let kinds: Vec<Vec<Type>> = (0..1 + self.random(5))
-                .map(|_| (0..self.random(3)).map(|_| self.some_type(2)).collect())
-                .collect();
+            let mut kinds: Vec<Vec<Type>> = Vec::new();
+            for _ in 0..1 + self.random(5) {
+                let parts = (0..self.random(3)).map(|_| self.some_type(2)).collect();
+                kinds.push(parts);
+            }
             let mut all = String::new();
             let mut mixes = String::new();
             for (i, parts) in kinds.iter().enumerate() {
