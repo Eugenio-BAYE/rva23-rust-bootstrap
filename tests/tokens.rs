@@ -7,17 +7,17 @@
 // With TOKENS, it is the lines of "rust2 tokens". Compile it with
 // RUSTC_BOOTSTRAP=1, for the places.
 
-#![feature(proc_macro_span)]
+#![feature(proc_macro_span, proc_macro_value)]
 
 extern crate proc_macro;
-use proc_macro::{Delimiter, Span, TokenStream, TokenTree};
+use proc_macro::{Delimiter, Literal, Span, TokenStream, TokenTree};
 use std::io::Write;
 
 struct Token {
     kind: char,
     start: usize,
     end: usize,
-    name: String,
+    value: Vec<u8>,
 }
 
 fn literal_kind(text: &str) -> char {
@@ -38,9 +38,32 @@ fn literal_kind(text: &str) -> char {
     }
 }
 
-fn add(kind: char, span: Span, name: String, to: &mut Vec<Token>) {
+fn literal_value(literal: &Literal) -> Vec<u8> {
+    let text = literal.to_string();
+    match literal_kind(&text) {
+        't' => literal.str_value().unwrap().into_bytes(),
+        'u' => literal.byte_str_value().unwrap(),
+        'v' => literal.cstr_value().unwrap(),
+        'c' => (literal.character_value().unwrap() as u32).to_le_bytes().to_vec(),
+        'b' => (literal.byte_character_value().unwrap() as u32).to_le_bytes().to_vec(),
+        'i' => {
+            let (base, digits) = match text.get(..2) {
+                Some("0x") => (16, &text[2..]),
+                Some("0o") => (8, &text[2..]),
+                Some("0b") => (2, &text[2..]),
+                _ => (10, &text[..]),
+            };
+            let end = digits.find(|c: char| !c.is_digit(base) && c != '_').unwrap_or(digits.len());
+            let value = u128::from_str_radix(&digits[..end].replace('_', ""), base).unwrap();
+            [&value.to_le_bytes(), digits[end..].as_bytes()].concat()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn add(kind: char, span: Span, value: Vec<u8>, to: &mut Vec<Token>) {
     let range = span.byte_range();
-    to.push(Token { kind, start: range.start, end: range.end, name });
+    to.push(Token { kind, start: range.start, end: range.end, value });
 }
 
 fn is_comment(span: Span) -> bool {
@@ -58,11 +81,11 @@ fn flatten(stream: TokenStream, to: &mut Vec<Token>) {
             TokenTree::Group(group) => {
                 let has_brackets = group.delimiter() != Delimiter::None;
                 if has_brackets {
-                    add('(', group.span_open(), String::new(), to);
+                    add('(', group.span_open(), Vec::new(), to);
                 }
                 flatten(group.stream(), to);
                 if has_brackets {
-                    add(')', group.span_close(), String::new(), to);
+                    add(')', group.span_close(), Vec::new(), to);
                 }
             }
             TokenTree::Ident(name) => {
@@ -71,14 +94,14 @@ fn flatten(stream: TokenStream, to: &mut Vec<Token>) {
                 match quote.take() {
                     Some(start) => {
                         let end = name.span().byte_range().end;
-                        to.push(Token { kind: 'l', start, end, name: plain });
+                        to.push(Token { kind: 'l', start, end, value: plain.into_bytes() });
                     }
-                    None => add(if text.starts_with("r#") { 'r' } else { 'n' }, name.span(), plain, to),
+                    None => add(if text.starts_with("r#") { 'r' } else { 'n' }, name.span(), plain.into_bytes(), to),
                 }
             }
             TokenTree::Punct(symbol) if symbol.as_char() == '\'' => quote = Some(symbol.span().byte_range().start),
-            TokenTree::Punct(symbol) => add('s', symbol.span(), String::new(), to),
-            TokenTree::Literal(literal) => add(literal_kind(&literal.to_string()), literal.span(), String::new(), to),
+            TokenTree::Punct(symbol) => add('s', symbol.span(), Vec::new(), to),
+            TokenTree::Literal(literal) => add(literal_kind(&literal.to_string()), literal.span(), literal_value(&literal), to),
         }
     }
 }
@@ -98,11 +121,11 @@ pub fn write(input: TokenStream) -> TokenStream {
     let mut hash = 0;
     for token in &tokens {
         let (from, to) = (token.start - start, token.end - start);
-        let space = if token.name.is_empty() { "" } else { " " };
-        result += &format!("{} {from} {to}{space}{}\n", token.kind, token.name);
+        let value: String = token.value.iter().map(|byte| format!("{byte:02X}")).collect();
+        result += &format!("{} {from} {to} {value}\n", token.kind);
         hash = mix(mix(mix(hash, token.kind as u64), from as u64), to as u64);
-        for byte in token.name.bytes() {
-            hash = mix(hash, byte as u64);
+        for byte in &token.value {
+            hash = mix(hash, *byte as u64);
         }
     }
     if std::env::var("TOKENS").is_err() {

@@ -101,13 +101,14 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-cat "$root"/rust2/{memory,names,lexer,main}.rs > rust2.rs
+cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,dump,main}.rs > rust2.rs
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
+check "rust2 made by rustc finds the same tree" cmp -s <(run ./rust2 tree 2021 rust2.rs "$root/rust1.rs") <(./rust2_host tree 2021 rust2.rs "$root/rust1.rs")
 while IFS= read -r line; do
     printf '%s' "$line" > wrong.rs
-    run ./rust2 tokens wrong.rs > /dev/null 2>&1
+    run ./rust2 tree 2021 wrong.rs > /dev/null 2>&1
     [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
 done <<'END'
 fn f() { (1, 2 }
@@ -123,10 +124,33 @@ br##"abc"#
 '1
 fn \ f
 `a`
+fn f( { }
+fn f() { let a = ; }
+fn f() { a b }
+fn f() { a + }
+fn f() { if a b }
+fn f() { match a { b c } }
+fn f() { match a { b => c d => e } }
+fn f() { a.; }
+fn f() { let = 1; }
+fn f() { let a = 1 }
+fn if() { }
+fn f(a) { }
+struct S { a }
+struct S(u8)
+enum E { A B }
+impl { }
+use a::;
+const A = 1;
+a
+trait T { a }
+fn f() -> { }
+fn f<T(a: T) { }
 END
 core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
 if [ -d "$core" ]; then
     check "same tokens as rustc in the sources of core" "$root/tests/lexer.sh" rust2 "$core" "$root/tests/rare_tokens.rs"
+    check "same trees as rustc in the sources of core" "$root/tests/trees.sh" rust2 "$core" "$root/tests/rare_syntax.rs"
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi
