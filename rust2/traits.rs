@@ -899,6 +899,11 @@ unsafe fn solve_use(of: u32) -> u32 {
     return solve_with_impls(of, before);
 }
 
+// <_ as Trait>::Name
+unsafe fn can_be_any_type(t: u32) -> bool {
+    return type_(t).is == Is::Projection && type_(t).has & HAS_VARIABLE != 0;
+}
+
 // Compare the use of a trait with one impl. Then the conditions of the impl must be true.
 // The answer is YES, NO or MAYBE
 unsafe fn try_impl(number: u32, of: u32) -> u32 {
@@ -941,12 +946,11 @@ unsafe fn try_impl(number: u32, of: u32) -> u32 {
             }
         } else {
             let left = simplest(replace(condition.left, arguments));
-            // <_ as Trait>::Name can be any type
-            let can_be_any_type =
-                type_(left).is == Is::Projection && type_(left).has & HAS_VARIABLE != 0;
-            if can_be_any_type {
+            let right = simplest(replace(condition.right, arguments));
+            let is_not_known = can_be_any_type(left) || can_be_any_type(right);
+            if is_not_known {
                 answer = MAYBE;
-            } else if !unify(left, replace(condition.right, arguments)) {
+            } else if !unify(left, right) {
                 return NO;
             }
         }

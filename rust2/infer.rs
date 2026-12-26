@@ -814,8 +814,7 @@ impl Branches {
         go_back(before);
         // Two functions become pointers
         let old = known(self.result);
-        let are_two_functions = (type_(old).is == Is::FunctionItem || type_(old).is == Is::Closure)
-            && type_(known_type).is == type_(old).is;
+        let are_two_functions = is_one_function(old) && is_one_function(known_type);
         if are_two_functions {
             self.result = function_pointer(old);
             if can_become(known_type, self.result) {
@@ -837,6 +836,11 @@ impl Branches {
         }
         return t;
     }
+}
+
+// The type of a function or of a closure, that no other one has
+unsafe fn is_one_function(t: u32) -> bool {
+    return type_(t).is == Is::FunctionItem || type_(t).is == Is::Closure;
 }
 
 unsafe fn function_pointer(t: u32) -> u32 {

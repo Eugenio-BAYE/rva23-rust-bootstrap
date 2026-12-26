@@ -11,9 +11,8 @@
 // If a condition like I: Iterator<Item = u8> can be true for these arguments
 unsafe fn can_be_equal(condition: &Condition, arguments: u32) -> bool {
     let left = simplest(replace(condition.left, arguments));
-    // <_ as Trait>::Name can be any type
-    let can_be_any_type = type_(left).is == Is::Projection && type_(left).has & HAS_VARIABLE != 0;
-    return can_be_any_type || unify(left, replace(condition.right, arguments));
+    let right = simplest(replace(condition.right, arguments));
+    return can_be_any_type(left) || can_be_any_type(right) || unify(left, right);
 }
 
 // If a function of an impl without trait can be used in this module
@@ -167,10 +166,14 @@ impl Body {
     unsafe fn argument(&mut self, v: u32, t: u32, hoped: u32) {
         let mut hope = self.solid_want(hoped);
         let is_hope_unsized = hope != 0 && !has_size(hope);
+        // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
+        // parameters are the same
+        let is_hint_for_closure = is_hope_unsized && tree(v).kind == Node::Closure;
+        let wanted = if is_hint_for_closure { hope } else { t };
         if is_hope_unsized {
             hope = 0;
         }
-        let own = self.value(v, if hope == 0 { t } else { hope });
+        let own = self.value(v, if hope == 0 { wanted } else { hope });
         self.prepare(own);
         let before = TRAIL_COUNT;
         let does_not_fit = hope == 0 || !can_become(own, hope) || !unify(hope, t);

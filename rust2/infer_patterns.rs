@@ -120,7 +120,12 @@ impl Body {
     // [a, b, ..]
     unsafe fn slice_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
         let node = tree(pattern);
-        let known_type = solid(t);
+        let mut known_type = solid(t);
+        if type_(known_type).is == Is::Variable {
+            // let [a, b] = v.try_into().unwrap(): the pattern gives the length
+            unify(known_type, self.any_array());
+            known_type = known(t);
+        }
         let is_list = type_(known_type).is == Is::Array || type_(known_type).is == Is::Slice;
         let one = if is_list {
             part(known_type, INSIDE_TYPE)
@@ -237,6 +242,13 @@ impl Body {
             current = tree(current).next;
         }
         unify(count, number(index));
+    }
+
+    unsafe fn any_array(&self) -> u32 {
+        let start = STACK_COUNT;
+        push(new_variable(ANY));
+        push(new_variable(ANY));
+        return new_type(Is::Array, 0, 0, start);
     }
 
     // Type of name @ .. in [a, name @ .., b]
