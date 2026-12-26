@@ -361,6 +361,8 @@ impl Machine {
             // Only the interpreter computes constants
             Op::IsConstant => self.write(ZERO, instruction.target, 1),
             Op::LinuxCall => self.linux_code(instruction),
+            Op::NewThread => self.new_thread_code(instruction),
+            Op::ThreadPointer => self.write(TP, instruction.target, 8),
             Op::Atomic | Op::CompareExchange => self.atomic_code(instruction),
             Op::Fence => word(FENCE),
             Op::Return => self.return_code(),
@@ -416,6 +418,24 @@ impl Machine {
             i += 1;
         }
         word(ECALL);
+        self.write(A0, instruction.target, 8);
+    }
+
+    // Both threads continue after the ecall with the same registers, but for a0, sp and tp.
+    // The new one has 0 in a0 and an empty stack, so it cannot read this frame: the address
+    // of its function must be in a register
+    unsafe fn new_thread_code(&mut self, instruction: &Code) {
+        self.read(T6, instruction.source, 8, false);
+        let mut i: u32 = 0;
+        while i < 5 {
+            self.read(A0 + i, instruction.source + 8 + i * 8, 8, false);
+            i += 1;
+        }
+        put_i(ADDI, A7, ZERO, LINUX_CLONE as i64);
+        word(ECALL);
+        let first_thread = branch(BNE, A0, ZERO, 0);
+        put_i(JALR, RA, T6, 0);
+        end_branch(first_thread);
         self.write(A0, instruction.target, 8);
     }
 

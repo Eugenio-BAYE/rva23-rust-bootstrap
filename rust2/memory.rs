@@ -12,6 +12,7 @@ const LINUX_READ: u64 = 63;
 const LINUX_WRITE: u64 = 64;
 const LINUX_EXIT: u64 = 93;
 const LINUX_EXIT_ALL: u64 = 94;
+const LINUX_CLONE: u64 = 220;
 const LINUX_MMAP: u64 = 222;
 
 // Paths start in the current directory

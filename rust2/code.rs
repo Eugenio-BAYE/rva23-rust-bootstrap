@@ -84,6 +84,11 @@ enum Op {
     IsConstant,
     // Linux call. `target` = result, `source` = place of 7 numbers
     LinuxCall,
+    // Linux call for a new thread. `target` = result, `source` = place of 6 numbers: the
+    // address of the function that the thread calls, then the 5 arguments of the call
+    NewThread,
+    // `target` = the number that the call gave to this thread, 0 for the first one
+    ThreadPointer,
     // `target` = old value of `other`.size bytes at the address in `source`, flag says
     // how `other` changes it
     Atomic,
@@ -669,6 +674,8 @@ unsafe fn step(running: &mut Running) {
             Op::CompareMemory => compare_memory_step(instruction, frame),
             Op::IsConstant => *left = (IN_CONSTANT != 0) as u8,
             Op::LinuxCall => linux_step(instruction, frame),
+            Op::NewThread => stop(b"no threads in the interpreter"),
+            Op::ThreadPointer => write_number(left, 0, 8),
             Op::Return => {
                 RUNNING_COUNT -= 1;
                 copy_bytes(running.result, frame, running.result_size);

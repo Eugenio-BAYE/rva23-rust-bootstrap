@@ -7,6 +7,7 @@
 const ZERO: u32 = 0;
 const RA: u32 = 1;
 const SP: u32 = 2;
+const TP: u32 = 4;
 // Address of a place that is far in the frame
 const T5: u32 = 30;
 const T6: u32 = 31;

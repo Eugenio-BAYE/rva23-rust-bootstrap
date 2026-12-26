@@ -96,6 +96,27 @@ unsafe fn is_super_let(statement: u32) -> bool {
     return tree(statement).kind == Node::Let && tree(statement).flags & FLAG_SUPER != 0;
 }
 
+// asm!("pause"), with lines that start with .option before and after
+unsafe fn is_pause(assembly: u32) -> bool {
+    let mut has_pause = false;
+    let mut line = tree(assembly).first;
+    while line != 0 {
+        let is_settings = tree(line).value == K_OPTIONS;
+        if !is_settings {
+            let first = tree(line).first;
+            let text = token_text(token(tree(first).token as usize));
+            let is_this_line = same_text(text, b"\"pause\"");
+            let is_allowed = is_this_line || starts_with(text, b"\".option ");
+            if !is_allowed {
+                return false;
+            }
+            has_pause |= is_this_line;
+        }
+        line = tree(line).next;
+    }
+    return has_pause;
+}
+
 impl Builder {
     // Write the value v in the frame, with its last type
     unsafe fn value(&mut self, v: u32, to: u32) {
@@ -212,6 +233,8 @@ impl Builder {
             Node::TryBlock => self.try_block(v, to),
             Node::FormatArguments => self.format_code(v, to),
             Node::BuiltinValue => self.builtin(v, to),
+            // The processor can ignore pause: it only says that a loop waits
+            Node::Assembly if is_pause(v) => {}
             Node::Assembly => self.stop_here(b"asm is not done"),
             Node::AnyPlace => {}
             _ => self.fail(v, b"this value is not done"),

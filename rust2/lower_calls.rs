@@ -158,25 +158,35 @@ impl Builder {
             self.call_instance(instance(PLAIN, found, UNIT), start, to, result);
             return;
         }
-        let is_linux_call = same_text(tree_name(function), b"linux_call");
-        if is_linux_call {
-            // The number of the call, then 6 arguments
-            let numbers = self.space(56, 8);
-            let mut i: usize = 0;
-            while i < 7 {
-                self.copy(numbers + i as u32 * 8, ARGUMENTS[start + i * 2], 8);
-                i += 1;
-            }
-            ARGUMENTS_COUNT = start;
+        // The functions that only an instruction can do
+        let name = tree_name(function);
+        let numbers = self.arguments_side_by_side(start);
+        if same_text(name, b"linux_call") {
             self.emit(Op::LinuxCall, 8, 0, to, numbers, 0);
-            return;
+        } else if same_text(name, b"new_thread") {
+            self.emit(Op::NewThread, 8, 0, to, numbers, 0);
+        } else if same_text(name, b"thread_pointer") {
+            self.emit(Op::ThreadPointer, 8, 0, to, 0, 0);
+        } else if !same_text(name, b"__rust_no_alloc_shim_is_unstable_v2") {
+            self.stop_here(name);
+        }
+    }
+
+    // The place of the arguments from start, in 8 bytes each
+    unsafe fn arguments_side_by_side(&mut self, start: usize) -> u32 {
+        let numbers = self.space((ARGUMENTS_COUNT - start) as u64 * 4, 8);
+        let mut to = numbers;
+        let mut i = start;
+        while i < ARGUMENTS_COUNT {
+            let size = layout(ARGUMENTS[i + 1]).size;
+            if size <= 8 {
+                self.copy(to, ARGUMENTS[i], size);
+            }
+            to += 8;
+            i += 2;
         }
         ARGUMENTS_COUNT = start;
-        let has_no_meaning =
-            !same_text(tree_name(function), b"__rust_no_alloc_shim_is_unstable_v2");
-        if has_no_meaning {
-            self.stop_here(tree_name(function));
-        }
+        return numbers;
     }
 
     // Clone of a tuple, an array, a closure or a function
