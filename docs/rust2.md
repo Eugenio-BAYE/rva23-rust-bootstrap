@@ -56,12 +56,118 @@ END
 
 A trait is a list of functions that a type promises to have, and an `impl` gives these functions to one type. rust2 must find which `area` each call uses.
 
-A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. A text file says where everything is:
+A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. These sources come from the Rust project. The archive has only source files, no program:
 
 ```
-library=$(rustc --print sysroot)/lib/rustlib/src/rust/library
+curl -O https://static.rust-lang.org/dist/rust-src-1.100.0.tar.xz
+echo "107afa7819b500c573b21a160b08f1a20bc2dfd99550717e1ffbbdb09da7ec6e  rust-src-1.100.0.tar.xz" | sha256sum -c
+tar xf rust-src-1.100.0.tar.xz
+```
+
+The same sources are for all the machines. Some parts have a condition, such as `#[cfg(target_pointer_width = "64")]`: "only if an address has 64 bits". So rust2 needs the list of what is true for our machine:
+
+```
+cat > options.txt << 'END'
+option fmt_debug=full
+option panic=unwind
+option relocation_model=pic
+option target_abi=
+option target_arch=riscv64
+option target_endian=little
+option target_env=gnu
+option target_family=unix
+option target_feature=a
+option target_feature=b
+option target_feature=c
+option target_feature=d
+option target_feature=f
+option target_feature=m
+option target_feature=rva23u64
+option target_feature=supm
+option target_feature=v
+option target_feature=za128rs
+option target_feature=za64rs
+option target_feature=zaamo
+option target_feature=zalrsc
+option target_feature=zawrs
+option target_feature=zba
+option target_feature=zbb
+option target_feature=zbs
+option target_feature=zca
+option target_feature=zcb
+option target_feature=zcmop
+option target_feature=zfa
+option target_feature=zfhmin
+option target_feature=zic64b
+option target_feature=zicbom
+option target_feature=zicbop
+option target_feature=zicboz
+option target_feature=ziccamoa
+option target_feature=ziccif
+option target_feature=zicclsm
+option target_feature=ziccrse
+option target_feature=zicntr
+option target_feature=zicond
+option target_feature=zicsr
+option target_feature=zihintntl
+option target_feature=zihintpause
+option target_feature=zihpm
+option target_feature=zimop
+option target_feature=zkt
+option target_feature=zmmul
+option target_feature=zvbb
+option target_feature=zve32f
+option target_feature=zve32x
+option target_feature=zve64d
+option target_feature=zve64f
+option target_feature=zve64x
+option target_feature=zvfhmin
+option target_feature=zvkb
+option target_feature=zvkt
+option target_feature=zvl128b
+option target_feature=zvl32b
+option target_feature=zvl64b
+option target_has_atomic
+option target_has_atomic=16
+option target_has_atomic=32
+option target_has_atomic=64
+option target_has_atomic=8
+option target_has_atomic=ptr
+option target_has_atomic_load_store
+option target_has_atomic_load_store=16
+option target_has_atomic_load_store=32
+option target_has_atomic_load_store=64
+option target_has_atomic_load_store=8
+option target_has_atomic_load_store=ptr
+option target_has_atomic_primitive_alignment=16
+option target_has_atomic_primitive_alignment=32
+option target_has_atomic_primitive_alignment=64
+option target_has_atomic_primitive_alignment=8
+option target_has_atomic_primitive_alignment=ptr
+option target_has_reliable_f128
+option target_has_reliable_f128_math
+option target_has_reliable_f16
+option target_has_reliable_f16_math
+option target_has_threads
+option target_object_format=elf
+option target_os=linux
+option target_pointer_width=64
+option target_vendor=unknown
+option unix
+END
+```
+
+This list is not our work: it is what `rustc` 1.100.0 writes with `rustc --target riscv64a23-unknown-linux-gnu --print cfg`. You do not need `rustc` to follow this page. `tests/run.sh` compares the list with `rustc`. Four options are missing here because we choose them:
+
+- `debug_assertions`, `ub_checks` and `overflow_checks` add checks to the library, and the programs would be slower.
+- `target_thread_local` says that the compiler can give each thread its own copy of a `static`. rust2 cannot. Without this option, `std` uses functions of the C library for it. With it, all the threads would share the same copy, without an error message.
+
+A text file says where everything is:
+
+```
+library=$PWD/rust-src-1.100.0/rust-src/lib/rustlib/src/rust/library
 {
-    rustc --target riscv64a23-unknown-linux-gnu --print cfg | sed 's/"//g; s/^/option /' | grep -vE 'debug_assertions|ub_checks|overflow_checks'
+    cat options.txt
     echo "crate core 2024 $library/core/src/lib.rs"
     echo "crate program 2021 area.rs"
     echo "use core"
@@ -70,7 +176,7 @@ timeout 60 qemu-riscv64 ./rust2 build area.txt area
 qemu-riscv64 -cpu rva23s64 ./area; echo $?
 ```
 
-The result is `42`: 4 × 4 + 2 × 13. Here `rustc` does not compile anything. It gives the place of the sources and the list of options for this processor, such as `target_pointer_width=64`. A person can also write this list by hand.
+The result is `42`: 4 × 4 + 2 × 13.
 
 ## Step 1: text to tokens
 
@@ -148,7 +254,7 @@ area.rs 429 430    u64
 
 ## Step 5: intermediate code
 
-`lower.rs` changes the tree of a function to a flat list of small instructions, such as "add the 8 bytes at this place and the 8 bytes at that place". `code.rs` lists the 50 instructions.
+`lower.rs` changes the tree of a function to a flat list of small instructions, such as "add the 8 bytes at this place and the 8 bytes at that place". `code.rs` lists the 52 instructions.
 
 There is one list for each instance: a function with real types. `total<Square, Rectangle>` is one instance, and `total<Square, Square>` would be another one. So nothing is generic after this step, and each call has one known target.
 
@@ -198,9 +304,39 @@ Some lines are `.insn`: this `objdump` command does not know the vector instruct
 
 `elf.rs` writes the file. The program starts at `0x1000000000` and its code at `0x1010000000`. These addresses are a choice of the project. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
 
+## A program with `std`
+
+`std` is the full library: files, threads, `println!`, `HashMap`. To speak to Linux, it calls the functions of the C library, such as `write` or `malloc`. This chain has no C, so `runtime/` has these functions, written in Rust. rust2 connects a call to the function with the same name.
+
+```
+cat > hello.rs << 'END'
+fn main() {
+    let sum: u32 = std::thread::spawn(|| (1..=4).sum()).join().unwrap();
+    println!("hello {sum}");
+}
+END
+{
+    cat options.txt
+    sed "s#LIBRARY#$library#; s#REPOSITORY#$S#; s#PROGRAM#hello.rs#" "$S/runtime/std.txt"
+} > hello.txt
+timeout 60 qemu-riscv64 ./rust2 build hello.txt hello
+qemu-riscv64 -cpu rva23s64 ./hello
+```
+
+It writes `hello 10`. `runtime/std.txt` lists the crates in the order that rust2 needs: a crate is after the ones that it uses. The crate `start` is the last one. Its function `entry` starts `std`, and `std` calls `main`.
+
+Three functions of `runtime/` have no Rust code, because only an instruction can do their work. rust2 writes this instruction:
+
+| Function | Work |
+| --- | --- |
+| `linux_call` | Ask Linux for something, with `ecall`. |
+| `new_thread` | The same for a new thread. It starts with an empty stack, so the address of its first function is in a register. |
+| `thread_pointer` | Read the register `tp`. Each thread has its own value there: the address of its data. |
+
+`runtime/` only has the functions that the tests need. If one is missing, the program stops with the code 101 and writes the name of the function.
+
 ## What rust2 does not do
 
-- It does not compile `std`, the full library. `core` and `alloc` work.
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
 - It does not support `asm!`, `async`, procedural macros, and the recovery after a panic.
 - It does not make fast code.

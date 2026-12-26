@@ -39,6 +39,8 @@ In the tests, two steps use tools of your computer to save time. `cat` puts the 
 | Random programs | The same program with rust1 and `rustc`, then other programs with rust2 and `rustc` | Mixes that nobody thought about | Shapes that the generators do not write |
 | Same tokens, trees, macros, names, types | rust2 against `rustc` on the source of `core` and `alloc` | No step gives another answer than `rustc` on about 245,000 lines of real code, with their comments | Code in another style |
 | Same results for the programs | `tests/programs/`, as RISC-V and in the interpreter | The result, and also the order of the drops | Speed, and memory use |
+| Programs with `std` | `tests/std/`: files, threads, a panic, collections | The same output and exit code as `rustc`, with our C library in Rust | The functions of `std` that these programs do not use |
+| Same options | The list of `rust2.md` and the one of `rustc` | The list is complete | |
 | rust2 builds itself | See below | | |
 | Same file as the rust1 of the tests above | rust1 from rust0 gives the same rust1 | The chain without `rustc` gives the same compiler | |
 

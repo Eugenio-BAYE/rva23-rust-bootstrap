@@ -37,6 +37,8 @@ The files of `rust2/` follow the path of a program:
 4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
 5. RISC-V program: `machine`, `riscv`, `elf`.
 
+`runtime/` is our C library in Rust, for the programs that use `std`.
+
 `memory`, `names`, `keywords`, `literal`, `crates`, `wide` and `float` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
 `rust2` has its own style, because `rust1` only accepts a small part of Rust:
@@ -69,12 +71,13 @@ You need `qemu-riscv64`, and `rustc` with its sources (`rust-src`). The tests us
 tests/run.sh 40
 ```
 
-This command builds the chain from hex0. Then it compares `rust1` with `rustc` on small programs and 40 random ones, and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 other random ones. At the end, `rust2` builds itself two times, and the two files must be the same.
+This command builds the chain from hex0. Then it compares `rust1` with `rustc` on small programs and 40 random ones, and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 other random ones. The programs of `tests/std` do this with `std`, on several threads. At the end, `rust2` builds itself two times, and the two files must be the same.
 
 ## Limits
 
 - Nothing ran on real hardware, only in qemu.
-- `rust2` does not compile `std` yet. It does not support `asm!`, `async`, procedural macros, or unwinding.
+- `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests need. If one is missing, the program stops and writes its name.
+- `rust2` does not support `asm!`, `async`, procedural macros, or unwinding: a panic ends the program.
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
 - The programs that `rust2` makes are slow, because it does not optimize them.
 
