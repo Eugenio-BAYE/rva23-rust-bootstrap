@@ -174,6 +174,7 @@ unsafe fn use_variable(variable: u32, mode: u32) {
             }
             step += 1;
         }
+        count = without_shared_parts(variable, steps, count);
         add_capture(closure, variable, own, steps, count);
         // The copy that the closure inside takes only reads the variable
         let only_reads = own == BY_COPY
@@ -188,6 +189,44 @@ unsafe fn use_variable(variable: u32, mode: u32) {
     }
 }
 
+// If r is a reference, the closure takes r for r.a and r.b: the parts after the last
+// reference that is not mut are not taken alone
+unsafe fn without_shared_parts(variable: u32, steps: u32, count: u32) -> u32 {
+    let mut i = count;
+    while i > 0 {
+        i -= 1;
+        if *STEPS_TO.add((steps + i) as usize) == STEP_DEREF {
+            let base = place_type(*VARIABLE_TYPES.add(variable as usize), steps, i);
+            let is_shared = type_(base).is == Is::Reference && type_(base).subject == 0;
+            return if is_shared { i + 1 } else { count };
+        }
+    }
+    return count;
+}
+
+// The fields of a struct, or of the variant of an enum that has only one. 0 for the others
+unsafe fn only_fields(t: u32) -> u32 {
+    let type_info = type_(t);
+    if is_named(type_info, Def::Struct) {
+        return child(type_tree(t), STRUCT_FIELDS);
+    }
+    if !is_named(type_info, Def::Enum) {
+        return 0;
+    }
+    let variant = first_variant(type_tree(t));
+    let is_only_one = variant != 0 && tree(variant).next == 0;
+    return if is_only_one {
+        child(variant, VARIANT_FIELDS)
+    } else {
+        0
+    };
+}
+
+// If a closure can take the fields of this type alone
+unsafe fn has_only_fields(t: u32) -> bool {
+    return only_fields(t) != 0 && repr_of(type_tree(t)).packed == 0;
+}
+
 unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
     let mut t = simplest(variable);
     let mut i: u32 = 0;
@@ -198,7 +237,7 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
         } else if type_(t).is == Is::Tuple {
             t = part(t, one);
         } else {
-            let mut field = tree(child(type_tree(t), STRUCT_FIELDS)).first;
+            let mut field = tree(only_fields(t)).first;
             let mut index = one;
             while index > 0 {
                 field = tree(field).next;
@@ -448,7 +487,7 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
         && *BORROW.add(v as usize) == 0
         && *CHANGE.add(v as usize) == 0
         && is_place(v);
-    let is_struct = is_named(type_(t), Def::Struct) && repr_of(type_tree(t)).packed == 0;
+    let is_struct = has_only_fields(t);
     let is_ignored = can_split && node.kind == Node::PatternAny;
     if is_ignored {
         return;
@@ -474,7 +513,7 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
     let total = if node.kind == Node::PatternTuple {
         type_(t).count
     } else {
-        children_count(child(type_tree(t), STRUCT_FIELDS))
+        children_count(only_fields(t))
     };
     let mut index: u32 = 0;
     let mut current = first;
@@ -489,7 +528,7 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
             INNER_STEPS[INNER_COUNT] = if is_list {
                 index
             } else {
-                field_number(t, tree(current).value)
+                field_place_number(only_fields(t), tree(current).value)
             };
             INNER_COUNT += 1;
             use_part(
@@ -525,9 +564,8 @@ unsafe fn use_part(v: u32, part: u32) {
 unsafe fn use_pattern_in(v: u32, pattern: u32) {
     let t = known_type_of(pattern);
     let kind = tree(pattern).kind;
-    let is_enum = type_(t).is == Is::Named && definition(type_(t).subject).kind != Def::Struct;
-    let is_used_whole = (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
-        && (is_enum || repr_of(type_tree(t)).packed != 0);
+    let is_used_whole =
+        (kind == Node::PatternTupleStruct || kind == Node::PatternStruct) && !has_only_fields(t);
     if is_used_whole {
         use_derefs(v, *DEREFS.add(v as usize) as u32, pattern_mode(pattern));
         return;
