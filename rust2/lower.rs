@@ -113,11 +113,7 @@ unsafe fn is_fixed(v: u32) -> bool {
             if p.kind == Node::Path && p.value == MEANS_PARAMETER {
                 return true;
             }
-            if p.kind == Node::Path
-                && p.value == MEANS_DEFINITION
-                && p.rest == 0
-                && definition(p.other).kind == Def::Static
-            {
+            if is_path_to(p, Def::Static) {
                 return false;
             }
             return true;
@@ -882,7 +878,8 @@ impl Builder {
     unsafe fn behind(&mut self, p: &Slot, is_mut: bool) -> Slot {
         let x = type_(p.kind);
         let is_box = x.is == Is::Named && is_box_type(x.a);
-        if x.is == Is::Reference || x.is == Is::Pointer || is_box {
+        let has_address = x.is == Is::Reference || x.is == Is::Pointer || is_box;
+        if has_address {
             let inside = part(p.kind, 0);
             if p.is_virtual {
                 return self.virtual_place(p, BOX_INSIDE, inside);
@@ -1077,11 +1074,7 @@ impl Builder {
                 if p.kind == Node::Path && p.value == MEANS_VARIABLE {
                     return self.variable_place(p.other);
                 }
-                if p.kind == Node::Path
-                    && p.value == MEANS_DEFINITION
-                    && p.rest == 0
-                    && definition(p.other).kind == Def::Static
-                {
+                if is_path_to(p, Def::Static) {
                     let at = self.space(8, 8);
                     let m = value_address(instance(VALUE, definition(p.other).tree, UNIT));
                     self.emit(Op::Memory, 8, 0, at, m as u32, (m >> 32) as u32);
@@ -1106,7 +1099,8 @@ impl Builder {
             _ => {}
         }
         let kind = self.kind(v);
-        if !is_mut && is_fixed(v) && !layout(kind).has_cell && !needs_drop(kind) {
+        let can_be_static = !is_mut && is_fixed(v) && !layout(kind).has_cell && !needs_drop(kind);
+        if can_be_static {
             // The value lives as long as the program
             *IS_PROMOTED.add(v as usize) = 1;
             *VALUE_ITEMS.add(v as usize) = self.item;
@@ -1165,7 +1159,9 @@ impl Builder {
         let is = type_(base.kind).is;
         let index = self.temporary(index_kind);
         self.value(i, index);
-        if (is == Is::Array || is == Is::Slice) && is_primitive(index_kind, K_USIZE) {
+        let is_plain_index =
+            (is == Is::Array || is == Is::Slice) && is_primitive(index_kind, K_USIZE);
+        if is_plain_index {
             let one = part(base.kind, 0);
             let length = if is == Is::Array {
                 self.new_number(constant_number(part(base.kind, 1)))
@@ -1595,18 +1591,13 @@ impl Builder {
 
     unsafe fn path(&mut self, v: u32, to: u32) {
         let p = tree(tree(v).first);
-        if p.kind == Node::Path && p.value == MEANS_VARIABLE
-            || p.kind == Node::Path
-                && p.value == MEANS_DEFINITION
-                && p.rest == 0
-                && definition(p.other).kind == Def::Static
-        {
+        if p.kind == Node::Path && p.value == MEANS_VARIABLE || is_path_to(p, Def::Static) {
             let from = self.place(v, false);
             self.load(&from, to);
             self.move_out(&from);
             return;
         }
-        if p.kind == Node::Path && p.value == MEANS_PARAMETER && p.rest == 0 {
+        if is_parameter_path(p) {
             // Constant that is a parameter
             let c = self.concrete_type(simple_type(
                 Is::Parameter,
@@ -1653,11 +1644,11 @@ impl Builder {
     // Write the tag of a variant, after its fields
     unsafe fn set_variant(&mut self, to: u32, kind: u32, variant: u32) {
         let l = layout(kind);
-        if type_(kind).is != Is::Named
+        let has_no_tag = type_(kind).is != Is::Named
             || definition(type_(kind).a).kind != Def::Enum
             || l.tag_size == 0
-            || l.data_variant == variant
-        {
+            || l.data_variant == variant;
+        if has_no_tag {
             return;
         }
         self.number(to + l.tag_offset as u32, tag_of(kind, variant), l.tag_size);
@@ -1713,7 +1704,8 @@ impl Builder {
         let a = self.final_kind(left);
         let b = self.final_kind(right);
         let n = operator_trait(o);
-        if is_simple_number(a) && is_simple_number(b) && layout(a).size != 0 {
+        let is_on_numbers = is_simple_number(a) && is_simple_number(b) && layout(a).size != 0;
+        if is_on_numbers {
             let x = self.new_value(left);
             let y = self.new_value(right);
             self.simple_binary(v, a, x, y, to);
@@ -1833,7 +1825,8 @@ impl Builder {
             self.copy(count, b, 1);
             b = count;
         }
-        if (code == Op::Div || code == Op::Rem) && flag != WITH_FLOAT {
+        let can_fail = (code == Op::Div || code == Op::Rem) && flag != WITH_FLOAT;
+        if can_fail {
             self.check_division(b, size, code == Op::Div);
         }
         self.emit(code, size, flag, to, a, b);
@@ -2171,10 +2164,10 @@ impl Builder {
             return;
         }
         extend(v);
-        if tree(p).kind == Node::PatternName
+        let is_only_a_name = tree(p).kind == Node::PatternName
             && *BORROW.add(p as usize) == 0
-            && tree(tree(p).first).kind == Node::Nothing
-        {
+            && tree(tree(p).first).kind == Node::Nothing;
+        if is_only_a_name {
             let kind = self.final_kind(v);
             let at = self.temporary(kind);
             self.value(v, at);
@@ -2251,8 +2244,9 @@ impl Builder {
         while i > 0 {
             i -= 1;
             let e = &*self.exits.add(i);
-            if label == 0 && tree(e.tree).kind != Node::BlockValue || label != 0 && e.label == label
-            {
+            let is_wanted_exit = label == 0 && tree(e.tree).kind != Node::BlockValue
+                || label != 0 && e.label == label;
+            if is_wanted_exit {
                 return i;
             }
         }
@@ -2378,10 +2372,10 @@ impl Builder {
         self.load(&tag, at);
         let is_right = self.space(1, 1);
         let expected = self.space(size, size);
-        if l.data_variant != NO_VARIANT
+        let has_other_tag = l.data_variant != NO_VARIANT
             && l.data_variant != variant
-            && variant - l.tag_variant >= l.tag_count
-        {
+            && variant - l.tag_variant >= l.tag_count;
+        if has_other_tag {
             self.jump(other);
             return;
         }
@@ -2530,10 +2524,10 @@ impl Builder {
         let x = tree(p);
         let kind = self.final_kind(x.first);
         let at = self.new_value(x.first);
-        if type_(kind).is == Is::Reference
+        let has_other_target = type_(kind).is == Is::Reference
             && type_(place.kind).is == Is::Reference
-            && part(kind, 0) != part(place.kind, 0)
-        {
+            && part(kind, 0) != part(place.kind, 0);
+        if has_other_target {
             // b"text" for a slice
             let own = self.temporary(place.kind);
             self.change(at, kind, own, place.kind);
@@ -2855,7 +2849,8 @@ impl Builder {
             let mut offset: u64 = 0;
             while i < end {
                 let kind = token(i).kind;
-                if kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName {
+                let has_text = kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName;
+                if has_text {
                     let n = if kind == Kind::Integer {
                         integer_value(token_text(token(i))).low as u32
                     } else {
@@ -2889,14 +2884,15 @@ impl Builder {
             }
             return;
         }
-        if (x.is == Is::Reference || x.is == Is::Pointer)
-            && (y.is == Is::Reference || y.is == Is::Pointer)
-        {
+        let are_addresses = (x.is == Is::Reference || x.is == Is::Pointer)
+            && (y.is == Is::Reference || y.is == Is::Pointer);
+        if are_addresses {
             self.copy(to, from, 8);
             self.change_extra(from, part(a, 0), to, part(b, 0));
             return;
         }
-        if x.is == Is::Named && y.is == Is::Named && x.a == y.a {
+        let is_same_struct = x.is == Is::Named && y.is == Is::Named && x.a == y.a;
+        if is_same_struct {
             // Box<T> to Box<dyn Trait>
             let count = shape_of(a, 0).count;
             let mut i: u32 = 0;
@@ -2930,7 +2926,8 @@ impl Builder {
             x = field_kind(x, 0, last);
             y = field_kind(y, 0, last);
         }
-        if x == y || type_(x).is == type_(y).is && type_(x).is != Is::Dyn {
+        let has_same_extra = x == y || type_(x).is == type_(y).is && type_(x).is != Is::Dyn;
+        if has_same_extra {
             self.copy(to + 8, from + 8, 8);
             return;
         }
@@ -2994,14 +2991,15 @@ impl Builder {
         let size = layout(a).size;
         let new_size = layout(b).size;
         let is_pointer = x.is == Is::Reference || x.is == Is::Pointer;
-        if is_pointer && (y.is == Is::Reference || y.is == Is::Pointer) {
+        let is_pointer_change = is_pointer && (y.is == Is::Reference || y.is == Is::Pointer);
+        if is_pointer_change {
             self.copy(to, from, if size < new_size { size } else { new_size });
             return;
         }
-        if flag_of(a) == flag_of(b) && size == new_size
+        let has_same_bits = flag_of(a) == flag_of(b) && size == new_size
             || is_pointer && new_size == 8
-            || y.is == Is::Pointer && size == 8
-        {
+            || y.is == Is::Pointer && size == 8;
+        if has_same_bits {
             self.copy(to, from, new_size);
             return;
         }
@@ -3028,10 +3026,10 @@ impl Builder {
     unsafe fn read_discriminant(&mut self, p: &Slot, to: u32) {
         let l = layout(p.kind);
         let size = l.tag_size;
-        if type_(p.kind).is != Is::Named
+        let has_no_discriminant = type_(p.kind).is != Is::Named
             || l.count == 0
-            || definition(type_(p.kind).a).kind != Def::Enum
-        {
+            || definition(type_(p.kind).a).kind != Def::Enum;
+        if has_no_discriminant {
             self.number(to, 0, 8);
             return;
         }
@@ -3389,7 +3387,9 @@ impl Builder {
                 return;
             }
             let is = type_(p.kind).is;
-            if is != Is::Reference && !(is == Is::Named && is_box_type(type_(p.kind).a)) {
+            let is_unknown_function =
+                is != Is::Reference && !(is == Is::Named && is_box_type(type_(p.kind).a));
+            if is_unknown_function {
                 fail_type(b"this type cannot be called: ", p.kind);
             }
             p = self.behind(&p, false);
@@ -3609,10 +3609,10 @@ unsafe fn patterns_count(first: u32) -> u32 {
 
 // If a pattern takes a mutable reference
 unsafe fn pattern_changes(p: u32) -> bool {
-    if tree(p).kind == Node::PatternName
+    let changes_type = tree(p).kind == Node::PatternName
         && *BORROW.add(p as usize) != 0
-        && type_(known(*BORROW.add(p as usize))).a != 0
-    {
+        && type_(known(*BORROW.add(p as usize))).a != 0;
+    if changes_type {
         return true;
     }
     let mut c = tree(p).first;

@@ -90,7 +90,8 @@ unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
         let s = &*SETTINGS.add(i);
-        if s.kind == kind && s.name == name && (s.owner == owner || s.owner == 0) {
+        let is_wanted = s.kind == kind && s.name == name && (s.owner == owner || s.owner == 0);
+        if is_wanted {
             return i + 1;
         }
         i += 1;
@@ -102,11 +103,11 @@ unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
         let s = &*SETTINGS.add(i);
-        if s.kind == Subject::Option
+        let is_wanted = s.kind == Subject::Option
             && s.name == name
             && s.value == value
-            && (s.owner == owner || s.owner == 0)
-        {
+            && (s.owner == owner || s.owner == 0);
+        if is_wanted {
             return true;
         }
         i += 1;

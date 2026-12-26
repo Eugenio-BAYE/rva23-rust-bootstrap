@@ -961,7 +961,8 @@ impl Machine {
         let from_float = c.flag & WITH_FLOAT != 0;
         let to_float = c.c & TO_FLOAT != 0;
         let is_signed = c.flag & WITH_SIGN != 0;
-        if (from_float || to_float) && (size == 16 || to == 16) {
+        let needs_call = (from_float || to_float) && (size == 16 || to == 16);
+        if needs_call {
             self.convert_with_call(c, size, to);
             return;
         }
@@ -1068,7 +1069,8 @@ impl Machine {
         }
         let unsigned: &[u8] = b"uns";
         let unsigned_float: &[u8] = b"un";
-        if !is_signed && !(from_float && to_float) {
+        let is_unsigned_integer = !is_signed && !(from_float && to_float);
+        if is_unsigned_integer {
             let more = if from_float { unsigned } else { unsigned_float };
             let mut k: usize = 0;
             while k < more.len() {

@@ -106,7 +106,8 @@ unsafe fn find_binding(module: u32, space: u32, name: u32) -> u32 {
     let mut b = *BINDING_FIRST.add(binding_list(module, space, name));
     while b != 0 {
         let x = &*BINDINGS.add(b as usize);
-        if x.module == module && x.name == name && x.space == space {
+        let is_wanted = x.module == module && x.name == name && x.space == space;
+        if is_wanted {
             return b;
         }
         b = x.next;
@@ -156,7 +157,8 @@ unsafe fn bind(
         if is_star && !x.is_star {
             return false;
         }
-        if is_star && x.definition != d && x.import != import {
+        let is_hidden_by_other = is_star && x.definition != d && x.import != import;
+        if is_hidden_by_other {
             return false;
         }
         if x.definition == d && x.is_star == is_star {
@@ -294,7 +296,9 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
         let mut c: u32 = 1;
         while c < owner {
             let word = crate_(c).name;
-            if (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0 {
+            let is_macro_of_core =
+                (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
+            if is_macro_of_core {
                 let b = find_binding(crate_(c).root, MACROS, name);
                 if b != 0 && (*BINDINGS.add(b as usize)).visibility == 0 {
                     return (*BINDINGS.add(b as usize)).definition;
@@ -310,7 +314,8 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
             return (*BINDINGS.add(b as usize)).definition;
         }
     }
-    if space == TYPES && name >= K_BOOL && name <= K_F128 {
+    let is_primitive_name = space == TYPES && name >= K_BOOL && name <= K_F128;
+    if is_primitive_name {
         return PRIMITIVES[(name - K_BOOL) as usize];
     }
     return 0;
@@ -359,7 +364,8 @@ unsafe fn find_path(
             i = first;
         }
         let name = (*STEPS.add(i)).name;
-        if name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF {
+        let starts_at_crate = name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF;
+        if starts_at_crate {
             return find_path(i, end, module, space, scope, false);
         }
         if i == end {
@@ -375,7 +381,8 @@ unsafe fn find_path(
                 d = (*BINDINGS.add(b as usize)).definition;
             }
         }
-        if d == 0 && (i + 1 < end || space == TYPES) {
+        let can_be_crate = d == 0 && (i + 1 < end || space == TYPES);
+        if can_be_crate {
             d = extern_crate(owner, name);
         }
         i += 1;

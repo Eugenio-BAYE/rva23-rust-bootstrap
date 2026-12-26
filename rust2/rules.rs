@@ -396,7 +396,8 @@ unsafe fn can_start_value(t: usize, part: u32, edition: u32) -> bool {
         }
         let is_new =
             x.kind == Kind::Name && (x.value == K__ || x.value == K_CONST && is_open(t + 1, b'{'));
-        if is_new && (part == K_EXPR_2021 || edition < 2024) {
+        let is_refused_value = is_new && (part == K_EXPR_2021 || edition < 2024);
+        if is_refused_value {
             return false;
         }
         p.starts_value()
@@ -409,7 +410,9 @@ unsafe fn part_end(t: usize, part: u32, edition: u32) -> usize {
     // A value can go on after a part that is a value: $a + 1
     let can_go_on =
         part == K_EXPR || part == K_EXPR_2021 || part == K_TY || part == K_PAT || part == K_STMT;
-    if part == K_TT || x.kind == Kind::Open && x.symbol == 0 && part == x.start && !can_go_on {
+    let is_one_token =
+        part == K_TT || x.kind == Kind::Open && x.symbol == 0 && part == x.start && !can_go_on;
+    if is_one_token {
         return if x.kind == Kind::Open {
             x.value as usize + 1
         } else {
@@ -514,7 +517,8 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
         if waiting == 0 && THREADS_NEXT_COUNT == 0 {
             return 0;
         }
-        if waiting > 0 && THREADS_NEXT_COUNT == 0 && waiting == 1 {
+        let is_only_one = waiting > 0 && THREADS_NEXT_COUNT == 0 && waiting == 1;
+        if is_only_one {
             let end = part_end(t, location(part).other, edition);
             THREADS_COUNT = 0;
             add_thread(part + 1, add_event(part_event, part, t as u32, end as u32));
@@ -724,10 +728,10 @@ impl Copier {
         let mut t = from;
         while t < to {
             // $name, or a name in ${ }
-            if token(t).kind == Kind::Name
+            let is_part_name = token(t).kind == Kind::Name
                 && (is_symbol(t - 1, b'$')
-                    || is_open(t - 1, b'(') && is_open(t - 3, b'{') && is_symbol(t - 4, b'$'))
-            {
+                    || is_open(t - 1, b'(') && is_open(t - 3, b'{') && is_symbol(t - 4, b'$'));
+            if is_part_name {
                 let l = self.find(token(t).value);
                 if l != 0 {
                     let f = self.current(l);

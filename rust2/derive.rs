@@ -46,7 +46,8 @@ unsafe fn emit_range(from: usize, to: usize) {
     while t < to {
         let x = token(t);
         let is_bracket = x.kind == Kind::Open || x.kind == Kind::Close;
-        if !is_bracket || x.value as usize >= from && (x.value as usize) < to {
+        let is_kept = !is_bracket || x.value as usize >= from && (x.value as usize) < to;
+        if is_kept {
             add_token_copy(t);
         }
         t += 1;

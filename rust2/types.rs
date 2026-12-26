@@ -149,12 +149,12 @@ unsafe fn new_type(is: Is, a: u32, b: u32, start: usize) -> u32 {
     let mut t = *TYPE_FIRST.add(list);
     while t != 0 {
         let x = type_(t);
-        if x.is == is
+        let is_same = x.is == is
             && x.a == a
             && x.b == b
             && x.count == count
-            && same_parts(x.first, start, count)
-        {
+            && same_parts(x.first, start, count);
+        if is_same {
             return t;
         }
         t = x.next;
@@ -517,7 +517,8 @@ unsafe fn bound_path(b: u32) -> u32 {
 unsafe fn is_after(a: u32, b: u32) -> bool {
     let x = type_(a);
     let y = type_(b);
-    if x.is != Is::TraitUse || y.is != Is::TraitUse || x.a <= y.a {
+    let is_in_order = x.is != Is::TraitUse || y.is != Is::TraitUse || x.a <= y.a;
+    if is_in_order {
         return false;
     }
     return tree(definition(x.a).tree).flags & tree(definition(y.a).tree).flags & FLAG_AUTO != 0;
@@ -1040,7 +1041,8 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
         }
         Node::BlockValue | Node::ConstBlock | Node::Block => {
             let inside = x.first;
-            if inside != 0 && tree(inside).next == 0 && x.other == 0 {
+            let is_only_value = inside != 0 && tree(inside).next == 0 && x.other == 0;
+            if is_only_value {
                 return constant_from(inside, item);
             }
         }
@@ -1076,14 +1078,10 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
         }
         Node::ValuePath => {
             let p = tree(x.first);
-            if p.kind == Node::Path && p.value == MEANS_PARAMETER && p.rest == 0 {
+            if is_parameter_path(p) {
                 return simple_type(Is::Parameter, tree(p.other).other, tree(p.other).value);
             }
-            if p.kind == Node::Path
-                && p.value == MEANS_DEFINITION
-                && p.rest == 0
-                && definition(p.other).kind == Def::Constant
-            {
+            if is_path_to(p, Def::Constant) {
                 let c = definition(p.other).tree;
                 return constant_from(child(c, 3), c);
             }

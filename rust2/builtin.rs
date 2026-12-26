@@ -256,7 +256,8 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
                 return false;
             }
         }
-        if name == K_TEST || name == K_BENCH || name == K_TEST_CASE {
+        let is_for_tests = name == K_TEST || name == K_BENCH || name == K_TEST_CASE;
+        if is_for_tests {
             return false;
         }
         let after = tree(a).next;
@@ -300,7 +301,9 @@ fn needs_space(a: &Token, b: &Token) -> bool {
     if a.symbol == b'.' && b.kind != Kind::Symbol {
         return false;
     }
-    if (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol {
+    let is_after_sign =
+        (b.symbol == b',' || b.symbol == b';' || b.symbol == b'.') && a.kind != Kind::Symbol;
+    if is_after_sign {
         return false;
     }
     return a.symbol != b'(' && a.symbol != b'[' && b.symbol != b')' && b.symbol != b']';
@@ -315,10 +318,10 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
         let x = token(t);
         let is_part = x.symbol == 0 && (x.kind == Kind::Open || x.kind == Kind::Close);
         if !is_part {
-            if before != 0
+            let was_separated = before != 0
                 && (token(before).file != x.file || token(before).end != x.start)
-                && needs_space(token(before), x)
-            {
+                && needs_space(token(before), x);
+            if was_separated {
                 add_text(b' ');
             }
             add_all_text(if x.kind == Kind::Name {

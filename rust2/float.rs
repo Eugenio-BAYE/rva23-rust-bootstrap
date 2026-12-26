@@ -322,10 +322,10 @@ fn real_multiply(a: &Real, b: &Real) -> Real {
 
 fn real_divide(a: &Real, b: &Real) -> Real {
     let is_negative = a.is_negative != b.is_negative;
-    if a.class == Class::NotNumber
+    let has_no_result = a.class == Class::NotNumber
         || b.class == Class::NotNumber
-        || a.class == b.class && a.class != Class::Finite
-    {
+        || a.class == b.class && a.class != Class::Finite;
+    if has_no_result {
         return special(Class::NotNumber, false);
     }
     if a.class == Class::Infinite || b.class == Class::Zero {
@@ -345,15 +345,17 @@ fn real_divide(a: &Real, b: &Real) -> Real {
 
 // What is left of a, with its sign
 fn real_rest(a: &Real, b: &Real) -> Real {
-    if a.class == Class::NotNumber
+    let has_no_result = a.class == Class::NotNumber
         || b.class == Class::NotNumber
         || a.class == Class::Infinite
-        || b.class == Class::Zero
-    {
+        || b.class == Class::Zero;
+    if has_no_result {
         return special(Class::NotNumber, false);
     }
     let mut left = a.number.low;
-    if a.class == Class::Finite && b.class == Class::Finite && a.exponent >= b.exponent {
+    let needs_subtraction =
+        a.class == Class::Finite && b.class == Class::Finite && a.exponent >= b.exponent;
+    if needs_subtraction {
         let mut n = a.exponent - b.exponent;
         left = left % b.number.low;
         while n > 0 && left != 0 {
@@ -471,7 +473,9 @@ fn real_order(a: &Real, b: &Real) -> i32 {
     if a.class == Class::NotNumber || b.class == Class::NotNumber {
         return 2;
     }
-    if a.class == Class::Infinite && b.class == Class::Infinite && a.is_negative == b.is_negative {
+    let are_same_infinite =
+        a.class == Class::Infinite && b.class == Class::Infinite && a.is_negative == b.is_negative;
+    if are_same_infinite {
         return 0;
     }
     let less = real_add(
@@ -495,7 +499,9 @@ fn real_order(a: &Real, b: &Real) -> i32 {
 // To an integer: the nearest one that fits, 0 for NaN
 fn real_integer(a: &Real, size: u64, is_signed: bool) -> Wide {
     let zero = Wide { low: 0, high: 0 };
-    if a.class == Class::NotNumber || a.class == Class::Zero || a.is_negative && !is_signed {
+    let gives_zero =
+        a.class == Class::NotNumber || a.class == Class::Zero || a.is_negative && !is_signed;
+    if gives_zero {
         return zero;
     }
     let bits = size * 8 - is_signed as u64;
@@ -584,13 +590,13 @@ unsafe fn float_step(c: &Code, frame: *mut u8) {
     let a = frame.add(c.a as usize);
     let b = frame.add(c.b as usize);
     let x = read_real(b, size);
-    if size == 16
+    let is_missing = size == 16
         && (c.op == Op::Mul
             || c.op == Op::Div
             || c.op == Op::Rem
             || c.op == Op::Root
-            || c.op == Op::MulAdd)
-    {
+            || c.op == Op::MulAdd);
+    if is_missing {
         stop(b"this operation of f128 is not done");
     }
     match c.op {
@@ -764,7 +770,8 @@ unsafe fn float_value(text: &[u8]) -> Real {
         }
         i += 1;
     }
-    if i < text.len() && (text[i] == b'e' || text[i] == b'E') {
+    let has_exponent = i < text.len() && (text[i] == b'e' || text[i] == b'E');
+    if has_exponent {
         i += 1;
         let is_negative = text[i] == b'-';
         if is_negative || text[i] == b'+' {

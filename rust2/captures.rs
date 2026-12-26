@@ -76,7 +76,9 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
                 same += 1;
             }
         }
-        if c.variable == variable && (same == c.steps_count || same == own_count) {
+        let is_inside_other =
+            c.variable == variable && (same == c.steps_count || same == own_count);
+        if is_inside_other {
             // One place is inside the other one: only the larger one stays
             if c.mode > own_mode {
                 own_mode = c.mode;
@@ -154,7 +156,8 @@ unsafe fn use_variable(variable: u32, mode: u32) {
         let mut k: u32 = 0;
         while k < count {
             let one = *STEPS_TO.add((steps + k) as usize);
-            if one == STEP_END || one == STEP_DEREF && own == BY_COPY {
+            let stops_here = one == STEP_END || one == STEP_DEREF && own == BY_COPY;
+            if stops_here {
                 count = k;
             }
             k += 1;
@@ -296,8 +299,10 @@ unsafe fn field_step(t: u32, v: u32) -> u32 {
     if x.is == Is::Tuple {
         return tuple_field_number(v);
     }
-    if x.is != Is::Named || definition(x.a).kind != Def::Struct || repr_of(type_tree(t)).packed != 0
-    {
+    let cannot_be_split = x.is != Is::Named
+        || definition(x.a).kind != Def::Struct
+        || repr_of(type_tree(t)).packed != 0;
+    if cannot_be_split {
         return STEP_END;
     }
     if tree(v).kind == Node::TupleField {
@@ -366,13 +371,15 @@ unsafe fn use_new(v: u32, mode: u32) {
 unsafe fn use_deref(v: u32, t: u32, count: u32, mode: u32) {
     let x = type_(t);
     let is_pointer = x.is == Is::Reference || x.is == Is::Pointer;
-    if !is_pointer && !(x.is == Is::Named && is_box_type(x.a)) {
+    let is_function_call = !is_pointer && !(x.is == Is::Named && is_box_type(x.a));
+    if is_function_call {
         // A function gives the reference
         use_other(v, count, if mode == BY_COPY { BY_REFERENCE } else { mode });
         return;
     }
     let mut own = mode;
-    if is_pointer && (x.a == 0 || mode == BY_COPY || x.is == Is::Pointer) {
+    let only_reads_reference = is_pointer && (x.a == 0 || mode == BY_COPY || x.is == Is::Pointer);
+    if only_reads_reference {
         own = BY_REFERENCE;
     }
     push_step(if x.is == Is::Pointer {
@@ -430,7 +437,8 @@ unsafe fn use_pattern(v: u32, p: u32) {
         return;
     }
     let is_list = x.kind == Node::PatternTuple || is_struct && x.kind == Node::PatternTupleStruct;
-    if !can_split || !is_list && !(is_struct && x.kind == Node::PatternStruct) {
+    let is_used_whole = !can_split || !is_list && !(is_struct && x.kind == Node::PatternStruct);
+    if is_used_whole {
         use_new(v, pattern_mode(p));
         return;
     }
@@ -470,13 +478,13 @@ unsafe fn use_pattern(v: u32, p: u32) {
 
 unsafe fn use_part(v: u32, p: u32) {
     let x = tree(p);
-    if *DEREFS.add(p as usize) == 0
+    let has_parts = *DEREFS.add(p as usize) == 0
         && (x.kind == Node::PatternAny
             || x.kind == Node::PatternParen
             || x.kind == Node::PatternTuple
             || x.kind == Node::PatternTupleStruct
-            || x.kind == Node::PatternStruct)
-    {
+            || x.kind == Node::PatternStruct);
+    if has_parts {
         use_pattern_in(v, p);
         return;
     }
@@ -487,9 +495,9 @@ unsafe fn use_pattern_in(v: u32, p: u32) {
     let t = known(*TREE_TYPES.add(p as usize));
     let kind = tree(p).kind;
     let is_enum = type_(t).is == Is::Named && definition(type_(t).a).kind != Def::Struct;
-    if (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
-        && (is_enum || repr_of(type_tree(t)).packed != 0)
-    {
+    let is_used_whole = (kind == Node::PatternTupleStruct || kind == Node::PatternStruct)
+        && (is_enum || repr_of(type_tree(t)).packed != 0);
+    if is_used_whole {
         use_derefs(v, *DEREFS.add(v as usize) as u32, pattern_mode(p));
         return;
     }
@@ -522,7 +530,8 @@ unsafe fn is_place(v: u32) -> bool {
 unsafe fn use_value(v: u32) {
     let x = tree(v);
     let kind = x.kind;
-    if is_item(kind) || is_type(kind) || kind == Node::Nothing {
+    let has_no_value = is_item(kind) || is_type(kind) || kind == Node::Nothing;
+    if has_no_value {
         return;
     }
     if *BORROW.add(v as usize) != 0 || *DEREFS.add(v as usize) != 0 {

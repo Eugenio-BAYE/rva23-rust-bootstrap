@@ -304,9 +304,9 @@ impl Format<'_> {
         while self.at < self.text.len() {
             if self.character() == 0 {
                 self.placeholder();
-                if self.is_width_value && self.width == n
-                    || self.is_precision_value && self.precision == n
-                {
+                let is_used = self.is_width_value && self.width == n
+                    || self.is_precision_value && self.precision == n;
+                if is_used {
                     found = true;
                 }
             }

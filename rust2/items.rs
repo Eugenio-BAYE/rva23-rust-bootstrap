@@ -164,7 +164,8 @@ impl Parser {
             }
             return self.close(i);
         }
-        if self.is_word(K_IMPL) && self.is_at(1, b'(') && self.is_place_word_at(2) {
+        let is_restricted = self.is_word(K_IMPL) && self.is_at(1, b'(') && self.is_place_word_at(2);
+        if is_restricted {
             // impl(crate) trait: where an impl of the trait is possible
             self.next();
             self.skip_group();

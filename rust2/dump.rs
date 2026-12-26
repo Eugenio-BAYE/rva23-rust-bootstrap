@@ -220,7 +220,9 @@ unsafe fn put_shape(t: u32, depth: u32) {
     if x.kind == Node::TypeMacro {
         x.kind = Node::TypePattern;
     }
-    if x.kind == Node::MacroValue || x.kind == Node::StatementMacro || x.kind == Node::MacroItem {
+    let is_macro =
+        x.kind == Node::MacroValue || x.kind == Node::StatementMacro || x.kind == Node::MacroItem;
+    if is_macro {
         // The ones that rustc also keeps
         let name = tree(
             tree(if x.kind == Node::MacroItem {
@@ -233,7 +235,9 @@ unsafe fn put_shape(t: u32, depth: u32) {
         .value;
         let is_format =
             name == K_FORMAT_ARGS || name == K_FORMAT_ARGS_NL || name == K_CONST_FORMAT_ARGS;
-        if is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM {
+        let is_builtin_kept =
+            is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM;
+        if is_builtin_kept {
             x.kind = if is_format {
                 Node::FormatArguments
             } else {
@@ -250,18 +254,18 @@ unsafe fn put_shape(t: u32, depth: u32) {
         };
     }
     // Not the same code as rustc, or added by rustc
-    if x.kind == Node::StatementItem
+    let is_derived_impl = x.kind == Node::StatementItem
         && tree(x.first).kind == Node::Impl
-        && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0
-    {
+        && find_attribute(x.first, K_AUTOMATICALLY_DERIVED) != 0;
+    if is_derived_impl {
         return;
     }
     if x.kind == Node::Impl && find_attribute(t, K_AUTOMATICALLY_DERIVED) != 0 {
         return;
     }
-    if x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
-        || x.kind == Node::ExternCrate
-    {
+    let is_added_by_compiler = x.kind == Node::Use && find_attribute(t, K_PRELUDE_IMPORT) != 0
+        || x.kind == Node::ExternCrate;
+    if is_added_by_compiler {
         return;
     }
     let is_statement = x.kind == Node::StatementValue || x.kind == Node::StatementSemicolon;
@@ -299,7 +303,9 @@ unsafe fn put_shape(t: u32, depth: u32) {
         put(b"\n");
         inside += 1;
     }
-    if x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern {
+    let has_no_children =
+        x.kind == Node::FormatArguments || x.kind == Node::Assembly || x.kind == Node::TypePattern;
+    if has_no_children {
         return;
     }
     let mut c = x.first;
@@ -327,7 +333,9 @@ unsafe fn put_names() {
     let mut i = LAST_CRATE_TREE;
     while i < TREES_COUNT {
         let x = tree(i);
-        if x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0 {
+        let has_meaning =
+            x.kind == Node::Path && x.value != MEANS_NOTHING && token(x.token as usize).file != 0;
+        if has_meaning {
             put_name(i);
         }
         i += 1;
@@ -596,7 +604,8 @@ unsafe fn put_value_types(t: u32) {
         return;
     }
     let found = *TREE_TYPES.add(t as usize);
-    if found != 0 && kind != Node::Paren && kind != Node::PatternParen {
+    let has_type = found != 0 && kind != Node::Paren && kind != Node::PatternParen;
+    if has_type {
         put_typed(t, known_all(normal(known_all(found))));
         // After each change
         if *DEREFS.add(t as usize) != 0 && !is_pattern(kind) {

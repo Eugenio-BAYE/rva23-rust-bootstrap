@@ -92,7 +92,9 @@ impl Parser {
         if self.is(b'-') {
             return self.unary();
         }
-        if self.is(b'(') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR) {
+        let is_whole_value =
+            self.is(b'(') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR);
+        if is_whole_value {
             return self.primary();
         }
         if self.is_literal() {
@@ -147,7 +149,9 @@ impl Parser {
         }
         if self.accept(b'&') {
             tree(p).kind = Node::PatternReference;
-            if self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST)) {
+            let is_pinned =
+                self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST));
+            if is_pinned {
                 self.next();
                 self.accept_word(K_CONST);
             }
@@ -200,11 +204,11 @@ impl Parser {
             add_child(p, self.pattern_without_or());
             return self.close(p);
         }
-        if self.is_literal()
+        let starts_value = self.is_literal()
             || self.is(b'-')
             || self.is_word(K_CONST)
-            || is_part(self.token(0), K_EXPR)
-        {
+            || is_part(self.token(0), K_EXPR);
+        if starts_value {
             let v = self.pattern_value();
             if self.is_range() {
                 return self.pattern_range(p, v);
@@ -213,7 +217,8 @@ impl Parser {
             add_child(p, v);
             return self.close(p);
         }
-        if self.is_word(K_REF) || self.is_word(K_MUT) || self.is_pattern_name() {
+        let starts_name = self.is_word(K_REF) || self.is_word(K_MUT) || self.is_pattern_name();
+        if starts_name {
             return self.pattern_name(p);
         }
         if !self.starts_path() {
@@ -376,7 +381,9 @@ impl Parser {
         self.limits = STATEMENT;
         let mut value: u32 = 0;
         let is_builtin = self.is_word(K_BUILTIN) && self.is_at(1, b'#');
-        if self.is_path_word_at(0) && !is_builtin || self.operator() == op(b':', b':', 0) {
+        let starts_macro_path =
+            self.is_path_word_at(0) && !is_builtin || self.operator() == op(b':', b':', 0);
+        if starts_macro_path {
             // m! { } is complete, but m!(a) + 1 is a value
             let path = self.path(Style::Value);
             if self.is(b'!') && self.token(1).kind == Kind::Open {
@@ -384,7 +391,8 @@ impl Parser {
                 let with_brace = self.is(b'{');
                 let group = self.skip_group();
                 let is_value = self.operator() == op(b'.', 0, 0) || self.is(b'?');
-                if with_brace && !is_value || self.is(b';') || self.is_end() {
+                let is_whole_statement = with_brace && !is_value || self.is(b';') || self.is_end();
+                if is_whole_statement {
                     tree(s).kind = Node::StatementMacro;
                     tree(s).attributes = attributes;
                     tree(s).other = group;
@@ -618,7 +626,9 @@ impl Parser {
 
     unsafe fn unary(&mut self) -> u32 {
         let c = self.character(0);
-        if self.token(0).kind != Kind::Symbol || c != b'-' && c != b'!' && c != b'*' && c != b'&' {
+        let has_no_operator =
+            self.token(0).kind != Kind::Symbol || c != b'-' && c != b'!' && c != b'*' && c != b'&';
+        if has_no_operator {
             let first = self.primary();
             return self.after(first);
         }
@@ -627,10 +637,10 @@ impl Parser {
         self.next();
         if c == b'&' {
             tree(v).kind = Node::Reference;
-            if self.is_word(K_RAW)
+            let is_raw_reference = self.is_word(K_RAW)
                 && (self.is_word_at(1, K_MUT)
-                    || self.is_word_at(1, K_CONST) && !self.is_at(2, b'{'))
-            {
+                    || self.is_word_at(1, K_CONST) && !self.is_at(2, b'{'));
+            if is_raw_reference {
                 self.next();
                 tree(v).flags = FLAG_RAW;
                 self.accept_word(K_CONST);
@@ -673,10 +683,10 @@ impl Parser {
         let mut left = first;
         loop {
             let is_dot = self.operator() == op(b'.', 0, 0);
-            if !is_dot
+            let is_finished = !is_dot
                 && !self.is(b'?')
-                && (self.is_complete(left) || !self.is(b'(') && !self.is(b'['))
-            {
+                && (self.is_complete(left) || !self.is(b'(') && !self.is(b'['));
+            if is_finished {
                 return left;
             }
             let v = tree_from(Node::Try, left);
@@ -779,7 +789,8 @@ impl Parser {
         {
             n += 1;
         }
-        if n > 0 && self.edition < 2018 && self.is_word(K_ASYNC) {
+        let is_async_block = n > 0 && self.edition < 2018 && self.is_word(K_ASYNC);
+        if is_async_block {
             return false;
         }
         if self.is_word_at(n, K_FOR) && self.is_at(n + 1, b'<') {
@@ -860,10 +871,10 @@ impl Parser {
         }
         if self.starts_path() {
             let path = self.path(Style::Value);
-            if self.is(b'!')
+            let is_macro_call = self.is(b'!')
                 && self.operator() == op(b'!', 0, 0)
-                && self.token(1).kind == Kind::Open
-            {
+                && self.token(1).kind == Kind::Open;
+            if is_macro_call {
                 self.next();
                 let group = self.skip_group();
                 return self.macro_value(path, group);
@@ -989,10 +1000,10 @@ impl Parser {
         if word == K_DO {
             self.expect_word(K_YEET);
         }
-        if word == K_BREAK
+        let has_label = word == K_BREAK
             && self.token(0).kind == Kind::Lifetime
-            && self.operator_at(1) != op(b':', 0, 0)
-        {
+            && self.operator_at(1) != op(b':', 0, 0);
+        if has_label {
             tree(v).value = self.token(0).value;
             self.next();
         }
@@ -1073,7 +1084,8 @@ impl Parser {
         self.limits = STATEMENT;
         let is_complete = self.is_complete(v);
         self.limits = limits;
-        if !self.accept(b',') && !is_complete && !self.is(b'}') {
+        let needs_comma = !self.accept(b',') && !is_complete && !self.is(b'}');
+        if needs_comma {
             self.fail(b"\",\" expected");
         }
         return a;

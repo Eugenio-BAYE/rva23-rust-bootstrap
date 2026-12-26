@@ -300,7 +300,9 @@ impl<'a> Lexer<'a> {
 
     // The first line can be #!, for a script
     unsafe fn skip_first_line(&mut self) {
-        if self.peek(0) == 0xEF && self.peek(1) == 0xBB && self.peek(2) == 0xBF {
+        let has_byte_order_mark =
+            self.peek(0) == 0xEF && self.peek(1) == 0xBB && self.peek(2) == 0xBF;
+        if has_byte_order_mark {
             self.at = 3;
         }
         if self.peek(0) != b'#' || self.peek(1) != b'!' {
@@ -400,14 +402,17 @@ impl<'a> Lexer<'a> {
     fn number(&mut self) -> Kind {
         let mut kind = Kind::Integer;
         let base = self.peek(1);
-        if self.peek(0) == b'0' && (base == b'x' || base == b'o' || base == b'b') {
+        let has_base = self.peek(0) == b'0' && (base == b'x' || base == b'o' || base == b'b');
+        if has_base {
             // The digits and the type after them
             self.skip_name();
             return kind;
         }
         self.skip_digits();
         // 1..2 and 1.max(2) start with an integer
-        if self.peek(0) == b'.' && self.peek(1) != b'.' && !starts_name(self.peek(1)) {
+        let has_fraction =
+            self.peek(0) == b'.' && self.peek(1) != b'.' && !starts_name(self.peek(1));
+        if has_fraction {
             kind = Kind::Float;
             self.at += 1;
             if is_digit(self.peek(0)) {
@@ -460,7 +465,8 @@ impl<'a> Lexer<'a> {
             self.skip_raw_text();
             return Kind::Text;
         }
-        if first == b'r' && second == b'#' && starts_name(self.peek(2)) {
+        let is_raw_name = first == b'r' && second == b'#' && starts_name(self.peek(2));
+        if is_raw_name {
             self.at += 2;
             self.skip_name();
             return Kind::RawName;
@@ -495,7 +501,8 @@ impl<'a> Lexer<'a> {
     // before it, + 1
     unsafe fn bracket(&mut self, c: u8) -> Kind {
         self.at += 1;
-        if c == b'(' || c == b'[' || c == b'{' {
+        let is_open_bracket = c == b'(' || c == b'[' || c == b'{';
+        if is_open_bracket {
             return Kind::Open;
         }
         // In a text of rust2, the brackets are linked later

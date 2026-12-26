@@ -141,7 +141,8 @@ unsafe fn hidden_type(t: u32) -> u32 {
 unsafe fn unify(first: u32, second: u32) -> bool {
     let a = known(first);
     let b = known(second);
-    if a == b || a == UNKNOWN || b == UNKNOWN {
+    let is_same_or_any = a == b || a == UNKNOWN || b == UNKNOWN;
+    if is_same_or_any {
         return true;
     }
     if type_(a).is == Is::Variable {
@@ -179,11 +180,11 @@ unsafe fn unify(first: u32, second: u32) -> bool {
     if type_(a).is == Is::Computation || type_(b).is == Is::Computation {
         return true;
     }
-    if type_(a).is != type_(b).is
+    let is_different = type_(a).is != type_(b).is
         || type_(a).a != type_(b).a
         || type_(a).b != type_(b).b
-        || type_(a).count != type_(b).count
-    {
+        || type_(a).count != type_(b).count;
+    if is_different {
         return false;
     }
     let mut i: u32 = 0;
@@ -294,8 +295,10 @@ unsafe fn is_sized(t: u32) -> bool {
     let mut n = FACTS_START;
     while n < FACTS_COUNT && !is_known {
         let f = (*FACTS.add(n as usize)).left;
-        if type_(f).is == Is::TraitUse && part(f, 0) == t && definition(type_(f).a).name == K_SIZED
-        {
+        let has_sized_bound = type_(f).is == Is::TraitUse
+            && part(f, 0) == t
+            && definition(type_(f).a).name == K_SIZED;
+        if has_sized_bound {
             is_known = true;
         }
         n += 1;
@@ -306,7 +309,8 @@ unsafe fn is_sized(t: u32) -> bool {
 unsafe fn add_bounds(t: u32, bounds: u32, item: u32) {
     let mut b = tree(bounds).first;
     while b != 0 {
-        if IS_ENTERING && can_lack_size(b) && UNSIZED_COUNT < 64 {
+        let is_unsized_parameter = IS_ENTERING && can_lack_size(b) && UNSIZED_COUNT < 64;
+        if is_unsized_parameter {
             UNSIZED[UNSIZED_COUNT] = t;
             UNSIZED_COUNT += 1;
         }
@@ -593,20 +597,22 @@ unsafe fn may_match(pattern: u32, t: u32) -> bool {
     let k = known(t);
     let p = type_(pattern);
     let x = type_(k);
-    if p.is == Is::Parameter
+    let can_be_anything = p.is == Is::Parameter
         || p.is == Is::Projection
         || p.is == Is::Unknown
-        || p.is == Is::Computation
-    {
+        || p.is == Is::Computation;
+    if can_be_anything {
         return true;
     }
     if x.is == Is::Variable {
         return x.b == ANY || can_set(k, pattern);
     }
-    if x.is == Is::Projection || x.is == Is::Unknown || x.is == Is::Computation {
+    let can_be_other = x.is == Is::Projection || x.is == Is::Unknown || x.is == Is::Computation;
+    if can_be_other {
         return true;
     }
-    if p.is != x.is || p.a != x.a || p.b != x.b || p.count != x.count {
+    let is_different = p.is != x.is || p.a != x.a || p.b != x.b || p.count != x.count;
+    if is_different {
         return false;
     }
     let mut i: u32 = 0;
@@ -679,7 +685,8 @@ unsafe fn solve(of: u32) -> u32 {
     DEPTH += 1;
     let answer = solve_use(k);
     DEPTH -= 1;
-    if is_simple && DEPTH == 0 && !FOUND_BOUND {
+    let can_be_kept = is_simple && DEPTH == 0 && !FOUND_BOUND;
+    if can_be_kept {
         let arguments = if FOUND_ARGUMENTS == 0 {
             0
         } else {
@@ -817,11 +824,11 @@ unsafe fn try_impl(n: u32, of: u32) -> u32 {
     while k < x.sized_count {
         let one = known(part(arguments, *SIZED_PLACES.add((x.sized + k) as usize)));
         let is = type_(one).is;
-        if is == Is::Slice
+        let has_no_size = is == Is::Slice
             || is == Is::Dyn
             || is == Is::Primitive && type_(one).a == K_STR
-            || is == Is::Parameter && !is_sized(one)
-        {
+            || is == Is::Parameter && !is_sized(one);
+        if has_no_size {
             return NO;
         }
         k += 1;
@@ -998,10 +1005,10 @@ unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
     let mut i: u32 = 0;
     while i < count {
         let c = &*CONDITIONS.add((first + i) as usize);
-        if c.right == 0
+        let is_above = c.right == 0
             && type_(part(c.left, 0)).is == Is::Parameter
-            && find_above(replace(c.left, own), wanted, depth + 1)
-        {
+            && find_above(replace(c.left, own), wanted, depth + 1);
+        if is_above {
             return true;
         }
         i += 1;
@@ -1042,16 +1049,18 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
     }
     let name = definition(d).name;
     let is = type_(t).is;
-    if name == K_METASIZED
+    let is_always_true = name == K_METASIZED
         || name == K_POINTEESIZED
         || name == K_DESTRUCT
         || name == K_POINTEE
-        || name == K_DISCRIMINANTKIND
-    {
+        || name == K_DISCRIMINANTKIND;
+    if is_always_true {
         return YES;
     }
     if name == K_SIZED {
-        if is == Is::Slice || is == Is::Dyn || is == Is::Primitive && type_(t).a == K_STR {
+        let has_no_size =
+            is == Is::Slice || is == Is::Dyn || is == Is::Primitive && type_(t).a == K_STR;
+        if has_no_size {
             return NO;
         }
         return YES;
@@ -1066,7 +1075,8 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         };
     }
     if name == K_DERIVE_COPY || name == K_DERIVE_CLONE {
-        if is == Is::Tuple || is == Is::Array && name == K_DERIVE_COPY {
+        let depends_on_parts = is == Is::Tuple || is == Is::Array && name == K_DERIVE_COPY;
+        if depends_on_parts {
             let mut i: u32 = 0;
             let count = if is == Is::Tuple { type_(t).count } else { 1 };
             let mut answer = YES;
@@ -1083,16 +1093,17 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
             FOUND_IMPL = 0;
             return answer;
         }
-        if is == Is::FunctionItem
+        let is_copied_as_is = is == Is::FunctionItem
             || is == Is::FunctionPointer
             || is == Is::Closure
-            || is == Is::Never
-        {
+            || is == Is::Never;
+        if is_copied_as_is {
             return YES;
         }
         return MAYBE;
     }
-    if name == K_FNONCE || name == K_FNMUT || name == K_FN_TRAIT {
+    let is_call_trait = name == K_FNONCE || name == K_FNMUT || name == K_FN_TRAIT;
+    if is_call_trait {
         let signature = function_signature(t);
         if signature == 0 {
             return MAYBE;
@@ -1197,7 +1208,8 @@ unsafe fn normal(t: u32) -> u32 {
     } else {
         k
     };
-    if can_keep && ACTIVE_COUNT == 0 && DEPTH == 0 {
+    let is_always_the_same = can_keep && ACTIVE_COUNT == 0 && DEPTH == 0;
+    if is_always_the_same {
         old.turn = FACTS_TURN;
         old.value = answer;
     }
@@ -1417,10 +1429,12 @@ unsafe fn special_value(k: u32, of: u32) -> u32 {
 // What a pointer to this type has more than its address
 unsafe fn metadata(t: u32) -> u32 {
     let x = type_(t);
-    if x.is == Is::Slice || x.is == Is::Primitive && x.a == K_STR {
+    let has_length = x.is == Is::Slice || x.is == Is::Primitive && x.a == K_STR;
+    if has_length {
         return primitive(K_USIZE);
     }
-    if x.is == Is::Variable || x.is == Is::Projection || x.is == Is::Opaque {
+    let is_not_known = x.is == Is::Variable || x.is == Is::Projection || x.is == Is::Opaque;
+    if is_not_known {
         return 0;
     }
     if x.is == Is::Parameter {

@@ -225,13 +225,15 @@ unsafe fn find_steps(v: u32, from: u32, to: u32) -> bool {
     let a = known_all(normal(known_all(from)));
     let b = known_all(normal(known_all(to)));
     // The last arguments of a C function can have any type
-    if a == b || a == NEVER || b == UNKNOWN || type_(b).is == Is::Variable {
+    let is_same_or_any = a == b || a == NEVER || b == UNKNOWN || type_(b).is == Is::Variable;
+    if is_same_or_any {
         return true;
     }
     let x = type_(a);
     let y = type_(b);
     let is_reference = y.is == Is::Reference || y.is == Is::Pointer;
-    if x.is != Is::Reference || !is_reference || x.a < y.a {
+    let changes_reference = x.is != Is::Reference || !is_reference || x.a < y.a;
+    if changes_reference {
         if !can_become(a, b) {
             return false;
         }
@@ -545,13 +547,13 @@ unsafe fn deref(t: u32) -> u32 {
     if x.is == Is::Reference {
         return known(part(k, 0));
     }
-    if x.is == Is::Variable
+    let has_no_deref = x.is == Is::Variable
         || x.is == Is::Primitive
         || x.is == Is::Slice
         || x.is == Is::Array
         || x.is == Is::Tuple
-        || x.is == Is::Pointer
-    {
+        || x.is == Is::Pointer;
+    if has_no_deref {
         return 0;
     }
     if !is_true(use_of(CORE[C_DEREF], k, 0)) {
@@ -574,10 +576,10 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         return unify(a, b);
     }
     let before = TRAIL_COUNT;
-    if (x.is == Is::Reference || x.is == Is::Pointer && y.is == Is::Pointer)
+    let can_be_pointer = (x.is == Is::Reference || x.is == Is::Pointer && y.is == Is::Pointer)
         && (y.is == Is::Reference || y.is == Is::Pointer)
-        && (x.a != 0 || y.a == 0)
-    {
+        && (x.a != 0 || y.a == 0);
+    if can_be_pointer {
         let inside = known(part(b, 0));
         if unify(part(a, 0), inside) {
             return true;
@@ -594,7 +596,8 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         let mut steps: u32 = 0;
         while t != 0 && steps < 12 {
             let here = TRAIL_COUNT;
-            if unify(t, inside) || y.is == Is::Reference && can_lose_size(t, inside) {
+            let fits_inside = unify(t, inside) || y.is == Is::Reference && can_lose_size(t, inside);
+            if fits_inside {
                 return true;
             }
             go_back(here);
@@ -603,7 +606,9 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         }
         return false;
     }
-    if y.is == Is::FunctionPointer && (x.is == Is::FunctionItem || x.is == Is::Closure) {
+    let is_function_to_pointer =
+        y.is == Is::FunctionPointer && (x.is == Is::FunctionItem || x.is == Is::Closure);
+    if is_function_to_pointer {
         let first = settle(function_signature(a));
         return unify(first, function_signature(b));
     }
@@ -615,7 +620,8 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
     }
     go_back(before);
     // Box<T> to Box<dyn Trait>
-    if x.is == Is::Named && y.is == Is::Named && x.a == y.a && x.count > 0 {
+    let is_same_struct = x.is == Is::Named && y.is == Is::Named && x.a == y.a && x.count > 0;
+    if is_same_struct {
         let mut i: u32 = 1;
         while i < x.count {
             if !unify(part(a, i), part(b, i)) {
@@ -652,13 +658,13 @@ unsafe fn can_lose_size(from: u32, to: u32) -> bool {
         }
         return true;
     }
-    if y.is == Is::Named
+    let is_same_struct = y.is == Is::Named
         && x.is == Is::Named
         && x.a == y.a
         && x.count > 0
         && x.a != 0
-        && definition(x.a).kind == Def::Struct
-    {
+        && definition(x.a).kind == Def::Struct;
+    if is_same_struct {
         let last = x.count - 1;
         let mut i: u32 = 0;
         while i < last {
@@ -698,9 +704,9 @@ impl Branches {
         go_back(before);
         // Two functions become pointers
         let old = known(self.result);
-        if (type_(old).is == Is::FunctionItem || type_(old).is == Is::Closure)
-            && type_(k).is == type_(old).is
-        {
+        let are_two_functions = (type_(old).is == Is::FunctionItem || type_(old).is == Is::Closure)
+            && type_(k).is == type_(old).is;
+        if are_two_functions {
             self.result = function_pointer(old);
             if can_become(k, self.result) {
                 return;
@@ -749,7 +755,8 @@ impl Body {
     // Before a change of type, find the variables inside
     unsafe fn prepare(&self, t: u32) {
         let k = type_(known_all(t));
-        if k.has & HAS_VARIABLE != 0 && (k.is != Is::Variable || k.b == ANY) {
+        let has_unknown_part = k.has & HAS_VARIABLE != 0 && (k.is != Is::Variable || k.b == ANY);
+        if has_unknown_part {
             work();
         }
     }
@@ -858,13 +865,15 @@ impl Body {
         let x = tree(v);
         let k = if want == 0 { 0 } else { known(want) };
         let mut inside: u32 = 0;
-        if k != 0 && (type_(k).is == Is::Reference || type_(k).is == Is::Pointer) {
+        let wants_address = k != 0 && (type_(k).is == Is::Reference || type_(k).is == Is::Pointer);
+        if wants_address {
             inside = known(part(k, 0));
             // &[1, 2] can become a slice
-            if type_(inside).is == Is::Dyn && tree(x.first).kind != Node::Closure
+            let will_change_later = type_(inside).is == Is::Dyn
+                && tree(x.first).kind != Node::Closure
                 || type_(inside).is == Is::Named && !has_size(last_part(inside))
-                || is_primitive(inside, K_STR)
-            {
+                || is_primitive(inside, K_STR);
+            if will_change_later {
                 inside = 0;
             }
         }
@@ -1147,11 +1156,11 @@ impl Body {
                 if suffix < text.len() {
                     return primitive(name_number(&text[suffix..]));
                 }
-                if k != 0
+                let wants_other_number = k != 0
                     && is_numeric(k)
                     && !(type_(k).is == Is::Primitive && is_float_name(type_(k).a))
-                    && type_(k).b != FLOAT
-                {
+                    && type_(k).b != FLOAT;
+                if wants_other_number {
                     return k;
                 }
                 // 0 as *const T, 65 as char
@@ -1168,7 +1177,9 @@ impl Body {
                 if suffix != 0 {
                     return primitive(suffix);
                 }
-                if k != 0 && type_(k).is == Is::Primitive && is_float_name(type_(k).a) {
+                let wants_float =
+                    k != 0 && type_(k).is == Is::Primitive && is_float_name(type_(k).a);
+                if wants_float {
                     return k;
                 }
                 return new_variable(FLOAT);
@@ -1255,7 +1266,9 @@ impl Body {
         let mut n = tree(s).next;
         while n != 0 {
             let kind = tree(n).kind;
-            if kind != Node::StatementItem && kind != Node::Items && kind != Node::Nothing {
+            let is_value =
+                kind != Node::StatementItem && kind != Node::Items && kind != Node::Nothing;
+            if is_value {
                 return false;
             }
             n = tree(n).next;
@@ -1397,9 +1410,9 @@ impl Body {
         let mut i = LOOPS_COUNT;
         while i > 0 {
             i -= 1;
-            if label == 0 && tree((*LOOPS.add(i)).tree).kind != Node::BlockValue
-                || label != 0 && (*LOOPS.add(i)).label == label
-            {
+            let is_wanted_loop = label == 0 && tree((*LOOPS.add(i)).tree).kind != Node::BlockValue
+                || label != 0 && (*LOOPS.add(i)).label == label;
+            if is_wanted_loop {
                 return i;
             }
         }
@@ -1433,7 +1446,8 @@ impl Body {
             is_numeric(left) || is_primitive(left, K_BOOL) || is_primitive(left, K_CHAR);
         // String + &String: there is only one impl, so the right value becomes &str
         let mut wanted = 0;
-        if !is_simple && !is_compare && type_(left).is != Is::Variable {
+        let is_right_free = !is_simple && !is_compare && type_(left).is != Is::Variable;
+        if is_right_free {
             wanted = new_variable(ANY);
             let before = TRAIL_COUNT;
             if solve(use_of(CORE[n + first], left, wanted)) == NO {
@@ -1450,15 +1464,17 @@ impl Body {
             k = known(wanted);
         }
         let answer = if is_compare { primitive(K_BOOL) } else { left };
-        if is_simple && (is_numeric(k) || is_primitive(k, K_BOOL) || is_primitive(k, K_CHAR)) {
+        let is_plain_operation =
+            is_simple && (is_numeric(k) || is_primitive(k, K_BOOL) || is_primitive(k, K_CHAR));
+        if is_plain_operation {
             if is_shift || unify(left, k) {
                 return answer;
             }
         }
         if is_compare {
-            if type_(left).is == Is::Pointer && type_(k).is == Is::Pointer
-                || type_(left).is == Is::Variable
-            {
+            let can_compare_pointers = type_(left).is == Is::Pointer && type_(k).is == Is::Pointer
+                || type_(left).is == Is::Variable;
+            if can_compare_pointers {
                 if unify(left, k) {
                     return answer;
                 }
@@ -1466,7 +1482,8 @@ impl Body {
             wait(use_of(CORE[n], left, k), 0);
             return answer;
         }
-        if type_(k).is == Is::Variable && is_simple && !is_shift {
+        let is_right_unknown = type_(k).is == Is::Variable && is_simple && !is_shift;
+        if is_right_unknown {
             // 1 + x.into(): the same type is the usual case
             let of = use_of(CORE[n + first], left, k);
             if first == C_ADD {
@@ -1493,7 +1510,8 @@ impl Body {
             return name_type(C_DEREF, b"Target", t, 0);
         }
         let t = solid(self.value(tree(v).first, want));
-        if is_numeric(t) || is_primitive(t, K_BOOL) || t == NEVER {
+        let is_own_result = is_numeric(t) || is_primitive(t, K_BOOL) || t == NEVER;
+        if is_own_result {
             return t;
         }
         let n = if c == b'!' { C_NOT } else { C_NEG };
@@ -1640,11 +1658,8 @@ impl Body {
     // Fields of the struct or of the variant of a Path. The type is in ANSWER
     unsafe fn struct_path(&mut self, path: u32) -> u32 {
         let x = tree(path);
-        if x.kind == Node::Path
-            && x.value == MEANS_DEFINITION
-            && x.rest == 0
-            && definition(x.other).kind == Def::Variant
-        {
+        let is_enum_variant = is_path_to(x, Def::Variant);
+        if is_enum_variant {
             STRUCT_TYPE = self.variant_type(path, definition(x.other).parent);
             return variant_fields(definition(x.other).tree);
         }
@@ -1759,10 +1774,10 @@ impl Body {
             if tree(child(p, 1)).kind != Node::Nothing {
                 t = self.type_in(child(p, 1));
             }
-            if signature != 0
+            let has_hope = signature != 0
                 && type_(known(part(signature, 0))).is == Is::Tuple
-                && n < type_(known(part(signature, 0))).count
-            {
+                && n < type_(known(part(signature, 0))).count;
+            if has_hope {
                 let hope = part(known(part(signature, 0)), n);
                 if t == 0 {
                     t = hope;
@@ -1779,7 +1794,8 @@ impl Body {
         if tree(written).kind != Node::Nothing {
             result = self.type_in(written);
         }
-        if result == 0 && signature != 0 && part(signature, 1) != UNKNOWN {
+        let gives_result = result == 0 && signature != 0 && part(signature, 1) != UNKNOWN;
+        if gives_result {
             result = part(signature, 1);
         }
         if result == 0 {
@@ -1885,7 +1901,9 @@ impl Body {
         let mut steps: u32 = 0;
         while t != 0 && steps < 12 {
             let is = type_(t).is;
-            if is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure {
+            let can_be_called =
+                is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure;
+            if can_be_called {
                 *DEREFS.add(f as usize) = steps as u8;
                 let signature = settle(function_signature(t));
                 return self.arguments(arguments, signature, 0, want);
@@ -1950,7 +1968,8 @@ impl Body {
                         let t = self.value(a, if hope == 0 { one } else { hope });
                         self.prepare(t);
                         let before = TRAIL_COUNT;
-                        if hope == 0 || !can_become(t, hope) || !unify(hope, one) {
+                        let does_not_fit = hope == 0 || !can_become(t, hope) || !unify(hope, one);
+                        if does_not_fit {
                             go_back(before);
                             self.become_type(a, t, one);
                         } else {
@@ -2127,7 +2146,9 @@ impl Body {
             let fields = self.struct_path(p);
             // Self::Variant
             let t = STRUCT_TYPE;
-            if fields != 0 && type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Enum {
+            let can_be_variant =
+                fields != 0 && type_(t).is == Is::Named && definition(type_(t).a).kind == Def::Enum;
+            if can_be_variant {
                 let b = find_binding(type_(t).a, VALUES, tree(segment).value);
                 if b != 0 {
                     return self.constructor_value((*BINDINGS.add(b as usize)).definition, t);
@@ -2202,10 +2223,10 @@ impl Body {
     unsafe fn constructor_of(&self, d: u32) -> u32 {
         let mut i = d + 1;
         // It is defined just after the struct
-        if i <= DEFINITIONS_COUNT
+        let is_constructor = i <= DEFINITIONS_COUNT
             && definition(i).kind == Def::Constructor
-            && definition(i).parent == d
-        {
+            && definition(i).parent == d;
+        if is_constructor {
             return i;
         }
         i = 0;
@@ -2271,19 +2292,21 @@ impl Body {
                 let has_self = tree(m.tree).kind == Node::Function
                     && tree(tree(child(m.tree, 2)).first).kind == Node::SelfParameter;
                 let can_use = !is_method || has_self;
-                if can_use
+                let is_tried_now = can_use
                     && (ALLOWS_UNSTABLE
                         || is_stable_for(m.tree, crate_(definition(module).owner).root))
                     && (pass == 0 && (!is_trait || has_bounds)
-                        || pass > 0 && is_trait && self.is_in_scope(tree(m.owner).other, module))
-                {
+                        || pass > 0 && is_trait && self.is_in_scope(tree(m.owner).other, module));
+                if is_tried_now {
                     let waits = WAITS_COUNT;
                     let answer = self.try_member(m.owner, m.tree, t, is_method);
                     WAITS_COUNT = waits;
                     let is_bound = is_trait && FOUND_BOUND && is_rigid(MEMBER_SELF);
                     go_back(before);
-                    if answer != NO && (pass > 0 || !is_trait || is_bound) {
-                        if best == 0 || best_answer == MAYBE && answer == YES {
+                    let is_possible = answer != NO && (pass > 0 || !is_trait || is_bound);
+                    if is_possible {
+                        let is_better = best == 0 || best_answer == MAYBE && answer == YES;
+                        if is_better {
                             best = n;
                             best_answer = answer;
                         }
@@ -2714,10 +2737,10 @@ impl Body {
         let mut n: u64 = 0;
         let mut c = first;
         while c != 0 {
-            if tree(c).kind == Node::PatternRest
+            let has_rest = tree(c).kind == Node::PatternRest
                 || tree(c).kind == Node::PatternName
-                    && tree(tree(c).first).kind == Node::PatternRest
-            {
+                    && tree(tree(c).first).kind == Node::PatternRest;
+            if has_rest {
                 return;
             }
             n += 1;
@@ -2856,7 +2879,9 @@ unsafe fn is_stable_for(m: u32, root: u32) -> bool {
     let place = find_attribute(m, K_UNSTABLE);
     // The functions of the crate itself
     let owner = definition(root).owner;
-    if m > crate_(owner).trees && (owner == CRATES_COUNT || m <= crate_(owner + 1).trees) {
+    let is_in_crate =
+        m > crate_(owner).trees && (owner == CRATES_COUNT || m <= crate_(owner + 1).trees);
+    if is_in_crate {
         return true;
     }
     if place == 0 || token(place + 1).value != K_FEATURE {
@@ -2882,7 +2907,8 @@ unsafe fn is_stable_for(m: u32, root: u32) -> bool {
 // If the type after as is useful for the value
 unsafe fn is_soft(v: u32) -> bool {
     let x = tree(v);
-    if x.kind == Node::Paren || x.kind == Node::Unary && x.value != b'*' as u32 {
+    let is_around_value = x.kind == Node::Paren || x.kind == Node::Unary && x.value != b'*' as u32;
+    if is_around_value {
         return is_soft(x.first);
     }
     return x.kind == Node::Literal || x.kind == Node::Closure;
@@ -3027,7 +3053,9 @@ unsafe fn field_type(t: u32, name: u32, place: u32, module: u32) -> u32 {
         return 0;
     }
     let f = named_field(child(d.tree, 3), name, place);
-    if f == 0 || module != 0 && !is_visible(visibility_module(f, d.parent), module) {
+    let cannot_be_used =
+        f == 0 || module != 0 && !is_visible(visibility_module(f, d.parent), module);
+    if cannot_be_used {
         return 0;
     }
     return replace(type_from(child(f, 1), d.tree), t);

@@ -92,6 +92,18 @@ unsafe fn tree_fail(t: u32, message: &[u8]) {
     call_fail((*CONTEXTS.add(x.context as usize)).call, message);
 }
 
+// If the whole path means a definition of this kind
+unsafe fn is_path_to(path: &Tree, kind: Def) -> bool {
+    return path.kind == Node::Path
+        && path.value == MEANS_DEFINITION
+        && path.rest == 0
+        && definition(path.other).kind == kind;
+}
+
+unsafe fn is_parameter_path(path: &Tree) -> bool {
+    return path.kind == Node::Path && path.value == MEANS_PARAMETER && path.rest == 0;
+}
+
 impl Resolver {
     // Find a name in the function. The result is a rib + 1, or 0. A definition in a
     // block is given in BLOCK_FOUND
@@ -111,11 +123,11 @@ impl Resolver {
                     }
                     _ => {
                         let is_type = r.kind == RibKind::TypeName;
-                        if r.name == name
+                        let is_wanted = r.name == name
                             && !is_outside
                             && is_type == (space == TYPES)
-                            && r.context == hidden_context(r.kind, context)
-                        {
+                            && r.context == hidden_context(r.kind, context);
+                        if is_wanted {
                             return i;
                         }
                     }
@@ -147,12 +159,12 @@ impl Resolver {
         }
         let first_space = if is_alone { space } else { TYPES };
         let mut d: u32 = 0;
-        if !is_global
+        let can_be_local = !is_global
             && name != K_CRATE
             && name != K_SUPER
             && name != K_DOLLAR_CRATE
-            && (name != K_SELF || is_alone)
-        {
+            && (name != K_SELF || is_alone);
+        if can_be_local {
             let r = self.find_rib(name, tree(first).token, first_space);
             if r != 0 {
                 let x = &*RIBS.add(r - 1);
@@ -187,7 +199,9 @@ impl Resolver {
             }
         }
         // use a::u8 can hide the type u8
-        if definition(d).kind == Def::Module && name >= K_BOOL && name <= K_F128 && !is_global {
+        let is_also_primitive =
+            definition(d).kind == Def::Module && name >= K_BOOL && name <= K_F128 && !is_global;
+        if is_also_primitive {
             let second = if rest == 0 {
                 0
             } else {
@@ -345,7 +359,9 @@ impl Resolver {
         let mut i = first;
         while i < RIBS_COUNT {
             let r = &*RIBS.add(i);
-            if r.name == name && r.context == context && r.kind == RibKind::Variable {
+            let is_same_variable =
+                r.name == name && r.context == context && r.kind == RibKind::Variable;
+            if is_same_variable {
                 x.other = r.tree;
                 self.pattern(inside, first);
                 return;
@@ -641,7 +657,8 @@ impl Resolver {
                 while is_in_name(text[i]) {
                     i += 1;
                 }
-                if i > start && !is_digit(text[start]) && (is_first || text[i] == b'$') {
+                let is_name = i > start && !is_digit(text[start]) && (is_first || text[i] == b'$');
+                if is_name {
                     self.capture(t, name_number(&text[start..i]), place);
                 }
                 is_first = false;
@@ -657,7 +674,9 @@ impl Resolver {
                     } else {
                         1
                     };
-                    if text[i + size] == b'<' || text[i + size] == b'^' || text[i + size] == b'>' {
+                    let is_align_with_fill =
+                        text[i + size] == b'<' || text[i + size] == b'^' || text[i + size] == b'>';
+                    if is_align_with_fill {
                         i += size;
                     }
                     while i < text.len()

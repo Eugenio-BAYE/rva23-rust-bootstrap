@@ -802,9 +802,9 @@ unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
     tree(t).last = 0;
     let mut p = new_parser(open + 1, (*FILES.add(token(open).file as usize)).edition);
     while p.token(0).kind != Kind::Close {
-        if p.operator_at(1) == op(b'=', 0, 0)
-            && (p.token(0).kind == Kind::Name || p.token(0).kind == Kind::RawName)
-        {
+        let has_name = p.operator_at(1) == op(b'=', 0, 0)
+            && (p.token(0).kind == Kind::Name || p.token(0).kind == Kind::RawName);
+        if has_name {
             let f = p.open(Node::StructField);
             tree(f).value = p.token(0).value;
             p.next();
@@ -891,8 +891,10 @@ unsafe fn expand_value(t: u32, module: u32) {
     let first = expand_call(d, open, call, module);
     if first == 0 {
         let builtin = (*MACROS_.add(definition(d).code as usize)).builtin;
-        if builtin == K_FORMAT_ARGS || builtin == K_FORMAT_ARGS_NL || builtin == K_CONST_FORMAT_ARGS
-        {
+        let is_format = builtin == K_FORMAT_ARGS
+            || builtin == K_FORMAT_ARGS_NL
+            || builtin == K_CONST_FORMAT_ARGS;
+        if is_format {
             read_format(t, open, module, call);
         } else {
             read_assembly(t, open, module);

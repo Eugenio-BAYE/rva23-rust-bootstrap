@@ -32,16 +32,19 @@ unsafe fn operator_of(t: *mut Token) -> u32 {
             c = third.symbol;
         }
     }
-    if a == b && (a == b'<' || a == b'>') {
+    let is_shift = a == b && (a == b'<' || a == b'>');
+    if is_shift {
         return op(a, b, if c == b'=' { c } else { 0 });
     }
     if a == b'.' && b == b'.' {
         return op(a, b, if c == b'=' || c == b'.' { c } else { 0 });
     }
-    if a == b && (a == b'&' || a == b'|' || a == b':') {
+    let is_double = a == b && (a == b'&' || a == b'|' || a == b':');
+    if is_double {
         return op(a, b, 0);
     }
-    if a == b'-' && b == b'>' || a == b'=' && b == b'>' {
+    let is_arrow = a == b'-' && b == b'>' || a == b'=' && b == b'>';
+    if is_arrow {
         return op(a, b, 0);
     }
     let with_equal = match a {
@@ -429,7 +432,9 @@ impl Parser {
         loop {
             add_child(path, self.segment(style));
             // In use a::{b, c} and a::*, the path ends before ::
-            if self.operator() != op(b':', b':', 0) || self.is_at(2, b'{') || self.is_at(2, b'*') {
+            let is_last_segment =
+                self.operator() != op(b':', b':', 0) || self.is_at(2, b'{') || self.is_at(2, b'*');
+            if is_last_segment {
                 break;
             }
             self.accept_operator(op(b':', b':', 0));
@@ -528,7 +533,9 @@ impl Parser {
         if self.is(b'-') {
             return self.unary();
         }
-        if self.is(b'{') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR) {
+        let is_whole_value =
+            self.is(b'{') || self.is_word(K_CONST) || is_part(self.token(0), K_EXPR);
+        if is_whole_value {
             return self.primary();
         }
         if self.is_literal() {
@@ -614,10 +621,10 @@ impl Parser {
         let t = self.type_without_plus();
         // A trait without dyn, in old sources
         let kind = tree(t).kind;
-        if !self.is(b'+')
+        let has_no_more_bounds = !self.is(b'+')
             || self.operator() != op(b'+', 0, 0)
-            || kind != Node::TypePath && kind != Node::TypeParen && kind != Node::TypeDyn
-        {
+            || kind != Node::TypePath && kind != Node::TypeParen && kind != Node::TypeDyn;
+        if has_no_more_bounds {
             return t;
         }
         let dyn_type = new_tree(Node::TypeDyn, start);
@@ -701,7 +708,9 @@ impl Parser {
                     self.nothing()
                 },
             );
-            if self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST)) {
+            let is_pinned =
+                self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST));
+            if is_pinned {
                 self.next();
                 tree(t).other = 1;
                 self.accept_word(K_CONST);
@@ -746,10 +755,10 @@ impl Parser {
             tree(t).kind = Node::TypeVariadic;
         } else if self.starts_path() {
             add_child(t, self.path(Style::Type));
-            if self.is(b'!')
+            let is_macro_call = self.is(b'!')
                 && self.operator() == op(b'!', 0, 0)
-                && self.token(1).kind == Kind::Open
-            {
+                && self.token(1).kind == Kind::Open;
+            if is_macro_call {
                 self.next();
                 tree(t).kind = Node::TypeMacro;
                 tree(t).other = self.skip_group();
@@ -815,9 +824,10 @@ impl Parser {
             if self.is_word(K_MUT) {
                 n = 1;
             }
-            if (self.is_name_at(n) || self.is_word_at(n, K__) || self.is_word_at(n, K_SELF))
-                && self.operator_at(n + 1) == op(b':', 0, 0)
-            {
+            let has_parameter_name =
+                (self.is_name_at(n) || self.is_word_at(n, K__) || self.is_word_at(n, K_SELF))
+                    && self.operator_at(n + 1) == op(b':', 0, 0);
+            if has_parameter_name {
                 add_child(p, self.pattern_without_or());
                 self.expect(b':');
             } else {

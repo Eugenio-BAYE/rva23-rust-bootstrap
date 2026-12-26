@@ -303,12 +303,13 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, o: &Order) {
         *FIELD_OFFSETS.add(fields + n) = offset;
         *FIELD_TYPES.add(fields + n) = t;
         PLACED_ALIGN = higher_of(PLACED_ALIGN, own);
-        if PLACED_FIRST_ALIGN == NO_FIRST && (f.size != 0 || f.align != 1) {
+        let is_first_with_size = PLACED_FIRST_ALIGN == NO_FIRST && (f.size != 0 || f.align != 1);
+        if is_first_with_size {
             PLACED_FIRST_ALIGN = f.align;
         }
-        if f.free_count > PLACED_FREE_COUNT
-            || o.is_end && f.free_count != 0 && f.free_count == PLACED_FREE_COUNT
-        {
+        let is_better_place = f.free_count > PLACED_FREE_COUNT
+            || o.is_end && f.free_count != 0 && f.free_count == PLACED_FREE_COUNT;
+        if is_better_place {
             PLACED_FREE_OFFSET = offset + f.free_offset;
             PLACED_FREE_SIZE = f.free_size;
             PLACED_FREE_FIRST = f.free_first;
@@ -360,7 +361,8 @@ unsafe fn place_fields(l: &mut Layout, start: usize, used: u64, r: &Repr, keep_l
     (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
     place_ordered(start, count, ordered, &o);
     let before = PLACED_FREE_OFFSET;
-    if !keep_last && PLACED_FREE_COUNT != 0 && count > 1 && before != 0 {
+    let can_move_free_place = !keep_last && PLACED_FREE_COUNT != 0 && count > 1 && before != 0;
+    if can_move_free_place {
         let after = PLACED_SIZE - before - PLACED_FREE_SIZE;
         if after > 0 {
             o.is_end = true;

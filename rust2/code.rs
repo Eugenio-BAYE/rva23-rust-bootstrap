@@ -149,7 +149,8 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
     let mut n = *list;
     while n != 0 {
         let i = &*INSTANCES.add(n as usize);
-        if i.kind == kind && i.item == item && i.arguments == arguments {
+        let is_same = i.kind == kind && i.item == item && i.arguments == arguments;
+        if is_same {
             return n;
         }
         n = i.next;
@@ -546,11 +547,11 @@ unsafe fn step(r: &mut Running) {
         let a = frame.add(c.a as usize);
         let b = frame.add(c.b as usize);
         let is_signed = c.flag & WITH_SIGN != 0;
-        if size == 16
+        let is_wide_unary = size == 16
             && c.flag & WITH_FLOAT == 0
             && c.op as u32 >= Op::Not as u32
-            && c.op as u32 <= Op::ReverseBits as u32
-        {
+            && c.op as u32 <= Op::ReverseBits as u32;
+        if is_wide_unary {
             wide_step(c, frame);
             continue;
         }
@@ -842,7 +843,8 @@ unsafe fn address_of(n: u32) -> u64 {
 
 unsafe fn function_at(address: u64) -> u32 {
     let n = (address - PROGRAM_START) / 16;
-    if address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0 {
+    let is_wrong = address < PROGRAM_START || n >= STUBS_COUNT as u64 || address & 15 != 0;
+    if is_wrong {
         stop(b"call of an address that is not a function");
     }
     return *STUBS.add(n as usize);

@@ -30,10 +30,10 @@ unsafe fn operation_of(name: &[u8]) -> Op {
         }
     }
     let first = &name[..i];
-    if !same_text(first, b"unchecked")
+    let is_unknown = !same_text(first, b"unchecked")
         && !same_text(first, b"wrapping")
-        && !same_text(first, b"exact")
-    {
+        && !same_text(first, b"exact");
+    if is_unknown {
         return NO_OPERATION;
     }
     let last = &name[i + 1..];
@@ -291,10 +291,10 @@ impl Builder {
             self.emit(Op::MulAdd, size, WITH_FLOAT, to, all, 0);
             return;
         }
-        if self.memory_intrinsic(name, t, x, y, z, to, result)
+        let is_done = self.memory_intrinsic(name, t, x, y, z, to, result)
             || self.type_intrinsic(name, t, x, y, to, result)
-            || self.number_intrinsic(name, t, x, y, to, result)
-        {
+            || self.number_intrinsic(name, t, x, y, to, result);
+        if is_done {
             return;
         }
         if tree(child(f, 5)).kind == Node::Block {
@@ -378,19 +378,19 @@ impl Builder {
         to: u32,
         result: u32,
     ) -> bool {
-        if same_text(name, b"read_via_copy")
+        let is_load = same_text(name, b"read_via_copy")
             || same_text(name, b"volatile_load")
-            || same_text(name, b"unaligned_volatile_load")
-        {
+            || same_text(name, b"unaligned_volatile_load");
+        if is_load {
             let p = new_place(true, x, t);
             self.load(&p, to);
             return true;
         }
-        if same_text(name, b"write_via_move")
+        let is_store = same_text(name, b"write_via_move")
             || same_text(name, b"volatile_store")
             || same_text(name, b"unaligned_volatile_store")
-            || same_text(name, b"nontemporal_store")
-        {
+            || same_text(name, b"nontemporal_store");
+        if is_store {
             let p = new_place(true, x, t);
             self.store(&p, y);
             return true;
@@ -473,10 +473,10 @@ impl Builder {
             }
             return true;
         }
-        if same_text(name, b"transmute")
+        let is_same_bytes = same_text(name, b"transmute")
             || same_text(name, b"transmute_unchecked")
-            || same_text(name, b"black_box")
-        {
+            || same_text(name, b"black_box");
+        if is_same_bytes {
             let size = layout(result).size;
             if layout(t).size != size {
                 self.stop_here(b"transmute with two sizes");
@@ -505,17 +505,17 @@ impl Builder {
             self.drop_place(&p);
             return true;
         }
-        if same_text(name, b"forget")
+        let does_nothing = same_text(name, b"forget")
             || same_text(name, b"assert_inhabited")
             || same_text(name, b"assert_zero_valid")
-            || same_text(name, b"assert_mem_uninitialized_valid")
-        {
+            || same_text(name, b"assert_mem_uninitialized_valid");
+        if does_nothing {
             return true;
         }
-        if same_text(name, b"abort")
+        let is_stop = same_text(name, b"abort")
             || same_text(name, b"unreachable")
-            || same_text(name, b"breakpoint")
-        {
+            || same_text(name, b"breakpoint");
+        if is_stop {
             self.stop_here(name);
             return true;
         }
@@ -625,10 +625,10 @@ impl Builder {
         result: u32,
     ) -> bool {
         let is_add = starts_with(name, b"add_") || same_text(name, b"saturating_add");
-        if same_text(name, b"add_with_overflow")
+        let can_overflow = same_text(name, b"add_with_overflow")
             || same_text(name, b"sub_with_overflow")
-            || same_text(name, b"mul_with_overflow")
-        {
+            || same_text(name, b"mul_with_overflow");
+        if can_overflow {
             let is_sub = starts_with(name, b"sub_");
             let size = layout(t).size;
             self.emit(

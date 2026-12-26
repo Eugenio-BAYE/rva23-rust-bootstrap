@@ -41,7 +41,8 @@ unsafe fn function_number(t: u32, f: u32, first: u32) -> u32 {
         }
         if tree(m).kind == Node::Items {
             n = function_number(m, f, n);
-            if f != 0 && n > 0 && is_inside_items(m, f) {
+            let is_found = f != 0 && n > 0 && is_inside_items(m, f);
+            if is_found {
                 return n;
             }
         }
@@ -53,7 +54,8 @@ unsafe fn function_number(t: u32, f: u32, first: u32) -> u32 {
 unsafe fn is_inside_items(t: u32, f: u32) -> bool {
     let mut m = tree(t).first;
     while m != 0 {
-        if m == f || tree(m).kind == Node::Items && is_inside_items(m, f) {
+        let is_inside = m == f || tree(m).kind == Node::Items && is_inside_items(m, f);
+        if is_inside {
             return true;
         }
         m = tree(m).next;
@@ -128,10 +130,10 @@ unsafe fn needed_trait(of: u32, n: u32) -> u32 {
     let mut i: u32 = 0;
     while i < count {
         let c = &*CONDITIONS.add((first + i) as usize);
-        if c.right == 0
+        let is_trait_of_parameter = c.right == 0
             && type_(part(c.left, 0)).is == Is::Parameter
-            && definition(type_(c.left).a).name != K_SIZED
-        {
+            && definition(type_(c.left).a).name != K_SIZED;
+        if is_trait_of_parameter {
             if left == 0 {
                 return finish(replace(c.left, of));
             }
