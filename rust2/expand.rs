@@ -27,6 +27,12 @@ struct Implementation {
 static mut IMPLS: *mut Implementation = 0 as *mut Implementation;
 static mut IMPLS_COUNT: u32 = 0;
 
+const CONTEXTS_MAX: u32 = 0x10000000;
+// Added to the number of an import, for a trait that has no name: use Trait as _
+const FIRST_HIDDEN_NAME: u32 = 0x80000000;
+// Added to the number of the import of the prelude, until it is found
+const PRELUDE_IMPORT: u32 = 0x80000000;
+
 unsafe fn new_macro(t: u32, builtin: u32, module: u32) -> u32 {
     MACROS_COUNT += 1;
     *MACROS_.add(MACROS_COUNT as usize) = Macro {
@@ -60,7 +66,7 @@ unsafe fn find_macro(path: u32, module: u32) -> u32 {
 // Expand a call. The result is the first new token, 0 if the tree must stay
 unsafe fn expand_call(d: u32, open: usize, call: u32, module: u32) -> usize {
     let code = definition(d).code;
-    if CONTEXTS_COUNT > 0x10000000 {
+    if CONTEXTS_COUNT > CONTEXTS_MAX {
         call_fail(call, b"too many macros");
     }
     let m = &*MACROS_.add(code as usize);
@@ -194,7 +200,7 @@ unsafe fn add_use(u: u32, before: usize, end: usize, module: u32, visibility: u3
     }
     if name == K__ {
         // Only for the methods of a trait: each one has its own name
-        name = 0x80000000 + IMPORTS_COUNT;
+        name = FIRST_HIDDEN_NAME + IMPORTS_COUNT;
     }
     add_import(first, module, name, visibility, false);
 }
@@ -245,11 +251,11 @@ unsafe fn file_folder(path: *mut u8) -> u32 {
 }
 
 unsafe fn file_exists(path: *mut u8) -> bool {
-    let file = syscall(56, -100 as i64 as u64, path as u64, 0, 0, 0, 0);
+    let file = open_file(path, READ_ONLY);
     if file < 0 {
         return false;
     }
-    syscall(57, file as u64, 0, 0, 0, 0, 0);
+    close_file(file);
     return true;
 }
 
@@ -493,7 +499,7 @@ unsafe fn collect_item(item: u32, module: u32) {
             let is_prelude = find_attribute(item, K_PRELUDE_IMPORT) != 0;
             add_use(tree(tree(item).first).next, 0, 0, module, visibility);
             if is_prelude {
-                crate_(definition(module).owner).prelude = 0x80000000 + IMPORTS_COUNT;
+                crate_(definition(module).owner).prelude = PRELUDE_IMPORT + IMPORTS_COUNT;
             }
             return;
         }
@@ -1098,8 +1104,8 @@ unsafe fn expand_later() -> bool {
 // The names that are visible everywhere, like Option
 unsafe fn find_prelude(c: u32) {
     let x = crate_(c);
-    if x.prelude >= 0x80000000 {
-        let i = &*IMPORTS.add((x.prelude - 0x80000000) as usize);
+    if x.prelude >= PRELUDE_IMPORT {
+        let i = &*IMPORTS.add((x.prelude - PRELUDE_IMPORT) as usize);
         x.prelude = 0;
         x.prelude = find_path(i.first, i.end, i.module, TYPES, 0, true);
         return;
@@ -1160,7 +1166,7 @@ unsafe fn load_crate(c: u32) {
     }
     collect_items(f, root);
     loop {
-        if x.prelude >= 0x80000000 {
+        if x.prelude >= PRELUDE_IMPORT {
             find_prelude(c);
         }
         resolve_imports();

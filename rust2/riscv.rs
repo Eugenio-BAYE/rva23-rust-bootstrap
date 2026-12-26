@@ -103,7 +103,12 @@ const LR: u32 = 0x1600202f;
 const SC: u32 = 0x1e00202f;
 
 // Vectors of bytes, 8 registers at a time
-const VSETVLI: u32 = 0xc307057;
+// The part of a number that LUI and AUIPC can give
+const HIGH_20: u32 = 0xfffff000;
+
+const VSETVLI: u32 = 0x7057;
+// Bytes in groups of 8 registers, the other places can have any value
+const VECTOR_BYTES: i64 = 0xc3;
 const VLE8: u32 = 0x2000007;
 const VSE8: u32 = 0x2000027;
 const VMV: u32 = 0x5e004057;
@@ -200,7 +205,7 @@ unsafe fn load_number(to: u32, n: u64) {
     }
     let low = (x << 52) >> 52;
     if x == x as i32 as i64 {
-        word(LUI | to << 7 | (x - low) as u32 & 0xfffff000);
+        word(LUI | to << 7 | (x - low) as u32 & HIGH_20);
         // On 32 bits, for the numbers near the largest one
         if low != 0 {
             put_i(ADDIW, to, to, low);

@@ -11,6 +11,13 @@ const ZERO_BIT: u32 = 0x1000000;
 const LOWER_HEX_BIT: u32 = 0x2000000;
 const UPPER_HEX_BIT: u32 = 0x4000000;
 const WIDTH_BIT: u32 = 0x8000000;
+const EVERY_PIECE: u32 = 0xC0;
+const HAS_INDEX: u32 = 8;
+// A longer piece has its size in 2 bytes after this byte
+const LONG_PIECE: usize = 128;
+const LONGEST_PIECE: usize = 65535;
+const ALIGN_RIGHT: u32 = 0x20000000;
+const ALIGN_CENTER: u32 = 0x40000000;
 const PRECISION_BIT: u32 = 0x10000000;
 const NO_ALIGN: u32 = 0x60000000;
 const NO_COUNT: u32 = 0xffffffff;
@@ -82,8 +89,8 @@ unsafe fn format_value(c: u32) -> u32 {
 fn align_flag(c: u8) -> u32 {
     return match c {
         b'<' => 0,
-        b'>' => 0x20000000,
-        b'^' => 0x40000000,
+        b'>' => ALIGN_RIGHT,
+        b'^' => ALIGN_CENTER,
         _ => NO_ALIGN,
     };
 }
@@ -323,16 +330,16 @@ impl Template {
         let mut from: usize = 0;
         while left > 0 {
             let mut n = left;
-            if n > 65535 {
-                n = 65535;
+            if n > LONGEST_PIECE {
+                n = LONGEST_PIECE;
                 while *copy.add(from + n) & 0xC0 == 0x80 {
                     n -= 1;
                 }
             }
-            if n < 128 {
+            if n < LONG_PIECE {
                 self.put(n as u32, 1);
             } else {
-                self.put(128, 1);
+                self.put(LONG_PIECE as u32, 1);
                 self.put(n as u32, 2);
             }
             copy_bytes(self.text.add(self.length), copy.add(from), n as u64);
@@ -454,7 +461,9 @@ impl Builder {
         let index = self.format_argument(f.tree, m, f.value, f.function);
         // The index is always written
         m.put(
-            0xC8 | has_flags as u32
+            EVERY_PIECE
+                | HAS_INDEX
+                | has_flags as u32
                 | (has_width as u32) << 1
                 | (has_precision as u32) << 2
                 | (f.is_width_value as u32) << 4

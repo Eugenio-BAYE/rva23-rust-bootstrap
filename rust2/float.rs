@@ -538,7 +538,7 @@ fn real_integer(a: &Real, size: u64, is_signed: bool) -> Wide {
 
 unsafe fn float_convert(c: &Code, a: *mut u8, b: *mut u8) {
     let from = c.size as u64;
-    let to = c.c as u64 & 255;
+    let to = c.c as u64 & RESULT_SIZE as u64;
     if c.flag & WITH_FLOAT != 0 {
         let x = read_real(b, from);
         if c.c & TO_FLOAT != 0 {
@@ -708,7 +708,7 @@ impl Long {
     unsafe fn move_left(&mut self, n: i64) {
         let mut left = n;
         while left > 0 {
-            self.multiply_add(if left >= 16 { 65536 } else { 1 << left }, 0);
+            self.multiply_add(if left >= 16 { 1 << 16 } else { 1 << left }, 0);
             left -= 16;
         }
     }

@@ -6,12 +6,27 @@
 
 const PAGE: u64 = 4096;
 
+// The first 8 bytes: 0x7f, ELF, 64 bits, little endian, version 1
+const ELF_64_LITTLE: u64 = 0x10102464c457f;
+const ELF_EXECUTABLE: u64 = 2;
+const ELF_RISCV: u64 = 243;
+// The program can use compressed instructions and floats of 64 bits
+const COMPRESSED: u64 = 1;
+const FLOATS_64: u64 = 4;
+const HEADER_SIZE: u64 = 64;
+const SEGMENT_SIZE: u64 = 56;
+const CAN_RUN: u64 = 1;
+const CAN_WRITE: u64 = 2;
+const CAN_READ: u64 = 4;
+// AUIPC and JALR, with a free place for the alignment
+const STUB_SIZE: u64 = 16;
+
 unsafe fn put_long(p: *mut u8, at: usize, n: u64, size: u64) {
     write_number(p.add(at), n, size);
 }
 
 unsafe fn put_segment(header: *mut u8, i: usize, flags: u64, place: u64, address: u64, size: u64) {
-    let p = header.add(64 + i * 56);
+    let p = header.add(HEADER_SIZE as usize + i * SEGMENT_SIZE as usize);
     put_long(p, 0, 1, 4);
     put_long(p, 4, flags, 4);
     put_long(p, 8, place, 8);
@@ -26,7 +41,7 @@ unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
     let mut done: u64 = 0;
     while done < size {
         let n = syscall(
-            64,
+            LINUX_WRITE,
             file,
             from.add(done as usize) as u64,
             size - done,
@@ -47,7 +62,7 @@ unsafe fn write_program(path: *mut u8) {
     let functions = first.add(PAGE as usize);
     let mut i: u32 = 0;
     while i < STUBS_COUNT {
-        let at = i as u64 * 16;
+        let at = i as u64 * STUB_SIZE;
         let distance = (PROGRAM_START + TEXT_PLACE) as i64
             + *MADE_AT.add(*STUBS.add(i as usize) as usize) as i64
             - (PROGRAM_START + at) as i64;
@@ -55,7 +70,7 @@ unsafe fn write_program(path: *mut u8) {
         put_long(
             functions,
             at as usize,
-            (AUIPC | T5 << 7) as u64 | (distance - low) as u64 & 0xfffff000,
+            (AUIPC | T5 << 7) as u64 | (distance - low) as u64 & HIGH_20 as u64,
             4,
         );
         put_long(
@@ -66,26 +81,31 @@ unsafe fn write_program(path: *mut u8) {
         );
         i += 1;
     }
-    let functions_size = round_up(STUBS_COUNT as u64 * 16 + 1, PAGE);
+    let functions_size = round_up(STUBS_COUNT as u64 * STUB_SIZE + 1, PAGE);
     let text_size = round_up(TEXT_SIZE as u64, PAGE);
     let memory_size = round_up(MEMORY_SIZE + 1, PAGE);
-    put_long(first, 0, 0x10102464c457f, 8);
-    // Executable, RISC-V
-    put_long(first, 16, 2, 2);
-    put_long(first, 18, 243, 2);
+    put_long(first, 0, ELF_64_LITTLE, 8);
+    put_long(first, 16, ELF_EXECUTABLE, 2);
+    put_long(first, 18, ELF_RISCV, 2);
     put_long(first, 20, 1, 4);
     put_long(first, 24, PROGRAM_START + TEXT_PLACE, 8);
-    put_long(first, 32, 64, 8);
-    // Compressed instructions and floats of 64 bits can be used
-    put_long(first, 48, 5, 4);
-    put_long(first, 52, 64, 2);
-    put_long(first, 54, 56, 2);
+    put_long(first, 32, HEADER_SIZE, 8);
+    put_long(first, 48, COMPRESSED | FLOATS_64, 4);
+    put_long(first, 52, HEADER_SIZE, 2);
+    put_long(first, 54, SEGMENT_SIZE, 2);
     put_long(first, 56, 3, 2);
-    put_segment(first, 0, 5, PAGE, PROGRAM_START, functions_size);
+    put_segment(
+        first,
+        0,
+        CAN_READ | CAN_RUN,
+        PAGE,
+        PROGRAM_START,
+        functions_size,
+    );
     put_segment(
         first,
         1,
-        5,
+        CAN_READ | CAN_RUN,
         PAGE + functions_size,
         PROGRAM_START + TEXT_PLACE,
         text_size,
@@ -93,20 +113,19 @@ unsafe fn write_program(path: *mut u8) {
     put_segment(
         first,
         2,
-        6,
+        CAN_READ | CAN_WRITE,
         PAGE + functions_size + text_size,
         MEMORY as u64,
         memory_size,
     );
-    // Write, create, empty: rwxr-xr-x
-    let file = syscall(56, -100 as i64 as u64, path as u64, 577, 493, 0, 0);
+    let file = open_file(path, WRITE_NEW);
     if file < 0 {
         stop(b"cannot write the program");
     }
     write_all(file as u64, first, PAGE + functions_size);
     write_all(file as u64, TEXT, text_size);
     write_all(file as u64, MEMORY, memory_size);
-    syscall(57, file as u64, 0, 0, 0, 0, 0);
+    close_file(file);
 }
 
 // The program starts with entry(argc: u64, argv: *mut *mut u8) -> u64

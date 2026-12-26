@@ -34,6 +34,9 @@ struct Exit {
     mark: usize,
 }
 
+const LARGEST_FRAME: u64 = 0x40000000;
+const ARGUMENTS_MAX: usize = 4096;
+
 struct Builder {
     // End of the result and of the arguments in the frame
     arguments_end: u32,
@@ -88,7 +91,8 @@ struct Builder {
 
 // A constant can need another function while a function is made: each level has its
 // own memory
-static mut WORKPLACES: [*mut u8; 32] = [0 as *mut u8; 32];
+const WORKPLACES_MAX: usize = 32;
+static mut WORKPLACES: [*mut u8; WORKPLACES_MAX] = [0 as *mut u8; WORKPLACES_MAX];
 static mut LEVEL: usize = 0;
 static mut ALL_CODE: *mut Code = 0 as *mut Code;
 static mut ALL_CODE_COUNT: usize = 0;
@@ -623,12 +627,12 @@ unsafe fn begin_arguments() -> usize {
 }
 
 // Arguments of the calls that are in progress
-static mut ARGUMENTS: [u32; 4096] = [0; 4096];
+static mut ARGUMENTS: [u32; ARGUMENTS_MAX] = [0; ARGUMENTS_MAX];
 static mut ARGUMENTS_COUNT: usize = 0;
 
 // at is in the frame
 unsafe fn push_argument(at: u32, kind: u32) {
-    if ARGUMENTS_COUNT + 2 > 4096 {
+    if ARGUMENTS_COUNT + 2 > ARGUMENTS_MAX {
         stop(b"too many arguments");
     }
     ARGUMENTS[ARGUMENTS_COUNT] = at;
@@ -686,7 +690,7 @@ impl Builder {
 
     unsafe fn space(&mut self, size: u64, align: u64) -> u32 {
         let at = round_up(self.top as u64, align);
-        if at + size > 0x40000000 {
+        if at + size > LARGEST_FRAME {
             stop(b"too many variables in a function");
         }
         self.top = (at + size) as u32;
@@ -3587,9 +3591,20 @@ unsafe fn pattern_changes(p: u32) -> bool {
     return false;
 }
 
+// The lists of a function that is made are in one area, at these places. The code is
+// the first one
+const VARIABLES_PLACE: usize = 0x40000000;
+const ROOTS_PLACE: usize = 0x50000000;
+const USED_PLACE: usize = 0x80000000;
+const USED_ROOTS_PLACE: usize = 0x90000000;
+const PATHS_PLACE: usize = 0xa0000000;
+const LABELS_PLACE: usize = 0xc0000000;
+const EXITS_PLACE: usize = 0xe0000000;
+const OWNED_PLACE: usize = 0xf0000000;
+
 unsafe fn make_code(n: u32) {
     let i = &mut *INSTANCES.add(n as usize);
-    if LEVEL == 32 {
+    if LEVEL == WORKPLACES_MAX {
         stop(b"too many constants inside each other");
     }
     if WORKPLACES[LEVEL] as u64 == 0 {
@@ -3618,23 +3633,23 @@ unsafe fn make_code(n: u32) {
         count: 0,
         top: 0,
         highest: 0,
-        variables: work.add(0x40000000) as *mut u32,
-        used: work.add(0x80000000) as *mut u32,
+        variables: work.add(VARIABLES_PLACE) as *mut u32,
+        used: work.add(USED_PLACE) as *mut u32,
         used_count: 0,
-        labels: work.add(0xc0000000) as *mut u32,
+        labels: work.add(LABELS_PLACE) as *mut u32,
         labels_count: 0,
-        exits: work.add(0xe0000000) as *mut Exit,
+        exits: work.add(EXITS_PLACE) as *mut Exit,
         exits_count: 0,
         try_label: 0,
         try_place: 0,
         try_type: 0,
         try_mark: 0,
-        paths: work.add(0xa0000000) as *mut Path,
+        paths: work.add(PATHS_PLACE) as *mut Path,
         paths_count: 0,
-        roots: work.add(0x50000000) as *mut u32,
-        used_roots: work.add(0x90000000) as *mut u32,
+        roots: work.add(ROOTS_PLACE) as *mut u32,
+        used_roots: work.add(USED_ROOTS_PLACE) as *mut u32,
         used_roots_count: 0,
-        owned: work.add(0xf0000000) as *mut Owned,
+        owned: work.add(OWNED_PLACE) as *mut Owned,
         owned_count: 0,
         flags_count: 0,
         has_new_flag: false,

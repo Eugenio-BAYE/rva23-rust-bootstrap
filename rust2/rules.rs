@@ -72,12 +72,16 @@ unsafe fn add_location(place: Place, t: u32, name: u32, other: u32) -> u32 {
     return LOCATIONS_COUNT;
 }
 
+// An operator is the number made of its characters, the first one is the lowest byte
+const TWO_CHARACTERS: u32 = 0x100;
+const THREE_CHARACTERS: u32 = 0x10000;
+
 // Count of tokens of the operator or of the token at a place
 unsafe fn token_size(t: usize) -> usize {
     let o = operator_of(TOKENS.add(t));
-    return if o >= 0x10000 {
+    return if o >= THREE_CHARACTERS {
         3
-    } else if o >= 0x100 {
+    } else if o >= TWO_CHARACTERS {
         2
     } else {
         1

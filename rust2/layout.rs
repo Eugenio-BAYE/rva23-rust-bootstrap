@@ -174,6 +174,9 @@ unsafe fn add_shape(discriminant: u64) {
 }
 
 // The fields of the last struct or variant that got their places
+// There is no field with a size: larger than all the alignments
+const NO_FIRST: u64 = 256;
+const LAST_CHARACTER: u64 = 0x10ffff;
 static mut PLACED_SIZE: u64 = 0;
 static mut PLACED_ALIGN: u64 = 1;
 static mut PLACED_FREE_OFFSET: u64 = 0;
@@ -284,7 +287,7 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, o: &Order) {
     let mut offset = o.used;
     PLACED_ALIGN = if o.used == 0 { 1 } else { o.used };
     PLACED_FREE_COUNT = 0;
-    PLACED_FIRST_ALIGN = 256;
+    PLACED_FIRST_ALIGN = NO_FIRST;
     i = 0;
     while i < count {
         let n = *STACK.add(order + i) as usize;
@@ -299,7 +302,7 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, o: &Order) {
         *FIELD_OFFSETS.add(fields + n) = offset;
         *FIELD_TYPES.add(fields + n) = t;
         PLACED_ALIGN = higher_of(PLACED_ALIGN, own);
-        if PLACED_FIRST_ALIGN == 256 && (f.size != 0 || f.align != 1) {
+        if PLACED_FIRST_ALIGN == NO_FIRST && (f.size != 0 || f.align != 1) {
             PLACED_FIRST_ALIGN = f.align;
         }
         if f.free_count > PLACED_FREE_COUNT
@@ -436,7 +439,7 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
                 set_valid(l, 1, 0, 1);
             }
             if x.a == K_CHAR {
-                set_valid(l, 4, 0, 0x10ffff);
+                set_valid(l, 4, 0, LAST_CHARACTER);
             }
         }
         Is::Reference | Is::Pointer => {
@@ -806,7 +809,7 @@ unsafe fn enum_layout(l: &mut Layout, t: u32, r: &Repr) {
         number_size(last_value)
     };
     let used = if r.is_c { higher_of(tag, align) } else { tag };
-    let mut first_align: u64 = 256;
+    let mut first_align: u64 = NO_FIRST;
     l.data_variant = NO_VARIANT;
     l.tag_offset = 0;
     l.size = 0;

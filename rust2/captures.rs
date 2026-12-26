@@ -25,11 +25,12 @@ static mut STEPS_TO: *mut u32 = 0 as *mut u32;
 static mut STEPS_TO_COUNT: u32 = 0;
 // Steps of the place that is read now, from the outside: the last one is the nearest to
 // the variable. The place starts at OUTER_START
-static mut OUTER_STEPS: [u32; 256] = [0; 256];
+const STEPS_MAX: usize = 256;
+static mut OUTER_STEPS: [u32; STEPS_MAX] = [0; STEPS_MAX];
 static mut OUTER_START: usize = 0;
 static mut OUTER_COUNT: usize = 0;
 // Steps of a pattern after them, in the other order
-static mut INNER_STEPS: [u32; 256] = [0; 256];
+static mut INNER_STEPS: [u32; STEPS_MAX] = [0; STEPS_MAX];
 static mut INNER_START: usize = 0;
 static mut INNER_COUNT: usize = 0;
 
@@ -271,7 +272,7 @@ unsafe fn use_other(v: u32, count: u32, mode: u32) {
 }
 
 unsafe fn push_step(step: u32) {
-    if OUTER_COUNT == 256 {
+    if OUTER_COUNT == STEPS_MAX {
         stop(b"too many fields inside each other");
     }
     OUTER_STEPS[OUTER_COUNT] = step;
@@ -450,7 +451,7 @@ unsafe fn use_pattern(v: u32, p: u32) {
         if is_list && tree(c).kind == Node::PatternRest {
             n = total - (count - n);
         } else if is_list || tree(c).kind == Node::PatternField {
-            if INNER_COUNT == 256 {
+            if INNER_COUNT == STEPS_MAX {
                 stop(b"too many fields inside each other");
             }
             INNER_STEPS[INNER_COUNT] = if is_list {

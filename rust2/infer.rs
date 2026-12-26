@@ -1126,14 +1126,6 @@ impl Body {
                 let size = TEXTS_SIZE;
                 let count = text_value(t.kind, text).len();
                 TEXTS_SIZE = size;
-                // A pattern for a slice is a slice
-                if k != 0
-                    && type_(k).is == Is::Reference
-                    && type_(known(part(k, 0))).is == Is::Slice
-                    && want & 0x80000000 != 0
-                {
-                    return k;
-                }
                 let start = STACK_COUNT;
                 push(primitive(K_U8));
                 push(number(count as u64));
@@ -2804,7 +2796,11 @@ unsafe fn is_soft(v: u32) -> bool {
 
 // += to +
 fn without_equal(o: u32) -> u32 {
-    return if o >> 16 != 0 { o & 0xffff } else { o & 0xff };
+    return if o >= THREE_CHARACTERS {
+        o & 0xffff
+    } else {
+        o & 0xff
+    };
 }
 
 fn operator_trait(o: u32) -> usize {

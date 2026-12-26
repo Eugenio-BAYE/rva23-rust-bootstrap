@@ -4,7 +4,34 @@
 // rust2 for RISC-V Linux, written in the language of rust1. The files of this
 // directory are put together with catm.
 
-// Linux calls and memory
+// Linux calls
+
+const LINUX_OPEN: u64 = 56;
+const LINUX_CLOSE: u64 = 57;
+const LINUX_READ: u64 = 63;
+const LINUX_WRITE: u64 = 64;
+const LINUX_EXIT: u64 = 93;
+const LINUX_EXIT_ALL: u64 = 94;
+const LINUX_MMAP: u64 = 222;
+
+// Paths start in the current directory
+const HERE: u64 = -100 as i64 as u64;
+const READ_ONLY: u64 = 0;
+// Write, create, empty
+const WRITE_NEW: u64 = 1 | 0x40 | 0x200;
+// rwxr-xr-x
+const PROGRAM_MODE: u64 = 0x1ed;
+
+// The result of a failed call is from -4095 to -1
+const LAST_ERROR: i64 = -4095;
+const NO_FILE: u64 = -1 as i64 as u64;
+const READ_WRITE: u64 = 1 | 2;
+// Private, without a file, not counted in advance
+const NEW_MEMORY: u64 = 0x2 | 0x20 | 0x4000;
+// Never at the place of other memory
+const ONLY_HERE: u64 = 0x100000;
+
+// Memory
 
 // Each table has its own large area of addresses. Linux only gives the memory
 // that is really used, so a table can grow without a copy. All the areas together must
@@ -13,9 +40,9 @@ const TABLE_SIZE: u64 = 0x100000000;
 const SMALL_TABLE_SIZE: u64 = 0x40000000;
 
 unsafe fn reserve_size(size: u64) -> *mut u8 {
-    // Read and write, private, without a file, not counted in advance
-    let address = syscall(222, 0, size, 3, 0x4022, -1 as i64 as u64, 0);
-    if address < 0 && address > -4096 {
+    let address = syscall(LINUX_MMAP, 0, size, READ_WRITE, NEW_MEMORY, NO_FILE, 0);
+    let has_failed = address < 0 && address >= LAST_ERROR;
+    if has_failed {
         stop(b"not enough memory");
     }
     return address as *mut u8;
@@ -31,14 +58,14 @@ unsafe fn reserve_large() -> *mut u8 {
 }
 
 unsafe fn exit(code: u64) {
-    syscall(93, code, 0, 0, 0, 0, 0);
+    syscall(LINUX_EXIT, code, 0, 0, 0, 0, 0);
 }
 
 unsafe fn write(file: u64, text: &[u8]) {
     let mut done: usize = 0;
     while done < text.len() {
         let n = syscall(
-            64,
+            LINUX_WRITE,
             file,
             text.as_ptr().add(done) as u64,
             (text.len() - done) as u64,
@@ -84,21 +111,29 @@ unsafe fn length(text: *mut u8) -> usize {
 static mut TEXTS: *mut u8 = 0 as *mut u8;
 static mut TEXTS_SIZE: usize = 0;
 
+// Negative if there is an error
+unsafe fn open_file(path: *mut u8, how: u64) -> i64 {
+    return syscall(LINUX_OPEN, HERE, path as u64, how, PROGRAM_MODE, 0, 0);
+}
+
+unsafe fn close_file(file: i64) {
+    syscall(LINUX_CLOSE, file as u64, 0, 0, 0, 0, 0);
+}
+
 unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
-    // -100 is the current directory
-    let file = syscall(56, -100 as i64 as u64, path as u64, 0, 0, 0, 0);
+    let file = open_file(path, READ_ONLY);
     if file < 0 {
         write(2, bytes(path, length(path)));
         stop(b": cannot open this file");
     }
-    if TEXTS_SIZE as u64 > TABLE_SIZE - 0x2000000 {
+    if TEXTS_SIZE as u64 > TABLE_SIZE - 2 * LONGEST_TEXT as u64 {
         stop(b"too much text");
     }
     let start = TEXTS.add(TEXTS_SIZE);
     let mut size: usize = 0;
     loop {
         let n = syscall(
-            63,
+            LINUX_READ,
             file as u64,
             start.add(size) as u64,
             (LONGEST_TEXT + 1 - size) as u64,
@@ -114,7 +149,7 @@ unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
         }
         size += n as usize;
     }
-    syscall(57, file as u64, 0, 0, 0, 0, 0);
+    close_file(file);
     TEXTS_SIZE += size;
     return bytes(start, size);
 }

@@ -86,6 +86,8 @@ enum Op {
 
 const WITH_SIGN: u8 = 1;
 const WITH_FLOAT: u8 = 2;
+// Part of c with the size of the result, in a conversion
+const RESULT_SIZE: u32 = 255;
 const TO_SIGNED: u32 = 0x100;
 const TO_FLOAT: u32 = 0x200;
 
@@ -143,7 +145,7 @@ static mut INSTANCES_COUNT: u32 = 0;
 static mut INSTANCE_FIRST: *mut u32 = 0 as *mut u32;
 
 unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
-    let list = INSTANCE_FIRST.add((item * 31 + arguments) as usize % 0x100000);
+    let list = INSTANCE_FIRST.add((item * 31 + arguments) as usize % INSTANCE_LISTS);
     let mut n = *list;
     while n != 0 {
         let i = &*INSTANCES.add(n as usize);
@@ -174,6 +176,10 @@ static mut MEMORY_SIZE: u64 = 0;
 
 // The addresses of the texts and of the constants are the same in the program that is
 // made, so it cannot be at the place of rust2 itself
+const INSTANCE_LISTS: usize = 0x100000;
+const RUNNING_MAX: usize = 0x1000000;
+// Between the frame of the caller and the next one, for the arguments
+const FRAME_SPACE: usize = 0x10000;
 const FIRST_PROGRAM: u64 = 0x1000000000;
 const SECOND_PROGRAM: u64 = 0x1800000000;
 // Places in the program: functions that have an address, all the functions, memory, and
@@ -196,12 +202,12 @@ unsafe fn init_program_memory(is_second: bool) {
     // At this address only, and like in reserve
     let wanted = PROGRAM_START + MEMORY_PLACE;
     let address = syscall(
-        222,
+        LINUX_MMAP,
         wanted,
         FRAMES_PLACE - MEMORY_PLACE + TABLE_SIZE,
-        3,
-        0x104022,
-        -1 as i64 as u64,
+        READ_WRITE,
+        NEW_MEMORY | ONLY_HERE,
+        NO_FILE,
         0,
     ) as u64;
     if address != wanted {
@@ -470,7 +476,7 @@ unsafe fn enter(n: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
         after,
     };
     RUNNING_COUNT += 1;
-    if RUNNING_COUNT > 0x1000000 {
+    if RUNNING_COUNT > RUNNING_MAX {
         too_many_calls();
     }
 }
@@ -495,7 +501,7 @@ unsafe fn run(n: u32, result: *mut u8, size: u64) {
     let mut frame = FRAMES;
     if first > 0 {
         // Calls can be in progress, with their arguments after the frame
-        frame = (*RUNNING.add(first - 1)).after.add(0x10000);
+        frame = (*RUNNING.add(first - 1)).after.add(FRAME_SPACE);
     }
     enter(n, frame, result, size);
     while RUNNING_COUNT > first {
@@ -591,7 +597,7 @@ unsafe fn step(r: &mut Running) {
                 } else {
                     read_number(b, size)
                 };
-                let to = c.c as u64 & 255;
+                let to = c.c as u64 & RESULT_SIZE as u64;
                 write_number(a, n, if to > 8 { 8 } else { to });
                 if to == 16 {
                     write_number(
@@ -600,7 +606,7 @@ unsafe fn step(r: &mut Running) {
                             read_number(b.add(8), 8)
                         } else {
                             if is_signed && (n as i64) < 0 {
-                                0xffffffffffffffff
+                                !0
                             } else {
                                 0
                             }

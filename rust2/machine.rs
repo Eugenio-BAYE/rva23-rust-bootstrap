@@ -8,6 +8,14 @@
 // places, ra. Then its own result and arguments, in the frame of the function that
 // called it.
 
+// Bytes that a jump can go forward or back
+const LONGEST_JUMP: i64 = 0x100000;
+// Field of the rounding in a float instruction, 7 is the current one
+const ANY_ROUNDING: u32 = 0x7000;
+const STACK_SIZE: u64 = 0x40000000;
+// Like a panic of rustc
+const PANIC_EXIT: i64 = 101;
+
 struct Machine {
     // Size of the frame, and of its first part
     frame: u64,
@@ -52,7 +60,7 @@ unsafe fn need(n: u32) {
 unsafe fn call_place(at: usize) {
     let n = at as i64 - TEXT_SIZE as i64;
     let low = (n << 52) >> 52;
-    word(AUIPC | RA << 7 | (n - low) as u32 & 0xfffff000);
+    word(AUIPC | RA << 7 | (n - low) as u32 & HIGH_20);
     put_i(JALR, RA, RA, low);
 }
 
@@ -858,7 +866,7 @@ impl Machine {
         let mut i: u32 = 0;
         while i < 3 {
             self.read_with(FLOAT_LOAD | 1 << 12, A0 + i, self.at(c.b + i * 2));
-            put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0 + i, A0 + i, 2);
+            put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0 + i, A0 + i, 2);
             i += 1;
         }
         put_r(FMADD | DOUBLE | A2 << 27, A0, A0, A1);
@@ -938,7 +946,7 @@ impl Machine {
 
     unsafe fn convert(&mut self, c: &Code) {
         let size = c.size as u64;
-        let to = c.c as u64 & 255;
+        let to = c.c as u64 & RESULT_SIZE as u64;
         let from_float = c.flag & WITH_FLOAT != 0;
         let to_float = c.c & TO_FLOAT != 0;
         let is_signed = c.flag & WITH_SIGN != 0;
@@ -958,7 +966,7 @@ impl Machine {
                 );
             }
             if size != 8 && to == 8 {
-                put_r(FLOAT_TO_FLOAT & 0xffff8fff | DOUBLE, A0, A0, 0);
+                put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
             }
             if size == 8 && to == 2 {
                 self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(c.a));
@@ -1207,7 +1215,7 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
     let mut i: usize = 0;
     while i < count {
         let c = &*first.add(i);
-        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & 255 == 16 {
+        let mut one: u64 = if c.size == 16 || c.op == Op::Convert && c.c & RESULT_SIZE == 16 {
             80
         } else if c.flag & WITH_FLOAT != 0 {
             32
@@ -1266,7 +1274,7 @@ unsafe fn make_machine_code(n: u32, places: *mut u32) {
     while k < m.jumps_count {
         let j = &*JUMPS.add(k);
         let distance = *places.add(j.to as usize) as i64 - j.at as i64;
-        if distance >= 0x100000 || distance < -0x100000 {
+        if distance >= LONGEST_JUMP || distance < -LONGEST_JUMP {
             stop(b"a function is too long");
         }
         *text_word(j.at as usize) |= jump_bits(distance);
@@ -1281,7 +1289,7 @@ unsafe fn make_copy() {
     // The end is overwritten if to - from < size: then start with it
     let backward = branch(BLTU, T5, A2, 0);
     let next = TEXT_SIZE;
-    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    put_i(VSETVLI, T6, A2, VECTOR_BYTES);
     word(VLE8 | 8 << 7 | A1 << 15);
     word(VSE8 | 8 << 7 | A0 << 15);
     put_r(ADD, A0, A0, T6);
@@ -1293,7 +1301,7 @@ unsafe fn make_copy() {
     put_r(ADD, A0, A0, A2);
     put_r(ADD, A1, A1, A2);
     let again = TEXT_SIZE;
-    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    put_i(VSETVLI, T6, A2, VECTOR_BYTES);
     put_r(SUB, A0, A0, T6);
     put_r(SUB, A1, A1, T6);
     word(VLE8 | 8 << 7 | A1 << 15);
@@ -1307,7 +1315,7 @@ unsafe fn make_copy() {
 unsafe fn make_set() {
     SET_AT = TEXT_SIZE;
     let next = TEXT_SIZE;
-    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    put_i(VSETVLI, T6, A2, VECTOR_BYTES);
     word(VMV | 8 << 7 | A1 << 15);
     word(VSE8 | 8 << 7 | A0 << 15);
     put_r(ADD, A0, A0, T6);
@@ -1321,7 +1329,7 @@ unsafe fn make_compare() {
     COMPARE_AT = TEXT_SIZE;
     let next = TEXT_SIZE;
     let end = branch(BEQ, A2, ZERO, 0);
-    put_i(VSETVLI & 0xfffff | 0xc300000, T6, A2, 0xc3);
+    put_i(VSETVLI, T6, A2, VECTOR_BYTES);
     word(VLE8 | 8 << 7 | A0 << 15);
     word(VLE8 | 16 << 7 | A1 << 15);
     word(VMSNE | 16 << 15 | 8 << 20);
@@ -1351,26 +1359,25 @@ unsafe fn make_compare() {
 unsafe fn make_stop() {
     STOP_AT = TEXT_SIZE;
     put_i(ADDI, A0, ZERO, 2);
-    put_i(ADDI, A7, ZERO, 64);
+    put_i(ADDI, A7, ZERO, LINUX_WRITE as i64);
     word(ECALL);
-    put_i(ADDI, A0, ZERO, 101);
-    put_i(ADDI, A7, ZERO, 94);
+    put_i(ADDI, A0, ZERO, PANIC_EXIT);
+    put_i(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
     word(ECALL);
 }
 
-// Linux gives the arguments at sp. The functions have their own stack of 1 GiB
+// Linux gives the arguments at sp. The functions have their own stack
 unsafe fn make_start(entry: u32) {
     move_register(S0, SP);
     put_i(ADDI, A0, ZERO, 0);
-    load_number(A1, 0x40000000);
-    put_i(ADDI, A2, ZERO, 3);
-    // Private, without a file, not counted in advance
-    load_number(A3, 0x4022);
+    load_number(A1, STACK_SIZE);
+    put_i(ADDI, A2, ZERO, READ_WRITE as i64);
+    load_number(A3, NEW_MEMORY);
     put_i(ADDI, A4, ZERO, -1);
     put_i(ADDI, A5, ZERO, 0);
-    put_i(ADDI, A7, ZERO, 222);
+    put_i(ADDI, A7, ZERO, LINUX_MMAP as i64);
     word(ECALL);
-    load_number(A1, 0x3ffffff0);
+    load_number(A1, STACK_SIZE - 16);
     put_r(ADD, SP, A0, A1);
     put_i(ADDI, SP, SP, -32);
     // Result, number of arguments, their addresses
@@ -1387,7 +1394,7 @@ unsafe fn make_start(entry: u32) {
     };
     m.call(entry);
     put_i(LD, A0, SP, 0);
-    put_i(ADDI, A7, ZERO, 94);
+    put_i(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
     word(ECALL);
 }
 
@@ -1424,7 +1431,7 @@ unsafe fn make_program(entry: u32) {
         let c = &*CALLS_LATER.add(i);
         let distance = *MADE_AT.add(c.to as usize) as i64 - c.at as i64;
         let low = (distance << 52) >> 52;
-        *text_word(c.at as usize) |= (distance - low) as u32 & 0xfffff000;
+        *text_word(c.at as usize) |= (distance - low) as u32 & HIGH_20;
         *text_word(c.at as usize + 4) |= (low as u32) << 20;
         i += 1;
     }
