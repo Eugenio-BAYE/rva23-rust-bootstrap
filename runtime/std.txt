@@ -1,0 +1,72 @@
+crate core 2024 LIBRARY/core/src/lib.rs
+crate compiler_builtins 2024 LIBRARY/compiler-builtins/compiler-builtins/src/lib.rs
+option feature=compiler-builtins
+option feature=unmangled-names
+option feature=arch
+option feature=mem
+use core
+crate alloc 2024 LIBRARY/alloc/src/lib.rs
+use core
+use compiler_builtins
+crate rustc_std_workspace_core 2024 LIBRARY/rustc-std-workspace-core/lib.rs
+use core
+crate rustc_std_workspace_alloc 2024 LIBRARY/rustc-std-workspace-alloc/lib.rs
+use core
+use alloc
+crate cfg_if 2018 LIBRARY/vendor/cfg-if-1.0.4/src/lib.rs
+option feature=rustc-dep-of-std
+option feature=core
+use core=rustc_std_workspace_core
+crate libc 2021 LIBRARY/vendor/libc-0.2.189/src/lib.rs
+option feature=rustc-dep-of-std
+option feature=rustc-std-workspace-core
+use rustc_std_workspace_core
+crate unwind 2024 LIBRARY/unwind/src/lib.rs
+use core
+use libc
+use cfg_if
+crate panic_abort 2024 LIBRARY/panic_abort/src/lib.rs
+use core
+use alloc
+use libc
+use cfg_if
+crate hashbrown 2024 LIBRARY/vendor/hashbrown-0.17.1/src/lib.rs
+option feature=rustc-dep-of-std
+option feature=nightly
+option feature=core
+option feature=alloc
+option feature=rustc-internal-api
+use core=rustc_std_workspace_core
+use alloc=rustc_std_workspace_alloc
+crate rustc_demangle 2018 LIBRARY/vendor/rustc-demangle-0.1.28/src/lib.rs
+option feature=rustc-dep-of-std
+option feature=core
+use core=rustc_std_workspace_core
+crate std_detect 2024 LIBRARY/std_detect/src/lib.rs
+use core
+use alloc
+use libc
+crate std 2024 LIBRARY/std/src/lib.rs
+option backtrace_in_libstd
+option feature=backtrace-trace-only
+use core
+use alloc
+use compiler_builtins
+use cfg_if
+use libc
+use unwind
+use panic_abort
+use hashbrown
+use rustc_demangle
+use std_detect
+env STD_ENV_ARCH=riscv64
+crate runtime 2024 REPOSITORY/runtime/lib.rs
+use core
+use compiler_builtins
+crate program 2021 PROGRAM
+use std
+crate start 2021 REPOSITORY/runtime/start.rs
+use core
+use std
+use program
+use runtime

@@ -7,13 +7,14 @@
 # or the types of all the values and patterns.
 # With programs, it compares the results of the programs in tests/programs, run by
 # rust2 and also built for RVA23. With random, it does this with the random programs of
-# generate_rust.rs. With self, rust2 builds itself, and the result must
+# generate_rust.rs. With std, it compares the output of the programs in tests/std. With self, rust2 builds itself, and the result must
 # build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
 #        EDITION=2024 tests/library.sh programs rust2 [program...]
 #        tests/library.sh random rust2 first count
 #        tests/library.sh self rust2
+#        tests/library.sh std rust2 [program...]
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -31,6 +32,8 @@ ulimit -c 0
 export RUSTC_BOOTSTRAP=1 STD_ENV_ARCH=riscv64
 export EDITION=${EDITION:-2021} # of the programs
 target="--target riscv64a23-unknown-linux-gnu"
+# The options of rustc that rust2 does not use to make programs: see docs/rust2.md
+not_ours='^option (debug_assertions|ub_checks|overflow_checks|target_thread_local)$'
 [ $# -gt 0 ] || set -- $(cut -d' ' -f1 "$list")
 
 # Description of the program up to a crate, for rust2
@@ -100,7 +103,7 @@ compare_values() { compare_trees "$1" thir-tree; }
 # Description of a program that uses the crates up to this one, without the checks that
 # rustc only makes for debugging
 describe_program() {
-    describe "$1" | grep -vE '^option (debug_assertions|ub_checks|overflow_checks)$'
+    describe "$1" | grep -vE "$not_ours"
     echo "crate program $EDITION $2"
     echo "use core"
     echo "use compiler_builtins"
@@ -163,6 +166,31 @@ if [ "$what" = random ]; then
     { echo '#![no_std]'; echo '#![feature(core_float_math)]'; echo 'extern crate alloc;'; cat programs.rs "$root/tests/entry.rs" "$root/tests/heap.rs"; } > all.rs
     compare_programs
     exit
+fi
+
+# The programs of tests/std, with std and our C library: same output and same exit code
+compare_std() {
+    { sed '/^crate/,$d' "$1.txt"; sed "s#LIBRARY#$library#; s#REPOSITORY#$root#; s#PROGRAM#$root/tests/std/$1.rs#" "$root/runtime/std.txt"; } > "$1.build"
+    # Without unwinding, like rust2
+    rustc -A warnings --edition 2021 -C panic=abort -o "$1.rustc" "$root/tests/std/$1.rs"
+    mkdir -p "$1.a" "$1.b"
+    (cd "$1.a" && ../"$1.rustc" one two; echo "exit $?") > "$1.expected" 2> /dev/null
+    limited qemu-riscv64 "$rust2" build "$1.build" "$1.program" && (cd "$1.b" && timeout 60 $rva23 ../"$1.program" one two; echo "exit $?") > "$1.found" 2> "$1.errors"
+    cmp -s "$1.found" "$1.expected" && echo "same $1" && return
+    echo "WRONG $1: $(diff "$1.found" "$1.expected" | head -5) $(tail -c 300 "$1.errors")"
+    return 1
+}
+
+if [ "$what" = std ]; then
+    [ -f "$root/tests/std/$1.rs" ] || set -- $(cd "$root/tests/std" && ls | sed 's/\.rs$//')
+    result=0
+    jobs=()
+    for name; do
+        rustc $target --print cfg | sed 's/"//g; s/^/option /' | grep -vE "$not_ours" > "$name.txt"
+        compare_std "$name" & jobs+=($!)
+    done
+    for job in "${jobs[@]}"; do wait "$job" || result=1; done
+    exit $result
 fi
 
 if [ "$what" = programs ]; then
