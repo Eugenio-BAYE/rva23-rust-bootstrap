@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2021 Ekaitz Zarraga
+# Copyright (C) 2021 Andrius Štikonas
+# Copyright (C) 2021,2022 Gabriel Wicki
+# Copyright (C) 2026 Eugenio BAYE
+
+# hex0 for RISC-V Linux, RV64I + C. Usage: hex0 input output
+# Only \n ends a comment.
+
+# a1: I/O buffer (the argv[0] string, overwritten)
+# a2: open flags, then byte count 1
+# a4: current character, then its value
+# a5: digit limit, 16 normally, 0 inside a comment
+# s0: toggle, 1 after the first digit of a pair
+# s1: hold, only the low byte matters
+# 0(sp): input fd, 8(sp): output fd
+
+# ELF header (0x600000)
+7F 45 4C 46             # magic
+02 01 01 03 00          # 64-bit, little-endian, version 1, Linux, ABI version 0
+00 00 00 00 00 00 00    # padding
+02 00                   # e_type: executable
+F3 00                   # e_machine: RISC-V
+01 00 00 00             # e_version
+78 00 60 00 00 00 00 00 # e_entry
+40 00 00 00 00 00 00 00 # e_phoff
+00 00 00 00 00 00 00 00 # e_shoff
+01 00 00 00             # e_flags: EF_RISCV_RVC
+40 00                   # e_ehsize
+38 00                   # e_phentsize
+01 00                   # e_phnum
+00 00                   # e_shentsize
+00 00                   # e_shnum
+00 00                   # e_shstrndx
+
+# Program header (0x600040)
+01 00 00 00             # p_type: PT_LOAD
+07 00 00 00             # p_flags: RWX
+00 00 00 00 00 00 00 00 # p_offset
+00 00 60 00 00 00 00 00 # p_vaddr
+00 00 60 00 00 00 00 00 # p_paddr
+DC 00 00 00 00 00 00 00 # p_filesz: 220
+DC 00 00 00 00 00 00 00 # p_memsz: 220
+01 00 00 00 00 00 00 00 # p_align
+
+#:_start ; (0x600078)
+13 06 10 24    # addi a2,x0,577      ; O_WRONLY|O_CREAT|O_TRUNC
+93 06 00 1C    # addi a3,x0,448      ; mode 0700
+93 08 80 03    # addi a7,x0,56       ; sys_openat
+
+# a2=577 : argv[2], output
+# a2=0x24: argv[1], input (O_RDONLY, Linux ignores both bits)
+# a2=2   : argv[0], result unused, saves the input fd and sets a1
+#:open ; (0x600084)
+E2 65          # c.ldsp a1,24(sp)    ; path, one argument lower each pass
+61 11          # c.addi sp,-8        ; move to the next argument
+2A E0          # c.sdsp a0,0(sp)     ; save previous fd (pass 1: garbage)
+13 05 C0 F9    # addi a0,x0,-100     ; AT_FDCWD
+
+# Also used by write: a2=1 shifts to 0 and falls through
+#:syscall ; (0x60008E)
+73 00 00 00    # ecall               ; openat or write
+11 82          # c.srli a2,4         ; next open flags
+65 FA          # c.bnez a2,open      ; to 0x600084
+
+01 44          # c.li s0,0           ; no digit yet
+05 46          # c.li a2,1           ; byte count for read and write
+
+#:newline ; (0x60009A)
+41 47          # c.li a4,16          ; normal state, digits are below 16
+#:comment ; (0x60009C)
+BA 87          # c.mv a5,a4          ; from '#' or ';' a4=0, nothing is below 0
+
+#:loop ; (0x60009E)
+93 08 10 02    # addi a7,x0,33       ; 33+30 = 63
+02 65          # c.ldsp a0,0(sp)     ; input fd
+#:read ; (0x6000A4)
+F9 08          # c.addi a7,30        ; 63 = sys_read, then 93 = sys_exit
+73 00 00 00    # ecall               ; read or exit
+6D DD          # c.beqz a0,read      ; to 0x6000A4, end of file: exit(0)
+03 87 05 00    # lb a4,0(a1)         ; signed, so bytes >= 0x80 are negative
+
+59 17          # c.addi a4,-10       ; a4 = c - 10
+65 D7          # c.beqz a4,newline   ; to 0x60009A, c is \n
+1D 17          # c.addi a4,-25       ; a4 = c - 35
+7D D3          # c.beqz a4,comment   ; to 0x60009C, c is '#'
+21 17          # c.addi a4,-24       ; a4 = c - 59
+6D D3          # c.beqz a4,comment   ; to 0x60009C, c is ';'
+
+05 07          # c.addi a4,1         ; a4 = c - 58, '0'-'9' are -10 to -1
+63 44 07 00    # blt a4,x0,value     ; to 0x6000C6, not a letter
+65 17          # c.addi a4,-7        ; a4 = c - 65
+7D 8B          # c.andi a4,31        ; 'A'-'F' and 'a'-'f' are 0 to 5
+#:value ; (0x6000C6)
+29 07          # c.addi a4,10        ; hex digits are now 0 to 15
+E3 7B F7 FC    # bgeu a4,a5,loop     ; to 0x60009E, not hex or in a comment
+
+92 04          # c.slli s1,4         ; make room for the new digit
+BA 94          # c.add s1,a4         ; add it
+31 8C          # c.xor s0,a2         ; flip the toggle (a2=1)
+71 F4          # c.bnez s0,loop      ; to 0x60009E, need a second digit
+
+84 E1          # c.sd s1,0(a1)       ; only the low byte is written, can be misaligned
+22 65          # c.ldsp a0,8(sp)     ; output fd
+85 08          # c.addi a7,1         ; 63+1 = 64 = sys_write
+55 BF          # c.j syscall         ; to 0x60008E
