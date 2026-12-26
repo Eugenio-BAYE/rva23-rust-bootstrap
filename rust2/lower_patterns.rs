@@ -7,6 +7,11 @@
 // pattern. If the value does not match, the code jumps to the label "other". In a let, "other"
 // is 0 because the value always matches.
 
+// If the program must know which side of A | B matched, to drop the parts that did not move
+unsafe fn has_side_to_drop(place: &Slot) -> bool {
+    return place.path != 0 && needs_drop(place.kind);
+}
+
 impl Builder {
     // Go to next if the value is not for this arm. In A | B if c, the condition is tested
     // again with B if it is false with A
@@ -22,19 +27,7 @@ impl Builder {
             }
             return;
         }
-        self.make_variables(tree(pattern).first, false);
-        let found = self.new_label();
-        let mut current = tree(pattern).first;
-        while current != 0 {
-            let other = self.new_label();
-            self.pattern_code(current, slot, other);
-            self.condition(guard, other);
-            self.jump(found);
-            self.label(other);
-            current = tree(current).next;
-        }
-        self.jump(next);
-        self.label(found);
+        self.or_pattern_code(pattern, next, slot, guard);
     }
 
     unsafe fn match_code(&mut self, v: u32, to: u32) {
@@ -147,9 +140,9 @@ impl Builder {
             Node::PatternName => self.name_pattern_code(pattern, other, &place),
             Node::PatternParen => self.pattern_code(node.first, &place, other),
             Node::PatternAny | Node::PatternRest | Node::PatternNever => {}
-            Node::PatternOr if self.is_binding => self.bind_all(node.first, &place),
+            Node::PatternOr if self.is_binding => self.bind_sides(pattern, &place),
             Node::PatternPath | Node::PatternValue | Node::PatternRange if self.is_binding => {}
-            Node::PatternOr => self.or_pattern_code(pattern, other, &place),
+            Node::PatternOr => self.or_pattern_code(pattern, other, &place, 0),
             Node::PatternReference | Node::PatternBox => {
                 let inside = self.behind(&place, false);
                 self.pattern_code(node.first, &inside, other);
@@ -178,7 +171,7 @@ impl Builder {
             if borrow != 0 {
                 return;
             }
-            self.move_out(place);
+            self.move_matched(place);
             if variable == pattern {
                 let own = new_place(false, *self.variables.add(pattern as usize) - 1, place.kind);
                 self.own(pattern, &own, false);
@@ -202,23 +195,79 @@ impl Builder {
         }
     }
 
-    unsafe fn or_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    // Try each side of A | B. If there is a guard, it is a part of the test of each side
+    unsafe fn or_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot, guard: u32) {
         let node = tree(pattern);
         self.make_variables(node.first, false);
+        let has_guard = guard != 0;
+        let mut side = 0;
+        if has_side_to_drop(place) {
+            side = self.space(1, 1);
+            self.set_variable_place(pattern, side);
+        }
         let done = self.new_label();
+        let mut number: u64 = 0;
         let mut current = node.first;
         while current != 0 {
-            if tree(current).next == 0 {
-                self.pattern_code(current, place, other);
-            } else {
-                let next = self.new_label();
-                self.pattern_code(current, place, next);
+            let is_last = tree(current).next == 0;
+            let next = if is_last { other } else { self.new_label() };
+            self.pattern_code(current, place, next);
+            if has_guard {
+                self.condition(guard, next);
+            }
+            if has_side_to_drop(place) {
+                self.number(side, number, 1);
+            }
+            if !is_last {
                 self.jump(done);
                 self.label(next);
             }
+            number += 1;
             current = tree(current).next;
         }
         self.label(done);
+    }
+
+    // Only the side of A | B that matched moves its parts
+    unsafe fn bind_sides(&mut self, pattern: u32, place: &Slot) {
+        let first = tree(pattern).first;
+        if !has_side_to_drop(place) {
+            self.bind_all(first, place);
+            return;
+        }
+        let outside = self.matched;
+        let side = *self.variables.add(pattern as usize) - 1;
+        let mut number: u64 = 0;
+        let mut current = first;
+        while current != 0 {
+            let this_side = self.space(1, 1);
+            let is_matched = self.space(1, 1);
+            let end = self.new_label();
+            self.number(is_matched, 0, 1);
+            if outside != NO_PLACE {
+                self.jump_if_zero(outside, end);
+            }
+            self.number(this_side, number, 1);
+            self.emit(Op::Equal, 1, 0, is_matched, side, this_side);
+            self.label(end);
+            self.matched = is_matched;
+            self.pattern_code(current, place, 0);
+            number += 1;
+            current = tree(current).next;
+        }
+        self.matched = outside;
+    }
+
+    // Move a part to a variable, if its side of A | B matched
+    unsafe fn move_matched(&mut self, place: &Slot) {
+        if self.matched == NO_PLACE {
+            self.move_out(place);
+            return;
+        }
+        let end = self.new_label();
+        self.jump_if_zero(self.matched, end);
+        self.move_out(place);
+        self.label(end);
     }
 
     unsafe fn variant_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
@@ -448,7 +497,7 @@ impl Builder {
         let mut index = first;
         while index < end {
             let one = self.array_part(place, index);
-            self.move_out(&one);
+            self.move_matched(&one);
             index += 1;
         }
         let kind = self.concrete_type(*VARIABLE_TYPES.add(pattern as usize));

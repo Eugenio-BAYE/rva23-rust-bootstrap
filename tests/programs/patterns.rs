@@ -22,16 +22,34 @@ fn larger(pair: (Option<u64>, Option<u64>), limit: u64) -> u64 {
 fn count(c: char) -> u64 {
     let mut tests = 0;
     let found = match c {
-        'a' | 'b' if {
-            tests += 1;
-            c == 'b'
-        } =>
+        'a' | 'b'
+            if {
+                tests += 1;
+                c == 'b'
+            } =>
         {
             10
         }
         _ => 20,
     };
     found + tests
+}
+fn one_side() -> u64 {
+    match (Some(Loud(1)), Some(Loud(2))) {
+        (Some(a), _) | (_, Some(a)) if a.0 > 1 => a.0,
+        _ => 5,
+    }
+}
+fn nested(second: bool) -> u64 {
+    let pair = if second {
+        (Loud(3), Err(Loud(1)))
+    } else {
+        (Loud(3), Ok(Loud(2)))
+    };
+    match pair {
+        (Loud(4), _) => 1,
+        (_, Ok::<Loud, Loud>(a) | Err(a)) => a.0,
+    }
 }
 pub fn test() -> u64 {
     let mut s = larger((Some(3), Some(5)), 4);
@@ -50,5 +68,7 @@ pub fn test() -> u64 {
     if let [_, middle @ .., Loud(3)] = &three() {
         s = s * 31 + middle.len() as u64;
     }
+    s = s * 31 + one_side();
+    s = s * 31 + nested(false) + nested(true) * 3;
     s * 31 + unsafe { DROPS }
 }

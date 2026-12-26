@@ -93,6 +93,8 @@ struct Builder {
     flags_count: u32,
     has_new_flag: bool,
     is_binding: bool,
+    // Slot that is 1 if the side of A | B that is bound now matched, NO_PLACE outside of one
+    matched: u32,
     is_constant: bool,
     condition_mark: usize,
     // The value that is made, for the place of a panic
@@ -1178,6 +1180,7 @@ unsafe fn make_code(number: u32) {
         flags_count: 0,
         has_new_flag: false,
         is_binding: false,
+        matched: NO_PLACE,
         is_constant: i.kind == VALUE,
         arguments_end: 0,
         condition_mark: 0,
