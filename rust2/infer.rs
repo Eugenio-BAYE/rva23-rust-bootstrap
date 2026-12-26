@@ -631,7 +631,7 @@ unsafe fn deref(t: u32) -> u32 {
     let known_type = solid(t);
     let type_info = type_(known_type);
     if type_info.is == Is::Reference {
-        return known(part(known_type, INSIDE_TYPE));
+        return solid(part(known_type, INSIDE_TYPE));
     }
     let has_no_deref = type_info.is == Is::Variable
         || type_info.is == Is::Primitive

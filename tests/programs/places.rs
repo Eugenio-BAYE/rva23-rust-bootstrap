@@ -48,10 +48,20 @@ fn call(f: impl Fn() -> u64) -> u64 {
     f()
 }
 
+struct Cell32 {
+    inside: u32,
+}
+// The type of cell is only known after a search: SliceIndex decides it
+fn field_of_item(cells: &[Cell32], number: usize) -> u64 {
+    let cell = unsafe { cells.get_unchecked(number) };
+    cell.inside as u64
+}
 pub fn test() -> u64 {
+    let of_item = field_of_item(&[Cell32 { inside: 7 }, Cell32 { inside: 9 }], 1);
     let pointer: fn() -> u64 = here;
     let object: &dyn Place = &S(0);
     let all = [
+        of_item,
         here(),
         through(5),
         through(through(1)),
