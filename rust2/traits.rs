@@ -258,15 +258,19 @@ unsafe fn add_conditions(item: u32) {
         p = tree(p).next;
     }
     if tree(item).kind == Node::Function {
-        add_impl_bounds(child(item, 2), item);
+        add_impl_bounds(child(item, FUNCTION_PARAMETERS), item);
     }
     let mut w = tree(item).first;
     while w != 0 {
         if tree(w).kind == Node::Where {
             p = tree(w).first;
             while p != 0 {
-                if is_type(tree(child(p, 1)).kind) {
-                    add_bounds(type_from(child(p, 1), item), child(p, 2), item);
+                if is_type(tree(child(p, PREDICATE_TYPE)).kind) {
+                    add_bounds(
+                        type_from(child(p, PREDICATE_TYPE), item),
+                        child(p, PREDICATE_BOUNDS),
+                        item,
+                    );
                 }
                 p = tree(p).next;
             }
@@ -304,7 +308,7 @@ unsafe fn can_lack_size(b: u32) -> bool {
     if tree(b).kind != Node::TraitBound {
         return false;
     }
-    let name = tree(tree(child(b, 1)).last).value;
+    let name = tree(tree(child(b, BOUND_PATH)).last).value;
     return tree(b).flags & FLAG_MAYBE != 0 || name == K_POINTEESIZED || name == K_METASIZED;
 }
 
@@ -362,7 +366,7 @@ unsafe fn add_equal(path: u32, of: u32, item: u32) {
         if output != 0 {
             add_condition(
                 name_of_use(of, output),
-                result_from(child(arguments, 1), item),
+                result_from(child(arguments, PARENTHESES_RESULT), item),
             );
         }
         return;
@@ -376,7 +380,7 @@ unsafe fn add_equal(path: u32, of: u32, item: u32) {
                 push_parts(climb(of, name));
                 push_arguments(definition(name).tree, a, start, false, item);
                 let left = new_type(Is::Projection, name, 0, start);
-                let right = child(a, 1);
+                let right = child(a, CONSTRAINT_VALUE);
                 if tree(right).kind == Node::Bounds {
                     add_bounds(left, right, item);
                 } else {
@@ -398,11 +402,19 @@ unsafe fn name_of_use(of: u32, name: u32) -> u32 {
 // Conditions of the traits, with Self: the traits that they need
 unsafe fn add_trait_conditions(d: u32) {
     let t = definition(d).tree;
-    add_bounds(simple_type(Is::Parameter, 0, K_SELF_TYPE), child(t, 2), t);
-    let mut p = tree(child(t, 3)).first;
+    add_bounds(
+        simple_type(Is::Parameter, 0, K_SELF_TYPE),
+        child(t, TRAIT_BOUNDS),
+        t,
+    );
+    let mut p = tree(child(t, TRAIT_WHERE)).first;
     while p != 0 {
-        if is_self_path(child(p, 1)) {
-            add_bounds(simple_type(Is::Parameter, 0, K_SELF_TYPE), child(p, 2), t);
+        if is_self_path(child(p, PREDICATE_TYPE)) {
+            add_bounds(
+                simple_type(Is::Parameter, 0, K_SELF_TYPE),
+                child(p, PREDICATE_BOUNDS),
+                t,
+            );
         }
         p = tree(p).next;
     }
@@ -964,7 +976,7 @@ unsafe fn solve_own(of: u32, t: u32) -> u32 {
     let first = CONDITIONS_COUNT;
     if type_info.is == Is::Projection {
         let item = definition(type_info.a).tree;
-        add_bounds(own_projection(type_info.a), child(item, 2), item);
+        add_bounds(own_projection(type_info.a), child(item, ALIAS_BOUNDS), item);
     } else if type_info.is == Is::Opaque {
         let item = opaque_item(type_info.a);
         let start = STACK_COUNT;
@@ -1192,18 +1204,21 @@ unsafe fn function_signature(t: u32) -> u32 {
             let mut field = tree(variant_fields(definition(type_info.a).tree)).first;
             while field != 0 {
                 push(replace(
-                    type_from(child(field, 1), constructor_item(type_info.a)),
+                    type_from(child(field, FIELD_TYPE), constructor_item(type_info.a)),
                     t,
                 ));
                 field = tree(field).next;
             }
         } else {
-            let mut parameter = tree(child(type_info.a, 2)).first;
+            let mut parameter = tree(child(type_info.a, FUNCTION_PARAMETERS)).first;
             while parameter != 0 {
                 push(replace(parameter_type(parameter, type_info.a), t));
                 parameter = tree(parameter).next;
             }
-            result = replace(result_from(child(type_info.a, 3), type_info.a), t);
+            result = replace(
+                result_from(child(type_info.a, FUNCTION_RESULT), type_info.a),
+                t,
+            );
         }
         let parameters = new_type(Is::Tuple, 0, 0, start);
         push(parameters);
@@ -1329,7 +1344,7 @@ unsafe fn projection_value(t: u32) -> u32 {
             push_parts(arguments);
             push_after(projection, type_(of).count);
             let all = new_type(Is::Tuple, 0, 0, start);
-            return known_all(replace(type_from(child(alias, 3), alias), all));
+            return known_all(replace(type_from(child(alias, ALIAS_TYPE), alias), all));
         }
         // A special impl can leave the name to the impl that it completes
         let other = impl_with_name(of, definition(name).name);
@@ -1340,10 +1355,10 @@ unsafe fn projection_value(t: u32) -> u32 {
             push_parts(FOUND_ARGUMENTS);
             push_after(projection, type_(of).count);
             let all = new_type(Is::Tuple, 0, 0, start);
-            return known_all(replace(type_from(child(written, 3), written), all));
+            return known_all(replace(type_from(child(written, ALIAS_TYPE), written), all));
         }
         // type Name = default type, in the trait
-        let written = child(definition(name).tree, 3);
+        let written = child(definition(name).tree, ALIAS_TYPE);
         if tree(written).kind != Node::Nothing {
             return replace(type_from(written, definition(name).tree), projection);
         }
@@ -1439,7 +1454,7 @@ unsafe fn special_value(number: u32, of: u32) -> u32 {
         let first = CONDITIONS_COUNT;
         if type_info.is == Is::Projection {
             let item = definition(type_info.a).tree;
-            add_bounds(own_projection(type_info.a), child(item, 2), item);
+            add_bounds(own_projection(type_info.a), child(item, ALIAS_BOUNDS), item);
         } else {
             let start = STACK_COUNT;
             push_own_parameters(opaque_item(type_info.a));
@@ -1502,10 +1517,10 @@ unsafe fn metadata(t: u32) -> u32 {
         return if is_sized(t) { UNIT } else { 0 };
     }
     if is_named(x, Def::Struct) {
-        let last = tree(child(definition(x.a).tree, 3)).last;
+        let last = tree(child(definition(x.a).tree, STRUCT_FIELDS)).last;
         if last != 0 {
             return metadata(normal(replace(
-                type_from(child(last, 1), definition(x.a).tree),
+                type_from(child(last, FIELD_TYPE), definition(x.a).tree),
                 t,
             )));
         }

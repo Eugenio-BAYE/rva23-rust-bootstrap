@@ -306,7 +306,7 @@ impl Builder {
         if is_done {
             return;
         }
-        if tree(child(function, 5)).kind == Node::Block {
+        if tree(child(function, FUNCTION_BODY)).kind == Node::Block {
             // The arguments are still there
             ARGUMENTS_COUNT = start + count * 2;
             self.call_instance(instance(PLAIN, function, arguments), start, to, result);

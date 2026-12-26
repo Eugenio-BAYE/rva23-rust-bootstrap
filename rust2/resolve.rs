@@ -499,8 +499,8 @@ impl Resolver {
             }
             Node::Impl | Node::Trait => {
                 self.self_tree = i;
-                self.generics(child(i, 1));
-                let mut c = child(i, 2);
+                self.generics(child(i, ITEM_GENERICS));
+                let mut c = child(i, AFTER_GENERICS);
                 while c != 0 {
                     self.member(c);
                     c = tree(c).next;
@@ -603,35 +603,35 @@ impl Resolver {
             Node::Block => self.block(t),
             Node::Let => {
                 // The value does not see the new variables
-                self.walk(child(t, 1));
-                self.walk(child(t, 2));
-                self.walk(child(t, 3));
+                self.walk(child(t, LET_TYPE));
+                self.walk(child(t, LET_VALUE));
+                self.walk(child(t, LET_ELSE));
                 self.pattern(first, RIBS_COUNT);
             }
             Node::LetCondition => {
-                self.walk(child(t, 1));
+                self.walk(child(t, LET_CONDITION_VALUE));
                 self.pattern(first, RIBS_COUNT);
             }
             Node::If => {
                 self.walk(first);
-                self.walk(child(t, 1));
+                self.walk(child(t, IF_BLOCK));
                 RIBS_COUNT = ribs;
-                self.walk(child(t, 2));
+                self.walk(child(t, IF_ELSE));
             }
             Node::While | Node::Match => {
                 self.walk_children(t);
                 RIBS_COUNT = ribs;
             }
             Node::For => {
-                self.walk(child(t, 1));
+                self.walk(child(t, FOR_VALUE));
                 self.pattern(first, RIBS_COUNT);
-                self.walk(child(t, 2));
+                self.walk(child(t, FOR_BLOCK));
                 RIBS_COUNT = ribs;
             }
             Node::Arm => {
                 self.pattern(first, RIBS_COUNT);
-                self.walk(child(t, 1));
-                self.walk(child(t, 2));
+                self.walk(child(t, ARM_CONDITION));
+                self.walk(child(t, ARM_VALUE));
                 RIBS_COUNT = ribs;
             }
             Node::Closure => {
@@ -645,7 +645,7 @@ impl Resolver {
             }
             Node::TypePattern => {
                 self.walk(first);
-                self.pattern(child(t, 1), RIBS_COUNT);
+                self.pattern(child(t, TYPE_PATTERN), RIBS_COUNT);
                 RIBS_COUNT = ribs;
             }
             Node::FormatArguments => self.format(t),
@@ -658,7 +658,7 @@ impl Resolver {
         let mut p = tree(t).first;
         while p != 0 {
             if tree(p).kind == Node::Parameter {
-                self.walk(child(p, 1));
+                self.walk(child(p, PARAMETER_TYPE));
                 self.pattern(tree(p).first, first);
             } else {
                 // SelfParameter, or a type for Fn(A, B)

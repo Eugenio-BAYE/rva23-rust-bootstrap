@@ -134,13 +134,13 @@ unsafe fn extend(v: u32) {
         }
         Node::BlockValue => extend_last(node.first),
         Node::If => {
-            extend_last(child(v, 1));
-            extend(child(v, 2));
+            extend_last(child(v, IF_BLOCK));
+            extend(child(v, IF_ELSE));
         }
         Node::Match => {
             let mut argument = tree(node.first).next;
             while argument != 0 {
-                extend(child(argument, 2));
+                extend(child(argument, ARM_VALUE));
                 argument = tree(argument).next;
             }
         }

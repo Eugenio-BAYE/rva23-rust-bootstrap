@@ -96,7 +96,7 @@ impl Derive {
     }
 
     unsafe fn is_parameter(&self, name: u32) -> bool {
-        let mut p = tree(child(self.item, 1)).first;
+        let mut p = tree(child(self.item, ITEM_GENERICS)).first;
         while p != 0 {
             let is_found = tree(p).kind == Node::TypeParameter && tree(p).value == name;
             if is_found {
@@ -109,7 +109,7 @@ impl Derive {
 
     // impl<T: Clone> Clone for S<T> where ... {
     unsafe fn emit_start(&self, path: &[u8], with_bounds: bool) {
-        let generics = child(self.item, 1);
+        let generics = child(self.item, ITEM_GENERICS);
         emit(b"#[automatically_derived] impl <");
         let mut parameter = tree(generics).first;
         while parameter != 0 {
@@ -144,7 +144,7 @@ impl Derive {
         emit(path);
         emit(b"for");
         self.emit_type();
-        let condition = child(self.item, 2);
+        let condition = child(self.item, TYPE_WHERE);
         emit(b"where");
         if tree(condition).kind != Node::Nothing {
             let mut current = tree(condition).first;
@@ -156,13 +156,13 @@ impl Derive {
         }
         if with_bounds {
             if tree(self.item).kind == Node::Enum {
-                let mut v = child(self.item, 3);
+                let mut v = child(self.item, FIRST_VARIANT);
                 while v != 0 {
-                    self.emit_field_bounds(child(v, 1));
+                    self.emit_field_bounds(child(v, VARIANT_FIELDS));
                     v = tree(v).next;
                 }
             } else {
-                self.emit_field_bounds(child(self.item, 3));
+                self.emit_field_bounds(child(self.item, STRUCT_FIELDS));
             }
         }
         emit(b"{");
@@ -172,7 +172,7 @@ impl Derive {
     unsafe fn emit_type(&self) {
         copy_name(self.item);
         emit(b"<");
-        let mut p = tree(child(self.item, 1)).first;
+        let mut p = tree(child(self.item, ITEM_GENERICS)).first;
         while p != 0 {
             if tree(p).kind == Node::LifetimeParameter {
                 add_token_copy(tree(p).token as usize);
@@ -224,7 +224,7 @@ impl Derive {
 
     unsafe fn first_variant(&self) -> u32 {
         return if tree(self.item).kind == Node::Enum {
-            child(self.item, 3)
+            child(self.item, FIRST_VARIANT)
         } else {
             self.item
         };
@@ -508,7 +508,14 @@ unsafe fn copy_name(t: u32) {
 }
 
 unsafe fn variant_fields(v: u32) -> u32 {
-    return child(v, if tree(v).kind == Node::Variant { 1 } else { 3 });
+    return child(
+        v,
+        if tree(v).kind == Node::Variant {
+            VARIANT_FIELDS
+        } else {
+            STRUCT_FIELDS
+        },
+    );
 }
 
 unsafe fn emit_field_name(v: u32, f: u32, n: u32) {

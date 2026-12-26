@@ -227,7 +227,7 @@ unsafe fn put_shape(t: u32, depth: u32) {
         // The ones that rustc also keeps
         let name = tree(
             tree(if node.kind == Node::MacroItem {
-                child(t, 1)
+                child(t, MACRO_ITEM_PATH)
             } else {
                 node.first
             })
@@ -575,7 +575,7 @@ unsafe fn put_signatures() {
         let f = *FUNCTIONS.add(i as usize);
         if f > LAST_CRATE_TREE {
             enter_item(f);
-            let mut p = tree(child(f, 2)).first;
+            let mut p = tree(child(f, FUNCTION_PARAMETERS)).first;
             while p != 0 {
                 let is_self = tree(p).kind == Node::SelfParameter;
                 put_typed(
@@ -584,7 +584,10 @@ unsafe fn put_signatures() {
                 );
                 p = tree(p).next;
             }
-            put_typed(child(f, 5), normal(result_from(child(f, 3), f)));
+            put_typed(
+                child(f, FUNCTION_BODY),
+                normal(result_from(child(f, FUNCTION_RESULT), f)),
+            );
         }
         i += 1;
     }
@@ -599,7 +602,7 @@ unsafe fn put_value_types(t: u32) {
     // The function that a method call uses is at its name
     let is_method_found = tree(t).kind == Node::MethodCall && *CALLS.add(t as usize) != 0;
     if is_method_found {
-        let step = child(t, 1);
+        let step = child(t, METHOD_SEGMENT);
         let name = token(tree(step).token as usize);
         if name.file != 0 {
             put_file_place(tree(step).token, name.start);
@@ -653,8 +656,8 @@ unsafe fn put_values() {
         let f = *FUNCTIONS.add(i as usize);
         if f > LAST_CRATE_TREE {
             infer_item(f);
-            put_value_types(child(f, 2));
-            put_value_types(child(f, 5));
+            put_value_types(child(f, FUNCTION_PARAMETERS));
+            put_value_types(child(f, FUNCTION_BODY));
         }
         i += 1;
     }
@@ -679,7 +682,7 @@ unsafe fn put_sizes() {
         let x = &*BINDINGS.add(b as usize);
         let d = definition(x.definition);
         if d.kind == Def::TypeAlias {
-            let l = layout(concrete(type_from(child(d.tree, 3), d.tree), UNIT));
+            let l = layout(concrete(type_from(child(d.tree, ALIAS_TYPE), d.tree), UNIT));
             put(name_text(d.name));
             put(b" ");
             put_number(l.size);

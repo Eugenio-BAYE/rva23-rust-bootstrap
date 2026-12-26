@@ -572,11 +572,11 @@ unsafe fn last_part(t: u32) -> u32 {
     if !is_named(type_(k), Def::Struct) {
         return k;
     }
-    let f = tree(child(type_tree(k), 3)).last;
+    let f = tree(child(type_tree(k), STRUCT_FIELDS)).last;
     return if f == 0 {
         k
     } else {
-        last_part(replace(type_from(child(f, 1), type_tree(k)), k))
+        last_part(replace(type_from(child(f, FIELD_TYPE), type_tree(k)), k))
     };
 }
 
@@ -850,7 +850,7 @@ impl Body {
             Node::AnyPlace => return new_variable(ANY),
             Node::AssignOperator => {
                 let left = self.value(node.first, 0);
-                self.operator(v, left, child(v, 1), C_ADD_ASSIGN);
+                self.operator(v, left, child(v, RIGHT_VALUE), C_ADD_ASSIGN);
                 return UNIT;
             }
             Node::Unary => return self.unary(v, want),
@@ -879,7 +879,7 @@ impl Body {
             Node::TryBlock => return self.try_block_type(v, want),
             Node::If => return self.if_value(v, want),
             Node::LetCondition => {
-                let t = self.value(child(v, 1), 0);
+                let t = self.value(child(v, LET_CONDITION_VALUE), 0);
                 self.pattern(node.first, t, BY_VALUE);
                 return primitive(K_BOOL);
             }
@@ -905,11 +905,11 @@ impl Body {
     unsafe fn assign_type(&mut self, v: u32) -> u32 {
         let x = tree(v);
         if tree(x.first).kind == Node::AnyPlace {
-            self.value(child(v, 1), 0);
+            self.value(child(v, RIGHT_VALUE), 0);
             return UNIT;
         }
         let t = self.value(x.first, 0);
-        self.value_as(child(v, 1), t);
+        self.value_as(child(v, RIGHT_VALUE), t);
         return UNIT;
     }
 
@@ -943,7 +943,7 @@ impl Body {
 
     unsafe fn cast_type(&mut self, v: u32) -> u32 {
         let x = tree(v);
-        let t = self.type_in(child(v, 1));
+        let t = self.type_in(child(v, CAST_TYPE));
         let k = known(t);
         let from = self.value(x.first, if is_soft(x.first) { t } else { 0 });
         *CASTS.add(CASTS_COUNT) = Wait {
@@ -1028,7 +1028,7 @@ impl Body {
             t = one;
         }
         push(t);
-        push(fresh(constant_from(child(v, 1), self.item)));
+        push(fresh(constant_from(child(v, REPEAT_COUNT), self.item)));
         return new_type(Is::Array, 0, 0, start);
     }
 
@@ -1067,7 +1067,7 @@ impl Body {
         self.value_as(x.first, primitive(K_BOOL));
         self.open_loop(v, 0);
         let was_lost = IS_LOST;
-        self.block_as(child(v, 1), UNIT);
+        self.block_as(child(v, WHILE_BLOCK), UNIT);
         IS_LOST = was_lost;
         self.close_loop();
         return UNIT;
@@ -1075,13 +1075,13 @@ impl Body {
 
     unsafe fn for_type(&mut self, v: u32) -> u32 {
         let x = tree(v);
-        let t = self.value(child(v, 1), 0);
+        let t = self.value(child(v, FOR_VALUE), 0);
         let iterator = name_type(C_INTO_ITERATOR, b"IntoIter", t, 0);
         let item = name_type(C_ITERATOR, b"Item", iterator, 0);
         self.pattern(x.first, item, BY_VALUE);
         self.open_loop(v, 0);
         let was_lost = IS_LOST;
-        self.block_as(child(v, 2), UNIT);
+        self.block_as(child(v, FOR_BLOCK), UNIT);
         IS_LOST = was_lost;
         self.close_loop();
         return UNIT;
@@ -1172,7 +1172,7 @@ impl Body {
     unsafe fn builtin_type(&mut self, v: u32) -> u32 {
         let x = tree(v);
         if x.value == K_TYPE_ASCRIBE {
-            let t = self.type_in(child(v, 1));
+            let t = self.type_in(child(v, ASCRIBED_TYPE));
             self.value_as(x.first, t);
             return t;
         }
@@ -1342,9 +1342,9 @@ impl Body {
     }
 
     unsafe fn let_statement(&mut self, s: u32) {
-        let written = child(s, 1);
-        let v = child(s, 2);
-        let other = child(s, 3);
+        let written = child(s, LET_TYPE);
+        let v = child(s, LET_VALUE);
+        let other = child(s, LET_ELSE);
         let mut t: u32 = 0;
         if tree(written).kind != Node::Nothing {
             t = self.type_in(written);
@@ -1369,7 +1369,7 @@ impl Body {
     }
 
     unsafe fn if_value(&mut self, v: u32, want: u32) -> u32 {
-        let other = child(v, 2);
+        let other = child(v, IF_ELSE);
         self.value_as(tree(v).first, primitive(K_BOOL));
         let before = IS_LOST;
         let mut b = Branches {
@@ -1378,13 +1378,13 @@ impl Body {
         };
         IS_LOST = false;
         if tree(other).kind == Node::Nothing {
-            let t = self.block(child(v, 1), UNIT);
-            self.become_type(child(v, 1), t, UNIT);
+            let t = self.block(child(v, IF_BLOCK), UNIT);
+            self.become_type(child(v, IF_BLOCK), t, UNIT);
             IS_LOST = before;
             return UNIT;
         }
-        let one = self.block(child(v, 1), want);
-        b.add(child(v, 1), one);
+        let one = self.block(child(v, IF_BLOCK), want);
+        b.add(child(v, IF_BLOCK), one);
         let first = IS_LOST;
         IS_LOST = false;
         let two = self.value(other, want);
@@ -1418,11 +1418,11 @@ impl Body {
         }
         arm = tree(first).next;
         while arm != 0 {
-            let condition = child(arm, 1);
+            let condition = child(arm, ARM_CONDITION);
             if tree(condition).kind != Node::Nothing {
                 self.value_as(condition, primitive(K_BOOL));
             }
-            let body = child(arm, 2);
+            let body = child(arm, ARM_VALUE);
             if tree(body).kind != Node::Nothing {
                 IS_LOST = false;
                 let one = self.value(body, if want == 0 { b.result } else { want });
@@ -1484,12 +1484,12 @@ impl Body {
         if is_and_or_or {
             self.value_as(tree(v).first, boolean);
             let was_lost = IS_LOST;
-            self.value_as(child(v, 1), boolean);
+            self.value_as(child(v, RIGHT_VALUE), boolean);
             IS_LOST = was_lost;
             return boolean;
         }
         let left = self.value(tree(v).first, 0);
-        return self.operator(v, left, child(v, 1), C_ADD);
+        return self.operator(v, left, child(v, RIGHT_VALUE), C_ADD);
     }
 
     // first is C_ADD or C_ADD_ASSIGN
@@ -1587,7 +1587,7 @@ impl Body {
 
     unsafe fn range(&mut self, v: u32, want: u32) -> u32 {
         let first = tree(v).first;
-        let last = child(v, 1);
+        let last = child(v, RANGE_LAST);
         let has_first = tree(first).kind != Node::Nothing;
         let has_last = tree(last).kind != Node::Nothing;
         let is_inclusive = tree(v).value != TWO_DOTS;
@@ -1639,7 +1639,7 @@ impl Body {
 
     unsafe fn index(&mut self, v: u32) -> u32 {
         let base = self.value(tree(v).first, 0);
-        let i = solid(self.value(child(v, 1), 0));
+        let i = solid(self.value(child(v, INDEX_NUMBER), 0));
         let mut t = solid(base);
         let mut steps: u32 = 0;
         while t != 0 && steps < 12 {
@@ -1813,7 +1813,7 @@ impl Body {
                 } else {
                     self.value_as(
                         tree(f).first,
-                        settle(replace(type_from(child(one, 1), type_tree(t)), t)),
+                        settle(replace(type_from(child(one, FIELD_TYPE), type_tree(t)), t)),
                     );
                 }
             } else if tree(f).kind != Node::Nothing {
@@ -1829,9 +1829,9 @@ impl Body {
     unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
         HAS_CLOSURE = true;
         *VALUE_ITEMS.add(v as usize) = self.item;
-        let parameters = child(v, 1);
-        let written = child(v, 2);
-        let body = child(v, 3);
+        let parameters = child(v, CLOSURE_PARAMETERS);
+        let written = child(v, CLOSURE_RESULT);
+        let body = child(v, CLOSURE_BODY);
         let signature = if want == 0 {
             0
         } else {
@@ -1842,8 +1842,8 @@ impl Body {
         let mut index: u32 = 0;
         while parameter != 0 {
             let mut t: u32 = 0;
-            if tree(child(parameter, 1)).kind != Node::Nothing {
-                t = self.type_in(child(parameter, 1));
+            if tree(child(parameter, PARAMETER_TYPE)).kind != Node::Nothing {
+                t = self.type_in(child(parameter, PARAMETER_TYPE));
             }
             let has_hope = signature != 0
                 && type_(known(part(signature, 0))).is == Is::Tuple
@@ -2174,9 +2174,11 @@ impl Body {
             }
             Def::Constant => {
                 PATH_USE = simple_type(Is::FunctionItem, meaning.tree, 0);
-                return settle(type_from(child(meaning.tree, 2), meaning.tree));
+                return settle(type_from(child(meaning.tree, CONSTANT_TYPE), meaning.tree));
             }
-            Def::Static => return settle(type_from(child(meaning.tree, 1), meaning.tree)),
+            Def::Static => {
+                return settle(type_from(child(meaning.tree, STATIC_TYPE), meaning.tree))
+            }
             Def::Constructor => return self.constructor_path(v),
             Def::TraitFunction | Def::TraitConstant => return self.trait_member_path(v),
             _ => return new_variable(ANY),
@@ -2340,7 +2342,7 @@ impl Body {
         let start = STACK_COUNT;
         push_parts(outside);
         PATH_USE = new_type(Is::FunctionItem, m, 0, start);
-        return settle(replace(type_from(child(m, 2), m), outside));
+        return settle(replace(type_from(child(m, CONSTANT_TYPE), m), outside));
     }
 
     // Type::name
@@ -2374,7 +2376,8 @@ impl Body {
                 let member = &*MEMBERS.add(number as usize);
                 let is_trait = tree(member.owner).kind == Node::Trait;
                 let has_self = tree(member.tree).kind == Node::Function
-                    && tree(tree(child(member.tree, 2)).first).kind == Node::SelfParameter;
+                    && tree(tree(child(member.tree, FUNCTION_PARAMETERS)).first).kind
+                        == Node::SelfParameter;
                 let can_use = !is_method || has_self;
                 let is_stable = ALLOWS_UNSTABLE
                     || is_stable_for(member.tree, crate_(definition(module).owner).root);
@@ -2425,13 +2428,13 @@ impl Body {
         let own = if is_trait {
             simple_type(Is::Parameter, 0, K_SELF_TYPE)
         } else {
-            type_from(child(owner, 3), owner)
+            type_from(child(owner, IMPL_TYPE), owner)
         };
         MEMBER_SELF = settle(replace(own, arguments));
         if !is_method {
             return unify(MEMBER_SELF, t);
         }
-        let p = tree(child(m, 2)).first;
+        let p = tree(child(m, FUNCTION_PARAMETERS)).first;
         // The type of self can have parameters of the function
         let all = parameters_count(m);
         let start = STACK_COUNT;
@@ -2940,7 +2943,10 @@ impl Body {
                 } else {
                     self.pattern(
                         inside,
-                        settle(replace(type_from(child(one, 1), type_tree(own)), own)),
+                        settle(replace(
+                            type_from(child(one, FIELD_TYPE), type_tree(own)),
+                            own,
+                        )),
                         mode,
                     );
                 }
@@ -3155,20 +3161,20 @@ unsafe fn field_type(t: u32, name: u32, place: u32, module: u32) -> u32 {
     if has_no_fields {
         return 0;
     }
-    let f = named_field(child(d.tree, 3), name, place);
+    let f = named_field(child(d.tree, STRUCT_FIELDS), name, place);
     let cannot_be_used =
         f == 0 || module != 0 && !is_visible(visibility_module(f, d.parent), module);
     if cannot_be_used {
         return 0;
     }
-    return replace(type_from(child(f, 1), d.tree), t);
+    return replace(type_from(child(f, FIELD_TYPE), d.tree), t);
 }
 
 // Types of all the values of a function, a constant or a static
 unsafe fn infer_item(f: u32) {
     let constant = constant_value(f);
     let module = if constant == 0 {
-        tree(child(f, 5)).rest
+        tree(child(f, FUNCTION_BODY)).rest
     } else {
         tree(f).other
     };
@@ -3188,23 +3194,34 @@ unsafe fn infer_item(f: u32) {
         };
         b.value_as(
             constant,
-            b.type_in(child(f, if tree(f).kind == Node::Constant { 2 } else { 1 })),
+            b.type_in(child(
+                f,
+                if tree(f).kind == Node::Constant {
+                    CONSTANT_TYPE
+                } else {
+                    STATIC_TYPE
+                },
+            )),
         );
     }
     end_variables(crate_(definition(module).owner).edition);
-    find_captures(if constant == 0 { child(f, 5) } else { constant });
+    find_captures(if constant == 0 {
+        child(f, FUNCTION_BODY)
+    } else {
+        constant
+    });
     DEFINING = 0;
     check_types(f);
 }
 
 unsafe fn infer_function(f: u32, module: u32) {
-    let result = normal(result_from(child(f, 3), f));
+    let result = normal(result_from(child(f, FUNCTION_RESULT), f));
     let mut b = Body {
         item: f,
         module,
         result,
     };
-    let mut p = tree(child(f, 2)).first;
+    let mut p = tree(child(f, FUNCTION_PARAMETERS)).first;
     while p != 0 {
         let t = normal(parameter_type(p, f));
         if tree(p).kind == Node::SelfParameter {
@@ -3214,7 +3231,7 @@ unsafe fn infer_function(f: u32, module: u32) {
         }
         p = tree(p).next;
     }
-    b.block_as(child(f, 5), result);
+    b.block_as(child(f, FUNCTION_BODY), result);
 }
 
 // Module of the names in a value, or 0

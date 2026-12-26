@@ -162,6 +162,65 @@ enum Node {
     BuiltinValue,    // builtin # name( ). The value is the name, other the token that opens
 }
 
+// Number of a child in its list, for child(t, n). The first child is tree(t).first
+const ITEM_GENERICS: u32 = 1;
+const AFTER_GENERICS: u32 = 2;
+const FUNCTION_PARAMETERS: u32 = 2;
+const FUNCTION_RESULT: u32 = 3;
+const FUNCTION_WHERE: u32 = 4;
+const FUNCTION_BODY: u32 = 5;
+const CONSTANT_TYPE: u32 = 2;
+const CONSTANT_VALUE: u32 = 3;
+const STATIC_TYPE: u32 = 1;
+const STATIC_VALUE: u32 = 2;
+const ALIAS_BOUNDS: u32 = 2;
+const ALIAS_TYPE: u32 = 3;
+const TYPE_WHERE: u32 = 2;
+const STRUCT_FIELDS: u32 = 3;
+const FIRST_VARIANT: u32 = 3;
+const TRAIT_BOUNDS: u32 = 2;
+const TRAIT_WHERE: u32 = 3;
+const IMPL_TRAIT: u32 = 2;
+const IMPL_TYPE: u32 = 3;
+const MACRO_ITEM_PATH: u32 = 1;
+const FIELD_TYPE: u32 = 1;
+const VARIANT_FIELDS: u32 = 1;
+const VARIANT_NUMBER: u32 = 2;
+const PARAMETER_DEFAULT: u32 = 1;
+const PREDICATE_TYPE: u32 = 1;
+const PREDICATE_BOUNDS: u32 = 2;
+const BOUND_PATH: u32 = 1;
+const PARAMETER_TYPE: u32 = 1;
+const PARENTHESES_RESULT: u32 = 1;
+const CONSTRAINT_VALUE: u32 = 1;
+const REFERENCE_TARGET: u32 = 1;
+const ARRAY_LENGTH: u32 = 1;
+const POINTER_PARAMETERS: u32 = 1;
+const POINTER_RESULT: u32 = 2;
+const BINDER_TYPE: u32 = 1;
+const TYPE_PATTERN: u32 = 1;
+const RANGE_LAST: u32 = 1;
+const LET_TYPE: u32 = 1;
+const LET_VALUE: u32 = 2;
+const LET_ELSE: u32 = 3;
+const RIGHT_VALUE: u32 = 1;
+const CAST_TYPE: u32 = 1;
+const METHOD_SEGMENT: u32 = 1;
+const INDEX_NUMBER: u32 = 1;
+const REPEAT_COUNT: u32 = 1;
+const IF_BLOCK: u32 = 1;
+const IF_ELSE: u32 = 2;
+const LET_CONDITION_VALUE: u32 = 1;
+const WHILE_BLOCK: u32 = 1;
+const FOR_VALUE: u32 = 1;
+const FOR_BLOCK: u32 = 2;
+const ARM_CONDITION: u32 = 1;
+const ARM_VALUE: u32 = 2;
+const CLOSURE_PARAMETERS: u32 = 1;
+const CLOSURE_RESULT: u32 = 2;
+const CLOSURE_BODY: u32 = 3;
+const ASCRIBED_TYPE: u32 = 1;
+
 const FLAG_MUT: u32 = 1;
 const FLAG_REF: u32 = 2;
 const FLAG_CONST: u32 = 4;

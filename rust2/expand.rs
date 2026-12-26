@@ -611,15 +611,15 @@ unsafe fn collect_type(item: u32, module: u32, visibility: u32) {
             visibility,
         );
         if is_struct {
-            define_constructor(d, module, child(item, 3), visibility);
+            define_constructor(d, module, child(item, STRUCT_FIELDS), visibility);
         }
     } else {
         let d = define_type(Def::Enum, item, module, visibility);
-        let mut v = child(item, 3);
+        let mut v = child(item, FIRST_VARIANT);
         while v != 0 {
             let x = define(Def::Variant, tree(v).value, d, v);
             bind(d, TYPES, tree(v).value, x, 0, 0, false);
-            define_constructor(x, d, child(v, 1), 0);
+            define_constructor(x, d, child(v, VARIANT_FIELDS), 0);
             v = tree(v).next;
         }
     }
@@ -720,7 +720,7 @@ unsafe fn expand_members(t: u32, module: u32) {
 }
 
 unsafe fn expand_member(item: u32, module: u32) -> bool {
-    let path = child(item, 1);
+    let path = child(item, MACRO_ITEM_PATH);
     let d = find_macro(path, module);
     if d == 0 {
         return false;
@@ -737,7 +737,7 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
 
 // A macro that makes items
 unsafe fn expand_item(item: u32, module: u32) -> bool {
-    let path = child(item, 1);
+    let path = child(item, MACRO_ITEM_PATH);
     let d = find_macro(path, module);
     if d == 0 {
         return false;
@@ -1203,7 +1203,7 @@ unsafe fn load_crate(crate_number: u32) {
         if !expand_later() {
             let item = (*LATER).item;
             SCOPE = (*LATER).scope;
-            macro_or_fail(child(item, 1), (*LATER).module);
+            macro_or_fail(child(item, MACRO_ITEM_PATH), (*LATER).module);
         }
     }
     let mut i: usize = 0;

@@ -77,10 +77,10 @@ unsafe fn is_in_table(f: u32) -> bool {
     if has_own_parameters {
         return false;
     }
-    let mut p = tree(child(f, 4)).first;
+    let mut p = tree(child(f, FUNCTION_WHERE)).first;
     while p != 0 {
-        if is_self_path(child(p, 1)) {
-            let mut b = tree(child(p, 2)).first;
+        if is_self_path(child(p, PREDICATE_TYPE)) {
+            let mut b = tree(child(p, PREDICATE_BOUNDS)).first;
             while b != 0 {
                 let path = bound_path(b);
                 let needs_size = path != 0 && definition(tree(path).other).name == K_SIZED;
@@ -118,7 +118,7 @@ unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
 
 unsafe fn table_function(t: u32) -> u32 {
     let f = type_(t).a;
-    let own = parameter_type(tree(child(f, 2)).first, f);
+    let own = parameter_type(tree(child(f, FUNCTION_PARAMETERS)).first, f);
     // The table has only the address of self
     let is_self = type_(own).is == Is::Parameter && type_(own).a == 0;
     if is_self {

@@ -99,9 +99,12 @@ unsafe fn extra_of(t: u32) -> u32 {
         return TABLE;
     }
     if is_named(x, Def::Struct) {
-        let last = tree(child(type_tree(t), 3)).last;
+        let last = tree(child(type_tree(t), STRUCT_FIELDS)).last;
         if last != 0 {
-            return extra_of(concrete(type_from(child(last, 1), type_tree(t)), t));
+            return extra_of(concrete(
+                type_from(child(last, FIELD_TYPE), type_tree(t)),
+                t,
+            ));
         }
     }
     let has_last_part = x.is == Is::Tuple && x.count > 0;
@@ -171,7 +174,7 @@ unsafe fn repr_of(item: u32) -> Repr {
 unsafe fn push_field_types(fields: u32, t: u32) {
     let mut f = tree(fields).first;
     while f != 0 {
-        push(concrete(type_from(child(f, 1), type_tree(t)), t));
+        push(concrete(type_from(child(f, FIELD_TYPE), type_tree(t)), t));
         f = tree(f).next;
     }
 }
@@ -478,7 +481,7 @@ unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
             let inside = layout(part(t, 0));
             own_layout.size = inside.size;
             own_layout.align = inside.align;
-            set_pattern(own_layout, child(type_info.a, 1), inside.size);
+            set_pattern(own_layout, child(type_info.a, TYPE_PATTERN), inside.size);
         }
         Is::Named => named_layout(own_layout, t),
         Is::Never => own_layout.is_void = true,
@@ -612,7 +615,7 @@ unsafe fn set_pattern(l: &mut Layout, p: u32, size: u64) {
             l,
             size,
             pattern_number(tree(tree(one).next).first),
-            pattern_number(child(one, 1)) - 1 & last,
+            pattern_number(child(one, RANGE_LAST)) - 1 & last,
         );
         return;
     }
@@ -620,7 +623,7 @@ unsafe fn set_pattern(l: &mut Layout, p: u32, size: u64) {
         set_valid(l, 8, 1, last);
         return;
     }
-    let end = child(p, 1);
+    let end = child(p, RANGE_LAST);
     let mut to = last;
     if tree(end).kind != Node::Nothing {
         to = pattern_number(end);
@@ -660,7 +663,7 @@ unsafe fn named_layout(own_layout: &mut Layout, t: u32) {
     if kind == Def::Enum {
         enum_layout(own_layout, t, &repr);
     } else {
-        push_field_types(child(item, 3), t);
+        push_field_types(child(item, STRUCT_FIELDS), t);
         one_shape(own_layout, start);
         if kind == Def::Union {
             let count = STACK_COUNT - start;
@@ -719,16 +722,16 @@ unsafe fn has_unsized_bound(bounds: u32) -> bool {
 
 // S<[T; 3]> can become S<[T]>, so the fields must have the same places
 unsafe fn has_unsized_parameter(item: u32) -> bool {
-    let last = tree(child(item, 3)).last;
+    let last = tree(child(item, STRUCT_FIELDS)).last;
     if last == 0 {
         return false;
     }
-    let is = type_(type_from(child(last, 1), item)).is;
+    let is = type_(type_from(child(last, FIELD_TYPE), item)).is;
     let is_unsized_type = is == Is::Slice || is == Is::Dyn;
     if is_unsized_type {
         return true;
     }
-    let mut parameter = tree(child(item, 1)).first;
+    let mut parameter = tree(child(item, ITEM_GENERICS)).first;
     while parameter != 0 {
         if tree(parameter).kind == Node::TypeParameter {
             if has_unsized_bound(tree(parameter).first) {
@@ -742,7 +745,7 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
         if tree(clause).kind == Node::Where {
             parameter = tree(clause).first;
             while parameter != 0 {
-                if has_unsized_bound(child(parameter, 2)) {
+                if has_unsized_bound(child(parameter, PREDICATE_BOUNDS)) {
                     return true;
                 }
                 parameter = tree(parameter).next;
@@ -834,7 +837,7 @@ unsafe fn variants_summary(t: u32, r: &Repr) -> VariantsSummary {
 
 unsafe fn variant_align(v: u32, t: u32) -> u64 {
     let start = STACK_COUNT;
-    push_field_types(child(v, 1), t);
+    push_field_types(child(v, VARIANT_FIELDS), t);
     let mut align: u64 = 1;
     let mut i = start;
     while i < STACK_COUNT {
@@ -947,7 +950,7 @@ unsafe fn tag_layout(l: &mut Layout, list: u32, t: u32, r: &Repr, s: &VariantsSu
 
 unsafe fn is_void_variant(v: u32, t: u32) -> bool {
     let start = STACK_COUNT;
-    push_field_types(child(v, 1), t);
+    push_field_types(child(v, VARIANT_FIELDS), t);
     let mut answer = false;
     let mut i = start;
     while i < STACK_COUNT {
@@ -966,7 +969,7 @@ unsafe fn is_absent(v: u32, t: u32) -> bool {
         return false;
     }
     let start = STACK_COUNT;
-    push_field_types(child(v, 1), t);
+    push_field_types(child(v, VARIANT_FIELDS), t);
     let mut answer = true;
     let mut i = start;
     while i < STACK_COUNT {
@@ -982,7 +985,7 @@ unsafe fn is_absent(v: u32, t: u32) -> bool {
 // The fields are after the tag, and all of them go forward by some bytes
 unsafe fn place_variant(l: &mut Layout, v: u32, t: u32, used: u64, forward: u64, r: &Repr) {
     let start = STACK_COUNT;
-    push_field_types(child(v, 1), t);
+    push_field_types(child(v, VARIANT_FIELDS), t);
     add_shape(0);
     place_fields(l, start, used, r, false);
     PLACED_ALIGN = higher_of(PLACED_ALIGN, r.align);
@@ -1100,7 +1103,7 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -
 }
 
 unsafe fn discriminant_of(v: u32, item: u32, next: u64) -> u64 {
-    let written = child(v, 2);
+    let written = child(v, VARIANT_NUMBER);
     if tree(written).kind == Node::Nothing {
         return next;
     }

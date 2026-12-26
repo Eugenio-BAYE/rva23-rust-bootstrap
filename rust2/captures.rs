@@ -192,13 +192,13 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
         } else if type_(t).is == Is::Tuple {
             t = part(t, one);
         } else {
-            let mut f = tree(child(type_tree(t), 3)).first;
+            let mut f = tree(child(type_tree(t), STRUCT_FIELDS)).first;
             let mut n = one;
             while n > 0 {
                 f = tree(f).next;
                 n -= 1;
             }
-            t = replace(type_from(child(f, 1), type_tree(t)), t);
+            t = replace(type_from(child(f, FIELD_TYPE), type_tree(t)), t);
         }
         t = known_all(normal(known_all(t)));
         i += 1;
@@ -330,7 +330,7 @@ unsafe fn use_place(v: u32, mode: u32) {
         }
         Node::Index => {
             use_new(x.first, if mode == BY_COPY { BY_REFERENCE } else { mode });
-            use_value(child(v, 1));
+            use_value(child(v, INDEX_NUMBER));
         }
         Node::Unary => {
             if x.value as u8 == b'*' {
@@ -454,7 +454,7 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
     let total = if node.kind == Node::PatternTuple {
         type_(t).count
     } else {
-        children_count(child(type_tree(t), 3))
+        children_count(child(type_tree(t), STRUCT_FIELDS))
     };
     let mut index: u32 = 0;
     let mut current = first;
@@ -598,14 +598,14 @@ unsafe fn use_plain_value(v: u32) {
         }
         Node::Assign | Node::AssignOperator => {
             use_assigned(node.first);
-            use_value(child(v, 1));
+            use_value(child(v, RIGHT_VALUE));
             return;
         }
         Node::Binary => {
             // a == b takes references
             if operator_trait(node.value) >= C_PARTIAL_EQ {
                 use_new(node.first, BY_REFERENCE);
-                use_new(child(v, 1), BY_REFERENCE);
+                use_new(child(v, RIGHT_VALUE), BY_REFERENCE);
                 return;
             }
         }
@@ -614,15 +614,15 @@ unsafe fn use_plain_value(v: u32) {
             return;
         }
         Node::LetCondition => {
-            use_pattern(child(v, 1), node.first);
+            use_pattern(child(v, LET_CONDITION_VALUE), node.first);
             return;
         }
         Node::Let => {
-            let value = child(v, 2);
+            let value = child(v, LET_VALUE);
             if tree(value).kind != Node::Nothing {
                 use_pattern(value, node.first);
             }
-            use_value(child(v, 3));
+            use_value(child(v, LET_ELSE));
             return;
         }
         Node::Call => {
@@ -662,8 +662,8 @@ unsafe fn use_match(v: u32) {
         if is_place(x.first) {
             use_pattern(x.first, tree(arm).first);
         }
-        use_value(child(arm, 1));
-        use_value(child(arm, 2));
+        use_value(child(arm, ARM_CONDITION));
+        use_value(child(arm, ARM_VALUE));
         arm = tree(arm).next;
     }
 }
@@ -692,7 +692,7 @@ unsafe fn use_closure(v: u32) {
     }
     OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = v;
     OPEN_CLOSURES_COUNT += 1;
-    use_value(child(v, 3));
+    use_value(child(v, CLOSURE_BODY));
     OPEN_CLOSURES_COUNT -= 1;
 }
 
