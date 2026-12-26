@@ -271,6 +271,24 @@ unsafe fn replace(t: u32, arguments: u32) -> u32 {
     return new_type(is, old, type_(t).detail, start);
 }
 
+// If a type has the parameter with this number, that replace would change
+unsafe fn uses_parameter(t: u32, number: u32) -> bool {
+    if type_(t).has & HAS_PARAMETER == 0 {
+        return false;
+    }
+    if type_(t).is == Is::Parameter {
+        return type_(t).subject == number;
+    }
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        if uses_parameter(part(t, i), number) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 // Parameters of the items. An item is known by its tree. In its Generics, other is
 // the impl or trait around, value is the place of the first parameter and rest is
 // the count of parameters with the ones around
@@ -1137,6 +1155,14 @@ unsafe fn can_be(tree_type: u32, t: u32) -> bool {
     }
     let path = tree(tree_type).first;
     let is_long = tree(path).kind == Node::QualifiedPath || tree(path).rest > 0;
+    let meaning = tree(path).other;
+    let is_named_type = !is_long
+        && (is_path_to(tree(path), Def::Struct)
+            || is_path_to(tree(path), Def::Enum)
+            || is_path_to(tree(path), Def::Union));
+    if is_named_type {
+        return type_(t).is == Is::Named && type_(t).subject == meaning;
+    }
     if type_(t).is == Is::Parameter {
         return !is_long;
     }

@@ -196,8 +196,11 @@ impl Body {
         if wants_address {
             inside = known(part(wanted, INSIDE_TYPE));
             // &[1, 2] can become a slice
-            let will_change_later = type_(inside).is == Is::Dyn
-                && tree(node.first).kind != Node::Closure
+            let is_block = tree(node.first).kind == Node::If
+                || tree(node.first).kind == Node::Match
+                || tree(node.first).kind == Node::Block;
+            let will_change_later = type_(inside).is == Is::Slice && is_block
+                || type_(inside).is == Is::Dyn && tree(node.first).kind != Node::Closure
                 || type_(inside).is == Is::Named && !has_size(last_part(inside))
                 || is_primitive(inside, K_STR);
             if will_change_later {
@@ -825,13 +828,16 @@ impl Body {
             }
         }
         if is_compare {
-            let can_compare_pointers = type_(left).is == Is::Pointer
-                && type_(right_type).is == Is::Pointer
-                || type_(left).is == Is::Variable;
-            if can_compare_pointers {
-                if unify(left, right_type) {
-                    return answer;
-                }
+            // A pointer is only compared with the same type, that &value can become
+            let has_two_addresses = type_(left).is == Is::Pointer
+                && (type_(right_type).is == Is::Pointer || type_(right_type).is == Is::Reference);
+            if has_two_addresses {
+                self.become_type(right, right_type, left);
+                return answer;
+            }
+            let is_same_type = type_(left).is == Is::Variable && unify(left, right_type);
+            if is_same_type {
+                return answer;
             }
             wait(use_of(CORE[trait_number], left, right_type), 0);
             return answer;

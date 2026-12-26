@@ -642,8 +642,13 @@ unsafe fn deref(t: u32) -> u32 {
     if has_no_deref {
         return 0;
     }
-    let has_no_deref_trait = !is_true(use_of(CORE[C_DEREF], known_type, 0));
-    if has_no_deref_trait {
+    // Arc<_, _> can be enough to know what is inside
+    let before = TRAIL_COUNT;
+    let answer = solve(use_of(CORE[C_DEREF], known_type, 0));
+    if answer != YES {
+        go_back(before);
+    }
+    if answer == NO {
         return 0;
     }
     return solid(name_type(C_DEREF, b"Target", known_type, 0));
@@ -773,17 +778,28 @@ unsafe fn can_lose_size(from: u32, to: u32) -> bool {
         && from_info.subject != 0
         && definition(from_info.subject).kind == Def::Struct;
     if is_same_struct {
-        let last = from_info.count - 1;
-        let mut i: u32 = 0;
-        while i < last {
-            if !unify(part(from_type, i), part(to_type, i)) {
-                return false;
-            }
-            i += 1;
-        }
-        return can_lose_size(part(from_type, last), part(to_type, last));
+        return can_last_field_lose_size(from_type, to_type);
     }
     return false;
+}
+
+// S<[T; 3], U> to S<[T], U>: only the parameters that the last field uses can change
+unsafe fn can_last_field_lose_size(from_type: u32, to_type: u32) -> bool {
+    let item = type_tree(from_type);
+    let last_field = tree(child(item, STRUCT_FIELDS)).last;
+    if last_field == 0 {
+        return false;
+    }
+    let written = type_from(child(last_field, FIELD_TYPE), item);
+    let mut i: u32 = 0;
+    while i < type_(from_type).count {
+        let must_be_same = !uses_parameter(written, i);
+        if must_be_same && !unify(part(from_type, i), part(to_type, i)) {
+            return false;
+        }
+        i += 1;
+    }
+    return can_lose_size(replace(written, from_type), replace(written, to_type));
 }
 
 // Result of if and match: all the branches have the same type

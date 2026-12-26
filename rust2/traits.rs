@@ -709,8 +709,19 @@ const MAYBE: u32 = 2;
 static mut FOUND_IMPL: u32 = 0;
 static mut FOUND_ARGUMENTS: u32 = 0;
 static mut DEPTH: u32 = 0;
+const DEPTH_MAX: u32 = 60;
 // The questions that are open now
 static mut SOLVING: [u32; 64] = [0; 64];
+// The first open question that was found again below the current one, or DEPTH_NONE. Until
+// that question has its answer, the answers below it are not sure
+static mut FIRST_REPEATED: u32 = 0xffffffff;
+const DEPTH_NONE: u32 = 0xffffffff;
+
+unsafe fn note_repeated(depth: u32) {
+    if depth < FIRST_REPEATED {
+        FIRST_REPEATED = depth;
+    }
+}
 
 // By type: the answer for a use without variables or parameters, that is always the same
 struct KnownUse {
@@ -722,11 +733,41 @@ struct KnownUse {
 
 static mut KNOWN_USES: *mut KnownUse = 0 as *mut KnownUse;
 
+// If two types are the same, when all the variables of one kind are the same
+unsafe fn is_same_shape(left: u32, second: u32) -> bool {
+    if left == second {
+        return true;
+    }
+    let left_info = type_(left);
+    let second_info = type_(second);
+    let is_different = left_info.is != second_info.is
+        || left_info.detail != second_info.detail
+        || left_info.count != second_info.count;
+    if is_different {
+        return false;
+    }
+    if left_info.is == Is::Variable {
+        return true;
+    }
+    if left_info.subject != second_info.subject {
+        return false;
+    }
+    let mut i: u32 = 0;
+    while i < left_info.count {
+        if !is_same_shape(part(left, i), part(second, i)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
 // If T: Trait is true. The variables get a value if there is only one answer
 unsafe fn solve(of: u32) -> u32 {
     FOUND_IMPL = 0;
     FOUND_ARGUMENTS = 0;
-    if DEPTH > 60 {
+    if DEPTH > DEPTH_MAX {
+        note_repeated(0);
         return MAYBE;
     }
     let wanted = normal_parts(known_all(of));
@@ -739,19 +780,33 @@ unsafe fn solve(of: u32) -> u32 {
         FOUND_BOUND = false;
         return old.answer;
     }
+    let has_variable = type_(wanted).has & HAS_VARIABLE != 0;
     let mut i: usize = 0;
     while i < DEPTH as usize {
-        // It needs itself
+        // It needs itself. With variables, each step would have new ones, without end
+        let is_open_with_variables = has_variable && is_same_shape(SOLVING[i], wanted);
+        if is_open_with_variables {
+            note_repeated(i as u32);
+            return MAYBE;
+        }
         if SOLVING[i] == wanted {
+            note_repeated(i as u32);
             return NO;
         }
         i += 1;
     }
     SOLVING[DEPTH as usize] = wanted;
     DEPTH += 1;
+    let repeated_before = FIRST_REPEATED;
+    FIRST_REPEATED = DEPTH_NONE;
     let answer = solve_use(wanted);
     DEPTH -= 1;
-    let can_be_kept = is_simple && DEPTH == 0 && !FOUND_BOUND;
+    let is_sure = FIRST_REPEATED >= DEPTH;
+    if is_sure {
+        FIRST_REPEATED = DEPTH_NONE;
+    }
+    note_repeated(repeated_before);
+    let can_be_kept = is_simple && is_sure && !FOUND_BOUND;
     if can_be_kept {
         let arguments = if FOUND_ARGUMENTS == 0 {
             0
@@ -895,6 +950,9 @@ unsafe fn solve_use(of: u32) -> u32 {
     let meaning = type_(of).subject;
     let t = known(part(of, USE_SELF));
     let before = TRAIL_COUNT;
+    if can_be_any_type(t) {
+        return MAYBE;
+    }
     if type_(t).is != Is::Variable {
         let answer = solve_with_facts(of, t);
         if answer != NO_ANSWER {

@@ -509,11 +509,31 @@ impl Body {
             found = self.find_member(known_type, tree(segment).value, module, false);
             ALLOWS_UNSTABLE = false;
         }
+        let is_type_unknown = found == 0 && is_unknown(known_type);
+        if is_type_unknown {
+            found = self.member_of_any_type(known_type, tree(segment).value, module);
+        }
         if found == 0 {
             wrong_type(segment, t, 0);
             return new_variable(ANY);
         }
         return self.member_type(found, MEMBER_ARGUMENTS, segment);
+    }
+
+    // <_>::default(): only the trait is known, and the type will be known later
+    unsafe fn member_of_any_type(&self, t: u32, name: u32, module: u32) -> u32 {
+        let mut number = *MEMBER_FIRST.add(name as usize);
+        while number != 0 {
+            let member = &*MEMBERS.add(number as usize);
+            let is_in_trait = tree(member.owner).kind == Node::Trait
+                && self.is_in_scope(tree(member.owner).other, module);
+            if is_in_trait {
+                self.unify_member(member.owner, member.tree, t, false);
+                return member.tree;
+            }
+            number = member.next;
+        }
+        return 0;
     }
 
     // If a member can be used in this pass of find_member
