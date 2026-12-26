@@ -28,6 +28,11 @@ enum E {
     B(u8, P),
     C { z: [u16; 2] },
 }
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Keywords {
+    r#type: u8,
+    r#match: (u8, u8),
+}
 struct H;
 impl fmt::Display for H {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -82,6 +87,11 @@ pub fn test() -> u64 {
     write!(b, "{} {}", i64::MIN, format_args!("{}{:?}", 1, ())).unwrap();
     // The character before < > or ^ can be } or \\ too
     write!(b, "{:}<5}{:\\<5}{:{<5}{:é>4}{:}{: >3}", 1, 2, 3, 4, 5, 6).unwrap();
+    let keywords = Keywords {
+        r#type: 1,
+        ..Default::default()
+    };
+    write!(b, "{keywords:?} {}", keywords.clone() == keywords).unwrap();
     let mut h = 0u64;
     for x in &b.d[..b.n] {
         h = h.wrapping_mul(1099511628211) ^ *x as u64;

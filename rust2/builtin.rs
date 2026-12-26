@@ -71,7 +71,13 @@ unsafe fn crate_token(owner: u32) -> Token {
 
 unsafe fn emit_name(name: u32) {
     let start = write_source(name_text(name));
-    add_source_token(Kind::Name, start, name);
+    let kind = if name > LAST_RESERVED {
+        Kind::Name
+    } else {
+        // A field like r#type
+        Kind::RawName
+    };
+    add_source_token(kind, start, name);
     write_source(b" ");
 }
 
