@@ -1315,7 +1315,8 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
                 return number(size);
             }
         }
-        Node::TypeInfer => return UNKNOWN,
+        // Two::<_> and [u8; _]
+        Node::TypeInfer | Node::AnyPlace => return UNKNOWN,
         _ => {}
     }
     let start = STACK_COUNT;

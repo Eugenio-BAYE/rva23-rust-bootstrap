@@ -831,9 +831,10 @@ impl Body {
         let is_compare = trait_number == C_PARTIAL_EQ || trait_number == C_PARTIAL_ORD;
         let is_simple =
             is_numeric(left) || is_primitive(left, K_BOOL) || is_primitive(left, K_CHAR);
-        // String + &String: there is only one impl, so the right value becomes &str
+        // String + &String: there is only one impl, so the right value becomes &str. In the same
+        // way, Some(b"") becomes an Option<&[u8]> when it is compared with one
         let mut wanted = 0;
-        let is_right_free = !is_simple && !is_compare && type_(left).is != Is::Variable;
+        let is_right_free = !is_simple && type_(left).is != Is::Variable;
         if is_right_free {
             wanted = new_variable(ANY);
             let before = TRAIL_COUNT;
@@ -841,8 +842,13 @@ impl Body {
             if has_no_operator {
                 go_back(before);
             }
-            wanted = known(wanted);
-            if type_(wanted).is != Is::Reference {
+            wanted = known_all(wanted);
+            let is_useful = if is_compare {
+                type_(wanted).is == Is::Named && type_(wanted).has & HAS_VARIABLE == 0
+            } else {
+                type_(wanted).is == Is::Reference
+            };
+            if !is_useful {
                 wanted = 0;
             }
         }

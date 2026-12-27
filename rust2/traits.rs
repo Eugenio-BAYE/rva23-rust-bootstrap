@@ -979,6 +979,8 @@ unsafe fn solve(of: u32) -> u32 {
     DEPTH += 1;
     let repeated_before = FIRST_REPEATED;
     FIRST_REPEATED = DEPTH_NONE;
+    let had_unseen_impl = HAS_UNSEEN_IMPL;
+    HAS_UNSEEN_IMPL = false;
     let answer = solve_use(wanted);
     DEPTH -= 1;
     let is_sure = FIRST_REPEATED >= DEPTH;
@@ -986,7 +988,8 @@ unsafe fn solve(of: u32) -> u32 {
         FIRST_REPEATED = DEPTH_NONE;
     }
     note_repeated(repeated_before);
-    let can_be_kept = is_simple && is_sure && !FOUND_BOUND;
+    let can_be_kept = is_simple && is_sure && !FOUND_BOUND && !HAS_UNSEEN_IMPL;
+    HAS_UNSEEN_IMPL = HAS_UNSEEN_IMPL || had_unseen_impl;
     if can_be_kept {
         let arguments = if FOUND_ARGUMENTS == 0 {
             0
@@ -1073,6 +1076,10 @@ unsafe fn solve_with_facts(of: u32, t: u32) -> u32 {
     return NO_ANSWER;
 }
 
+// An impl was not used because the item that is read now does not see it. For another crate,
+// the answer can be different, so solve does not keep it
+static mut HAS_UNSEEN_IMPL: bool = false;
+
 // If the item that is read now can use an impl. In core, u32 == _ can only be u32 == u32,
 // even if another crate of the program has impl PartialEq<Value> for u32
 unsafe fn is_impl_seen(number: u32) -> bool {
@@ -1082,9 +1089,11 @@ unsafe fn is_impl_seen(number: u32) -> bool {
 
 // Try an impl, then go back to before
 unsafe fn answer_of_impl(number: u32, of: u32, before: usize) -> u32 {
-    let cannot_match =
-        !is_impl_seen(number) || !may_match((*TRAIT_IMPLS.add(number as usize)).of, of);
-    if cannot_match {
+    if !may_match((*TRAIT_IMPLS.add(number as usize)).of, of) {
+        return NO;
+    }
+    if !is_impl_seen(number) {
+        HAS_UNSEEN_IMPL = true;
         return NO;
     }
     let answer = try_impl(number, of);
@@ -1446,7 +1455,7 @@ static mut FREEZE_TRAIT: u32 = 0;
 // Turn of the facts when there are no parameters
 static mut CONCRETE_TURN: u32 = 0;
 
-// If each part of a tuple, or the items of an array, have the trait
+// If each part of a tuple, the items of an array, or the u32 of u32 is 0..=9, have the trait
 unsafe fn solve_parts(meaning: u32, t: u32) -> u32 {
     let mut i: u32 = 0;
     let count = if type_(t).is == Is::Tuple {
@@ -1526,7 +1535,8 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
     }
     let is_copy_or_clone = name == K_DERIVE_COPY || name == K_DERIVE_CLONE;
     if is_copy_or_clone {
-        let depends_on_parts = is == Is::Tuple || is == Is::Array && name == K_DERIVE_COPY;
+        let depends_on_parts =
+            is == Is::Tuple || is == Is::Pattern || is == Is::Array && name == K_DERIVE_COPY;
         if depends_on_parts {
             return solve_parts(meaning, t);
         }
@@ -1999,7 +2009,9 @@ unsafe fn metadata(t: u32) -> u32 {
 unsafe fn discriminant_type(t: u32) -> u32 {
     let type_info = type_(t);
     if is_named(type_info, Def::Enum) {
-        return primitive(K_ISIZE);
+        // #[repr(i8)] gives the type
+        let written = repr_of(type_tree(t)).integer;
+        return primitive(if written == 0 { K_ISIZE } else { written });
     }
     let is_not_concrete = type_info.is == Is::Variable
         || type_info.is == Is::Parameter

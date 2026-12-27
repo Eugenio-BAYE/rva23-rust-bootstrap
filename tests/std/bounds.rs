@@ -6,7 +6,8 @@
 #![feature(trait_alias)]
 
 use std::collections::HashMap;
-use std::fmt::Debug;
+use std::fmt::{self, Debug};
+use std::io;
 use std::ops::{Deref, Index};
 
 // The Item of the hidden type has its own bound
@@ -92,6 +93,59 @@ fn show_all<T: Debug>(list: &List<T>) {
     }
 }
 
+// core has functions with the same name on dyn fmt::Write, but does not see this trait
+trait AnyWrite {
+    type Text: ?Sized;
+    type Error;
+    fn write_str(&mut self, text: &Self::Text) -> Result<(), Self::Error>;
+    fn write_fmt(&mut self, arguments: fmt::Arguments) -> Result<(), Self::Error>;
+}
+impl AnyWrite for dyn fmt::Write + '_ {
+    type Text = str;
+    type Error = fmt::Error;
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        fmt::Write::write_str(self, text)
+    }
+    fn write_fmt(&mut self, arguments: fmt::Arguments) -> fmt::Result {
+        fmt::Write::write_fmt(self, arguments)
+    }
+}
+impl AnyWrite for dyn io::Write + '_ {
+    type Text = [u8];
+    type Error = io::Error;
+    fn write_str(&mut self, text: &[u8]) -> io::Result<()> {
+        io::Write::write_all(self, text)
+    }
+    fn write_fmt(&mut self, arguments: fmt::Arguments) -> io::Result<()> {
+        io::Write::write_fmt(self, arguments)
+    }
+}
+// The first argument gives W, and W gives the type of the second one
+trait Measure {
+    type Text: ?Sized;
+    fn measure(&self, text: &Self::Text) -> usize;
+}
+impl Measure for u8 {
+    type Text = [u8];
+    fn measure(&self, text: &[u8]) -> usize {
+        text.len()
+    }
+}
+impl Measure for u16 {
+    type Text = str;
+    fn measure(&self, text: &str) -> usize {
+        text.len()
+    }
+}
+fn measure_with<M: Measure + ?Sized>(with: &M, text: &M::Text) -> usize {
+    with.measure(text)
+}
+
+fn write_both<W: AnyWrite + ?Sized>(to: &mut W, text: &W::Text) -> Result<(), W::Error> {
+    to.write_str(text)?;
+    write!(to, "{}", 5)
+}
+
 fn main() {
     let mut all = rows(5);
     if let Some(mut row) = all.nth(3) {
@@ -113,5 +167,16 @@ fn main() {
 
     show_all(&List(vec![String::from("a"), String::from("b")]));
     show_all(&List(vec![1u8]));
+
+    let mut text = String::new();
+    write_both(&mut text as &mut dyn fmt::Write, "text").unwrap();
+    let mut bytes: Vec<u8> = Vec::new();
+    write_both(&mut bytes as &mut dyn io::Write, b"ab").unwrap();
+    println!("{text} {bytes:?}");
+    println!(
+        "{} {}",
+        measure_with(&1u16, "text"),
+        measure_with(&1u8, b"ab")
+    );
     println!("{}", List(vec![4u8, 5]).iter().map(|n| n + 1).sum::<u8>());
 }

@@ -38,7 +38,33 @@ impl fmt::Display for List {
     }
 }
 
+// The result of a closure that never ends has no other type than the default one
+fn never_called<T>(_: impl FnOnce() -> T) -> usize {
+    size_of::<T>()
+}
+
+fn length_of<const LENGTH: usize>(_: [u8; LENGTH]) -> usize {
+    LENGTH
+}
+
 fn main() {
+    let listed: [u8; _] = [1, 2, 3];
+    let repeated: [u32; _] = [7; 4];
+    println!("{} {}", listed.len(), repeated.len());
+    println!("{}", length_of::<_>([1, 2]));
+
+    println!("{}", never_called(|| loop {}));
+    println!("{}", never_called(|| std::process::exit(1)));
+    println!("{}", never_called(|| if true { 1u16 } else { panic!() }));
+
+    // &[u8; 0] becomes &[u8], because only an Option<&[u8]> can be compared with parts.next()
+    let mut parts = b"a.".split(|byte| *byte == b'.');
+    println!(
+        "{} {}",
+        parts.next() == Some(b"a"),
+        parts.next() != Some(b"")
+    );
+
     let change = Change(|text| text.push('a'));
     let mut text = String::from("b");
     (change.0)(&mut text);

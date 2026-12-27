@@ -499,9 +499,23 @@ unsafe fn settle(t: u32) -> u32 {
     if type_(simpler).has & HAS_VARIABLE == 0 {
         return simpler;
     }
+    if is_only_a_name(simpler) {
+        return simpler;
+    }
     let v = new_variable(ANY);
     wait(simpler, v);
     return v;
+}
+
+// X::Name<_> for a parameter X: Trait. No impl gives its value, so it stays a name, and
+// &X::Name<_> can be compared with &&X::Name<u8>
+unsafe fn is_only_a_name(projection: u32) -> bool {
+    let of = projection_use(projection);
+    let can_change_later = type_(of).has & HAS_VARIABLE != 0;
+    if can_change_later {
+        return false;
+    }
+    return solve(of) == YES && FOUND_IMPL == 0;
 }
 
 const TURNS_MAX: u32 = 50;
@@ -550,7 +564,10 @@ unsafe fn try_equal(projection: u32, right: u32) -> bool {
     let is_projection_known =
         type_(left).is != Is::Projection || type_(left).has & HAS_VARIABLE == 0;
     if is_projection_known {
-        unify(settle(left), right);
+        let value = settle(left);
+        if !unify(value, right) {
+            wrong_type(0, right, value);
+        }
     }
     return is_projection_known;
 }
@@ -985,6 +1002,7 @@ impl Body {
 
     // The value must have this type, or can become it
     unsafe fn value_as(&mut self, v: u32, want: u32) {
+        self.prepare(want);
         let t = self.value(v, want);
         self.become_type(v, t, want);
     }
@@ -1001,6 +1019,9 @@ impl Body {
 
     unsafe fn become_type(&self, v: u32, t: u32, want: u32) {
         aim(v, t, want);
+        if known(t) == NEVER {
+            mark_lost(want);
+        }
         self.prepare(t);
         let before = TRAIL_COUNT;
         if can_become(t, want) {
@@ -1018,6 +1039,16 @@ impl Body {
 
 // Kind of a variable without a type because the code is never run
 const LOST: u8 = 3;
+
+// The value for this type never exists, like the result of || loop {}. If nothing else gives
+// the type, end_variable does
+unsafe fn mark_lost(want: u32) {
+    let t = known(want);
+    let is_open = type_(t).is == Is::Variable && type_(t).detail == ANY;
+    if is_open {
+        *IS_NUMBER.add(type_(t).subject as usize) = LOST;
+    }
+}
 
 const BY_VALUE: u32 = 0;
 const BY_REFERENCE: u32 = 1;
@@ -1367,12 +1398,17 @@ unsafe fn infer_length(v: u32, item: u32) {
     check_types(v);
 }
 
-unsafe fn end_variable(v: u32, kind: u32, edition: u32) {
-    let t = simple_type(Is::Variable, v, kind);
-    if *IS_NUMBER.add(v as usize) == LOST {
-        let lost_type = if edition < 2024 { UNIT } else { NEVER };
-        set_variable(simple_type(Is::Variable, v, ANY), lost_type);
+// A lost variable can be the same as another one, which then has the same end
+unsafe fn end_lost_variable(v: u32, edition: u32) {
+    let t = known(simple_type(Is::Variable, v, ANY));
+    let is_open = type_(t).is == Is::Variable && type_(t).detail == ANY;
+    if is_open {
+        set_variable(t, if edition < 2024 { UNIT } else { NEVER });
     }
+}
+
+unsafe fn end_variable(v: u32, kind: u32) {
+    let t = simple_type(Is::Variable, v, kind);
     if *IS_NUMBER.add(v as usize) as u32 == kind {
         set_variable(t, primitive(if kind == INTEGER { K_I32 } else { K_F64 }));
     }
@@ -1386,9 +1422,12 @@ unsafe fn end_variables(edition: u32) {
     while turn < 2 {
         let mut v = FIRST_VARIABLE;
         while v <= VARIABLES_COUNT {
+            if *IS_NUMBER.add(v as usize) == LOST {
+                end_lost_variable(v, edition);
+            }
             if *VARIABLES.add(v as usize) == 0 {
                 let kind = if turn == 0 { INTEGER } else { FLOAT };
-                end_variable(v, kind, edition);
+                end_variable(v, kind);
             }
             v += 1;
         }

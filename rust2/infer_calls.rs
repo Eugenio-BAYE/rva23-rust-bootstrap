@@ -188,6 +188,9 @@ impl Body {
 
     // An argument whose parameter has the type t. hoped is t, if the result is what we want
     unsafe fn argument(&mut self, v: u32, t: u32, hoped: u32) {
+        // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
+        // fn f<W: Write>(to: &W, text: &W::Text)
+        self.prepare(t);
         let mut hope = self.solid_want(hoped);
         let is_hope_unsized = hope != 0 && !can_be_argument(hope);
         // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
