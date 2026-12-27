@@ -45,6 +45,7 @@ direct! {
     71: sendfile64(to: i32, from: i32, start: *mut i64, size: usize) -> isize;
     76: splice(from: i32, start: *mut i64, to: i32, to_start: *mut i64, size: usize, flags: u32) -> isize;
     79: fstatat64(directory: i32, path: *const u8, to: *mut u8, flags: i32) -> i32;
+    80: fstat(file: i32, to: *mut u8) -> i32;
     80: fstat64(file: i32, to: *mut u8) -> i32;
     82: fsync(file: i32) -> i32;
     83: fdatasync(file: i32) -> i32;
@@ -64,6 +65,7 @@ direct! {
     159: setgroups(count: usize, groups: *const u32) -> i32;
     172: getpid() -> i32;
     260: wait4(process: i32, status: *mut i32, flags: i32, usage: *mut u8) -> i32;
+    278: getrandom(to: *mut u8, size: usize, flags: u32) -> isize;
 }
 
 // Sockets
@@ -76,6 +78,7 @@ direct! {
 // Memory
 direct! {
     215: munmap(address: *mut u8, size: usize) -> i32;
+    222: mmap(address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, from: i64) -> *mut u8;
     222: mmap64(address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, from: i64) -> *mut u8;
     226: mprotect(address: *mut u8, size: usize, rights: i32) -> i32;
 }

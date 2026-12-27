@@ -4,7 +4,7 @@
 // Files. Linux only has the functions with a directory, such as openat, so the other ones
 // give it HERE.
 
-use crate::direct::{close, fcntl};
+use crate::direct::{close, fcntl, ioctl};
 use crate::memory::malloc;
 use crate::{linux, linux_result};
 use core::ptr::null_mut;
@@ -32,6 +32,9 @@ const NOT_BEHIND_LINK: u64 = 0x100;
 const DIRECTORY: u64 = 0x200;
 
 const GET_FLAGS: i32 = 1;
+// Read the settings of a terminal: TCGETS of Linux, which writes 36 bytes
+const GET_TERMINAL: u64 = 0x5401;
+const TERMINAL_SIZE: usize = 36;
 // Open a file only for its path, without a right to read it. 0x80000: not for the programs
 // that this one starts
 const ONLY_PATH: i32 = 0x200000 | 0x80000;
@@ -204,4 +207,12 @@ pub unsafe extern "C" fn poll(files: *mut u8, count: u64, milliseconds: i32) -> 
         &raw const time as u64
     };
     unsafe { linux_result(linux(LINUX_PPOLL, [files as u64, count, limit, 0, 0, 0])) as i32 }
+}
+
+// Only a terminal has settings
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn isatty(file: i32) -> i32 {
+    let mut settings = [0u8; TERMINAL_SIZE];
+    let result = unsafe { ioctl(file, GET_TERMINAL, settings.as_mut_ptr() as i64) };
+    (result == 0) as i32
 }

@@ -317,6 +317,20 @@ pub unsafe extern "C" fn sigaction(
     result
 }
 
+// A set of signals has one bit for each signal, from signal 1
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigemptyset(set: *mut [u64; 16]) -> i32 {
+    unsafe { *set = [0; 16] }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigaddset(set: *mut [u64; 16], signal: i32) -> i32 {
+    let bit = signal as usize - 1;
+    unsafe { (*set)[bit / 64] |= 1 << (bit % 64) }
+    0
+}
+
 // The result is the old handler
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
