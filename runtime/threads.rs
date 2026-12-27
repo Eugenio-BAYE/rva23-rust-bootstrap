@@ -335,6 +335,29 @@ pub unsafe extern "C" fn dlsym(_library: *mut u8, _name: *const u8) -> *mut u8 {
     null_mut()
 }
 
+// What dladdr writes. This is Dl_info of the libc crate
+#[repr(C)]
+pub struct FunctionPlace {
+    file: *const u8,
+    start: *const u8,
+    name: *const u8,
+    address: *const u8,
+}
+
+// The file that contains a function: all the functions are in the program itself. Linux
+// gives its path with this link
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dladdr(_function: *const u8, place: *mut FunctionPlace) -> i32 {
+    let found = FunctionPlace {
+        file: c"/proc/self/exe".as_ptr().cast(),
+        start: null_mut(),
+        name: null_mut(),
+        address: null_mut(),
+    };
+    unsafe { *place = found }
+    1
+}
+
 // The processors that this process can use, one bit for each
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sched_getaffinity(process: i32, size: usize, to: *mut u8) -> i32 {

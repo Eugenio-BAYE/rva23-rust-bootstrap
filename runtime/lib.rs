@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
-// The functions of the C library that std calls, written in Rust. std declares them in
-// extern "C" blocks, and rust2 finds them here by their name. Only the ones that std needs
+// The functions of the C library that std and rustc call, written in Rust. They are in
+// extern "C" blocks there, and rust2 finds them here by their name. Only the ones they need
 // are here, and only for RISC-V Linux.
 //
 // A C function that fails gives -1 and writes the number of the error in errno. Linux gives
@@ -18,6 +18,7 @@ mod files;
 mod lock;
 mod memory;
 pub mod process;
+pub mod semaphores;
 mod threads;
 
 unsafe extern "C" {
