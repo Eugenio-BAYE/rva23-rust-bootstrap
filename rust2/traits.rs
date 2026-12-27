@@ -530,7 +530,7 @@ unsafe fn add_constraint(argument: u32, meaning: u32, of: u32, item: u32) {
     if tree(right).kind == Node::Bounds {
         add_bounds(left, right, item);
     } else {
-        add_condition(left, argument_from(right, item));
+        add_condition(left, argument_from(right, item, 0));
     }
 }
 

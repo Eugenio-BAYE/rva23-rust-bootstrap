@@ -313,7 +313,7 @@ impl Body {
             t = one;
         }
         push(t);
-        let count = constant_from(child(v, REPEAT_COUNT), self.item);
+        let count = constant_from(child(v, REPEAT_COUNT), self.item, primitive(K_USIZE));
         push(fresh(count));
         return new_type(Is::Array, 0, 0, start);
     }

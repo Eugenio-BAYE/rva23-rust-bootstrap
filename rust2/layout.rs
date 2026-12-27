@@ -660,7 +660,7 @@ unsafe fn pattern_number(v: u32) -> u64 {
         let text = token_text(token(node.value as usize));
         return character_value(text, 1).value as u64;
     }
-    return constant_number(constant_from(v, 0));
+    return constant_number(constant_from(v, 0, 0));
 }
 
 unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
@@ -1162,11 +1162,19 @@ unsafe fn discriminant_of(v: u32, item: u32, next: u64) -> u64 {
     if tree(written).kind == Node::Nothing {
         return next;
     }
-    let node = tree(written);
-    if node.kind == Node::Unary {
-        return 0 - constant_number(constant_from(node.first, item));
-    }
-    return constant_number(constant_from(written, item));
+    // isize, or the type in #[repr(i8)]
+    let repr = repr_of(item);
+    let name = if repr.integer == 0 {
+        K_ISIZE
+    } else {
+        repr.integer
+    };
+    let value = constant_number(constant_from(written, item, primitive(name)));
+    return if is_unsigned_repr(&repr) {
+        value
+    } else {
+        with_sign(value, primitive_size(name))
+    };
 }
 
 unsafe fn shape_of<'a>(t: u32, variant: u32) -> &'a Shape {

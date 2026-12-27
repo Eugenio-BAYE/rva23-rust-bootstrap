@@ -528,6 +528,9 @@ impl Builder {
             let constant = self.concrete_type(parameter_as_type(path_tree.other));
             let size = layout(self.kind(v)).size;
             self.number(to, constant_number(constant), size);
+            if size == 16 {
+                self.number(to + 8, upper_value(finish(constant)), 8);
+            }
             return;
         }
         let used = *CALLS.add(v as usize);

@@ -340,7 +340,7 @@ unsafe fn finish(t: u32) -> u32 {
     let type_info = type_(t);
     let mut answer: u32 = 0;
     if type_info.is == Is::Computation {
-        answer = number(compute_length(t));
+        answer = compute_constant(t);
     } else {
         let start = STACK_COUNT;
         let mut i: u32 = 0;
@@ -432,14 +432,20 @@ unsafe fn value_address(number: u32) -> u64 {
     return *at;
 }
 
-// A length that is not a simple number
-unsafe fn compute_length(t: u32) -> u64 {
+// A constant in a type that is not a simple number
+unsafe fn compute_constant(t: u32) -> u32 {
     let start = STACK_COUNT;
     push_parts(t);
     let length_instance = instance(VALUE, type_(t).subject, tuple_type(start));
     let memory = value_address(length_instance) as *mut u8;
     let length_type = value_type_of(length_instance);
-    return read_number(memory, layout(length_type).size);
+    let size = layout(length_type).size;
+    let high = if size == 16 {
+        read_number(memory.add(8), 8)
+    } else {
+        0
+    };
+    return wide_number(read_number(memory, size), high);
 }
 
 // A constant in a type

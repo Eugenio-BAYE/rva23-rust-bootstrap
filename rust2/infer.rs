@@ -1384,11 +1384,15 @@ unsafe fn infer_length(v: u32, item: u32) {
         result: 0,
         try_output: 0,
     };
+    let want = *VALUE_WANTS.add(v as usize);
     let t = if tree(v).kind == Node::Block {
-        body.block(v, 0)
+        body.block(v, want)
     } else {
-        body.value(v, 0)
+        body.value(v, want)
     };
+    if want != 0 {
+        body.become_type(v, t, want);
+    }
     let is_any_integer = type_(known(t)).is == Is::Variable;
     if is_any_integer {
         unify(t, primitive(K_USIZE));

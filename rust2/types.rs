@@ -123,6 +123,8 @@ static mut CONSTANTS_COUNT: u32 = 0;
 
 // Item around, by tree of a closure or of a constant in a type
 static mut VALUE_ITEMS: *mut u32 = 0 as *mut u32;
+// Type that the constant must have, by tree of a constant in a type. 0 if nothing says it
+static mut VALUE_WANTS: *mut u32 = 0 as *mut u32;
 
 unsafe fn init_types() {
     KNOWN_TYPES = reserve_large() as *mut Type;
@@ -133,6 +135,7 @@ unsafe fn init_types() {
     FUNCTIONS = reserve() as *mut u32;
     CONSTANTS = reserve() as *mut u32;
     VALUE_ITEMS = reserve() as *mut u32;
+    VALUE_WANTS = reserve() as *mut u32;
     new_type(Is::Unknown, 0, 0, 0);
     new_type(Is::Never, 0, 0, 0);
     new_type(Is::Tuple, 0, 0, 0);
@@ -534,7 +537,8 @@ unsafe fn type_from(t: u32, item: u32) -> u32 {
         Node::TypeSlice => return type_of(Is::Slice, 0, type_from(node.first, item)),
         Node::TypeArray => {
             push(type_from(node.first, item));
-            let length_type = constant_from(child(t, ARRAY_LENGTH), item);
+            let length = child(t, ARRAY_LENGTH);
+            let length_type = constant_from(length, item, primitive(K_USIZE));
             push(length_type);
             return new_type(Is::Array, 0, 0, start);
         }
@@ -706,7 +710,7 @@ unsafe fn push_equal(path: u32, item: u32) {
         let is_exact = tree(argument).kind == Node::Constraint
             && tree(child(argument, CONSTRAINT_VALUE)).kind != Node::Bounds;
         if is_exact {
-            let given = argument_from(child(argument, CONSTRAINT_VALUE), item);
+            let given = argument_from(child(argument, CONSTRAINT_VALUE), item, 0);
             let name = trait_name(meaning, tree(argument).value);
             push(type_of(Is::Equal, name, given));
         }
@@ -781,11 +785,12 @@ unsafe fn trait_use(path: u32, self_type: u32, item: u32) -> u32 {
     return new_type(Is::TraitUse, meaning, 0, start);
 }
 
-unsafe fn argument_from(t: u32, item: u32) -> u32 {
+// want is the type of the parameter, if it is a constant and if it is known
+unsafe fn argument_from(t: u32, item: u32, want: u32) -> u32 {
     return if is_type(tree(t).kind) {
         type_from(t, item)
     } else {
-        constant_from(t, item)
+        constant_from(t, item, want)
     };
 }
 
@@ -825,7 +830,8 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
             }
             let is_argument = argument != 0 && tree(argument).kind != Node::Constraint;
             if is_argument {
-                push(argument_from(argument, item));
+                let want = constant_parameter_type(parameter, target);
+                push(argument_from(argument, item, want));
                 argument = tree(argument).next;
             } else {
                 push(default_argument(target, parameter, start, without_self));
@@ -834,6 +840,14 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
         parameter = tree(parameter).next;
     }
     IN_VALUE = in_value;
+}
+
+// The type usize of const N: usize, 0 for a parameter that is a type
+unsafe fn constant_parameter_type(parameter: u32, item: u32) -> u32 {
+    if tree(parameter).kind != Node::ConstParameter {
+        return 0;
+    }
+    return type_from(tree(parameter).first, item);
 }
 
 // In a value, Vec::new() does not use the default types, but Vec::<u8>::new() does
@@ -847,7 +861,7 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
     }
     let end = STACK_COUNT;
     let known = if tree(parameter).kind == Node::ConstParameter {
-        constant_from(t, target)
+        constant_from(t, target, constant_parameter_type(parameter, target))
     } else {
         type_from(t, target)
     };
@@ -1204,16 +1218,48 @@ unsafe fn can_be(tree_type: u32, t: u32) -> bool {
 
 // Constants in types: a number, a parameter or a value that is not computed yet
 
+// Part of a wide number
+const UPPER_NUMBER: u32 = 0;
+const LARGEST_I8: u64 = 127;
+// The sum and the product of two numbers up to this one have at most 63 bits
+const SMALL_NUMBER: u64 = 0x7fffffff;
+
+// A number has no sign here: -1_i8 is 255
 unsafe fn number(low: u64) -> u32 {
     return simple_type(Is::Number, low as u32, (low >> 32) as u32);
 }
 
-// 0 if this operator is not done here
+// If the upper 64 bits of a u128 or an i128 are not 0, they are a part of the type
+unsafe fn wide_number(low: u64, high: u64) -> u32 {
+    if high == 0 {
+        return number(low);
+    }
+    let start = STACK_COUNT;
+    push(number(high));
+    return new_type(Is::Number, low as u32, (low >> 32) as u32, start);
+}
+
+// -value in a type that has size bytes
+unsafe fn negative_number(value: u64, size: u64) -> u32 {
+    let low = 0 - value;
+    if size < 8 {
+        return number(low & (1 << size * 8) - 1);
+    }
+    let has_upper_bits = size == 16 && value != 0;
+    return wide_number(low, if has_upper_bits { !0 } else { 0 });
+}
+
+// 0 if this operator is not done here, or if the result depends on the size of the numbers
 unsafe fn computed_number(operator: u32, left: u64, right: u64) -> u32 {
+    let is_small = left <= SMALL_NUMBER && right <= SMALL_NUMBER;
+    if !is_small {
+        return 0;
+    }
     if operator == op(b'+', 0, 0) {
         return number(left + right);
     }
-    if operator == op(b'-', 0, 0) {
+    let is_positive_difference = operator == op(b'-', 0, 0) && left >= right;
+    if is_positive_difference {
         return number(left - right);
     }
     if operator == op(b'*', 0, 0) {
@@ -1223,7 +1269,7 @@ unsafe fn computed_number(operator: u32, left: u64, right: u64) -> u32 {
     if is_division {
         return number(left / right);
     }
-    let is_shift_left = operator == op(b'<', b'<', 0) && right < 64;
+    let is_shift_left = operator == op(b'<', b'<', 0) && right < 32;
     if is_shift_left {
         return number(left << right);
     }
@@ -1255,15 +1301,24 @@ unsafe fn size_of_call(call: u32, item: u32) -> u64 {
     };
 }
 
-unsafe fn constant_from(v: u32, item: u32) -> u32 {
+// If a number that is not negative stays the same after "as" with this type
+unsafe fn fits_everywhere(constant: u32, cast_type: u32, item: u32) -> bool {
+    let to_type = type_from(cast_type, item);
+    let has_large_type =
+        type_(to_type).is == Is::Primitive && primitive_size(type_(to_type).subject) >= 8;
+    return is_short_number(constant) && number_value(constant) <= LARGEST_I8 || has_large_type;
+}
+
+// A constant in a type. want is its type, 0 if nothing says it
+unsafe fn constant_from(v: u32, item: u32, want: u32) -> u32 {
     let node = tree(v);
     match node.kind {
-        Node::Paren => return constant_from(node.first, item),
+        Node::Paren => return constant_from(node.first, item, want),
         Node::Literal => {
             let t = token(node.value as usize);
             if t.kind == Kind::Integer {
-                let value = integer_value(token_text(t)).low;
-                return number(value);
+                let value = integer_value(token_text(t));
+                return wide_number(value.low, value.high);
             }
             if t.kind == Kind::Name {
                 return number((t.value == K_TRUE) as u64);
@@ -1273,21 +1328,33 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
             let inside = node.first;
             let is_only_value = inside != 0 && tree(inside).next == 0 && node.other == 0;
             if is_only_value {
-                return constant_from(inside, item);
+                return constant_from(inside, item, want);
             }
         }
-        Node::StatementValue => return constant_from(node.first, item),
+        Node::StatementValue => return constant_from(node.first, item, want),
         Node::Cast => {
-            let inside_value = constant_from(node.first, item);
-            if type_(inside_value).is == Is::Number {
+            let inside_value = constant_from(node.first, item, 0);
+            let is_number = type_(inside_value).is == Is::Number;
+            let is_the_same_after =
+                is_number && fits_everywhere(inside_value, child(v, CAST_TYPE), item);
+            if is_the_same_after {
                 return inside_value;
             }
         }
+        Node::Unary => {
+            let inside_value = constant_from(node.first, item, want);
+            let is_negative_number = node.value == op(b'-', 0, 0)
+                && is_short_number(inside_value)
+                && type_(want).is == Is::Primitive;
+            if is_negative_number {
+                let size = primitive_size(type_(want).subject);
+                return negative_number(number_value(inside_value), size);
+            }
+        }
         Node::Binary => {
-            let left_value = constant_from(node.first, item);
-            let right_value = constant_from(child(v, RIGHT_VALUE), item);
-            let are_numbers =
-                type_(left_value).is == Is::Number && type_(right_value).is == Is::Number;
+            let left_value = constant_from(node.first, item, want);
+            let right_value = constant_from(child(v, RIGHT_VALUE), item, want);
+            let are_numbers = is_short_number(left_value) && is_short_number(right_value);
             let result = if are_numbers {
                 let left = number_value(left_value);
                 let right = number_value(right_value);
@@ -1306,7 +1373,8 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
             }
             if is_path_to(path, Def::Constant) {
                 let constant = definition(path.other).tree;
-                return constant_from(child(constant, CONSTANT_VALUE), constant);
+                let constant_type = type_from(written_type(constant), constant);
+                return constant_from(child(constant, CONSTANT_VALUE), constant, constant_type);
             }
         }
         Node::Call => {
@@ -1322,11 +1390,25 @@ unsafe fn constant_from(v: u32, item: u32) -> u32 {
     let start = STACK_COUNT;
     push_own_parameters(item);
     *VALUE_ITEMS.add(v as usize) = item;
+    *VALUE_WANTS.add(v as usize) = want;
     return new_type(Is::Computation, v, 0, start);
 }
 
 unsafe fn number_value(t: u32) -> u64 {
     return type_(t).subject as u64 | (type_(t).detail as u64) << 32;
+}
+
+// A number whose upper 64 bits are 0
+unsafe fn is_short_number(t: u32) -> bool {
+    return type_(t).is == Is::Number && type_(t).count == 0;
+}
+
+unsafe fn upper_value(t: u32) -> u64 {
+    return if type_(t).count == 0 {
+        0
+    } else {
+        number_value(part(t, UPPER_NUMBER))
+    };
 }
 
 // Types of the parameters and of the result of a function
