@@ -283,8 +283,10 @@ unsafe fn is_defining(t: u32) -> bool {
 
 unsafe fn hidden_type(t: u32) -> u32 {
     let hidden = HIDDEN.add(type_(t).subject as usize);
-    if *hidden == 0 {
-        *hidden = new_variable(ANY);
+    // Another item that knows this type can have been read before without giving it
+    let has_no_type = *hidden == 0 || *hidden == UNKNOWN;
+    if has_no_type {
+        keep_type(hidden, new_variable(ANY));
     }
     return *hidden;
 }

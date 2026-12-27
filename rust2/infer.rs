@@ -262,7 +262,7 @@ unsafe fn find_steps(v: u32, from: u32, to: u32) -> bool {
         if !can_become(from_type, to_type) {
             return false;
         }
-        *CHANGE.add(v as usize) = to_type;
+        keep_type(CHANGE.add(v as usize), to_type);
         return true;
     }
     let mut t = part(from_type, INSIDE_TYPE);
@@ -276,9 +276,10 @@ unsafe fn find_steps(v: u32, from: u32, to: u32) -> bool {
         let is_reached = is_same || can_lose_size(t, part(to_type, INSIDE_TYPE));
         if is_reached {
             *DEREFS.add(v as usize) = steps;
-            *BORROW.add(v as usize) = type_of(other_info.is, other_info.subject, t);
+            let borrowed = type_of(other_info.is, other_info.subject, t);
+            keep_type(BORROW.add(v as usize), borrowed);
             if !is_same {
-                *CHANGE.add(v as usize) = to_type;
+                keep_type(CHANGE.add(v as usize), to_type);
             }
             return true;
         }
@@ -437,6 +438,7 @@ unsafe fn init_infer() {
     AIMS = reserve() as *mut Wait;
     CASTS = reserve() as *mut Wait;
     WAITS = reserve() as *mut Wait;
+    KEPT_TYPES = reserve() as *mut u64;
     ITEM_LISTS = reserve() as *mut List;
 }
 
@@ -991,7 +993,7 @@ unsafe fn opaque_signature(want: u32) -> WantedSignature {
 
 impl Body {
     unsafe fn save(&self, t: u32, known_type: u32) -> u32 {
-        *TREE_TYPES.add(t as usize) = known_type;
+        keep_type(TREE_TYPES.add(t as usize), known_type);
         return known_type;
     }
 
@@ -1248,7 +1250,7 @@ unsafe fn infer_item(function: u32) {
     });
     NEEDS_CAPTURES = false;
     DEFINING = function;
-    WAITS_START = WAITS_COUNT;
+    start_variables();
     LOOPS_COUNT = 0;
     IS_LOST = false;
     if constant == 0 {
@@ -1271,6 +1273,7 @@ unsafe fn infer_item(function: u32) {
     });
     DEFINING = 0;
     check_types(function);
+    forget_variables();
 }
 
 unsafe fn infer_function(function: u32, module: u32) {
@@ -1285,7 +1288,7 @@ unsafe fn infer_function(function: u32, module: u32) {
     while parameter != 0 {
         let t = normal(parameter_type(parameter, function));
         if tree(parameter).kind == Node::SelfParameter {
-            *VARIABLE_TYPES.add(parameter as usize) = t;
+            keep_type(VARIABLE_TYPES.add(parameter as usize), t);
         } else {
             body.pattern(tree(parameter).first, t, BY_VALUE);
         }
@@ -1375,7 +1378,7 @@ unsafe fn infer_length(v: u32, item: u32) {
     enter_item(item);
     NEEDS_CAPTURES = false;
     DEFINING = 0;
-    WAITS_START = WAITS_COUNT;
+    start_variables();
     LOOPS_COUNT = 0;
     IS_LOST = false;
     let mut body = Body {
@@ -1400,6 +1403,7 @@ unsafe fn infer_length(v: u32, item: u32) {
     end_variables(crate_of(module).edition);
     find_captures(v);
     check_types(v);
+    forget_variables();
 }
 
 // A lost variable can be the same as another one, which then has the same end
@@ -1440,10 +1444,58 @@ unsafe fn end_variables(edition: u32) {
     end_casts();
     work();
     end_aims();
-    FIRST_VARIABLE = VARIABLES_COUNT + 1;
 }
 
+// The variables of one item. The next item uses the same numbers again: with new numbers for
+// each item, rustc needs hundreds of millions of types like &_ and (_, _)
 static mut FIRST_VARIABLE: u32 = 1;
+static mut FIRST_TRAIL: usize = 0;
+// Addresses of the types that are read after the inference
+static mut KEPT_TYPES: *mut u64 = 0 as *mut u64;
+static mut KEPT_TYPES_COUNT: usize = 0;
+
+unsafe fn start_variables() {
+    FIRST_VARIABLE = VARIABLES_COUNT + 1;
+    FIRST_TRAIL = TRAIL_COUNT;
+    WAITS_START = WAITS_COUNT;
+    KEPT_TYPES_COUNT = 0;
+}
+
+unsafe fn keep_type(place: *mut u32, t: u32) {
+    *place = t;
+    *KEPT_TYPES.add(KEPT_TYPES_COUNT) = place as u64;
+    KEPT_TYPES_COUNT += 1;
+}
+
+// Replace the variables in all the types that are kept, then their numbers are free
+unsafe fn forget_variables() {
+    let mut i: usize = 0;
+    while i < KEPT_TYPES_COUNT {
+        let place = *KEPT_TYPES.add(i) as *mut u32;
+        *place = without_variables(known_all(*place));
+        i += 1;
+    }
+    VARIABLES_COUNT = FIRST_VARIABLE - 1;
+    TRAIL_COUNT = FIRST_TRAIL;
+    WAITS_COUNT = WAITS_START;
+}
+
+// A variable that still has no value is an unknown type
+unsafe fn without_variables(t: u32) -> u32 {
+    if type_(t).has & HAS_VARIABLE == 0 {
+        return t;
+    }
+    if type_(t).is == Is::Variable {
+        return UNKNOWN;
+    }
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        push(without_variables(part(t, i)));
+        i += 1;
+    }
+    return new_type(type_(t).is, type_(t).subject, type_(t).detail, start);
+}
 
 // Type of a value or of a pattern, if it is known now
 unsafe fn known_type_of(v: u32) -> u32 {

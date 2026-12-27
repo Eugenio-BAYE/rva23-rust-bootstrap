@@ -288,7 +288,7 @@ impl Body {
     unsafe fn path_use(&mut self, v: u32, user: u32) -> u32 {
         PATH_USE = 0;
         let t = self.path_value(v);
-        *CALLS.add(user as usize) = PATH_USE;
+        keep_type(CALLS.add(user as usize), PATH_USE);
         return t;
     }
 
@@ -875,10 +875,10 @@ impl Body {
     }
 
     unsafe fn use_method(&mut self, v: u32, function: u32, segment: u32, want: u32) -> u32 {
-        *BORROW.add(tree(v).first as usize) = METHOD_BORROW;
-        *CHANGE.add(tree(v).first as usize) = METHOD_CHANGE;
+        keep_type(BORROW.add(tree(v).first as usize), METHOD_BORROW);
+        keep_type(CHANGE.add(tree(v).first as usize), METHOD_CHANGE);
         let t = self.function_type(function, MEMBER_ARGUMENTS, segment);
-        *CALLS.add(v as usize) = t;
+        keep_type(CALLS.add(v as usize), t);
         let signature = settle(function_signature(t));
         // self: Box<Self, A> gives A
         let before = TRAIL_COUNT;

@@ -92,10 +92,10 @@ impl Body {
             own = type_of(Is::Reference, node.flags & FLAG_MUT, t);
         }
         if own != t {
-            *BORROW.add(pattern as usize) = own;
+            keep_type(BORROW.add(pattern as usize), own);
         }
         if node.other == pattern {
-            *VARIABLE_TYPES.add(pattern as usize) = own;
+            keep_type(VARIABLE_TYPES.add(pattern as usize), own);
         } else {
             unify(*VARIABLE_TYPES.add(node.other as usize), own);
         }
