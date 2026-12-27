@@ -54,9 +54,12 @@ const C_ARGUMENTS: usize = 37;
 const C_CSTR: usize = 38;
 const C_FUTURE: usize = 39;
 const C_INTO_FUTURE: usize = 40;
-const CORE_COUNT: usize = 41;
+const C_RESIDUAL: usize = 41;
+const C_DEREF_PURE: usize = 42;
+const C_YEET: usize = 43;
+const CORE_COUNT: usize = 44;
 
-static mut CORE: [u32; 41] = [0; 41];
+static mut CORE: [u32; 44] = [0; 44];
 
 unsafe fn core_item(module: &[u8], name: &[u8]) -> u32 {
     let core_root = crate_(find_crate(K_CORE)).root;
@@ -71,7 +74,7 @@ unsafe fn find_core() {
     FREEZE_TRAIT = core_item(b"marker", b"Freeze");
     FN_TRAIT = core_item(b"ops", b"Fn");
     FN_MUT_TRAIT = core_item(b"ops", b"FnMut");
-    let names: [&[u8]; 41] = [
+    let names: [&[u8]; 44] = [
         b"Add",
         b"Sub",
         b"Mul",
@@ -113,10 +116,13 @@ unsafe fn find_core() {
         b"CStr",
         b"Future",
         b"IntoFuture",
+        b"Residual",
+        b"DerefPure",
+        b"Yeet",
     ];
     let mut i: usize = 0;
     while i < CORE_COUNT {
-        let module: &[u8] = if i <= C_FN_ONCE {
+        let module: &[u8] = if i <= C_FN_ONCE || i >= C_RESIDUAL {
             b"ops"
         } else if i <= C_PARTIAL_ORD {
             b"cmp"
@@ -411,6 +417,8 @@ struct Body {
     module: u32,
     // Type of return, 0 in a constant
     result: u32,
+    // In a try block without a type: the type of its last value. Or 0
+    try_output: u32,
 }
 
 unsafe fn init_infer() {
@@ -1212,6 +1220,7 @@ unsafe fn infer_item(function: u32) {
             item: function,
             module,
             result: 0,
+            try_output: 0,
         };
         let written = written_type(function);
         body.value_as(constant, body.type_in(written));
@@ -1232,6 +1241,7 @@ unsafe fn infer_function(function: u32, module: u32) {
         item: function,
         module,
         result,
+        try_output: 0,
     };
     let mut parameter = first_parameter(function);
     while parameter != 0 {
@@ -1334,6 +1344,7 @@ unsafe fn infer_length(v: u32, item: u32) {
         item,
         module,
         result: 0,
+        try_output: 0,
     };
     let t = if tree(v).kind == Node::Block {
         body.block(v, 0)

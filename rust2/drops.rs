@@ -231,7 +231,7 @@ unsafe fn can_leave(t: u32) -> bool {
 
 unsafe fn search_exit(t: u32) -> bool {
     match tree(t).kind {
-        Node::Return | Node::Break | Node::Continue | Node::Try => return true,
+        Node::Return | Node::Break | Node::Continue | Node::Try | Node::Yeet => return true,
         // Their code is another function
         Node::Closure | Node::ConstBlock | Node::StatementItem | Node::Items => return false,
         _ => return one_can_leave(tree(t).first),

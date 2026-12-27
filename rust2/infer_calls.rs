@@ -106,11 +106,14 @@ impl Body {
         let was_lost = IS_LOST;
         let loops = LOOPS_COUNT;
         let outside = self.result;
+        let try_output = self.try_output;
+        self.try_output = 0;
         if tree(v).flags & (FLAG_ASYNC | FLAG_GEN) == 0 {
             self.result = result;
             self.value_as(body, result);
         }
         self.result = outside;
+        self.try_output = try_output;
         LOOPS_COUNT = loops;
         IS_LOST = was_lost;
         return t;

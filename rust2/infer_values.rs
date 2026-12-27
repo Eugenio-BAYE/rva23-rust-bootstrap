@@ -65,6 +65,7 @@ impl Body {
             Node::Match => return self.match_value(v, want),
             Node::Closure => return self.closure(v, want),
             Node::Return => return self.return_type(v),
+            Node::Yeet => return self.yeet_type(v),
             Node::Break => return self.break_type(v),
             Node::Continue => return NEVER,
             Node::Become => {
@@ -239,6 +240,10 @@ impl Body {
         let node = tree(v);
         let t = solid(self.value(node.first, 0));
         let residual = name_type(C_TRY, b"Residual", t, 0);
+        if self.try_output != 0 {
+            let block_type = name_type(C_RESIDUAL, b"TryType", residual, self.try_output);
+            unify(self.result, block_type);
+        }
         if self.result != 0 {
             wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
         }
@@ -332,14 +337,31 @@ impl Body {
         return branches.end();
     }
 
+    // Without a written type, each a? says it: in try { a?; 1 }, if a is an Option<u8>, the
+    // block is an Option<i32>
     unsafe fn try_block_type(&mut self, v: u32, want: u32) -> u32 {
         let node = tree(v);
+        let written = tree(node.first).next;
+        let has_type = tree(written).kind != Node::Nothing;
         let result = self.result;
-        self.result = if want == 0 { new_variable(ANY) } else { want };
+        let try_output = self.try_output;
+        self.result = if has_type {
+            self.type_in(written)
+        } else if want == 0 {
+            new_variable(ANY)
+        } else {
+            want
+        };
+        self.try_output = if has_type { 0 } else { new_variable(ANY) };
+        let output = self.try_output;
         let t = self.block(node.first, 0);
+        if output != 0 {
+            unify(output, t);
+        }
         unify(name_type(C_TRY, b"Output", self.result, 0), t);
         let answer = self.result;
         self.result = result;
+        self.try_output = try_output;
         return answer;
     }
 
@@ -386,6 +408,19 @@ impl Body {
             cell: own_loop.cell,
         };
         return branches.end();
+    }
+
+    // do yeet a: the function, or the try block around, ends with from_residual(Yeet(a))
+    unsafe fn yeet_type(&mut self, v: u32) -> u32 {
+        let inside = tree(v).first;
+        let t = if tree(inside).kind == Node::Nothing {
+            UNIT
+        } else {
+            self.value(inside, 0)
+        };
+        let residual = type_of(Is::Named, CORE[C_YEET], t);
+        wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
+        return NEVER;
     }
 
     unsafe fn return_type(&mut self, v: u32) -> u32 {

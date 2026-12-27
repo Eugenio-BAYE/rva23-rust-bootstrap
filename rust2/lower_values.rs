@@ -230,6 +230,7 @@ impl Builder {
                 self.jump((*self.exits.add(exit)).next);
             }
             Node::Try => self.try_code(v, to),
+            Node::Yeet => self.yeet_code(v),
             Node::TryBlock => self.try_block(v, to),
             Node::FormatArguments => self.format_code(v, to),
             Node::BuiltinValue => self.builtin(v, to),
@@ -1383,7 +1384,31 @@ impl Builder {
         self.jump(end);
         self.label(other);
         let left = self.field_place(&slot, 1 - going, 0);
-        push_argument(left.at + left.offset, residual);
+        self.leave_with_residual(left.at + left.offset, residual);
+        self.label(end);
+    }
+
+    unsafe fn yeet_code(&mut self, v: u32) {
+        let inside = tree(v).first;
+        let has_value = tree(inside).kind != Node::Nothing;
+        let t = if has_value {
+            self.final_kind(inside)
+        } else {
+            UNIT
+        };
+        let residual = type_of(Is::Named, CORE[C_YEET], t);
+        // The only field of Yeet is at its start
+        let at = self.temporary(residual);
+        if has_value {
+            self.value(inside, at);
+        }
+        self.leave_with_residual(at, residual);
+    }
+
+    // The end of the function, or of the try block around, with from_residual
+    unsafe fn leave_with_residual(&mut self, at: u32, residual: u32) {
+        let arguments = begin_arguments();
+        push_argument(at, residual);
         let result = if self.try_label != 0 {
             self.try_type
         } else {
@@ -1407,7 +1432,6 @@ impl Builder {
             self.leave_scopes(0);
             self.emit(Op::Return, 0, 0, 0, 0, 0);
         }
-        self.label(end);
     }
 
     unsafe fn try_block(&mut self, v: u32, to: u32) {
