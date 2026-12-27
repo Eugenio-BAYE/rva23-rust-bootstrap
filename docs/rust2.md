@@ -252,6 +252,16 @@ area.rs 429 430    u64
 
 `traits.rs` answers the questions about traits: "does `Square` have `Area`, and with which `impl`?" This is the most difficult part of the compiler. Its first lines have an example.
 
+`captures.rs` finds what each closure keeps from the function around it. This function gives a closure that is used after the function ends:
+
+```
+fn adder(counter: &Counter) -> impl Fn(u64) -> u64 + '_ {
+    |number| add(counter, number)
+}
+```
+
+The variable `counter` ends with the function, so its address is not valid after. The closure must keep the reference that is in the variable, which is the address of `*counter`. If it keeps the address of the variable, the program reads other data, without an error message. `tests/std/captured_references.rs` has the cases.
+
 ## Step 5: intermediate code
 
 `lower.rs` changes the tree of a function to a flat list of small instructions, such as "add the 8 bytes at this place and the 8 bytes at that place". `code.rs` lists the 52 instructions.
