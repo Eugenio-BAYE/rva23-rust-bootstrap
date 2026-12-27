@@ -43,6 +43,8 @@ struct Definition {
     code: u32,
     // For a module: folder of its modules that are in other files
     folder: u32,
+    // For a block: the closest impl or trait around it, or 0
+    impl_around: u32,
 }
 
 static mut DEFINITIONS: *mut Definition = 0 as *mut Definition;
@@ -91,6 +93,7 @@ unsafe fn define(kind: Def, name: u32, parent: u32, tree: u32) -> u32 {
         tree,
         code: 0,
         folder: 0,
+        impl_around: 0,
     };
     return DEFINITIONS_COUNT;
 }

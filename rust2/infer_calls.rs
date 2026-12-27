@@ -712,9 +712,12 @@ impl Body {
     }
 
     // If the module can use the methods of a trait: the trait has a name there, in a block
-    // around or in the prelude, or it is the trait of the item
+    // around or in the prelude, or it is the trait of the item or of the impl around it
     unsafe fn is_in_scope(&self, meaning: u32, module: u32) -> bool {
-        let owner = outside_item(self.item);
+        let mut owner = outside_item(self.item);
+        if owner == 0 {
+            owner = definition(module).impl_around;
+        }
         if owner != 0 {
             let is_own_trait = tree(owner).kind == Node::Trait && tree(owner).other == meaning;
             if is_own_trait {

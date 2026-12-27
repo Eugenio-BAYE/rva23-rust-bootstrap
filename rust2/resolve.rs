@@ -814,12 +814,12 @@ unsafe fn resolve_crate(crate_name: u32) {
     let root = crate_(crate_name).root;
     let first_item = tree(definition(root).tree).first;
     resolve_items(first_item, root);
-    number_items(definition(root).tree, 0);
+    number_items(definition(root).tree, 0, 0);
     let mut i: usize = 0;
     while i < DERIVED_COUNT {
         let meaning = &*DERIVED.add(i);
         resolve_items(tree(meaning.item).first, meaning.module);
-        number_items(meaning.item, 0);
+        number_items(meaning.item, 0, 0);
         i += 1;
     }
     DERIVED_COUNT = 0;

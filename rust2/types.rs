@@ -354,15 +354,18 @@ unsafe fn constant_value(t: u32) -> u32 {
     return if tree(v).kind == Node::Nothing { 0 } else { v };
 }
 
-// owner is the impl or the trait around, or 0
-unsafe fn number_items(t: u32, owner: u32) {
+// owner is the impl or the trait of the item t, or 0. impl_around is the closest one,
+// also when t is inside a function
+unsafe fn number_items(t: u32, owner: u32, impl_around: u32) {
     let kind = tree(t).kind;
     let mut inside: u32 = 0;
+    let mut closest = impl_around;
     if has_generics(kind) {
         number_parameters(t, owner);
         let has_own_items = kind == Node::Impl || kind == Node::Trait;
         if has_own_items {
             inside = t;
+            closest = t;
         }
         if kind == Node::Trait {
             add_members(t, t);
@@ -384,9 +387,17 @@ unsafe fn number_items(t: u32, owner: u32) {
     if kind == Node::Items {
         inside = owner;
     }
+    let block_module = if kind == Node::Block {
+        tree(t).other
+    } else {
+        0
+    };
+    if block_module != 0 {
+        definition(block_module).impl_around = impl_around;
+    }
     let mut current = tree(t).first;
     while current != 0 {
-        number_items(current, inside);
+        number_items(current, inside, closest);
         current = tree(current).next;
     }
 }
