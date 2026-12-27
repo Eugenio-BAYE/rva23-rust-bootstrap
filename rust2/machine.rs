@@ -14,6 +14,8 @@
 
 // Bytes that a jump can go forward or back
 const LONGEST_JUMP: i64 = 0x100000;
+// From this count of Codes, a function uses jumps of two instructions, that go anywhere
+const LARGE_FUNCTION: usize = 8192;
 // Field of the rounding in a float instruction, 7 is the current one
 const ANY_ROUNDING: u32 = 0x7000;
 const STACK_SIZE: u64 = 0x40000000;
@@ -29,6 +31,7 @@ struct Machine {
     // Place in the text of each Code
     places: *mut u32,
     jumps_count: usize,
+    has_long_jumps: bool,
 }
 
 // Jump to a Code whose place is not known, and call of a function that is not made
@@ -45,6 +48,13 @@ static mut MADE_AT: *mut u32 = 0 as *mut u32;
 static mut IS_NEEDED: *mut u8 = 0 as *mut u8;
 static mut NEEDED: *mut u32 = 0 as *mut u32;
 static mut NEEDED_COUNT: usize = 0;
+
+// Write the distance in AUIPC and JALR, the two instructions of a call or of a long jump
+unsafe fn end_long_jump(at: usize, distance: i64) {
+    let low = (distance << 52) >> 52;
+    *text_word(at) |= (distance - low) as u32 & HIGH_20;
+    *text_word(at + 4) |= (low as u32) << 20;
+}
 
 // Functions that are written by hand
 static mut COPY_AT: usize = 0;
@@ -253,7 +263,26 @@ impl Machine {
             to,
         };
         self.jumps_count += 1;
-        word(JAL);
+        if self.has_long_jumps {
+            word(AUIPC | T6 << 7);
+            put_i(JALR, ZERO, T6, 0);
+        } else {
+            word(JAL);
+        }
+    }
+
+    // Write the distance in a jump, now that the place of its target is known
+    unsafe fn end_code_jump(&self, jump: &Later32) {
+        let distance = *self.places.add(jump.to as usize) as i64 - jump.at as i64;
+        if self.has_long_jumps {
+            end_long_jump(jump.at as usize, distance);
+            return;
+        }
+        let is_too_far = distance >= LONGEST_JUMP || distance < -LONGEST_JUMP;
+        if is_too_far {
+            stop(b"a function is too long");
+        }
+        *text_word(jump.at as usize) |= jump_bits(distance);
     }
 
     // The function of compiler_builtins with this name
@@ -1383,6 +1412,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         arguments_end: i.arguments_end,
         places,
         jumps_count: 0,
+        has_long_jumps: count >= LARGE_FUNCTION,
     };
     *MADE_AT.add(number as usize) = TEXT_SIZE as u32;
     let frame = machine.frame as i64;
@@ -1401,13 +1431,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     }
     place = 0;
     while place < machine.jumps_count {
-        let jump = &*JUMPS.add(place);
-        let distance = *places.add(jump.to as usize) as i64 - jump.at as i64;
-        let is_too_far = distance >= LONGEST_JUMP || distance < -LONGEST_JUMP;
-        if is_too_far {
-            stop(b"a function is too long");
-        }
-        *text_word(jump.at as usize) |= jump_bits(distance);
+        machine.end_code_jump(&*JUMPS.add(place));
         place += 1;
     }
 }
@@ -1521,6 +1545,7 @@ unsafe fn make_start(entry: u32) {
         arguments_end: 0,
         places: 0 as *mut u32,
         jumps_count: 0,
+        has_long_jumps: false,
     };
     machine.call(entry);
     put_i(LD, A0, SP, 0);
@@ -1563,9 +1588,7 @@ unsafe fn make_program(entry: u32) {
     while i < CALLS_LATER_COUNT {
         let call_later = &*CALLS_LATER.add(i);
         let distance = *MADE_AT.add(call_later.to as usize) as i64 - call_later.at as i64;
-        let low = (distance << 52) >> 52;
-        *text_word(call_later.at as usize) |= (distance - low) as u32 & HIGH_20;
-        *text_word(call_later.at as usize + 4) |= (low as u32) << 20;
+        end_long_jump(call_later.at as usize, distance);
         i += 1;
     }
 }
