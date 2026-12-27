@@ -1033,6 +1033,8 @@ static mut METHOD_CHANGE: u32 = 0;
 static mut METHOD_SELF: u32 = 0;
 static mut MEMBER_ARGUMENTS: u32 = 0;
 static mut MEMBER_SELF: u32 = 0;
+// The same arguments, then the ones of the method
+static mut METHOD_ARGUMENTS: u32 = 0;
 
 // If a crate can use a function of another one: #[unstable(feature = "a")] needs
 // #![feature(a)]

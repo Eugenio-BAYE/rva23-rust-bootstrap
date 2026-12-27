@@ -1164,6 +1164,38 @@ unsafe fn can_be_any_type(t: u32) -> bool {
     return type_(t).is == Is::Projection && type_(t).has & HAS_VARIABLE != 0;
 }
 
+// If all the conditions of an impl or of a trait alias are true: YES, NO or MAYBE
+unsafe fn solve_conditions(list: &List, arguments: u32) -> u32 {
+    let mut answer = YES;
+    let first = list.first;
+    let count = list.count;
+    // An equality can give the variables of the next conditions
+    let mut i: u32 = 0;
+    while i < count {
+        let condition = &*CONDITIONS.add((first + i) as usize);
+        if condition.right == 0 {
+            let one = solve(replace(condition.left, arguments));
+            if one == NO {
+                return NO;
+            }
+            if one == MAYBE {
+                answer = MAYBE;
+            }
+        } else {
+            let left = simplest(replace(condition.left, arguments));
+            let right = simplest(replace(condition.right, arguments));
+            let is_not_known = can_be_any_type(left) || can_be_any_type(right);
+            if is_not_known {
+                answer = MAYBE;
+            } else if !unify(left, right) {
+                return NO;
+            }
+        }
+        i += 1;
+    }
+    return answer;
+}
+
 // Compare the use of a trait with one impl. Then the conditions of the impl must be true.
 // The answer is YES, NO or MAYBE
 unsafe fn try_impl(number: u32, of: u32) -> u32 {
@@ -1189,32 +1221,9 @@ unsafe fn try_impl(number: u32, of: u32) -> u32 {
         }
         index += 1;
     }
-    let mut answer = YES;
-    let first = impl_info.conditions.first;
-    let count = impl_info.conditions.count;
-    // An equality can give the variables of the next conditions
-    let mut i: u32 = 0;
-    while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
-        if condition.right == 0 {
-            let one = solve(replace(condition.left, arguments));
-            if one == NO {
-                return NO;
-            }
-            if one == MAYBE {
-                answer = MAYBE;
-            }
-        } else {
-            let left = simplest(replace(condition.left, arguments));
-            let right = simplest(replace(condition.right, arguments));
-            let is_not_known = can_be_any_type(left) || can_be_any_type(right);
-            if is_not_known {
-                answer = MAYBE;
-            } else if !unify(left, right) {
-                return NO;
-            }
-        }
-        i += 1;
+    let answer = solve_conditions(&impl_info.conditions, arguments);
+    if answer == NO {
+        return NO;
     }
     FOUND_IMPL = impl_info.tree;
     FOUND_ARGUMENTS = arguments;
@@ -1278,10 +1287,9 @@ unsafe fn is_part_of(first: u32, second: u32) -> bool {
     return answer;
 }
 
-// The traits that a type has from its own bounds: T::Name, impl Trait, dyn Trait
-unsafe fn solve_own(of: u32, t: u32) -> u32 {
+// Add the bounds that are written with T::Name or with impl Trait
+unsafe fn add_written_bounds(t: u32) {
     let type_info = type_(t);
-    let first = CONDITIONS_COUNT;
     if type_info.is == Is::Projection {
         let item = definition(type_info.subject).tree;
         add_bounds(
@@ -1289,44 +1297,77 @@ unsafe fn solve_own(of: u32, t: u32) -> u32 {
             child(item, ALIAS_BOUNDS),
             item,
         );
-    } else if type_info.is == Is::Opaque {
-        let item = opaque_item(type_info.subject);
-        let start = STACK_COUNT;
-        push_own_parameters(item);
-        add_bounds(
-            new_type(Is::Opaque, type_info.subject, 0, start),
-            tree(type_info.subject).first,
-            item,
-        );
-    } else if type_info.is == Is::Dyn {
-        let mut i: u32 = 0;
-        while i < type_info.count {
-            let inside = part(t, i);
-            if type_(inside).is == Is::TraitUse {
-                add_condition(use_of_dyn(t, inside), 0);
-            }
-            i += 1;
-        }
-    } else {
+        return;
+    }
+    let item = opaque_item(type_info.subject);
+    let start = STACK_COUNT;
+    push_own_parameters(item);
+    add_bounds(
+        new_type(Is::Opaque, type_info.subject, 0, start),
+        tree(type_info.subject).first,
+        item,
+    );
+}
+
+// The other type whose bounds can say something about t, or 0. The bounds of the type
+// impl Iterator<Item: Copy> are also about its Item
+unsafe fn type_with_bounds(t: u32) -> u32 {
+    if type_(t).is != Is::Projection {
+        return 0;
+    }
+    let owner = known(part(t, USE_SELF));
+    let has_bounds = type_(owner).is == Is::Projection || type_(owner).is == Is::Opaque;
+    return if has_bounds { owner } else { 0 };
+}
+
+// The traits that a type has from its own bounds: T::Name, impl Trait, dyn Trait
+unsafe fn solve_own(of: u32, t: u32) -> u32 {
+    if type_(t).is == Is::Dyn {
+        return solve_dyn(of, t);
+    }
+    let has_bounds = type_(t).is == Is::Projection || type_(t).is == Is::Opaque;
+    if !has_bounds {
         return NO;
     }
-    let mut i = first;
     let before = TRAIL_COUNT;
-    while i < CONDITIONS_COUNT {
-        let condition = &*CONDITIONS.add(i as usize);
-        if condition.right == 0 {
-            let own = if type_info.is == Is::Dyn {
-                condition.left
+    let mut owner = t;
+    while owner != 0 {
+        let first = CONDITIONS_COUNT;
+        add_written_bounds(owner);
+        let mut i = first;
+        while i < CONDITIONS_COUNT {
+            let condition = &*CONDITIONS.add(i as usize);
+            i += 1;
+            if condition.right != 0 {
+                continue;
+            }
+            let own = replace(condition.left, owner);
+            let bounded_type = part(own, USE_SELF);
+            let is_about_type = if owner == t {
+                type_(bounded_type).is == type_(t).is
             } else {
-                replace(condition.left, t)
+                normal_parts(bounded_type) == t
             };
-            let is_bound_of_parameter =
-                type_(part(own, USE_SELF)).is == type_info.is && find_above(own, of, 0);
-            if is_bound_of_parameter {
+            if is_about_type && find_above(own, of, 0) {
                 return YES;
             }
             go_back(before);
         }
+        owner = type_with_bounds(owner);
+    }
+    return NO;
+}
+
+unsafe fn solve_dyn(of: u32, t: u32) -> u32 {
+    let before = TRAIL_COUNT;
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        let inside = part(t, i);
+        let is_bound = type_(inside).is == Is::TraitUse;
+        if is_bound && find_above(use_of_dyn(t, inside), of, 0) {
+            return YES;
+        }
+        go_back(before);
         i += 1;
     }
     return NO;
@@ -1439,6 +1480,10 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         let has_cell_inside =
             meaning == FREEZE_TRAIT && FACTS_TURN == CONCRETE_TURN && layout(t).has_cell;
         return if has_cell_inside { NO } else { YES };
+    }
+    // trait Name = A + B is true for all the types that have A and B
+    if definition(meaning).kind == Def::TraitAlias {
+        return solve_conditions(trait_conditions(meaning), of);
     }
     if !is_core_trait(meaning) {
         return NO_ANSWER;
@@ -1765,6 +1810,25 @@ unsafe fn projection_use(t: u32) -> u32 {
     return new_type(Is::TraitUse, meaning, 0, start);
 }
 
+// If the trait of each <T as Trait>::Name in a type can be true
+unsafe fn can_have_meaning(t: u32) -> bool {
+    if type_(t).has & HAS_PROJECTION == 0 {
+        return true;
+    }
+    let is_without_trait = type_(t).is == Is::Projection && solve(projection_use(t)) == NO;
+    if is_without_trait {
+        return false;
+    }
+    let mut i: u32 = 0;
+    while i < type_(t).count {
+        if !can_have_meaning(part(t, i)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
 unsafe fn push_after(t: u32, first: u32) {
     let mut i = first;
     while i < type_(t).count {
@@ -1834,39 +1898,25 @@ unsafe fn use_of_dyn(t: u32, inside: u32) -> u32 {
 
 // The value of a name from the bounds of its type, 0 if they do not say it
 unsafe fn value_by_bounds(t: u32, number: u32) -> u32 {
-    let type_info = type_(t);
-    let first = CONDITIONS_COUNT;
-    if type_info.is == Is::Projection {
-        let item = definition(type_info.subject).tree;
-        add_bounds(
-            own_projection(type_info.subject),
-            child(item, ALIAS_BOUNDS),
-            item,
-        );
-    } else {
-        let start = STACK_COUNT;
-        push_own_parameters(opaque_item(type_info.subject));
-        add_bounds(
-            new_type(Is::Opaque, type_info.subject, 0, start),
-            tree(type_info.subject).first,
-            opaque_item(type_info.subject),
-        );
-    }
-    let mut i = first;
-    while i < CONDITIONS_COUNT {
-        let condition = &*CONDITIONS.add(i as usize);
-        let gives_value =
-            condition.right != 0 && normal_parts(replace(condition.left, t)) == number;
-        if gives_value {
-            return replace(condition.right, t);
-        }
-        if condition.right == 0 {
-            let found = equal_above(replace(condition.left, t), number, 0);
-            if found != 0 {
-                return found;
+    let mut owner = t;
+    while owner != 0 {
+        let first = CONDITIONS_COUNT;
+        add_written_bounds(owner);
+        let mut i = first;
+        while i < CONDITIONS_COUNT {
+            let condition = &*CONDITIONS.add(i as usize);
+            i += 1;
+            let left = replace(condition.left, owner);
+            if condition.right == 0 {
+                let found = equal_above(left, number, 0);
+                if found != 0 {
+                    return found;
+                }
+            } else if normal_parts(left) == number {
+                return replace(condition.right, owner);
             }
         }
-        i += 1;
+        owner = type_with_bounds(owner);
     }
     return 0;
 }

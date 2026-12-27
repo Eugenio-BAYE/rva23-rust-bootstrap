@@ -967,6 +967,26 @@ impl Body {
         return named(CORE[range_kind], if has_first || has_last { t } else { 0 });
     }
 
+    // In map[&key], key can be a reference too: &&K becomes the &K that the only impl of Index
+    // for the type t wants. Type of the index after this change, or 0
+    unsafe fn index_by_reference(&mut self, v: u32, t: u32, i: u32) -> u32 {
+        let is_reference = type_(i).is == Is::Reference;
+        if !is_reference {
+            return 0;
+        }
+        let before = TRAIL_COUNT;
+        let wanted = new_variable(ANY);
+        let answer = solve(use_of(CORE[C_INDEX], t, wanted));
+        let can_change = answer != NO && !is_unknown(known(wanted)) && can_become(i, wanted);
+        go_back(before);
+        if !can_change {
+            return 0;
+        }
+        solve(use_of(CORE[C_INDEX], t, wanted));
+        self.become_type(child(v, INDEX_NUMBER), i, wanted);
+        return known_all(wanted);
+    }
+
     // a[i]. An array or a slice with a number is done here, the other ones use the trait
     // Index. If a has no such impl, try *a
     unsafe fn index(&mut self, v: u32) -> u32 {
@@ -996,6 +1016,11 @@ impl Body {
                 return name_type(C_INDEX, b"Output", t, i);
             }
             go_back(before);
+            let changed_index = self.index_by_reference(v, t, i);
+            if changed_index != 0 {
+                *DEREFS.add(tree(v).first as usize) = steps as u8;
+                return name_type(C_INDEX, b"Output", t, changed_index);
+            }
             t = deref(t);
             steps += 1;
         }

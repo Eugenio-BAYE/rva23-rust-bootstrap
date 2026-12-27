@@ -667,6 +667,7 @@ impl Body {
             push(new_variable(ANY));
         }
         let with_own = new_type(Is::Tuple, 0, 0, start);
+        METHOD_ARGUMENTS = with_own;
         let written = self_parameter_type(parameter, member);
         return unify(settle(replace(written, with_own)), t);
     }
@@ -678,6 +679,7 @@ impl Body {
             return NO;
         }
         let arguments = MEMBER_ARGUMENTS;
+        let method_arguments = METHOD_ARGUMENTS;
         let own = MEMBER_SELF;
         if tree(owner).kind == Node::Trait {
             let is_self_unknown = is_unknown(known(own));
@@ -711,7 +713,16 @@ impl Body {
             }
             i += 1;
         }
-        return YES;
+        let has_no_result = is_method && !self.can_have_result(member, method_arguments);
+        return if has_no_result { NO } else { YES };
+    }
+
+    // A method of an impl without trait is not used if its result has no meaning, like
+    // <&List<T> as IntoIterator>::IntoIter when List<T> is only a list for T: Copy. rustc
+    // does the same, and then tries the methods of the type behind
+    unsafe fn can_have_result(&self, method: u32, arguments: u32) -> bool {
+        let result = result_from(child(method, FUNCTION_RESULT), method);
+        return can_have_meaning(replace(result, arguments));
     }
 
     // If the module can use the methods of a trait: the trait has a name there, in a block
