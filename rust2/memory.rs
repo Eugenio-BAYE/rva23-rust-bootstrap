@@ -87,7 +87,7 @@ unsafe fn stop(message: &[u8]) {
     exit(1);
 }
 
-const LONGEST_TEXT: usize = 0x1000000;
+const LONGEST_TEXT: usize = 0x10000000;
 
 // The memory from an address, as a slice
 unsafe fn bytes<'a>(start: *mut u8, size: usize) -> &'a [u8] {
