@@ -15,7 +15,7 @@ Each tool is made by the tools above it.
 | M0 | `M0_riscv64c.hex2` | Adds names for the instructions. |
 | rust0 | `rust0_riscv64c.M1` | Compiles a very small part of Rust. |
 | rust1 | `rust1.rs` | Compiles a larger part of Rust, without generics or traits. |
-| rust2 | `rust2/` | Compiles Rust with generics, traits, macros and closures, and the real sources of `core` and `alloc`. See Limits. |
+| rust2 | `rust2/` | Compiles Rust with generics, traits, macros and closures, and the real sources of `core`, `alloc` and `std`. See Limits. |
 
 The binary files are only there to start the chain and to compare. The tests build each one again from its source.
 
@@ -77,7 +77,7 @@ This command builds the chain from hex0. Then it compares `rust1` with `rustc` o
 
 - Nothing ran on real hardware, only in qemu.
 - `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests need. If one is missing, the program stops and writes its name.
-- `rust2` does not support `asm!`, `async`, procedural macros, or unwinding: a panic ends the program.
+- `rust2` does not support `asm!`, `async`, or unwinding: a panic ends the program.
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
 - The programs that `rust2` makes are slow, because it does not optimize them.
 
