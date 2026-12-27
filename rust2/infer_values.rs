@@ -1091,6 +1091,9 @@ impl Body {
         let fields = self.struct_path(path);
         *CALLS.add(v as usize) = fields;
         let t = STRUCT_TYPE;
+        if type_(t).is == Is::Named {
+            self.add_waits(definition(type_(t).subject).tree, t);
+        }
         if want != 0 {
             let before = TRAIL_COUNT;
             if !unify(t, want) {

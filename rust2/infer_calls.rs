@@ -252,9 +252,8 @@ impl Body {
         while owner != 0 {
             if tree(owner).kind == Node::Trait {
                 wait(use_of_trait(owner, arguments), 0);
-            } else {
-                add_waits_of_item(owner, arguments);
             }
+            add_waits_of_item(owner, arguments);
             owner = outside_item(owner);
         }
     }
@@ -500,6 +499,7 @@ impl Body {
         if meaning == 0 {
             return t;
         }
+        self.add_waits(constructor_item(meaning), t);
         let start = STACK_COUNT;
         push_parts(t);
         PATH_USE = new_type(Is::FunctionItem, meaning, 1, start);

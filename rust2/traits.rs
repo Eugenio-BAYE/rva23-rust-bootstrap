@@ -945,8 +945,7 @@ unsafe fn is_same_shape(left: u32, second: u32) -> bool {
 
 // If T: Trait is true. The variables get a value if there is only one answer
 unsafe fn solve(of: u32) -> u32 {
-    FOUND_IMPL = 0;
-    FOUND_ARGUMENTS = 0;
+    forget_impl();
     if DEPTH > DEPTH_MAX {
         note_repeated(0);
         return MAYBE;
@@ -1127,6 +1126,12 @@ unsafe fn solve_with_impls(of: u32, before: usize) -> u32 {
     return if maybe { MAYBE } else { YES };
 }
 
+// For an answer that is not from an impl: a type inside the question can have found one
+unsafe fn forget_impl() {
+    FOUND_IMPL = 0;
+    FOUND_ARGUMENTS = 0;
+}
+
 unsafe fn solve_use(of: u32) -> u32 {
     let meaning = type_(of).subject;
     let t = known(part(of, USE_SELF));
@@ -1137,6 +1142,7 @@ unsafe fn solve_use(of: u32) -> u32 {
     if type_(t).is != Is::Variable {
         let answer = solve_with_facts(of, t);
         if answer != NO_ANSWER {
+            forget_impl();
             return answer;
         }
     }
@@ -1147,12 +1153,13 @@ unsafe fn solve_use(of: u32) -> u32 {
     FOUND_BOUND = false;
     let special = solve_special(of, t);
     if special != NO_ANSWER {
+        forget_impl();
         return special;
     }
     return solve_with_impls(of, before);
 }
 
-// <_ as Trait>::Name
+// A name of a trait whose value depends on a variable, like <_ as ToOwned>::Owned
 unsafe fn can_be_any_type(t: u32) -> bool {
     return type_(t).is == Is::Projection && type_(t).has & HAS_VARIABLE != 0;
 }
@@ -1418,7 +1425,6 @@ unsafe fn solve_parts(meaning: u32, t: u32) -> u32 {
         }
         i += 1;
     }
-    FOUND_IMPL = 0;
     return answer;
 }
 
@@ -1494,13 +1500,38 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
         if signature == 0 {
             return NO_ANSWER;
         }
-        let has_same_parameters = unify(
+        return compare_parameters(
             part(of, USE_ARGUMENT),
             part(signature, SIGNATURE_PARAMETERS),
         );
-        return if has_same_parameters { YES } else { NO };
     }
     return NO_ANSWER;
+}
+
+// If a function with its own parameters can be called with the wanted ones. MAYBE if one
+// of them is not known yet
+unsafe fn compare_parameters(wanted: u32, own: u32) -> u32 {
+    let was_postponing = IS_POSTPONING;
+    let first = POSTPONED_COUNT;
+    IS_POSTPONING = true;
+    let mut answer = if unify(wanted, own) { YES } else { NO };
+    IS_POSTPONING = false;
+    let mut i = first;
+    while i < POSTPONED_COUNT && answer != NO {
+        let pair = &*POSTPONED.add(i);
+        let left = normal(known_all(pair.left));
+        let right = normal(known_all(pair.right));
+        let is_not_known = can_be_any_type(left) || can_be_any_type(right);
+        if is_not_known {
+            answer = MAYBE;
+        } else if !unify(left, right) {
+            answer = NO;
+        }
+        i += 1;
+    }
+    POSTPONED_COUNT = first;
+    IS_POSTPONING = was_postponing;
+    return answer;
 }
 
 // Tuple of (tuple of the parameters, result) for a type that can be called, or 0
