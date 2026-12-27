@@ -1209,7 +1209,12 @@ unsafe fn infer_item(function: u32) {
     } else {
         tree(function).other
     };
-    enter_item(function);
+    let is_field = tree(function).kind == Node::Field;
+    enter_item(if is_field {
+        tree(function).rest
+    } else {
+        function
+    });
     NEEDS_CAPTURES = false;
     DEFINING = function;
     WAITS_START = WAITS_COUNT;

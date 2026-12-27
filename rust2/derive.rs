@@ -294,11 +294,19 @@ impl Derive {
         emit(b"{");
         let mut field = tree(variant_fields(v)).first;
         let mut index: u32 = 0;
+        let mut has_default_value = false;
         while field != 0 {
-            emit_field_name(v, field, index);
-            emit(b": $crate::default::Default::default(),");
+            if constant_value(field) == 0 {
+                emit_field_name(v, field, index);
+                emit(b": $crate::default::Default::default(),");
+            } else {
+                has_default_value = true;
+            }
             field = tree(field).next;
             index += 1;
+        }
+        if has_default_value {
+            emit(b"..");
         }
         emit(b"} }");
     }

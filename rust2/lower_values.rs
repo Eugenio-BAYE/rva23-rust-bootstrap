@@ -551,8 +551,12 @@ impl Builder {
             return;
         }
         choose_function(used);
+        self.load_constant(RESOLVED_ITEM, RESOLVED_ARGUMENTS, to, kind);
+    }
+
+    unsafe fn load_constant(&mut self, item: u32, arguments: u32, to: u32, kind: u32) {
         let size = layout(kind).size;
-        let memory = value_address(instance(VALUE, RESOLVED_ITEM, RESOLVED_ARGUMENTS));
+        let memory = value_address(instance(VALUE, item, arguments));
         if size == 0 {
             return;
         }
@@ -979,19 +983,44 @@ impl Builder {
     }
 
     // ..v in a struct value. done has one bit for each field that is already written
-    unsafe fn load_other_fields(&mut self, v: u32, to: u32, kind: u32, variant: u32, done: u64) {
-        let base = self.changed_place(v, false);
-        let count = shape_of(kind, variant).count;
+    // a, .. or a, ..base: the fields that are not written come from the base, or from their
+    // default values
+    unsafe fn load_other_fields(&mut self, v: u32, to: u32, kind: u32, variant: u32) {
+        let fields = *CALLS.add(v as usize);
+        let base = tree(v).last;
+        let has_base = tree(base).kind != Node::Nothing;
+        let base_place = if has_base {
+            self.changed_place(base, false)
+        } else {
+            new_place(false, to, kind)
+        };
+        let mut field = tree(fields).first;
         let mut number: u32 = 0;
-        while number < count {
-            let is_field_missing = number >= 64 || done >> number & 1 == 0;
-            if is_field_missing {
-                let one = self.field_place(&base, variant, number);
-                self.load(&one, to + field_offset(kind, variant, number) as u32);
+        while field != 0 {
+            let at = to + field_offset(kind, variant, number) as u32;
+            let is_missing = !has_field_value(v, fields, field);
+            if is_missing && has_base {
+                let one = self.field_place(&base_place, variant, number);
+                self.load(&one, at);
                 self.move_out(&one);
+            } else if is_missing {
+                self.default_field(v, field, at, kind);
             }
+            field = tree(field).next;
             number += 1;
         }
+    }
+
+    unsafe fn default_field(&mut self, v: u32, field: u32, to: u32, kind: u32) {
+        if constant_value(field) == 0 {
+            fail_at(
+                tree_file(v),
+                tree(v).start as usize,
+                b"a field has no value",
+            );
+        }
+        let field_type = finish(type_of_field(field, kind));
+        self.load_constant(field, kind, to, field_type);
     }
 
     unsafe fn struct_value_code(&mut self, v: u32, to: u32) {
@@ -999,7 +1028,6 @@ impl Builder {
         let fields = *CALLS.add(v as usize);
         let variant = variant_number(kind, fields);
         let mut field = tree(tree(v).first).next;
-        let mut done: u64 = 0;
         let mark = self.owned_count;
         while field != 0 {
             if tree(field).kind == Node::StructField {
@@ -1007,13 +1035,11 @@ impl Builder {
                 let at = to + field_offset(kind, variant, number) as u32;
                 self.value(tree(field).first, at);
                 self.own_part(tree(field).first, at, tree(field).next);
-                if number < 64 {
-                    done |= 1 << number;
-                }
-            } else if tree(field).kind != Node::Nothing {
-                self.load_other_fields(field, to, kind, variant, done);
             }
             field = tree(field).next;
+        }
+        if tree(v).flags & FLAG_REST != 0 {
+            self.load_other_fields(v, to, kind, variant);
         }
         self.forget_parts(mark);
         self.set_variant(to, kind, variant);
@@ -1772,4 +1798,18 @@ impl Builder {
         }
         self.label(end);
     }
+}
+
+// If a struct value gives this field
+unsafe fn has_field_value(v: u32, fields: u32, field: u32) -> bool {
+    let mut written = tree(tree(v).first).next;
+    while written != 0 {
+        let is_given = tree(written).kind == Node::StructField
+            && named_field(fields, tree(written).value, 0) == field;
+        if is_given {
+            return true;
+        }
+        written = tree(written).next;
+    }
+    return false;
 }

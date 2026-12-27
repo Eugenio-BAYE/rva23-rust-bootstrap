@@ -44,7 +44,7 @@ enum Node {
     Visibility,        // Path or nothing for pub(crate), pub(in a::b). None for pub
     UseTree,           // Path, UseTree... Flags STAR and LIST, other is the name after as
     Fields,            // Field... Flags PAREN and BRACE
-    Field,             // visibility, type, default value
+    Field,             // visibility, type, default value. rest is the type around
     Variant,           // visibility, Fields, number
     Generics,          // LifetimeParameter, TypeParameter or ConstParameter...
     LifetimeParameter, // Bounds
@@ -186,6 +186,7 @@ const IMPL_TRAIT: u32 = 2;
 const IMPL_TYPE: u32 = 3;
 const MACRO_ITEM_PATH: u32 = 1;
 const FIELD_TYPE: u32 = 1;
+const FIELD_DEFAULT: u32 = 2;
 const VARIANT_FIELDS: u32 = 1;
 const VARIANT_NUMBER: u32 = 2;
 const PARAMETER_DEFAULT: u32 = 1;

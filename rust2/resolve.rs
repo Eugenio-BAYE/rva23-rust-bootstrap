@@ -601,6 +601,10 @@ impl Resolver {
                 tree(t).other = self.module;
                 self.path(first, VALUES);
             }
+            Node::Field => {
+                tree(t).other = self.module;
+                self.walk_children(t);
+            }
             Node::MethodCall => {
                 tree(t).other = self.module;
                 self.walk_children(t);

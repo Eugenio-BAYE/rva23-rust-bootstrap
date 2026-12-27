@@ -310,6 +310,9 @@ unsafe fn has_generics(kind: Node) -> bool {
 
 // Generics of an item, or 0
 unsafe fn item_generics(item: u32) -> u32 {
+    if item != 0 && tree(item).kind == Node::Field {
+        return item_generics(tree(item).rest);
+    }
     let can_have_generics = item != 0 && has_generics(tree(item).kind);
     return if can_have_generics {
         child(item, ITEM_GENERICS)
@@ -336,22 +339,32 @@ unsafe fn parameters_count(item: u32) -> u32 {
     };
 }
 
-// Value of a constant or of a static, or 0
+// Value of a constant or of a static, default value of a field, or 0
 unsafe fn constant_value(t: u32) -> u32 {
-    let kind = tree(t).kind;
-    let has_no_value = kind != Node::Constant && kind != Node::Static;
-    if has_no_value {
-        return 0;
-    }
-    let v = child(
-        t,
-        if kind == Node::Constant {
-            CONSTANT_VALUE
-        } else {
-            STATIC_VALUE
-        },
-    );
+    let place = match tree(t).kind {
+        Node::Constant => CONSTANT_VALUE,
+        Node::Static => STATIC_VALUE,
+        Node::Field => FIELD_DEFAULT,
+        _ => return 0,
+    };
+    let v = child(t, place);
     return if tree(v).kind == Node::Nothing { 0 } else { v };
+}
+
+// Write in each field of a type which type has it
+unsafe fn link_fields(t: u32, item: u32) {
+    let mut current = tree(t).first;
+    while current != 0 {
+        let kind = tree(current).kind;
+        if kind == Node::Field {
+            tree(current).rest = item;
+        }
+        let has_fields = kind == Node::Fields || kind == Node::Variant;
+        if has_fields {
+            link_fields(current, item);
+        }
+        current = tree(current).next;
+    }
 }
 
 // owner is the impl or the trait of the item t, or 0. impl_around is the closest one,
@@ -369,6 +382,10 @@ unsafe fn number_items(t: u32, owner: u32, impl_around: u32) {
         }
         if kind == Node::Trait {
             add_members(t, t);
+        }
+        let is_type = kind == Node::Struct || kind == Node::Union || kind == Node::Enum;
+        if is_type {
+            link_fields(t, t);
         }
         if kind == Node::Impl {
             *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = t;
@@ -1335,17 +1352,14 @@ unsafe fn parameter_type(parameter: u32, item: u32) -> u32 {
     };
 }
 
-// A in const NAME: A, or in static NAME: A
+// A in const NAME: A, in static NAME: A, or in the field name: A
 unsafe fn written_type(item: u32) -> u32 {
-    let is_constant = tree(item).kind == Node::Constant;
-    return child(
-        item,
-        if is_constant {
-            CONSTANT_TYPE
-        } else {
-            STATIC_TYPE
-        },
-    );
+    let place = match tree(item).kind {
+        Node::Constant => CONSTANT_TYPE,
+        Node::Static => STATIC_TYPE,
+        _ => FIELD_TYPE,
+    };
+    return child(item, place);
 }
 
 // The type T, for the parameter T in the source

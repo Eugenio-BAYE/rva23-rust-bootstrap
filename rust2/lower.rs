@@ -397,11 +397,15 @@ unsafe fn fail_type(message: &[u8], t: u32) {
 // By instance: address of the value, 0 if it is not computed
 static mut VALUES_AT: *mut u64 = 0 as *mut u64;
 
+// If an item has a type and a value: a constant, a static, or a field with a default value
+unsafe fn is_constant_item(item: u32) -> bool {
+    let kind = tree(item).kind;
+    return kind == Node::Constant || kind == Node::Static || kind == Node::Field;
+}
+
 unsafe fn value_type_of(number: u32) -> u32 {
     let i = &*INSTANCES.add(number as usize);
-    let node = tree(i.item);
-    let is_constant = node.kind == Node::Constant || node.kind == Node::Static;
-    if is_constant {
+    if is_constant_item(i.item) {
         let value_type = type_from(written_type(i.item), i.item);
         return concrete(value_type, i.arguments);
     }
@@ -1328,8 +1332,7 @@ impl Builder {
     // function that the compiler makes, like the drop of a type
     unsafe fn instance_code(&mut self, kind: u32, item: u32) {
         if kind == VALUE {
-            let is_constant = tree(item).kind == Node::Constant || tree(item).kind == Node::Static;
-            if is_constant {
+            if is_constant_item(item) {
                 need_types(item);
                 let t = value_type_of(self.instance);
                 self.result = self.temporary(t);
