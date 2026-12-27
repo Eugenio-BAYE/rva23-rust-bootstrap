@@ -28,7 +28,7 @@ pub struct Directory {
     file: i32,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn opendir(path: *const u8) -> *mut Directory {
     let file = unsafe { open64(path, DIRECTORY, 0) };
     if file == -1 {
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn opendir(path: *const u8) -> *mut Directory {
     directory
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fdopendir(file: i32) -> *mut Directory {
     let directory = unsafe { malloc(size_of::<Directory>()) } as *mut Directory;
     if directory.is_null() {
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn fdopendir(file: i32) -> *mut Directory {
 }
 
 // The entry stays there until the next call. 0 at the end, or for an error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn readdir64(directory: *mut Directory) -> *mut u8 {
     let directory = unsafe { &mut *directory };
     if directory.next == directory.end {
@@ -76,12 +76,12 @@ pub unsafe extern "C" fn readdir64(directory: *mut Directory) -> *mut u8 {
     entry
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dirfd(directory: *mut Directory) -> i32 {
     unsafe { (*directory).file }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn closedir(directory: *mut Directory) -> i32 {
     unsafe {
         let file = (*directory).file;

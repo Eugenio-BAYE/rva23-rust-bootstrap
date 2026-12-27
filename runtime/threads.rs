@@ -127,12 +127,12 @@ fn this_thread() -> *mut Thread {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn __errno_location() -> *mut i32 {
     unsafe { &raw mut (*this_thread()).errno }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_key_create(to: *mut u32, at_end: Option<AtEnd>) -> i32 {
     let key = KEYS_COUNT.fetch_add(1, Ordering::Relaxed);
     if key >= KEYS_MAX {
@@ -146,18 +146,18 @@ pub unsafe extern "C" fn pthread_key_create(to: *mut u32, at_end: Option<AtEnd>)
 }
 
 // The number of the key is not used again
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_key_delete(key: u32) -> i32 {
     unsafe { AT_END[key as usize] = None }
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_getspecific(key: u32) -> *mut u8 {
     unsafe { (*this_thread()).values[key as usize] }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_setspecific(key: u32, value: *mut u8) -> i32 {
     unsafe { (*this_thread()).values[key as usize] = value }
     0
@@ -222,7 +222,7 @@ unsafe fn free_unwanted() {
     UNWANTED_LOCK.unlock();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_create(
     to: *mut usize,
     settings: *const usize,
@@ -256,7 +256,7 @@ pub unsafe extern "C" fn pthread_create(
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_join(thread: usize, result: *mut *mut u8) -> i32 {
     let thread = thread as *mut Thread;
     unsafe {
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn pthread_join(thread: usize, result: *mut *mut u8) -> i3
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_detach(thread: usize) -> i32 {
     let thread = thread as *mut Thread;
     UNWANTED_LOCK.lock();
@@ -292,51 +292,51 @@ pub unsafe extern "C" fn pthread_detach(thread: usize) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_self() -> usize {
     this_thread() as usize
 }
 
 // std only gives a name to the thread that calls
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_setname_np(_thread: usize, name: *const u8) -> i32 {
     let arguments = [PRCTL_SET_NAME, name as u64, 0, 0, 0, 0];
     unsafe { -linux(LINUX_PRCTL, arguments) as i32 }
 }
 
 // The settings of a new thread: only the size of its stack
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_attr_init(settings: *mut usize) -> i32 {
     unsafe { *settings = 0 }
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_attr_setstacksize(settings: *mut usize, size: usize) -> i32 {
     unsafe { *settings = size }
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_attr_destroy(_settings: *mut usize) -> i32 {
     0
 }
 
 // std asks for the end of the stack, to write a message if the program goes over it.
 // Without an answer, the program stops without this message
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_getattr_np(_thread: usize, _settings: *mut usize) -> i32 {
     ERROR_NOT_DONE
 }
 
 // std uses this to find functions that some C libraries do not have: we have none of them
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dlsym(_library: *mut u8, _name: *const u8) -> *mut u8 {
     null_mut()
 }
 
 // The processors that this process can use, one bit for each
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sched_getaffinity(process: i32, size: usize, to: *mut u8) -> i32 {
     let arguments = [process as u64, size as u64, to as u64, 0, 0, 0];
     let result = unsafe { linux_result(linux(LINUX_GET_PROCESSORS, arguments)) };

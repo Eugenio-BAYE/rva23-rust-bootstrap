@@ -35,7 +35,7 @@ const TEXTS: &[(i32, &str)] = &[
 const ERROR_TOO_SMALL: i32 = 34;
 
 // Write the text of an error, then 0
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn __xpg_strerror_r(error: i32, to: *mut u8, size: usize) -> i32 {
     let known = TEXTS.iter().find(|(number, _)| *number == error);
     let text = known.map_or("Unknown error", |(_, text)| text);

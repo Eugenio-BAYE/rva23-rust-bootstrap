@@ -129,12 +129,12 @@ unsafe fn header_of(address: *mut u8) -> &'static Header {
     unsafe { &*(address.sub(HEADER) as *const Header) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut u8 {
     unsafe { allocate(size, HEADER) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
     let Some(total) = count.checked_mul(size) else {
         return core::ptr::null_mut();
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
     address
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn posix_memalign(to: *mut *mut u8, align: usize, size: usize) -> i32 {
     let address = unsafe { allocate(size, align.max(HEADER)) };
     if address.is_null() {
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn posix_memalign(to: *mut *mut u8, align: usize, size: us
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn realloc(old: *mut u8, size: usize) -> *mut u8 {
     if old.is_null() {
         return unsafe { malloc(size) };
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn realloc(old: *mut u8, size: usize) -> *mut u8 {
     address
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn free(address: *mut u8) {
     if address.is_null() {
         return;

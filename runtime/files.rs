@@ -44,7 +44,7 @@ struct Time {
     nanoseconds: i64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn open64(path: *const u8, flags: i32, mode: i64) -> i32 {
     let arguments = [HERE, path as u64, flags as u64, mode as u64, 0, 0];
     unsafe { linux_result(linux(LINUX_OPENAT, arguments)) as i32 }
@@ -55,32 +55,32 @@ unsafe fn here(number: u64, path: *const u8, second: u64, third: u64) -> i64 {
     unsafe { linux_result(linux(number, [HERE, path as u64, second, third, 0, 0])) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn unlink(path: *const u8) -> i32 {
     unsafe { here(LINUX_UNLINKAT, path, 0, 0) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmdir(path: *const u8) -> i32 {
     unsafe { here(LINUX_UNLINKAT, path, DIRECTORY, 0) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mkdir(path: *const u8, rights: u32) -> i32 {
     unsafe { here(LINUX_MKDIRAT, path, rights as u64, 0) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn chmod(path: *const u8, rights: u32) -> i32 {
     unsafe { here(LINUX_FCHMODAT, path, rights as u64, 0) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn chown(path: *const u8, user: u32, group: u32) -> i32 {
     unsafe { here(LINUX_FCHOWNAT, path, user as u64, group as u64) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lchown(path: *const u8, user: u32, group: u32) -> i32 {
     let arguments = [
         HERE,
@@ -93,41 +93,41 @@ pub unsafe extern "C" fn lchown(path: *const u8, user: u32, group: u32) -> i32 {
     unsafe { linux_result(linux(LINUX_FCHOWNAT, arguments)) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn stat64(path: *const u8, to: *mut u8) -> i32 {
     unsafe { here(LINUX_FSTATAT, path, to as u64, 0) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lstat64(path: *const u8, to: *mut u8) -> i32 {
     unsafe { here(LINUX_FSTATAT, path, to as u64, NOT_BEHIND_LINK) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn readlink(path: *const u8, to: *mut u8, size: usize) -> isize {
     unsafe { here(LINUX_READLINKAT, path, to as u64, size as u64) as isize }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn futimens(file: i32, times: *const u8) -> i32 {
     let arguments = [file as u64, 0, times as u64, 0, 0, 0];
     unsafe { linux_result(linux(LINUX_UTIMENSAT, arguments)) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rename(from: *const u8, to: *const u8) -> i32 {
     unsafe { here(LINUX_RENAMEAT2, from, HERE, to as u64) as i32 }
 }
 
 // The first path is only a text, so it has no directory
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn symlink(text: *const u8, path: *const u8) -> i32 {
     let arguments = [text as u64, HERE, path as u64, 0, 0, 0];
     unsafe { linux_result(linux(LINUX_SYMLINKAT, arguments)) as i32 }
 }
 
 // Unlike dup2, dup3 refuses two equal numbers
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dup2(file: i32, wanted: i32) -> i32 {
     if file == wanted {
         let is_open = unsafe { fcntl(file, GET_FLAGS, 0) } != -1;
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn dup2(file: i32, wanted: i32) -> i32 {
 }
 
 // The path without links: Linux gives it for a file that is open
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
     let file = unsafe { open64(path, ONLY_PATH, 0) };
     if file == -1 {
@@ -179,20 +179,20 @@ fn write_number(to: &mut [u8], number: u32) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn recv(socket: i32, to: *mut u8, size: usize, flags: i32) -> isize {
     let arguments = [socket as u64, to as u64, size as u64, flags as u64, 0, 0];
     unsafe { linux_result(linux(LINUX_RECVFROM, arguments)) as isize }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getcwd(to: *mut u8, size: usize) -> *mut u8 {
     let result = unsafe { linux_result(linux(LINUX_GETCWD, [to as u64, size as u64, 0, 0, 0, 0])) };
     if result == -1 { null_mut() } else { to }
 }
 
 // A time below 0 waits without an end
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn poll(files: *mut u8, count: u64, milliseconds: i32) -> i32 {
     let time = Time {
         seconds: milliseconds as i64 / 1000,

@@ -26,7 +26,7 @@ const PAGE_SIZE: i64 = 4096;
 const ERROR_WRONG_ARGUMENT: i32 = 22;
 
 // The variables such as PATH=/bin, then 0. std reads and changes this list
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub static mut environ: *mut *mut u8 = core::ptr::null_mut();
 // Pairs of numbers that Linux gives after the variables, for getauxval
 static mut START_VALUES: *const [u64; 2] = core::ptr::null();
@@ -43,7 +43,7 @@ pub unsafe fn start(count: usize, arguments: *mut *mut u8) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getauxval(name: u64) -> u64 {
     let mut pair = unsafe { START_VALUES };
     loop {
@@ -76,14 +76,14 @@ unsafe fn find_variable(name: *const u8) -> (*mut *mut u8, *mut u8) {
     (variable, core::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn getenv(name: *const u8) -> *mut u8 {
     unsafe { find_variable(name).1 }
 }
 
 // std gives name=value in two texts. The old text and the old list are not freed: a caller of
 // getenv can still read them
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn setenv(name: *const u8, value: *const u8, can_replace: i32) -> i32 {
     let (place, old) = unsafe { find_variable(name) };
     let must_keep_old = !old.is_null() && can_replace == 0;
@@ -118,7 +118,7 @@ unsafe fn add_variable(count: usize, text: *mut u8) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn unsetenv(name: *const u8) -> i32 {
     let (mut place, old) = unsafe { find_variable(name) };
     if old.is_null() {
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn unsetenv(name: *const u8) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sysconf(name: i32) -> i64 {
     if name == PAGE_SIZE_NAME {
         return PAGE_SIZE;
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn sysconf(name: i32) -> i64 {
     -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syscall(
     number: i64,
     first: i64,
@@ -156,19 +156,19 @@ pub unsafe extern "C" fn syscall(
     unsafe { linux_result(linux(number as u64, arguments)) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _exit(code: i32) -> ! {
     loop {
         unsafe { linux(LINUX_EXIT_GROUP, [code as u64, 0, 0, 0, 0, 0]) };
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exit(code: i32) -> ! {
     unsafe { _exit(code) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn abort() -> ! {
     unsafe {
         linux(LINUX_KILL, [getpid() as u64, SIGNAL_ABORT, 0, 0, 0, 0]);
@@ -183,12 +183,12 @@ const SIGNAL_CHILD: u64 = 17;
 
 // The new process has a copy of all the memory, with the stack: it continues here too, with
 // the result 0
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn fork() -> i32 {
     unsafe { linux_result(linux(LINUX_CLONE, [SIGNAL_CHILD, 0, 0, 0, 0, 0])) as i32 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn waitpid(process: i32, status: *mut i32, flags: i32) -> i32 {
     unsafe { wait4(process, status, flags, core::ptr::null_mut()) }
 }
@@ -208,7 +208,7 @@ unsafe fn execute(path: *const u8, arguments: *const *const u8) -> i64 {
 }
 
 // A name without / is searched in the directories of the variable PATH
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn execvp(name: *const u8, arguments: *const *const u8) -> i32 {
     let text = unsafe { CStr::from_ptr(name) }.to_bytes();
     if text.contains(&b'/') {
@@ -248,19 +248,19 @@ pub unsafe extern "C" fn execvp(name: *const u8, arguments: *const *const u8) ->
 
 // std uses posix_spawn if the GNU library is recent enough. With this answer, it uses fork
 // and execvp
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn gnu_get_libc_version() -> *const u8 {
     c"0.0".as_ptr()
 }
 
 // Wait for a signal
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pause() -> i32 {
     unsafe { linux_result(linux(LINUX_PPOLL, [0; 6])) as i32 }
 }
 
 // Unlike the other functions, the result is the number of the error
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn clock_nanosleep(
     clock: i32,
     flags: i32,
@@ -288,7 +288,7 @@ struct LinuxSignalAction {
     blocked: u64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sigaction(
     signal: i32,
     action: *const SignalAction,
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn sigaction(
 }
 
 // The result is the old handler
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
     let action = SignalAction {
         handler,
@@ -340,12 +340,12 @@ pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
 // list
 const END_OF_STACK: i32 = 5;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _Unwind_Backtrace(_visit: usize, _data: *mut u8) -> i32 {
     END_OF_STACK
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _Unwind_GetIP(_context: *mut u8) -> usize {
     0
 }

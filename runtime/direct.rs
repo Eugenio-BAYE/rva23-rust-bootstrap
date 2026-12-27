@@ -14,7 +14,7 @@ fn six_arguments<const COUNT: usize>(given: [u64; COUNT]) -> [u64; 6] {
 
 macro_rules! direct {
     ($($number:literal: $name:ident($($argument:ident: $type:ty),*) -> $result:ty;)*) => {$(
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($argument: $type),*) -> $result {
             let arguments = six_arguments([$($argument as u64),*]);
             unsafe { linux_result(linux($number, arguments)) as $result }
