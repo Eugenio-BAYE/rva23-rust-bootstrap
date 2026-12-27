@@ -298,7 +298,6 @@ impl Parser {
 
     // The part is finished: it ends at the last token
     unsafe fn close(&self, t: u32) -> u32 {
-        tree(t).end = self.last;
         tree(t).token_end = self.used as u32;
         return t;
     }
@@ -360,9 +359,9 @@ impl Parser {
         if inner == 0 {
             return;
         }
-        let mut last = tree(t).attributes;
+        let mut last = attributes_of(t);
         if last == 0 {
-            tree(t).attributes = inner;
+            set_attributes(t, inner);
             return;
         }
         while tree(last).next != 0 {
@@ -865,7 +864,7 @@ impl Parser {
         while !self.is(b')') {
             let attributes = self.attributes(false);
             let parameter = self.open(Node::Parameter);
-            tree(parameter).attributes = attributes;
+            set_attributes(parameter, attributes);
             // The names are not needed
             let mut index: usize = 0;
             if self.is_word(K_MUT) {
@@ -1010,14 +1009,13 @@ impl Parser {
     unsafe fn generics(&mut self) -> u32 {
         let list = self.open(Node::Generics);
         if !self.is(b'<') {
-            tree(list).end = tree(list).start;
             return list;
         }
         self.next();
         while !self.is(b'>') {
             let attributes = self.attributes(false);
             let parameter = self.open(Node::TypeParameter);
-            tree(parameter).attributes = attributes;
+            set_attributes(parameter, attributes);
             if self.token(0).kind == Kind::Lifetime {
                 tree(parameter).kind = Node::LifetimeParameter;
                 tree(parameter).value = self.token(0).value;
@@ -1087,7 +1085,7 @@ impl Parser {
         while !self.ends_where() {
             let attributes = self.attributes(false);
             let predicate = self.open(Node::Predicate);
-            tree(predicate).attributes = attributes;
+            set_attributes(predicate, attributes);
             if self.token(0).kind == Kind::Lifetime {
                 self.add_nothing(predicate);
                 add_child(predicate, self.lifetime());

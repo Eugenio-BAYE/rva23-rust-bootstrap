@@ -56,6 +56,9 @@ struct Shape {
 
 // By type
 static mut LAYOUTS: *mut Layout = 0 as *mut Layout;
+static mut LAYOUTS_COUNT: u32 = 0;
+// By type: its place in LAYOUTS, 0 if there is none
+static mut LAYOUT_PLACES: *mut u32 = 0 as *mut u32;
 static mut SHAPES: *mut Shape = 0 as *mut Shape;
 static mut SHAPES_COUNT: u32 = 0;
 static mut FIELD_OFFSETS: *mut u64 = 0 as *mut u64;
@@ -64,6 +67,7 @@ static mut FIELDS_COUNT: u32 = 0;
 
 unsafe fn init_layout() {
     LAYOUTS = reserve() as *mut Layout;
+    LAYOUT_PLACES = reserve() as *mut u32;
     SHAPES = reserve() as *mut Shape;
     FIELD_OFFSETS = reserve() as *mut u64;
     FIELD_TYPES = reserve() as *mut u32;
@@ -163,7 +167,7 @@ unsafe fn repr_of(item: u32) -> Repr {
         packed: 0,
         align: 1,
     };
-    let mut attribute = tree(item).attributes;
+    let mut attribute = attributes_of(item);
     while attribute != 0 {
         if meta_name(attribute) == K_REPR {
             read_repr(attribute, &mut found_repr);
@@ -448,7 +452,12 @@ fn set_valid(own_layout: &mut Layout, size: u64, first: u64, last: u64) {
 
 // Size, alignment and places of the fields of a type. It is computed once
 unsafe fn layout<'a>(t: u32) -> &'a mut Layout {
-    let own_layout = &mut *LAYOUTS.add(t as usize);
+    let place = LAYOUT_PLACES.add(t as usize);
+    if *place == 0 {
+        LAYOUTS_COUNT += 1;
+        *place = LAYOUTS_COUNT;
+    }
+    let own_layout = &mut *LAYOUTS.add(*place as usize);
     if own_layout.state == 2 {
         return own_layout;
     }

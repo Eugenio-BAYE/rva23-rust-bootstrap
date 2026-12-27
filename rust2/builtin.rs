@@ -239,7 +239,7 @@ unsafe fn meta_name(left: u32) -> u32 {
 
 // The token after the name of an attribute, 0 if the tree does not have it
 unsafe fn find_attribute(t: u32, name: u32) -> usize {
-    let mut attribute = tree(t).attributes;
+    let mut attribute = attributes_of(t);
     while attribute != 0 {
         if meta_name(attribute) == name {
             return meta_place(attribute) + 1;
@@ -274,7 +274,7 @@ unsafe fn attributes_of_cfg_attr(open: usize, owner: u32, after: u32) -> u32 {
 
 // Replace the cfg_attr, and see if all the cfg are true
 unsafe fn is_enabled(t: u32, owner: u32) -> bool {
-    let mut attribute = tree(t).attributes;
+    let mut attribute = attributes_of(t);
     let mut before: u32 = 0;
     while attribute != 0 {
         // The brackets of $( #[$m] )* are not a name
@@ -298,7 +298,7 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
         if name == K_CFG_ATTR {
             let first = attributes_of_cfg_attr(open, owner, after);
             if before == 0 {
-                tree(t).attributes = first;
+                set_attributes(t, first);
             } else {
                 tree(before).next = first;
             }

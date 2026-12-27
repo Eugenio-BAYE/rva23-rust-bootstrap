@@ -86,7 +86,7 @@ impl Parser {
 
     unsafe fn file(&mut self) -> u32 {
         let file_tree = self.open(Node::File);
-        tree(file_tree).attributes = self.attributes(true);
+        set_attributes(file_tree, self.attributes(true));
         while self.token(0).kind != Kind::End {
             self.add_item(file_tree, false);
         }
@@ -142,7 +142,7 @@ impl Parser {
     // in_trait is only for the edition 2015: fn f(u8); is possible in a trait
     unsafe fn item(&mut self, attributes: u32, in_trait: bool) -> u32 {
         let i = self.open(Node::Function);
-        tree(i).attributes = attributes;
+        set_attributes(i, attributes);
         add_child(i, self.visibility());
         if self.is_default() {
             self.next();
@@ -385,7 +385,7 @@ impl Parser {
             } else {
                 self.parameter(in_trait)
             };
-            tree(parameter).attributes = attributes;
+            set_attributes(parameter, attributes);
             add_child(list, parameter);
             if !self.accept(b',') {
                 break;
@@ -406,13 +406,13 @@ impl Parser {
     }
 
     unsafe fn move_attributes(&self, from: u32, to: u32) {
-        let first = tree(from).attributes;
-        tree(from).attributes = 0;
-        if tree(to).attributes == 0 {
-            tree(to).attributes = first;
+        let first = attributes_of(from);
+        set_attributes(from, 0);
+        if attributes_of(to) == 0 {
+            set_attributes(to, first);
             return;
         }
-        let mut last = tree(to).attributes;
+        let mut last = attributes_of(to);
         while tree(last).next != 0 {
             last = tree(last).next;
         }
@@ -523,7 +523,6 @@ impl Parser {
         let with_brace = self.is(b'{');
         let has_no_fields = !with_brace && !self.is(b'(');
         if has_no_fields {
-            tree(list).end = tree(list).start;
             return list;
         }
         tree(list).flags = if with_brace { FLAG_BRACE } else { FLAG_PAREN };
@@ -532,7 +531,7 @@ impl Parser {
         while !self.is(end) {
             let attributes = self.attributes(false);
             let field = self.open(Node::Field);
-            tree(field).attributes = attributes;
+            set_attributes(field, attributes);
             add_child(field, self.visibility());
             if with_brace {
                 if self.accept_word(K_UNSAFE) {
@@ -562,7 +561,7 @@ impl Parser {
     unsafe fn variant(&mut self) -> u32 {
         let attributes = self.attributes(false);
         let v = self.open(Node::Variant);
-        tree(v).attributes = attributes;
+        set_attributes(v, attributes);
         add_child(v, self.visibility());
         tree(v).value = self.name();
         add_child(v, self.fields());
@@ -632,7 +631,7 @@ impl Parser {
                 self.fail(b"trait expected before \"for\"");
             }
             add_child(name, tree(first).first);
-            tree(name).end = tree(first).end;
+            tree(name).token_end = tree(first).token_end;
             add_child(i, name);
             add_child(i, self.type_());
         } else {

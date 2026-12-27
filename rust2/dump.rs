@@ -154,14 +154,14 @@ unsafe fn put_parts(t: u32, text: &[u8]) {
     if name.len() > 0 {
         put(name);
         put_place(tree(t).start, text);
-        put_place(tree(t).end, text);
+        put_place(end_of_tree(t), text);
         put(b"\n");
     }
     if tree(t).kind == Node::ConstBlock {
         // For rustc, there is a BlockValue inside
         put(b"Expr Block");
         put_place(tree(tree(t).first).start, text);
-        put_place(tree(t).end, text);
+        put_place(end_of_tree(t), text);
         put(b"\n");
     }
     let mut child = tree(t).first;
@@ -594,7 +594,7 @@ unsafe fn put_typed(t: u32, known: u32) {
     }
     put_file_place(tree(t).token, tree(t).start);
     put(b" ");
-    put_number(tree(t).end as u64);
+    put_number(end_of_tree(t) as u64);
     put(b"\t");
     put_type(known);
     put(b"\n");

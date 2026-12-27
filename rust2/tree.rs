@@ -263,9 +263,8 @@ struct Tree {
     token: u32,
     // Token after the last one
     token_end: u32,
-    // Place in the file
+    // Place in the file. See also end_of_tree
     start: u32,
-    end: u32,
     value: u32,
     other: u32,
     flags: u32,
@@ -273,8 +272,6 @@ struct Tree {
     first: u32,
     last: u32,
     next: u32,
-    // First Attribute
-    attributes: u32,
     // For a Path, see resolve.rs
     rest: u32,
 }
@@ -291,22 +288,24 @@ unsafe fn new_tree(kind: Node, start: u32) -> u32 {
         stop(b"too many trees");
     }
     TREES_COUNT += 1;
-    *TREES.add(TREES_COUNT as usize) = Tree {
+    *TREES.add(TREES_COUNT as usize) = empty_tree(kind, start);
+    return TREES_COUNT;
+}
+
+unsafe fn empty_tree(kind: Node, start: u32) -> Tree {
+    return Tree {
         kind,
         token: 0,
         token_end: 0,
         start,
-        end: start,
         value: 0,
         other: 0,
         flags: 0,
         first: 0,
         last: 0,
         next: 0,
-        attributes: 0,
         rest: 0,
     };
-    return TREES_COUNT;
 }
 
 // A tree that starts at the same place as another one
@@ -314,6 +313,39 @@ unsafe fn tree_from(kind: Node, first: u32) -> u32 {
     let t = new_tree(kind, tree(first).start);
     tree(t).token = tree(first).token;
     return t;
+}
+
+// Place in the file after the last token
+unsafe fn end_of_tree(t: u32) -> u32 {
+    let node = tree(t);
+    if node.token_end != 0 {
+        return token(node.token_end as usize - 1).end;
+    }
+    // a.0 in a.0.1, where 0.1 is one token
+    let ends_at_dot = node.kind == Node::TupleField && node.other == 1;
+    if !ends_at_dot {
+        return node.start;
+    }
+    let number = token(node.value as usize);
+    let mut dot = number.start;
+    while file_text(number.file)[dot as usize] != b'.' {
+        dot += 1;
+    }
+    return dot;
+}
+
+// By tree: the first Attribute, or 0. Only a few trees have one, so they are not in Tree
+static mut ATTRIBUTES: *mut u32 = 0 as *mut u32;
+
+unsafe fn attributes_of(t: u32) -> u32 {
+    return *ATTRIBUTES.add(t as usize);
+}
+
+unsafe fn set_attributes(t: u32, first: u32) {
+    // Linux gives memory for a 0 that is written
+    if attributes_of(t) != first {
+        *ATTRIBUTES.add(t as usize) = first;
+    }
 }
 
 unsafe fn add_child(parent: u32, child: u32) {

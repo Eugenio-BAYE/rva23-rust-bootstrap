@@ -13,6 +13,7 @@ const LINUX_WRITE: u64 = 64;
 const LINUX_EXIT: u64 = 93;
 const LINUX_EXIT_ALL: u64 = 94;
 const LINUX_CLONE: u64 = 220;
+const LINUX_MUNMAP: u64 = 215;
 const LINUX_MMAP: u64 = 222;
 
 // Paths start in the current directory
@@ -56,6 +57,11 @@ unsafe fn reserve() -> *mut u8 {
 // For the tokens, the trees and the code
 unsafe fn reserve_large() -> *mut u8 {
     return reserve_size(TABLE_SIZE);
+}
+
+// Give a table back to Linux. It must not be used again
+unsafe fn release_large(table: *mut u8) {
+    syscall(LINUX_MUNMAP, table as u64, TABLE_SIZE, 0, 0, 0, 0);
 }
 
 unsafe fn exit(code: u64) {

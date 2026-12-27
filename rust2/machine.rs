@@ -1434,6 +1434,19 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         machine.end_code_jump(&*JUMPS.add(place));
         place += 1;
     }
+    forget_code(number);
+}
+
+// The next function can take the place of the intermediate code. make_code makes it again if
+// a constant needs this function
+unsafe fn forget_code(number: u32) {
+    let i = &mut *INSTANCES.add(number as usize);
+    let start = ALL_CODE_COUNT - i.code_count as usize;
+    let is_the_last_one = ALL_CODE.add(start) as u64 == i.code as u64;
+    if is_the_last_one {
+        ALL_CODE_COUNT = start;
+        i.code = 0 as *mut Code;
+    }
 }
 
 // memmove(a0, a1, a2), without other registers than t5, t6 and v8 to v15

@@ -368,7 +368,7 @@ unsafe fn send_list(from: usize, to: usize) {
 // The attributes of an item, a field or a variant, without the ones that rust2 has used
 unsafe fn send_attributes(t: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut attribute = tree(t).attributes;
+    let mut attribute = attributes_of(t);
     while attribute != 0 {
         let name = meta_name(attribute);
         let is_used = name == K_CFG
@@ -765,7 +765,7 @@ unsafe fn is_helper(derive: u32, name: u32) -> bool {
 
 // If a derive before this attribute reads it
 unsafe fn is_read_by_derive(item: u32, attribute: u32, name: u32) -> bool {
-    let mut before = tree(item).attributes;
+    let mut before = attributes_of(item);
     while before != attribute {
         if derive_name(before) == K_DERIVE {
             let open = derive_place(before) + 1;
@@ -784,7 +784,7 @@ unsafe fn is_read_by_derive(item: u32, attribute: u32, name: u32) -> bool {
 
 // The first attribute that has the name of an attribute macro, 0 if there is none
 unsafe fn outside_attribute(item: u32) -> u32 {
-    let mut attribute = tree(item).attributes;
+    let mut attribute = attributes_of(item);
     while attribute != 0 {
         let name = derive_name(attribute);
         let is_macro = is_attribute_macro(name) && !is_read_by_derive(item, attribute, name);
@@ -803,11 +803,11 @@ unsafe fn attribute_path(attribute: u32) -> u32 {
 
 unsafe fn remove_attribute(item: u32, attribute: u32) {
     let next = tree(attribute).next;
-    if tree(item).attributes == attribute {
-        tree(item).attributes = next;
+    if attributes_of(item) == attribute {
+        set_attributes(item, next);
         return;
     }
-    let mut before = tree(item).attributes;
+    let mut before = attributes_of(item);
     while tree(before).next != attribute {
         before = tree(before).next;
     }
@@ -843,7 +843,7 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
     let mut parser = new_parser(first, call_edition(call));
     let file = parser.file();
     tree(item).kind = Node::Items;
-    tree(item).attributes = 0;
+    set_attributes(item, 0);
     tree(item).first = tree(file).first;
     tree(item).last = tree(file).last;
     return true;
@@ -852,7 +852,7 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
 // Also derive, because the item is read again
 unsafe fn send_all_attributes(t: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut attribute = tree(t).attributes;
+    let mut attribute = attributes_of(t);
     while attribute != 0 {
         let name = meta_name(attribute);
         let is_used = name == K_CFG || name == K_CFG_ATTR;
@@ -920,7 +920,7 @@ fn has_macro_kind(name: u32) -> bool {
 }
 
 unsafe fn note_macro_function(item: u32) {
-    let mut attribute = tree(item).attributes;
+    let mut attribute = attributes_of(item);
     while attribute != 0 {
         if has_macro_kind(meta_name(attribute)) {
             *MACRO_FUNCTIONS.add(MACRO_FUNCTIONS_COUNT) = item;

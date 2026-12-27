@@ -626,7 +626,7 @@ unsafe fn derive_name(attribute: u32) -> u32 {
 }
 
 unsafe fn expand_derives(item: u32, module: u32) {
-    let mut attribute = tree(item).attributes;
+    let mut attribute = attributes_of(item);
     while attribute != 0 {
         let word = derive_name(attribute);
         let is_derive = word == K_DERIVE || word == K_DERIVE_CONST;

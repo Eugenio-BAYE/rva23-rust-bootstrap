@@ -608,7 +608,7 @@ unsafe fn collect_symbols(list: *mut u32, count: usize) {
     let mut i: usize = 0;
     while i < count {
         let t = *list.add(i);
-        if tree(t).attributes != 0 {
+        if attributes_of(t) != 0 {
             let name = attribute_text(t, K_EXPORT_NAME);
             if name != 0 {
                 *SYMBOLS.add(name as usize) = t;

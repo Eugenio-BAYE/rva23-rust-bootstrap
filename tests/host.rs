@@ -15,6 +15,8 @@ unsafe extern "C" {
     fn host_write(fd: i32, from: *const u8, size: usize) -> isize;
     #[link_name = "mmap"]
     fn host_mmap(at: u64, size: usize, protection: i32, flags: i32, fd: i32, offset: i64) -> i64;
+    #[link_name = "munmap"]
+    fn host_munmap(at: u64, size: usize) -> i32;
     #[link_name = "dup3"]
     fn host_dup3(from: i32, to: i32, flags: i32) -> i32;
     #[link_name = "socketpair"]
@@ -35,6 +37,7 @@ const HOST_CLOSE: u64 = 57;
 const HOST_READ: u64 = 63;
 const HOST_WRITE: u64 = 64;
 const HOST_EXIT: u64 = 93;
+const HOST_MUNMAP: u64 = 215;
 const HOST_MMAP: u64 = 222;
 const HOST_DUP3: u64 = 24;
 const HOST_SOCKETPAIR: u64 = 199;
@@ -71,6 +74,7 @@ unsafe fn syscall(
                 fifth as i32,
                 sixth as i64,
             ),
+            HOST_MUNMAP => host_munmap(first, second as usize) as i64,
             HOST_DUP3 => host_dup3(first as i32, second as i32, third as i32) as i64,
             HOST_SOCKETPAIR => host_socketpair(
                 first as i32,

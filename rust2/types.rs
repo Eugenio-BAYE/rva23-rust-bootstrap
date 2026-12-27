@@ -131,6 +131,7 @@ unsafe fn init_types() {
     TYPE_FIRST = reserve() as *mut u32;
     PARTS = reserve() as *mut u32;
     STACK = reserve() as *mut u32;
+    DRAFTS = reserve() as *mut u32;
     IMPL_TREES = reserve() as *mut u32;
     FUNCTIONS = reserve() as *mut u32;
     CONSTANTS = reserve() as *mut u32;
@@ -154,27 +155,23 @@ unsafe fn push(t: u32) {
     STACK_COUNT += 1;
 }
 
+// The list where a type is, from what it is and its parts
+unsafe fn type_list(is: Is, number: u32, second: u32, parts: *mut u32, count: u32) -> *mut u32 {
+    let mut hash = (is as u32 as u64 * 31 + number as u64) * 0x9E3779B97F4A7C15 ^ second as u64;
+    let mut i: usize = 0;
+    while i < count as usize {
+        hash = (hash ^ hash >> 29 ^ *parts.add(i) as u64) * 0xBF58476D1CE4E5B9;
+        i += 1;
+    }
+    return TYPE_FIRST.add((hash >> 32) as usize % TYPE_LISTS);
+}
+
 // The parts are on STACK from start, and they are removed
 unsafe fn new_type(is: Is, number: u32, second: u32, start: usize) -> u32 {
     let count = (STACK_COUNT - start) as u32;
-    let mut hash = (is as u32 as u64 * 31 + number as u64) * 0x9E3779B97F4A7C15 ^ second as u64;
-    let mut i: usize = start;
-    let mut has: u32 = match is {
-        Is::Parameter => HAS_PARAMETER,
-        Is::Variable => HAS_VARIABLE,
-        Is::Projection => HAS_PROJECTION,
-        Is::Opaque | Is::Computation => HAS_HIDDEN,
-        _ => 0,
-    };
-    while i < STACK_COUNT {
-        let part_type = *STACK.add(i);
-        hash = (hash ^ hash >> 29 ^ part_type as u64) * 0xBF58476D1CE4E5B9;
-        has |= type_(part_type).has;
-        i += 1;
-    }
-    let list = (hash >> 32) as usize % TYPE_LISTS;
+    let list = type_list(is, number, second, STACK.add(start), count);
     STACK_COUNT = start;
-    let mut t = *TYPE_FIRST.add(list);
+    let mut t = *list;
     while t != 0 {
         let type_info = type_(t);
         let is_same = type_info.is == is
@@ -187,25 +184,88 @@ unsafe fn new_type(is: Is, number: u32, second: u32, start: usize) -> u32 {
         }
         t = type_info.next;
     }
-    let first = PARTS_COUNT;
-    i = 0;
+    let mut has: u32 = match is {
+        Is::Parameter => HAS_PARAMETER,
+        Is::Variable => HAS_VARIABLE,
+        Is::Projection => HAS_PROJECTION,
+        Is::Opaque | Is::Computation => HAS_HIDDEN,
+        _ => 0,
+    };
+    t = free_type(count);
+    let first = type_(t).first;
+    let mut i: usize = 0;
     while i < count as usize {
-        *PARTS.add(first as usize + i) = *STACK.add(start + i);
+        let part_type = *STACK.add(start + i);
+        *PARTS.add(first as usize + i) = part_type;
+        has |= type_(part_type).has;
         i += 1;
     }
-    PARTS_COUNT += count;
-    TYPES_COUNT += 1;
-    *type_(TYPES_COUNT) = Type {
+    *type_(t) = Type {
         is,
         subject: number,
         detail: second,
         first,
         count,
-        next: *TYPE_FIRST.add(list),
+        next: *list,
         has,
     };
-    *TYPE_FIRST.add(list) = TYPES_COUNT;
+    *list = t;
+    if has & HAS_VARIABLE != 0 {
+        *DRAFTS.add(DRAFTS_COUNT) = t;
+        DRAFTS_COUNT += 1;
+    }
+    return t;
+}
+
+// The types with variables are only for the inference of one item. Then other types can take
+// their numbers: without this, rustc needs 2 GB more
+static mut DRAFTS: *mut u32 = 0 as *mut u32;
+static mut DRAFTS_COUNT: usize = 0;
+// By count of parts: a type whose number and place in PARTS are free, then its next
+const FREE_LISTS: u32 = 16;
+static mut FREE_TYPES: [u32; 16] = [0; 16];
+
+// A number for a new type, with a place for its parts
+unsafe fn free_type(count: u32) -> u32 {
+    let has_free = count < FREE_LISTS && FREE_TYPES[count as usize] != 0;
+    if has_free {
+        let t = FREE_TYPES[count as usize];
+        FREE_TYPES[count as usize] = type_(t).next;
+        return t;
+    }
+    TYPES_COUNT += 1;
+    type_(TYPES_COUNT).first = PARTS_COUNT;
+    PARTS_COUNT += count;
     return TYPES_COUNT;
+}
+
+unsafe fn free_drafts() {
+    while DRAFTS_COUNT > 0 {
+        DRAFTS_COUNT -= 1;
+        let t = *DRAFTS.add(DRAFTS_COUNT);
+        let type_info = type_(t);
+        if type_info.count < FREE_LISTS {
+            remove_from_list(t);
+            type_info.next = FREE_TYPES[type_info.count as usize];
+            FREE_TYPES[type_info.count as usize] = t;
+        }
+    }
+}
+
+unsafe fn remove_from_list(t: u32) {
+    let type_info = type_(t);
+    let parts = PARTS.add(type_info.first as usize);
+    let mut place = type_list(
+        type_info.is,
+        type_info.subject,
+        type_info.detail,
+        parts,
+        type_info.count,
+    );
+    while *place != t {
+        place = &raw mut type_(*place).next;
+    }
+    *place = type_info.next;
 }
 
 unsafe fn same_parts(first: u32, start: usize, count: u32) -> bool {

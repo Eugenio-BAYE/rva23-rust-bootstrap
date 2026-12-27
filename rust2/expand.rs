@@ -337,15 +337,15 @@ unsafe fn read_module(item: u32, meaning: u32, module: u32) {
         tree(tree(item).last).next = tree(file_number).first;
         tree(item).last = tree(file_number).last;
     }
-    add_attributes(item, tree(file_number).attributes);
+    add_attributes(item, attributes_of(file_number));
 }
 
 unsafe fn add_attributes(t: u32, more: u32) {
-    if tree(t).attributes == 0 {
-        tree(t).attributes = more;
+    if attributes_of(t) == 0 {
+        set_attributes(t, more);
         return;
     }
-    let mut last = tree(t).attributes;
+    let mut last = attributes_of(t);
     while tree(last).next != 0 {
         last = tree(last).next;
     }
@@ -672,7 +672,7 @@ unsafe fn remove_disabled(t: u32, owner: u32) {
     let mut last: u32 = 0;
     while current != 0 {
         let next = tree(current).next;
-        let is_disabled = tree(current).attributes != 0 && !is_enabled(current, owner);
+        let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
             if last == 0 {
                 tree(t).first = next;
@@ -847,6 +847,7 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
 unsafe fn replace_tree(t: u32, other: u32) {
     let next = tree(t).next;
     *TREES.add(t as usize) = copy_tree(other);
+    set_attributes(t, attributes_of(other));
     tree(t).next = next;
 }
 
@@ -857,14 +858,12 @@ unsafe fn copy_tree(t: u32) -> Tree {
         token: node.token,
         token_end: node.token_end,
         start: node.start,
-        end: node.end,
         value: node.value,
         other: node.other,
         flags: node.flags,
         first: node.first,
         last: node.last,
         next: node.next,
-        attributes: node.attributes,
         rest: node.rest,
     };
 }
@@ -926,7 +925,7 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
         // cfg can be on an operand
         let attributes = parser.attributes(false);
         let operand = parser.assembly_operand();
-        tree(operand).attributes = attributes;
+        set_attributes(operand, attributes);
         add_child(t, operand);
         if !parser.accept(b',') {
             break;
@@ -1014,11 +1013,15 @@ unsafe fn expand_value(t: u32, module: u32) {
     check_end(&parser);
     // In a value, what a macro gives is like between ( )
     if kind == Node::MacroValue {
-        let v = tree_from(Node::Paren, other);
-        add_child(v, other);
-        other = v;
+        let next = tree(t).next;
+        *TREES.add(t as usize) = empty_tree(Node::Paren, tree(other).start);
+        set_attributes(t, 0);
+        tree(t).token = tree(other).token;
+        tree(t).next = next;
+        add_child(t, other);
+    } else {
+        replace_tree(t, other);
     }
-    replace_tree(t, other);
     expand_tree(t, module);
 }
 
@@ -1048,7 +1051,7 @@ unsafe fn expand_children(t: u32, module: u32) {
     let owner = definition(module).owner;
     while current != 0 {
         let next = tree(current).next;
-        let is_disabled = tree(current).attributes != 0 && !is_enabled(current, owner);
+        let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
             if last == 0 {
                 tree(t).first = next;
@@ -1106,12 +1109,12 @@ unsafe fn add_statements(block: u32, first: u32, outside: u32) {
 
 // The attributes of a statement can be on its value
 unsafe fn is_statement_enabled(statement: u32, owner: u32) -> bool {
-    let is_disabled = tree(statement).attributes != 0 && !is_enabled(statement, owner);
+    let is_disabled = attributes_of(statement) != 0 && !is_enabled(statement, owner);
     if is_disabled {
         return false;
     }
     let inside = tree(statement).first;
-    return inside == 0 || tree(inside).attributes == 0 || is_enabled(inside, owner);
+    return inside == 0 || attributes_of(inside) == 0 || is_enabled(inside, owner);
 }
 
 // Add a statement to a block after its macros. The first item in a block makes a module

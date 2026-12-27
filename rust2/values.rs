@@ -131,7 +131,7 @@ impl Parser {
         while !self.is(end) {
             let attributes = self.attributes(false);
             let one = self.pattern();
-            tree(one).attributes = attributes;
+            set_attributes(one, attributes);
             add_child(pattern, one);
             comma = self.accept(b',');
             if !comma {
@@ -325,7 +325,7 @@ impl Parser {
 
     unsafe fn pattern_field(&mut self, attributes: u32) -> u32 {
         let new_field = self.open(Node::PatternField);
-        tree(new_field).attributes = attributes;
+        set_attributes(new_field, attributes);
         if self.operator_at(1) == op(b':', 0, 0) {
             tree(new_field).value = self.field_name();
             self.next();
@@ -389,7 +389,7 @@ impl Parser {
             tree(statement_tree).flags = FLAG_SUPER;
         }
         if self.is_word(K_LET) {
-            tree(statement_tree).attributes = attributes;
+            set_attributes(statement_tree, attributes);
             return self.let_statement(statement_tree);
         }
         if self.starts_item() {
@@ -413,7 +413,7 @@ impl Parser {
                 let is_value = self.operator() == op(b'.', 0, 0) || self.is(b'?');
                 let is_whole_statement = with_brace && !is_value || self.is(b';') || self.is_end();
                 if is_whole_statement {
-                    tree(statement_tree).attributes = attributes;
+                    set_attributes(statement_tree, attributes);
                     add_child(statement_tree, path);
                     return self.statement_macro(statement_tree, group, with_brace);
                 }
@@ -423,7 +423,7 @@ impl Parser {
             }
             value = self.after(value);
             value = self.operators(value, 0);
-            tree(value).attributes = attributes;
+            set_attributes(value, attributes);
         } else {
             value = self.first_value(attributes, 0);
         }
@@ -482,7 +482,7 @@ impl Parser {
     unsafe fn statement_part(&mut self) -> u32 {
         let attributes = self.attributes(false);
         let statement = self.open(Node::Let);
-        tree(statement).attributes = attributes;
+        set_attributes(statement, attributes);
         if self.is_word(K_LET) {
             self.let_parts(statement);
         } else if self.starts_item() {
@@ -541,13 +541,13 @@ impl Parser {
     unsafe fn first_value(&mut self, attributes: u32, lowest: u32) -> u32 {
         if self.is_range() {
             let range = self.open(Node::Range);
-            tree(range).attributes = attributes;
+            set_attributes(range, attributes);
             self.add_nothing(range);
             return self.range_end(range);
         }
         let first = self.unary();
         if attributes != 0 {
-            tree(first).attributes = attributes;
+            set_attributes(first, attributes);
         }
         return self.operators(first, lowest);
     }
@@ -577,23 +577,21 @@ impl Parser {
         }
         self.limits &= !STATEMENT;
         loop {
+            let is_cast = self.is_word(K_AS);
+            let operator = if is_cast { 0 } else { self.operator() };
+            let own_level = if is_cast { LEVEL_CAST } else { level(operator) };
+            let is_operator_later = own_level == 0 || own_level < lowest;
+            if is_operator_later {
+                return left;
+            }
             let v = tree_from(Node::Binary, left);
             add_child(v, left);
-            if self.is_word(K_AS) {
-                if lowest > LEVEL_CAST {
-                    return left;
-                }
+            if is_cast {
                 self.next();
                 tree(v).kind = Node::Cast;
                 add_child(v, self.type_without_plus());
                 left = self.close(v);
                 continue;
-            }
-            let operator = self.operator();
-            let own_level = level(operator);
-            let is_operator_later = own_level == 0 || own_level < lowest;
-            if is_operator_later {
-                return left;
             }
             if own_level == LEVEL_RANGE {
                 tree(v).kind = Node::Range;
@@ -675,7 +673,7 @@ impl Parser {
         let attributes = self.attributes(false);
         let inside = self.unary();
         if attributes != 0 {
-            tree(inside).attributes = attributes;
+            set_attributes(inside, attributes);
         }
         add_child(v, inside);
         return self.close(v);
@@ -769,7 +767,6 @@ impl Parser {
         tree(v).kind = Node::TupleField;
         tree(v).value = self.at as u32;
         tree(v).other = 1;
-        tree(v).end = dot;
         self.next();
         let second = tree_from(Node::TupleField, v);
         add_child(second, v);
@@ -1000,7 +997,7 @@ impl Parser {
                 self.fail(b"\"{\" expected");
             }
             let other = self.primary();
-            tree(other).attributes = attributes;
+            set_attributes(other, attributes);
             add_child(v, other);
         }
     }
@@ -1062,8 +1059,8 @@ impl Parser {
         add_child(v, self.block());
         // The attributes inside are the ones of the loop
         let body = tree(v).last;
-        tree(v).attributes = tree(body).attributes;
-        tree(body).attributes = 0;
+        set_attributes(v, attributes_of(body));
+        set_attributes(body, 0);
     }
 
     // 'name: before a loop or a block
@@ -1089,7 +1086,7 @@ impl Parser {
     unsafe fn arm(&mut self) -> u32 {
         let attributes = self.attributes(false);
         let arm_tree = self.open(Node::Arm);
-        tree(arm_tree).attributes = attributes;
+        set_attributes(arm_tree, attributes);
         add_child(arm_tree, self.pattern());
         add_child(
             arm_tree,
@@ -1164,7 +1161,7 @@ impl Parser {
                 break;
             }
             let field = self.open(Node::StructField);
-            tree(field).attributes = attributes;
+            set_attributes(field, attributes);
             if self.operator_at(1) == op(b':', 0, 0) {
                 tree(field).value = self.field_name();
                 self.next();
@@ -1218,7 +1215,7 @@ impl Parser {
         while !self.is(b'|') {
             let attributes = self.attributes(false);
             let parameter = self.open(Node::Parameter);
-            tree(parameter).attributes = attributes;
+            set_attributes(parameter, attributes);
             add_child(parameter, self.pattern_without_or());
             add_child(
                 parameter,

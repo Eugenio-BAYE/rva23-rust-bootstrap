@@ -1451,15 +1451,24 @@ unsafe fn end_variables(edition: u32) {
 // each item, rustc needs hundreds of millions of types like &_ and (_, _)
 static mut FIRST_VARIABLE: u32 = 1;
 static mut FIRST_TRAIL: usize = 0;
+static mut COUNT_BEFORE: u32 = 0;
 // Addresses of the types that are read after the inference
 static mut KEPT_TYPES: *mut u64 = 0 as *mut u64;
 static mut KEPT_TYPES_COUNT: usize = 0;
 
+// The code generation also makes variables. They have the numbers before this one, so that all
+// the items have the same numbers
+const FIRST_OF_ITEM: u32 = 0x1000000;
+
 unsafe fn start_variables() {
-    FIRST_VARIABLE = VARIABLES_COUNT + 1;
+    COUNT_BEFORE = VARIABLES_COUNT;
+    VARIABLES_COUNT = FIRST_OF_ITEM - 1;
+    FIRST_VARIABLE = FIRST_OF_ITEM;
     FIRST_TRAIL = TRAIL_COUNT;
     WAITS_START = WAITS_COUNT;
     KEPT_TYPES_COUNT = 0;
+    // The ones before are from the code generation, which can still use them
+    DRAFTS_COUNT = 0;
 }
 
 unsafe fn keep_type(place: *mut u32, t: u32) {
@@ -1476,9 +1485,10 @@ unsafe fn forget_variables() {
         *place = without_variables(known_all(*place));
         i += 1;
     }
-    VARIABLES_COUNT = FIRST_VARIABLE - 1;
+    VARIABLES_COUNT = COUNT_BEFORE;
     TRAIL_COUNT = FIRST_TRAIL;
     WAITS_COUNT = WAITS_START;
+    free_drafts();
 }
 
 // A variable that still has no value is an unknown type

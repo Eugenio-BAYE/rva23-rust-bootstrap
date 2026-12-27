@@ -917,7 +917,7 @@ unsafe fn is_stable_for(member: u32, root: u32) -> bool {
         return true;
     }
     let name = text_value(token(place + 3).kind, token_text(token(place + 3)));
-    let mut attribute = tree(definition(root).tree).attributes;
+    let mut attribute = attributes_of(definition(root).tree);
     while attribute != 0 {
         let is_allowed = meta_name(attribute) == K_FEATURE && has_feature(attribute, name);
         if is_allowed {
