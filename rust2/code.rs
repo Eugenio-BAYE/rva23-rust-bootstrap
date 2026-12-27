@@ -492,6 +492,8 @@ fn is_test(op: Op) -> bool {
     return op as u32 >= Op::Equal as u32 && op as u32 <= Op::MulOverflow as u32;
 }
 
+const SHOWN_CALLS: usize = 24;
+
 unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
     let i = &*INSTANCES.add(instance as usize);
     if i.code as u64 == 0 {
@@ -515,15 +517,16 @@ unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64
     };
     RUNNING_COUNT += 1;
     if RUNNING_COUNT > RUNNING_MAX {
-        too_many_calls();
+        fail_running(b"too many calls inside each other:");
     }
 }
 
-unsafe fn too_many_calls() {
+// Stop with a message and the last functions that are running, the deepest first
+unsafe fn fail_running(message: &[u8]) {
     flush();
-    put(b"too many calls inside each other:");
+    put(message);
     let mut i: usize = 1;
-    while i < 10 {
+    while i < SHOWN_CALLS && i <= RUNNING_COUNT {
         put(b" ");
         let instance = (*RUNNING.add(RUNNING_COUNT - i)).instance;
         put(instance_name(instance));
@@ -775,6 +778,11 @@ unsafe fn compare_memory_step(instruction: &Code, frame: *mut u8) {
 }
 
 unsafe fn linux_step(instruction: &Code, frame: *mut u8) {
+    // Its value would depend on the computer that compiles. Most often the constant has failed
+    // and wants to write why
+    if IN_CONSTANT != 0 {
+        fail_running(b"a constant fails or calls Linux in:");
+    }
     let target = frame.add(instruction.target as usize);
     let source = frame.add(instruction.source as usize);
     let arguments = source as *mut u64;
