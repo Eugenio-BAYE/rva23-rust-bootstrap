@@ -87,6 +87,8 @@ pub fn test() -> u64 {
     write!(b, "{} {}", i64::MIN, format_args!("{}{:?}", 1, ())).unwrap();
     // The character before < > or ^ can be } or \\ too
     write!(b, "{:}<5}{:\\<5}{:{<5}{:é>4}{:}{: >3}", 1, 2, 3, 4, 5, 6).unwrap();
+    // The text ends after :}
+    write!(b, "{:}", 7).unwrap();
     write!(b, "a\0b{:\0<4}{name:\0^w$}{:?}", 1, '\0').unwrap();
     let keywords = Keywords {
         r#type: 1,

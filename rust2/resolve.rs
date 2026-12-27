@@ -167,9 +167,10 @@ fn character_size(character: u8) -> usize {
 unsafe fn skip_format_flags(text: &[u8], from: usize) -> usize {
     let mut i = from;
     // The character before < ^ > fills the empty places
-    let size = character_size(text[i]);
-    if is_format_align(text[i + size]) {
-        i += size;
+    let align = i + character_size(text[i]);
+    let has_fill = align < text.len() && is_format_align(text[align]);
+    if has_fill {
+        i = align;
     }
     while is_format_align(text[i]) || text[i] == b'+' || text[i] == b'-' || text[i] == b'#' {
         i += 1;
