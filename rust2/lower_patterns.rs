@@ -48,7 +48,8 @@ unsafe fn has_choice(pattern: u32) -> bool {
 }
 
 unsafe fn start_choices(pattern: u32, side: u32) {
-    if tree(pattern).kind == Node::PatternOr && has_name(pattern) {
+    let must_note_side = tree(pattern).kind == Node::PatternOr && has_name(pattern);
+    if must_note_side {
         *SIDES.add(pattern as usize) = side;
     }
     let mut current = tree(pattern).first;
@@ -127,7 +128,8 @@ impl Builder {
         while i < self.count {
             let instruction = &*self.code.add(i);
             let is_jump = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
-            if is_jump && instruction.target == label {
+            let goes_to_label = is_jump && instruction.target == label;
+            if goes_to_label {
                 return true;
             }
             i += 1;

@@ -106,7 +106,8 @@ impl Body {
         }
         let mut current = node.first;
         while current != 0 {
-            if is_rest_place(current) || self.has_rest_place(current) {
+            let has_rest = is_rest_place(current) || self.has_rest_place(current);
+            if has_rest {
                 return true;
             }
             current = tree(current).next;

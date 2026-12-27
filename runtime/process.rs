@@ -49,7 +49,8 @@ pub unsafe extern "C" fn getauxval(name: u64) -> u64 {
     loop {
         let [this_name, value] = unsafe { *pair };
         let is_last = this_name == 0;
-        if is_last || this_name == name {
+        let is_end_of_search = is_last || this_name == name;
+        if is_end_of_search {
             return value;
         }
         pair = unsafe { pair.add(1) };
@@ -225,7 +226,8 @@ pub unsafe extern "C" fn execvp(name: *const u8, arguments: *const *const u8) ->
         let mut path = [0; PATH_MAX];
         let size = directory.len() + 1 + text.len();
         // The path ends with a 0
-        if text.is_empty() || size >= PATH_MAX {
+        let cannot_be_path = text.is_empty() || size >= PATH_MAX;
+        if cannot_be_path {
             continue;
         }
         path[..directory.len()].copy_from_slice(directory);

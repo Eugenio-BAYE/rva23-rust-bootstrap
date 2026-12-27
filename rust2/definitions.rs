@@ -374,6 +374,9 @@ unsafe fn find_path(
     let mut i = first + 1;
     let mut meaning: u32 = 0;
     let first_space = if i == end { space } else { TYPES };
+    // ::name is a crate, or before 2018, a name of the first module
+    let is_old_use = is_use && crate_(owner).edition < 2018;
+    let starts_outside = step.name == 0 || is_old_use;
     if step.name == K_CRATE {
         meaning = crate_(owner).root;
     } else if step.name == K_DOLLAR_CRATE {
@@ -383,8 +386,7 @@ unsafe fn find_path(
     } else if step.name == K_SUPER {
         let parent = definition(real_module(module)).parent;
         meaning = real_module(parent);
-    } else if step.name == 0 || is_use && crate_(owner).edition < 2018 {
-        // ::name is a crate, or before 2018, a name of the first module
+    } else if starts_outside {
         if step.name != 0 {
             i = first;
         }

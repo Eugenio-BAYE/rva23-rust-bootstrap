@@ -788,6 +788,9 @@ impl Machine {
 
     unsafe fn wide_test(&self, op: Op, is_signed: bool) {
         let is_equality = op == Op::Equal || op == Op::NotEqual;
+        // Without a sign, left - right is too small if left < right
+        let is_unsigned_overflow = op == Op::SubOverflow && !is_signed;
+        let is_less = op == Op::Less || is_unsigned_overflow;
         if is_equality {
             put_r(XOR, A0, A0, A2);
             put_r(XOR, A1, A1, A3);
@@ -797,7 +800,7 @@ impl Machine {
             } else {
                 put_r(SLTU, A0, ZERO, A0);
             }
-        } else if op == Op::Less || op == Op::SubOverflow && !is_signed {
+        } else if is_less {
             self.wide_less_code(is_signed);
         } else if op == Op::LessEqual {
             // Not less in the other order
@@ -1178,17 +1181,19 @@ impl Machine {
         // An integer that is small becomes 64 bits. There is no function between f16 and
         // an integer, so f16 becomes f32
         let is_small_integer = !from_float && size < 8;
+        let is_from_small_float = size == 2 && !to_float;
         let given = if is_small_integer {
             8
-        } else if size == 2 && !to_float {
+        } else if is_from_small_float {
             4
         } else {
             size
         };
         let is_small_result = !to_float && to < 8;
+        let is_to_small_float = to == 2 && !from_float;
         let result = if is_small_result {
             8
-        } else if to == 2 && !from_float {
+        } else if is_to_small_float {
             4
         } else {
             to

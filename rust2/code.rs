@@ -585,6 +585,25 @@ unsafe fn negate_step(instruction: &Code, frame: *mut u8) {
     write_number(frame.add(instruction.target as usize), 0 - number, size);
 }
 
+// The operations that see a number as a list of bits or bytes
+unsafe fn bits_step(instruction: &Code, frame: *mut u8) {
+    let size = instruction.size as u64;
+    let bits = size * 8;
+    let number = read_number(frame.add(instruction.source as usize), size);
+    let target = frame.add(instruction.target as usize);
+    // A count is a u32
+    match instruction.op {
+        Op::CountOnes => write_number(target, count_ones(number), 4),
+        Op::LeadingZeros => write_number(target, leading_zeros(number, bits), 4),
+        Op::TrailingZeros => {
+            let reversed = reverse_bits(number, bits);
+            write_number(target, leading_zeros(reversed, bits), 4)
+        }
+        Op::SwapBytes => write_number(target, swap_bytes(number, size), size),
+        _ => write_number(target, reverse_bits(number, bits), size),
+    }
+}
+
 unsafe fn jump(running: &mut Running, target: u32) {
     let first = (*INSTANCES.add(running.instance as usize)).code;
     running.code = first.add(target as usize);
@@ -631,19 +650,11 @@ unsafe fn step(running: &mut Running) {
             Op::Move => write_number(left, read_number(right, 8) + instruction.other as u64, 8),
             Op::Not => write_number(left, !read_number(right, size), size),
             Op::Negate => negate_step(instruction, frame),
-            Op::CountOnes => write_number(left, count_ones(read_number(right, size)), 4),
-            Op::LeadingZeros => {
-                write_number(left, leading_zeros(read_number(right, size), size * 8), 4)
-            }
-            Op::TrailingZeros => write_number(
-                left,
-                leading_zeros(reverse_bits(read_number(right, size), size * 8), size * 8),
-                4,
-            ),
-            Op::SwapBytes => write_number(left, swap_bytes(read_number(right, size), size), size),
-            Op::ReverseBits => {
-                write_number(left, reverse_bits(read_number(right, size), size * 8), size)
-            }
+            Op::CountOnes
+            | Op::LeadingZeros
+            | Op::TrailingZeros
+            | Op::SwapBytes
+            | Op::ReverseBits => bits_step(instruction, frame),
             Op::Convert => convert_step(instruction, frame),
             Op::Jump => jump(running, instruction.target),
             Op::JumpIfZero => jump_if_zero(running, *right, instruction.target),

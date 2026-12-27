@@ -110,10 +110,12 @@ unsafe fn add_text_token(kind: Kind, text: &[u8]) {
     while i < text.len() {
         let character = text[i];
         let needs_backslash = character == b'"' || character == b'\\';
+        let is_not_ascii_byte = kind == Kind::ByteText && character >= 0x80;
+        let needs_code = character == b'\r' || is_not_ascii_byte;
         if needs_backslash {
             write_source(b"\\");
             write_source(&text[i..i + 1]);
-        } else if character == b'\r' || character >= 0x80 && kind == Kind::ByteText {
+        } else if needs_code {
             let code = [
                 b'\\',
                 b'x',

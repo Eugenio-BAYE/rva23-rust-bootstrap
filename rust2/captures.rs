@@ -519,9 +519,10 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
     let mut current = first;
     while current != 0 {
         let skips_fields = is_list && tree(current).kind == Node::PatternRest;
+        let is_field = is_list || tree(current).kind == Node::PatternField;
         if skips_fields {
             index = total - (count - index);
-        } else if is_list || tree(current).kind == Node::PatternField {
+        } else if is_field {
             if INNER_COUNT == STEPS_MAX {
                 stop(b"too many fields inside each other");
             }

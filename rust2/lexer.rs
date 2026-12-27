@@ -299,10 +299,11 @@ impl<'a> Lexer<'a> {
                 self.fail(b"comment without end");
             }
             let opens_comment = self.peek(0) == b'/' && self.peek(1) == b'*';
+            let closes_comment = self.peek(0) == b'*' && self.peek(1) == b'/';
             if opens_comment {
                 depth += 1;
                 self.at += 2;
-            } else if self.peek(0) == b'*' && self.peek(1) == b'/' {
+            } else if closes_comment {
                 depth -= 1;
                 self.at += 2;
                 if depth == 0 {
@@ -340,15 +341,17 @@ impl<'a> Lexer<'a> {
     unsafe fn skip_spaces(&mut self) {
         loop {
             let space = self.space_size();
+            let starts_line_comment = self.peek(0) == b'/' && self.peek(1) == b'/';
+            let starts_comment = self.peek(0) == b'/' && self.peek(1) == b'*';
             if space > 0 {
                 self.at += space;
             } else if self.is_doc_comment() {
                 return;
-            } else if self.peek(0) == b'/' && self.peek(1) == b'/' {
+            } else if starts_line_comment {
                 while self.at < self.text.len() && self.peek(0) != b'\n' {
                     self.at += 1;
                 }
-            } else if self.peek(0) == b'/' && self.peek(1) == b'*' {
+            } else if starts_comment {
                 self.skip_comment();
             } else {
                 return;

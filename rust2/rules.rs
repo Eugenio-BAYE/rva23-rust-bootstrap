@@ -980,6 +980,7 @@ impl Copier {
                 continue;
             }
             let next = token(t + 1);
+            let is_crate = next.kind == Kind::Name && next.value == K_CRATE;
             if is_open(t + 1, b'(') {
                 t = self.copy_repeat(t + 1);
             } else if is_open(t + 1, b'{') {
@@ -989,7 +990,7 @@ impl Copier {
                 // $$ is $ for a macro inside
                 add_token_copy(t);
                 t += 2;
-            } else if next.kind == Kind::Name && next.value == K_CRATE {
+            } else if is_crate {
                 // Its place is not in a file: it is the number of the crate
                 add_token(Token {
                     kind: Kind::Name,

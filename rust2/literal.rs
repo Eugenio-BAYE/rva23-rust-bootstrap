@@ -194,13 +194,15 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
     while i < end {
         let character = text[i];
         let is_windows_line = character == b'\r' && text[i + 1] == b'\n';
+        let is_plain = is_raw || character != b'\\';
+        let ends_line = text[i + 1] == b'\n' || text[i + 1] == b'\r';
         if is_windows_line {
             // The end of a line is always one byte
             i += 1;
-        } else if is_raw || character != b'\\' {
+        } else if is_plain {
             add_text(character);
             i += 1;
-        } else if text[i + 1] == b'\n' || text[i + 1] == b'\r' {
+        } else if ends_line {
             i += 1;
             while text[i] == b' ' || text[i] == b'\n' || text[i] == b'\t' || text[i] == b'\r' {
                 i += 1;
