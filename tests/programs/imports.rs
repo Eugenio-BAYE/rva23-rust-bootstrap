@@ -31,6 +31,22 @@ mod imports {
         find() + other::NUMBER + line::NUMBER + is_macro as u64
     }
 }
+mod sizes {
+    pub enum Size {
+        Small,
+        Large,
+    }
+}
+// use with a type of a macro
+macro_rules! small {
+    ($size:ty) => {{
+        use $size::*;
+        match Small {
+            Small => 5,
+            Large => 6,
+        }
+    }};
+}
 pub fn test() -> u64 {
-    imports::sum()
+    imports::sum() + small!(sizes::Size)
 }

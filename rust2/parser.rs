@@ -397,15 +397,19 @@ impl Parser {
         return inside;
     }
 
+    unsafe fn path_of_type(&self, type_tree: u32) -> u32 {
+        if tree(type_tree).kind != Node::TypePath {
+            self.fail(b"path expected");
+        }
+        return tree(type_tree).first;
+    }
+
     // $type::name, or $type alone if it is a path
     unsafe fn part_path(&mut self, style: Style) -> u32 {
         let qualified = self.open(Node::QualifiedPath);
         let inside = self.part();
         if self.operator() != op(b':', b':', 0) {
-            if tree(inside).kind != Node::TypePath {
-                self.fail(b"path expected");
-            }
-            return tree(inside).first;
+            return self.path_of_type(inside);
         }
         self.next();
         self.next();

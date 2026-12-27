@@ -643,25 +643,38 @@ impl Parser {
         self.add_items(i, false);
     }
 
-    // a::b, a::{b, c}, a::* or a::b as c
-    unsafe fn use_tree(&mut self) -> u32 {
-        let new_use = self.open(Node::UseTree);
+    // The path of a use, without the * or the { } after it
+    unsafe fn use_path(&mut self) -> u32 {
+        // use $type::*
+        if is_part(self.token(0), K_TY) {
+            let type_tree = self.part();
+            return self.path_of_type(type_tree);
+        }
         let path = self.open(Node::Path);
         if self.accept_operator(op(b':', b':', 0)) {
             tree(path).flags = FLAG_GLOBAL;
         }
-        let has_path = !self.is(b'{') && !self.is(b'*');
+        let is_empty = self.is(b'{') || self.is(b'*');
+        if is_empty {
+            return path;
+        }
+        self.add_segments(path, Style::Plain);
+        return self.close(path);
+    }
+
+    // a::b, a::{b, c}, a::* or a::b as c
+    unsafe fn use_tree(&mut self) -> u32 {
+        let new_use = self.open(Node::UseTree);
+        let path = self.use_path();
+        add_child(new_use, path);
+        let has_path = tree(path).first != 0;
         if has_path {
-            self.add_segments(path, Style::Plain);
-            add_child(new_use, self.close(path));
             if self.accept_word(K_AS) {
                 tree(new_use).other = self.name_or_any();
             }
             if !self.accept_operator(op(b':', b':', 0)) {
                 return self.close(new_use);
             }
-        } else {
-            add_child(new_use, path);
         }
         if self.accept(b'*') {
             tree(new_use).flags = FLAG_STAR;
