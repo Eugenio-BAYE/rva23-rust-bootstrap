@@ -619,17 +619,30 @@ unsafe fn mode_of_use(v: u32) -> u32 {
     return if is_copied { BY_REFERENCE } else { BY_COPY };
 }
 
+// The value in a place. A closure that uses a reference r takes *r: it can then live longer
+// than the variable r
+unsafe fn use_value_of_place(v: u32) {
+    let type_info = type_(type_after(v, 0));
+    if type_info.is != Is::Reference {
+        use_other(v, 0, mode_of_use(v));
+        return;
+    }
+    let is_mut = type_info.subject != 0;
+    let mode = if is_mut { BY_MUT } else { BY_REFERENCE };
+    use_other(v, 1, mode);
+}
+
 // Without the changes of type
 unsafe fn use_plain_value(v: u32) {
     let node = tree(v);
     match node.kind {
         Node::ValuePath | Node::FieldValue | Node::TupleField | Node::Index => {
-            use_other(v, 0, mode_of_use(v));
+            use_value_of_place(v);
             return;
         }
         Node::Unary => {
             if node.value as u8 == b'*' {
-                use_other(v, 0, mode_of_use(v));
+                use_value_of_place(v);
                 return;
             }
         }

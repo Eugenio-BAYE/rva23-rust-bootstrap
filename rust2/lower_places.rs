@@ -26,6 +26,10 @@ impl Builder {
         if size == 0 {
             return;
         }
+        if slot.is_virtual {
+            self.load_virtual(slot, to);
+            return;
+        }
         if !slot.is_address {
             self.copy(to, slot.at + slot.offset, size);
             return;
@@ -36,6 +40,15 @@ impl Builder {
             self.emit(Op::Move, 8, 0, at, slot.at, slot.offset);
         }
         self.emit(Op::Load, 0, 0, to, at, size as u32);
+    }
+
+    // A closure that uses a reference r has only the address of *r, which is the value of r
+    unsafe fn load_virtual(&mut self, slot: &Slot, to: u32) {
+        if type_(slot.kind).is != Is::Reference {
+            stop(b"a closure uses a value that it does not have");
+        }
+        let inside = self.behind(slot, false);
+        self.address(&inside, to);
     }
 
     unsafe fn store(&mut self, slot: &Slot, from: u32) {
