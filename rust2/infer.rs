@@ -567,7 +567,8 @@ unsafe fn try_equal(projection: u32, right: u32) -> bool {
         type_(left).is != Is::Projection || type_(left).has & HAS_VARIABLE == 0;
     if is_projection_known {
         let value = settle(left);
-        if !unify(value, right) {
+        // right can be a name too, like A::Item for an A that is not known yet
+        if !unify(value, settle(right)) {
             wrong_type(0, right, value);
         }
     }

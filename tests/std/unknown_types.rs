@@ -47,7 +47,42 @@ fn length_of<const LENGTH: usize>(_: [u8; LENGTH]) -> usize {
     LENGTH
 }
 
+trait Array {
+    type Item;
+}
+impl<T, const LENGTH: usize> Array for [T; LENGTH] {
+    type Item = T;
+}
+struct Small<A: Array> {
+    items: Vec<A::Item>,
+}
+impl<A: Array> Small<A> {
+    fn new() -> Self {
+        Small { items: Vec::new() }
+    }
+}
+impl<A: Array> Extend<A::Item> for Small<A> {
+    fn extend<I: IntoIterator<Item = A::Item>>(&mut self, others: I) {
+        for item in others {
+            self.items.push(item)
+        }
+    }
+}
+
+fn count_smaller<T: Ord>(values: &[(u8, T)], limits: &[&T]) -> usize {
+    let is_smaller = |value: &(u8, T)| limits.iter().all(|limit| &value.1 < limit);
+    values.iter().filter(|value| is_smaller(value)).count()
+}
+
 fn main() {
+    println!("{}", count_smaller(&[(1, 5), (2, 9), (3, 1)], &[&6, &7]));
+
+    // The type of the items is known before the type of the list
+    let mut small = Small::new();
+    small.extend(Some(5u16));
+    let small: Small<[u16; 1]> = small;
+    println!("{:?}", small.items);
+
     let listed: [u8; _] = [1, 2, 3];
     let repeated: [u32; _] = [7; 4];
     println!("{} {}", listed.len(), repeated.len());

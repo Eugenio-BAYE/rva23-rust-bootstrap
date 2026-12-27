@@ -832,7 +832,8 @@ impl Body {
         let is_simple =
             is_numeric(left) || is_primitive(left, K_BOOL) || is_primitive(left, K_CHAR);
         // String + &String: there is only one impl, so the right value becomes &str. In the same
-        // way, Some(b"") becomes an Option<&[u8]> when it is compared with one
+        // way, Some(b"") becomes an Option<&[u8]> when it is compared with one, and a &&T becomes a
+        // &T
         let mut wanted = 0;
         let is_right_free = !is_simple && type_(left).is != Is::Variable;
         if is_right_free {
@@ -843,10 +844,12 @@ impl Body {
                 go_back(before);
             }
             wanted = known_all(wanted);
+            let is_reference = type_(wanted).is == Is::Reference;
             let is_useful = if is_compare {
-                type_(wanted).is == Is::Named && type_(wanted).has & HAS_VARIABLE == 0
+                (is_reference || type_(wanted).is == Is::Named)
+                    && type_(wanted).has & HAS_VARIABLE == 0
             } else {
-                type_(wanted).is == Is::Reference
+                is_reference
             };
             if !is_useful {
                 wanted = 0;
