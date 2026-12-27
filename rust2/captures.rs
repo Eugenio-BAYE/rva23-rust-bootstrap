@@ -367,6 +367,18 @@ unsafe fn field_step(t: u32, v: u32) -> u32 {
     return field_number(t, tree(v).value);
 }
 
+// v is not in a variable, like f(|| s.a) in *f(|| s.a): the steps after v are not for the
+// variables that v uses
+unsafe fn use_temporary(v: u32) {
+    let outer = OUTER_START;
+    let inner = INNER_START;
+    OUTER_START = OUTER_COUNT;
+    INNER_START = INNER_COUNT;
+    use_plain_value(v);
+    OUTER_START = outer;
+    INNER_START = inner;
+}
+
 // mode is what is done with the place v
 unsafe fn use_place(v: u32, mode: u32) {
     let node = tree(v);
@@ -395,7 +407,7 @@ unsafe fn use_place(v: u32, mode: u32) {
                     mode,
                 );
             } else {
-                use_plain_value(v);
+                use_temporary(v);
             }
         }
         Node::ValuePath => {
@@ -404,7 +416,7 @@ unsafe fn use_place(v: u32, mode: u32) {
                 use_variable(path.other, mode);
             }
         }
-        _ => use_plain_value(v),
+        _ => use_temporary(v),
     }
 }
 

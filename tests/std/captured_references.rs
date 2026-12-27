@@ -116,12 +116,27 @@ fn change_right(mut pair: Pair) {
     println!("{} {}", fields(1), fields(2));
 }
 
+fn boxed<R>(make: impl FnOnce() -> R) -> Box<(R, u8)> {
+    Box::new((make(), 1))
+}
+
+// The * and the .0 are for the result of the call, not for what the closure takes
+fn inside_a_temporary(counter: &Counter) {
+    let length = (*boxed(|| {
+        let Counter { count, ref text } = *counter;
+        count as usize + text.len()
+    }))
+    .0;
+    println!("{length}");
+}
+
 fn main() {
     let mut counter = Counter {
         count: 5,
         text: String::from("ab"),
     };
     only_read(&counter);
+    inside_a_temporary(&counter);
     change(&mut counter);
     counter.grow_four_times();
     println!("{} {}", counter.count, counter.text);
