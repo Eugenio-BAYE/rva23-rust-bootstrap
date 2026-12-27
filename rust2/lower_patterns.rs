@@ -249,8 +249,9 @@ impl Builder {
             is_virtual: given.is_virtual,
         };
         let mut derefs = *DEREFS.add(pattern as usize);
+        let is_mut = derefs > 0 && pattern_mode(pattern) == BY_MUT;
         while derefs > 0 {
-            place = self.behind(&place, false);
+            place = self.behind(&place, is_mut);
             derefs -= 1;
         }
         match node.kind {

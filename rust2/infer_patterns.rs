@@ -36,11 +36,13 @@ impl Body {
         let mut own_mode = mode;
         if self.sees_through(pattern_tree) {
             t = solid(t);
-            while type_(t).is == Is::Reference {
+            while type_(t).is == Is::Reference || self.sees_through_pointer(pattern_tree, t) {
                 *DEREFS.add(pattern_tree as usize) += 1;
-                let is_shared = type_(t).subject == 0 || own_mode == BY_REFERENCE;
-                own_mode = if is_shared { BY_REFERENCE } else { BY_MUT };
-                t = solid(part(t, INSIDE_TYPE));
+                if type_(t).is == Is::Reference {
+                    let is_shared = type_(t).subject == 0 || own_mode == BY_REFERENCE;
+                    own_mode = if is_shared { BY_REFERENCE } else { BY_MUT };
+                }
+                t = deref(t);
             }
         }
         self.save(pattern_tree, t);
@@ -217,6 +219,43 @@ impl Body {
             }
             _ => false,
         };
+    }
+
+    // If the pattern is written with the type t itself, like Some(x) for an Option
+    unsafe fn names_type(&self, pattern: u32, t: u32) -> bool {
+        let node = tree(pattern);
+        let has_path = node.kind == Node::PatternTupleStruct
+            || node.kind == Node::PatternStruct
+            || node.kind == Node::PatternPath;
+        if !has_path {
+            return false;
+        }
+        let path = tree(node.first);
+        if path.value == MEANS_SELF {
+            let own = self_type(outside_item(self.item));
+            return type_(own).subject == type_(t).subject;
+        }
+        let mut meaning = path.other;
+        if definition(meaning).kind == Def::Constructor {
+            meaning = definition(meaning).parent;
+        }
+        if definition(meaning).kind == Def::Variant {
+            meaning = definition(meaning).parent;
+        }
+        return meaning == type_(t).subject || definition(meaning).kind == Def::TypeAlias;
+    }
+
+    // If t is a pointer like Box or Vec and the pattern is for what is behind it, like (a, b)
+    // for a Box<(u8, u8)> and [a, b] for a Vec<u8>. The trait DerefPure says which types can
+    // do this
+    unsafe fn sees_through_pointer(&self, pattern: u32, t: u32) -> bool {
+        let cannot_be_pointer = type_(t).is != Is::Named
+            || tree(pattern).kind == Node::PatternBox
+            || self.names_type(pattern, t);
+        if cannot_be_pointer {
+            return false;
+        }
+        return is_true(use_of(CORE[C_DEREF_PURE], t, 0));
     }
 
     unsafe fn patterns(&mut self, first: u32, t: u32, mode: u32) {
