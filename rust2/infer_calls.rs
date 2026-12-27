@@ -345,11 +345,14 @@ impl Body {
         let path = tree(node.last);
         let base = self.type_in(node.first);
         let name = path.last;
-        if node.value == 0 {
-            return self.member_value(base, name, tree(v).other);
-        }
-        if path.rest != 0 {
-            // <T as Trait>::Name::function
+        let has_trait = node.value != 0;
+        let has_type_before_name = if has_trait {
+            path.rest != 0
+        } else {
+            path.first != name
+        };
+        if has_type_before_name {
+            // <T as Trait>::Name::function or <T>::Name::function
             let mut step = path.first;
             while tree(step).next != name {
                 step = tree(step).next;
@@ -362,6 +365,9 @@ impl Body {
             path.rest += 1;
             path.last = name;
             return self.member_value(t, name, tree(v).other);
+        }
+        if !has_trait {
+            return self.member_value(base, name, tree(v).other);
         }
         let mut step = path.first;
         let mut segments = node.value;

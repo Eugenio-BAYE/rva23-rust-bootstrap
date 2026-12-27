@@ -179,6 +179,39 @@ fn defaults() -> u64 {
     map.keys.len() as u64 + map.state.0 + 1
 }
 
+trait Instruction {
+    const SIZE: u64;
+    fn sizes(count: u64) -> (u64, &'static [u64]);
+}
+
+trait Machine {
+    type Instruction: Instruction;
+}
+
+struct Short;
+struct Small;
+
+impl Instruction for Short {
+    const SIZE: u64 = 2;
+    fn sizes(count: u64) -> (u64, &'static [u64]) {
+        (count * Self::SIZE, &[3, 4])
+    }
+}
+
+impl Machine for Small {
+    type Instruction = Short;
+}
+
+// <M>::Instruction is M::Instruction
+fn between_brackets<M: Machine>() -> u64 {
+    let (total, sizes) = <M>::Instruction::sizes(5);
+    total + sizes[1] + <M>::Instruction::SIZE + M::Instruction::SIZE
+}
+
 pub fn test() -> u64 {
-    encoded() * 1_000_000 + above() * 10_000 + cloned() * 10 + defaults()
+    between_brackets::<Small>() * 1_000_000_000_000
+        + encoded() * 1_000_000
+        + above() * 10_000
+        + cloned() * 10
+        + defaults()
 }
