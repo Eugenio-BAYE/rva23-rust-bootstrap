@@ -351,6 +351,24 @@ pub unsafe extern "C" fn pthread_getattr_np(_thread: usize, _settings: *mut usiz
     ERROR_NOT_DONE
 }
 
+// std only calls the next two after an answer of pthread_getattr_np
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_attr_getstack(
+    _settings: *const usize,
+    _start: *mut *mut u8,
+    _size: *mut usize,
+) -> i32 {
+    ERROR_NOT_DONE
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_attr_getguardsize(
+    _settings: *const usize,
+    _size: *mut usize,
+) -> i32 {
+    ERROR_NOT_DONE
+}
+
 // std uses this to find functions that some C libraries do not have: we have none of them
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dlsym(_library: *mut u8, _name: *const u8) -> *mut u8 {
