@@ -74,6 +74,14 @@ fn count_smaller<T: Ord>(values: &[(u8, T)], limits: &[&T]) -> usize {
     values.iter().filter(|value| is_smaller(value)).count()
 }
 
+// The type of get(place) is an Output that is still unknown in the first arm
+fn name_at(names: &[&'static str], place: usize) -> &'static str {
+    match names.get(place) {
+        Some(name) => name,
+        None => "no name",
+    }
+}
+
 fn main() {
     println!("{}", count_smaller(&[(1, 5), (2, 9), (3, 1)], &[&6, &7]));
 
@@ -124,4 +132,6 @@ fn main() {
     println!("{:x} {:x}", bits ^ (0x8000 >> &1u8), 2 + &bits);
     bits += &(1 << &4u8);
     println!("{bits:x}");
+
+    println!("{} {}", name_at(&["one", "two"], 1), name_at(&[], 1));
 }

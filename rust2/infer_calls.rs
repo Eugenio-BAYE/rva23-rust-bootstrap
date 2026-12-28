@@ -190,7 +190,7 @@ impl Body {
     unsafe fn argument(&mut self, v: u32, t: u32, hoped: u32) {
         // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
         // fn f<W: Write>(to: &W, text: &W::Text)
-        self.prepare(t);
+        prepare(t);
         let mut hope = self.solid_want(hoped);
         let is_hope_unsized = hope != 0 && !can_be_argument(hope);
         // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
@@ -201,7 +201,7 @@ impl Body {
             hope = 0;
         }
         let own = self.value(v, if hope == 0 { wanted } else { hope });
-        self.prepare(own);
+        prepare(own);
         let before = TRAIL_COUNT;
         let does_not_fit = hope == 0 || !can_become(own, hope) || !unify(hope, t);
         if does_not_fit {
@@ -818,7 +818,7 @@ impl Body {
         let name = tree(segment).value;
         let module = tree(v).other;
         let own = self.value(first, 0);
-        self.prepare(own);
+        prepare(own);
         let mut found = self.search_method(first, known(own), name, module);
         if found == 0 {
             ALLOWS_UNSTABLE = true;

@@ -830,6 +830,16 @@ unsafe fn can_last_field_lose_size(from_type: u32, to_type: u32) -> bool {
     return can_lose_size(replace(written, from_type), replace(written, to_type));
 }
 
+// Before a change of type, find the variables inside
+unsafe fn prepare(t: u32) {
+    let known_type = type_(known_all(t));
+    let has_unknown_part = known_type.has & HAS_VARIABLE != 0
+        && (known_type.is != Is::Variable || known_type.detail == ANY);
+    if has_unknown_part {
+        work();
+    }
+}
+
 // Result of if and match: all the branches have the same type
 struct Branches {
     // 0 before the first type that is not !
@@ -843,6 +853,7 @@ impl Branches {
     // that all the branches can become
     unsafe fn add(&mut self, v: u32, t: u32) {
         aim(v, t, self.cell);
+        prepare(t);
         let known_type = known(t);
         if known_type == NEVER {
             return;
@@ -1005,19 +1016,9 @@ impl Body {
 
     // The value must have this type, or can become it
     unsafe fn value_as(&mut self, v: u32, want: u32) {
-        self.prepare(want);
+        prepare(want);
         let t = self.value(v, want);
         self.become_type(v, t, want);
-    }
-
-    // Before a change of type, find the variables inside
-    unsafe fn prepare(&self, t: u32) {
-        let known_type = type_(known_all(t));
-        let has_unknown_part = known_type.has & HAS_VARIABLE != 0
-            && (known_type.is != Is::Variable || known_type.detail == ANY);
-        if has_unknown_part {
-            work();
-        }
     }
 
     unsafe fn become_type(&self, v: u32, t: u32, want: u32) {
@@ -1025,7 +1026,7 @@ impl Body {
         if known(t) == NEVER {
             mark_lost(want);
         }
-        self.prepare(t);
+        prepare(t);
         let before = TRAIL_COUNT;
         if can_become(t, want) {
             return;
