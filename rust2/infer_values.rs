@@ -3,6 +3,14 @@
 
 // Types of the values that are not calls: operators, literals, blocks, if, loops, fields
 
+unsafe fn without_reference(t: u32) -> u32 {
+    return if type_(t).is == Is::Reference {
+        solid(part(t, INSIDE_TYPE))
+    } else {
+        t
+    };
+}
+
 impl Body {
     // want is only what we hope, or 0
     unsafe fn value(&mut self, v: u32, want: u32) -> u32 {
@@ -886,6 +894,16 @@ impl Body {
             }
             wait(use_of(CORE[trait_number], left, right_type), 0);
             return answer;
+        }
+        // 1 << &x and &x + 1 have the type of the number: core has these operators for one &
+        let left_number = without_reference(left);
+        let right_number = without_reference(right_type);
+        let is_with_numbers = is_numeric(left_number) && is_numeric(right_number);
+        if is_with_numbers {
+            let is_right_accepted = is_shift || unify(left_number, right_number);
+            if is_right_accepted && first == C_ADD {
+                return left_number;
+            }
         }
         let is_right_unknown = type_(right_type).is == Is::Variable && is_simple && !is_shift;
         if is_right_unknown {

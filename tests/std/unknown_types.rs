@@ -117,4 +117,11 @@ fn main() {
         "{}",
         List(vec![List(vec![], 2), List(vec![List(vec![], 4)], 3)], 1)
     );
+
+    let bit = &3;
+    let mut bits = 0x1_ffu16;
+    println!("{}", bits & (1 << bit) != 0);
+    println!("{:x} {:x}", bits ^ (0x8000 >> &1u8), 2 + &bits);
+    bits += &(1 << &4u8);
+    println!("{bits:x}");
 }
