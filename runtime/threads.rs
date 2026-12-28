@@ -15,7 +15,7 @@
 //
 // A key is a number that std asks for, and each thread has its own value for it.
 
-use crate::direct::munmap;
+use crate::direct::{getpid, munmap};
 use crate::lock::Lock;
 use crate::memory::{new_area, protect};
 use crate::{linux, linux_result};
@@ -25,6 +25,7 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 const LINUX_EXIT_THREAD: u64 = 93;
 const LINUX_FUTEX: u64 = 98;
 const LINUX_GET_PROCESSORS: u64 = 123;
+const LINUX_SIGNAL_THREAD: u64 = 131;
 const LINUX_PRCTL: u64 = 167;
 
 const FUTEX_WAIT: u64 = 0;
@@ -51,6 +52,7 @@ const NEW_THREAD: u64 = SHARE_MEMORY
     | SET_NUMBER
     | CLEAR_NUMBER;
 
+const ERROR_NO_THREAD: i32 = 3;
 const ERROR_TRY_AGAIN: i32 = 11;
 const ERROR_NOT_DONE: i32 = 38;
 
@@ -290,6 +292,26 @@ pub unsafe extern "C" fn pthread_detach(thread: usize) -> i32 {
     }
     UNWANTED_LOCK.unlock();
     0
+}
+
+// Send a signal to one thread. The result is the number of the error
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_kill(thread: usize, signal: i32) -> i32 {
+    let thread = thread as *mut Thread;
+    let process = unsafe { getpid() } as u64;
+    // Linux gives the number of the process to its first thread
+    let is_first = thread == &raw mut FIRST;
+    let number = if is_first {
+        process
+    } else {
+        unsafe { (*thread).number.load(Ordering::Acquire) as u64 }
+    };
+    let has_ended = number == 0;
+    if has_ended {
+        return ERROR_NO_THREAD;
+    }
+    let arguments = [process, number, signal as u64, 0, 0, 0];
+    -unsafe { linux(LINUX_SIGNAL_THREAD, arguments) } as i32
 }
 
 #[unsafe(no_mangle)]

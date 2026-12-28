@@ -5,7 +5,8 @@
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::os::unix::thread::JoinHandleExt;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 
 #[repr(C, align(8))]
@@ -25,6 +26,9 @@ unsafe extern "C" {
     fn sem_wait(semaphore: *mut Semaphore) -> c_int;
     fn sigemptyset(set: *mut [u64; 16]) -> c_int;
     fn sigaddset(set: *mut [u64; 16], signal: c_int) -> c_int;
+    fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
+    fn pthread_self() -> usize;
+    fn pthread_kill(thread: usize, signal: c_int) -> c_int;
     fn isatty(file: c_int) -> c_int;
     fn getrandom(to: *mut u8, size: usize, flags: c_uint) -> isize;
     fn dladdr(function: *const c_void, place: *mut Place) -> c_int;
@@ -76,6 +80,41 @@ fn signals() {
     println!("{:x}", set[0]);
 }
 
+static RECEIVER: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn receive(_signal: c_int) {
+    RECEIVER.store(unsafe { pthread_self() }, Ordering::Relaxed);
+}
+
+fn wait_for_signal() -> usize {
+    while RECEIVER.load(Ordering::Relaxed) == 0 {
+        thread::yield_now();
+    }
+    RECEIVER.swap(0, Ordering::Relaxed)
+}
+
+// The thread that receives the signal is the one that pthread_kill names
+fn signals_to_threads() {
+    const USER_SIGNAL: c_int = 10;
+    unsafe { signal(USER_SIGNAL, receive) };
+
+    let first = unsafe { pthread_self() };
+    println!("kill {}", unsafe { pthread_kill(first, USER_SIGNAL) });
+    println!("first {}", wait_for_signal() == first);
+
+    static IS_DONE: AtomicBool = AtomicBool::new(false);
+    let other = thread::spawn(|| {
+        while !IS_DONE.load(Ordering::Relaxed) {
+            thread::yield_now();
+        }
+    });
+    let number = other.as_pthread_t() as usize;
+    println!("kill {}", unsafe { pthread_kill(number, USER_SIGNAL) });
+    println!("other {}", wait_for_signal() == number);
+    IS_DONE.store(true, Ordering::Relaxed);
+    other.join().unwrap();
+}
+
 fn files() {
     let nothing = File::open("/dev/null").unwrap();
     println!("terminal {}", unsafe { isatty(nothing.as_raw_fd()) });
@@ -96,6 +135,7 @@ fn random() {
 fn main() {
     semaphores();
     signals();
+    signals_to_threads();
     files();
     random();
 }
