@@ -13,14 +13,14 @@
 // Its Return becomes a jump to the end
 
 // Tokens in the source of a small function, to know it before its code is made
-const SMALL_TOKENS: u32 = 80;
-const SMALL_CODE: u32 = 32;
+const SMALL_TOKENS: u32 = 50;
+const SMALL_CODE: u32 = 12;
 const INLINE_DEPTH: u32 = 12;
 // In a frame longer than this, two small functions can use the same bytes
 const SHARED_FRAME: u32 = 8192;
 // The code can become this number of times longer, and this number of instructions
 const GROWTH: usize = 6;
-const GROWTH_MIN: usize = 400;
+const GROWTH_MIN: usize = 200;
 
 // The code with the small functions inside
 static mut INLINED: *mut Code = 0 as *mut Code;
