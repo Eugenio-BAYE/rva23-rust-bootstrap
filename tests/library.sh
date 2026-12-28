@@ -9,6 +9,8 @@
 # rust2 and also built for RVA23. With random, it does this with the random programs of
 # generate_rust.rs. With std, it compares the output of the programs in tests/std. With
 # outside, it builds the procedural macros in tests/macros, then a program that uses them.
+# With linker, rust2 builds linker/, which must make a program that gives the same output as
+# the one of the linker of rustc.
 # With self, rust2 builds itself, and the result must build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
@@ -17,6 +19,7 @@
 #        tests/library.sh self rust2
 #        tests/library.sh std rust2 [program...]
 #        tests/library.sh outside rust2 [macros...]
+#        tests/library.sh linker rust2
 # tests/crates.txt has on each line: name edition file features crates. The
 # file is in the library of rustc, or in the repository if it starts with ./
 
@@ -217,6 +220,22 @@ if [ "$what" = outside ]; then
     result=0
     for name; do compare_outside "$name" || result=1; done
     exit $result
+fi
+
+if [ "$what" = linker ]; then
+    general="--target riscv64gc-unknown-linux-gnu"
+    libraries=$(dirname "$(rustc $general --print target-libdir)")/lib
+    [ -d "$libraries" ] || { echo "no core for riscv64gc here, the linker is not tested"; exit 0; }
+    rustc $target --print cfg | sed 's/"//g; s/^/option /' | grep -vE "$not_ours" > linker.txt
+    fill std.txt "$root/linker/main.rs" | sed 's/^crate program 2021/crate program 2024/' >> linker.txt
+    compile() { rustc -A warnings $general --edition 2024 -O -C panic=abort -C relocation-model=static "$@" "$root/tests/linker/program.rs"; }
+    compile --emit=obj -o program.o
+    compile -C linker=rust-lld -C linker-flavor=ld.lld -o expected
+    limited qemu-riscv64 "$rust2" build linker.txt linker || exit 1
+    timeout 60 $rva23 ./linker -o found program.o "$libraries"/lib{core,compiler_builtins}-*.rlib || exit 1
+    for name in found expected; do timeout 10 $rva23 "./$name" one two > "$name.output"; echo "code $?" >> "$name.output"; done
+    cmp found.output expected.output && grep -q "code 42" found.output && echo "same output with our linker"
+    exit
 fi
 
 if [ "$what" = programs ]; then

@@ -192,6 +192,7 @@ if [ -d "$core" ]; then
     library self & self=$!
     library std & std=$!
     library outside & outside=$!
+    library linker & linker=$!
     library macros alloc core & macros=$!
     library names alloc core rare_names & names=$!
     library types alloc core & types=$!
@@ -203,10 +204,11 @@ if [ -d "$core" ]; then
     check "same results as rustc for the programs" wait $programs
     check "same results as rustc for the programs with std" wait $std
     check "same results as rustc for a program with procedural macros" wait $outside
+    check "same result as the linker of rustc" wait $linker
     check "same results as rustc for the programs of the edition 2024" wait $new_edition
     check "same results as rustc for $count random programs" wait $random
     check "rust2 builds itself for RVA23, then again to the same file" wait $self
-    cat programs.log std.log outside.log new_edition.log random.log self.log macros.log names.log types.log values.log
+    cat programs.log std.log outside.log linker.log new_edition.log random.log self.log macros.log names.log types.log values.log
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi

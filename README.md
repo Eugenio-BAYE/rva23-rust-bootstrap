@@ -35,9 +35,11 @@ The files of `rust2/` follow the path of a program:
 2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `definitions`, `resolve`.
 3. Types: `types`, `traits`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`, `layout`.
 4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
-5. RISC-V program: `machine`, `riscv`, `elf`.
+5. RISC-V program: `inline`, `shorten`, `machine`, `riscv`, `elf`.
 
 `runtime/` is our C library in Rust, for the programs that use `std`.
+
+`linker/` puts object files together in one program. `rust2` does not need it, because it writes programs directly. It is for `rustc`, which writes one object file for each part of a crate. Its first file explains the steps.
 
 `memory`, `names`, `keywords`, `literal`, `crates`, `wide` and `float` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
