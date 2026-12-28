@@ -337,7 +337,7 @@ impl Builder {
             _ => {}
         }
         let kind = self.kind(v);
-        let can_be_static = !is_mut && is_fixed(v) && !layout(kind).has_cell && !needs_drop(kind);
+        let can_be_static = !is_mut && is_fixed(v) && is_shared_value(v, self.arguments);
         if can_be_static {
             // The value lives as long as the program
             *IS_PROMOTED.add(v as usize) = 1;

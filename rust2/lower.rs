@@ -147,6 +147,78 @@ unsafe fn can_be_shared(t: u32) -> bool {
     return !layout(finished_type).has_cell && !needs_drop(finished_type);
 }
 
+// A type where only the parts of a value can change or have something to drop
+unsafe fn depends_on_parts(t: u32) -> bool {
+    if type_(t).is != Is::Named {
+        return true;
+    }
+    let meaning = type_(t).subject;
+    let is_special = is_core_type(meaning, b"UnsafeCell") || definition(meaning).kind == Def::Union;
+    return !is_special && !has_drop(t);
+}
+
+// The same question as can_be_shared, for one value: an Option<String> has a String to drop,
+// but its value None does not. This is the rule of Rust. arguments is 0 if they are not known
+unsafe fn is_shared_value(v: u32, arguments: u32) -> bool {
+    let written_type = known_type_of(v);
+    let t = if arguments != 0 {
+        concrete(known_all(written_type), arguments)
+    } else {
+        known_all(written_type)
+    };
+    if can_be_shared(t) {
+        return true;
+    }
+    let node = tree(v);
+    match node.kind {
+        Node::Paren | Node::Repeat => return is_shared_value(node.first, arguments),
+        Node::Tuple | Node::Array => return are_shared_values(node.first, arguments),
+        Node::StructValue => {
+            return depends_on_parts(t) && are_shared_fields(tree(node.first).next, arguments);
+        }
+        Node::Call => {
+            return depends_on_parts(t) && are_shared_values(tree(node.first).next, arguments);
+        }
+        Node::ValuePath => {
+            let path = tree(node.first);
+            if is_path_to(path, Def::Constructor) {
+                return depends_on_parts(t);
+            }
+            if is_path_to(path, Def::Constant) {
+                let constant = definition(path.other).tree;
+                need_types(constant);
+                return is_shared_value(child(constant, CONSTANT_VALUE), UNIT);
+            }
+        }
+        _ => {}
+    }
+    return false;
+}
+
+unsafe fn are_shared_values(first: u32, arguments: u32) -> bool {
+    let mut v = first;
+    while v != 0 {
+        if !is_shared_value(v, arguments) {
+            return false;
+        }
+        v = tree(v).next;
+    }
+    return true;
+}
+
+unsafe fn are_shared_fields(first: u32, arguments: u32) -> bool {
+    let mut field = first;
+    while field != 0 {
+        let is_shared =
+            tree(field).kind == Node::StructField && is_shared_value(tree(field).first, arguments);
+        if !is_shared {
+            return false;
+        }
+        field = tree(field).next;
+    }
+    return true;
+}
+
 unsafe fn is_literal_not_zero(v: u32) -> bool {
     if tree(v).kind != Node::Literal {
         return false;
@@ -175,8 +247,8 @@ unsafe fn is_fixed(v: u32) -> bool {
             return true;
         }
         Node::Reference => {
-            let t = known_type_of(node.first);
-            return node.flags & FLAG_MUT == 0 && can_be_shared(t) && is_fixed(node.first);
+            let is_mut = node.flags & FLAG_MUT != 0;
+            return !is_mut && is_fixed(node.first) && is_shared_value(node.first, 0);
         }
         Node::ConstBlock => return true,
         Node::Paren | Node::Tuple | Node::Array | Node::StructField => {}
