@@ -454,7 +454,14 @@ impl Builder {
         } else {
             template.end_piece();
             template.put(0, 1);
-            self.emit(Op::Address, 8, 0, args, list, 0);
+            self.emit(
+                Op::Address,
+                8,
+                0,
+                args,
+                list,
+                (size * placeholders * 3) as u32,
+            );
         }
         self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);
     }

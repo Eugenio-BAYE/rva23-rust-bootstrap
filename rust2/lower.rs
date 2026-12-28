@@ -234,6 +234,8 @@ static mut IS_INFERRED: *mut u8 = 0 as *mut u8;
 
 unsafe fn init_lower() {
     init_code();
+    init_inline();
+    init_shorten();
     init_layout();
     init_drops();
     SIDES = reserve() as *mut u32;

@@ -16,7 +16,7 @@ enum Op {
     Number,
     // `target` = `source`, `other` bytes
     Copy,
-    // `target` = address of `source` in the frame
+    // `target` = address of `source` in the frame, for a value of `other` bytes
     Address,
     // `target` = the `other` bytes at the address in `source`
     Load,
@@ -108,6 +108,7 @@ const RESULT_SIZE: u32 = 255;
 const TO_SIGNED: u32 = 0x100;
 const TO_FLOAT: u32 = 0x200;
 
+#[derive(Clone, Copy)]
 struct Code {
     op: Op,
     size: u8,

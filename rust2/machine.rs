@@ -1402,10 +1402,11 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     if has_no_code {
         make_code(number);
     }
+    inline_small_functions(number);
     let i = &*INSTANCES.add(number as usize);
-    let count = i.code_count as usize;
-    let out = out_size(i.code, count);
-    let own = i.frame as u64 - (i.arguments_end & 0xfffffff0) as u64;
+    let count = INLINED_COUNT;
+    let out = out_size(INLINED, count);
+    let own = INLINED_FRAME as u64 - (i.arguments_end & 0xfffffff0) as u64;
     let mut machine = Machine {
         frame: round_up(out + own + 8, 16),
         out,
@@ -1426,7 +1427,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     let mut place: usize = 0;
     while place < count {
         *places.add(place) = TEXT_SIZE as u32;
-        machine.code(&*i.code.add(place));
+        machine.code(&*INLINED.add(place));
         place += 1;
     }
     place = 0;
@@ -1434,7 +1435,6 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         machine.end_code_jump(&*JUMPS.add(place));
         place += 1;
     }
-    forget_code(number);
 }
 
 // The next function can take the place of the intermediate code. make_code makes it again if

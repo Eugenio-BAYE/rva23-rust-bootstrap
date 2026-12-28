@@ -13,7 +13,8 @@ impl Builder {
                 self.emit(Op::Move, 8, 0, to, slot.at, slot.offset);
             }
         } else {
-            self.emit(Op::Address, 8, 0, to, slot.at + slot.offset, 0);
+            let size = layout(slot.kind).size as u32;
+            self.emit(Op::Address, 8, 0, to, slot.at + slot.offset, size);
         }
         let has_extra = slot.extra != NO_PLACE && extra_of(slot.kind) != THIN;
         if has_extra {

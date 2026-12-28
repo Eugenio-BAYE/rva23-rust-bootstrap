@@ -8,11 +8,11 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in 
 
 ```
 S=$PWD; cd /tmp/chain
-q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,machine,elf,dump,main}.rs
+q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
-rust1 reads only one file, so `catm` first puts the 41 files together. rust1 needs about two seconds for the 31,000 lines.
+rust1 reads only one file, so `catm` first puts the 44 files together. rust1 needs about three seconds for the 35,000 lines.
 
 ## The example
 
@@ -277,31 +277,39 @@ The same intermediate code can run in an interpreter, with `rust2 run`, for a pr
 
 ## Step 6: RISC-V
 
-`machine.rs` changes each intermediate instruction to a few RISC-V instructions. This is the `+` of `total`, after the two calls:
+Before the machine code, two files change the intermediate code. The interpreter does not use these changes: it runs the code of step 5.
+
+`inline.rs` puts the code of a small function in the place of its call. Rust programs call many functions of one line, and a call takes more instructions than such a function. In the example, `entry` contains `total` and the two `area`, so the program has no call to them.
+
+`shorten.rs` removes copies. Step 5 gives a new place to each value, so it writes many copies such as "b = a, c = b". If nothing else reads `b`, only "c = a" stays. A value that has an address does not change, because any pointer can read it. The start of the file explains the three steps.
+
+`machine.rs` then changes each intermediate instruction to a few RISC-V instructions. This is the code of `Square::area` in `entry`:
 
 ```
-1010000214:  ld    a0,40(sp)      result of a.area()
-1010000218:  ld    a1,56(sp)      result of b.area()
-101000021c:  add   a2,a0,a1
-1010000220:  sd    a2,80(sp)      result of total
+1010000170:  addi  a0,sp,48       the address of the Square, for &self
+1010000174:  sd    a0,80(sp)
+1010000178:  ld    a3,80(sp)
+101000017c:  ld    a0,0(a3)       self.0
+1010000180:  sd    a0,128(sp)
+1010000184:  ld    a3,80(sp)
+1010000188:  ld    a0,0(a3)       self.0 again
+101000018c:  sd    a0,136(sp)
+1010000190:  ld    a0,128(sp)
+1010000194:  ld    a1,136(sp)
+1010000198:  mul   a2,a0,a1
+101000019c:  sd    a2,112(sp)     the result
+```
+
+And this is the `+` of `total`:
+
+```
+10100001dc:  ld    a0,112(sp)     result of a.area()
+10100001e0:  ld    a1,144(sp)     result of b.area()
+10100001e4:  add   a2,a0,a1
+10100001e8:  sd    a2,208(sp)     result of entry
 ```
 
 Every value stays in memory, in the frame of the function. Each instruction reads its values, computes, and writes the result. A good compiler keeps values in registers and would write one `add`. This choice makes slow programs, but one can check each instruction without the ones around it.
-
-And this is `area` for `Square`, without its first and last lines:
-
-```
-1010000238:  ld    a3,40(sp)      the address of the Square
-101000023c:  ld    a0,0(a3)       self.0
-1010000240:  sd    a0,0(sp)
-1010000244:  ld    a3,40(sp)
-1010000248:  ld    a0,0(a3)       self.0 again
-101000024c:  sd    a0,8(sp)
-1010000250:  ld    a0,0(sp)
-1010000254:  ld    a1,8(sp)
-1010000258:  mul   a2,a0,a1
-101000025c:  sd    a2,32(sp)      the result
-```
 
 To see this code, use any RISC-V disassembler, for example the `objdump` of the GNU tools. The file has no list of sections, so you must give the place of the code by hand: it starts at byte 8192 of the file, and at the address `0x1010000000`.
 

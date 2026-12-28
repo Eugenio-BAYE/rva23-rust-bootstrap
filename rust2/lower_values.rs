@@ -1348,7 +1348,8 @@ impl Builder {
         self.own(v, &whole, Role::Temporary);
         let own = type_of(Is::Reference, 1, iterator);
         let address = self.temporary(own);
-        self.emit(Op::Address, 8, 0, address, at, 0);
+        let size = layout(iterator).size as u32;
+        self.emit(Op::Address, 8, 0, address, at, size);
         let item = finish(name_type(C_ITERATOR, b"Item", iterator, 0));
         let option = named(core_item(b"option", b"Option"), item);
         let one = self.temporary(option);
