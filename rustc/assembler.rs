@@ -19,9 +19,11 @@
 //
 // It sends them in a small Rust program that only has global_asm!(r###"..."###)
 
+use object::elf::EF_RISCV_FLOAT_ABI_DOUBLE;
 use object::write::{Object, Symbol, SymbolSection};
 use object::{
-    Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+    Architecture, BinaryFormat, Endianness, FileFlags, SectionKind, SymbolFlags, SymbolKind,
+    SymbolScope,
 };
 use std::fmt::Display;
 use std::io::Read;
@@ -161,6 +163,12 @@ fn memory_place(text: &str) -> Option<(u32, u32)> {
 
 fn make_object(functions: &[Function]) -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv64, Endianness::Little);
+    object.flags = FileFlags::Elf {
+        os_abi: 0,
+        abi_version: 0,
+        // The other object files say it, and some linkers compare them
+        e_flags: EF_RISCV_FLOAT_ABI_DOUBLE,
+    };
     for function in functions {
         let section_name = format!(".text.{}", function.name).into_bytes();
         let section = object.add_section(Vec::new(), section_name, SectionKind::Text);
