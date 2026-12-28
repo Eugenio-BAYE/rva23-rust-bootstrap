@@ -188,7 +188,7 @@ impl Body {
     }
 
     // If the pattern is for the inside of a reference
-    unsafe fn sees_through(&self, pattern: u32) -> bool {
+    unsafe fn sees_through(&mut self, pattern: u32) -> bool {
         let node = tree(pattern);
         return match node.kind {
             Node::PatternTuple
@@ -197,14 +197,7 @@ impl Body {
             | Node::PatternSlice
             | Node::PatternRange
             | Node::PatternBox => true,
-            Node::PatternPath => {
-                let path = tree(node.first);
-                path.kind == Node::Path
-                    && (path.value == MEANS_DEFINITION
-                        && path.rest == 0
-                        && definition(path.other).kind == Def::Constructor
-                        || path.value == MEANS_SELF)
-            }
+            Node::PatternPath => self.names_constructor(node.first),
             Node::PatternValue => {
                 let mut literal = node.first;
                 while tree(literal).kind == Node::Paren {
@@ -219,6 +212,28 @@ impl Body {
             }
             _ => false,
         };
+    }
+
+    // If a path without fields in a pattern is a struct or a variant, and not a constant
+    unsafe fn names_constructor(&mut self, own_path: u32) -> bool {
+        let path = tree(own_path);
+        if path.kind != Node::Path {
+            return false;
+        }
+        let is_self = path.value == MEANS_SELF;
+        let is_definition = path.value == MEANS_DEFINITION;
+        if path.rest == 0 {
+            return is_self || is_definition && definition(path.other).kind == Def::Constructor;
+        }
+        // Self::Variant, or Name::Variant when Name is another name for the type
+        let is_alias = is_definition && definition(path.other).kind == Def::TypeAlias;
+        let can_be_variant = path.rest == 1 && (is_self || is_alias);
+        if !can_be_variant {
+            return false;
+        }
+        let name = tree(path.last).value;
+        let has_fields = self.struct_path(own_path) != 0;
+        return has_fields && variant_named(STRUCT_TYPE, name) != 0;
     }
 
     // If the pattern is written with the type t itself, like Some(x) for an Option
