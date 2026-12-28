@@ -365,7 +365,8 @@ impl Builder {
         let kind = self.final_kind(callee_tree);
         let mut callee = new_place(false, 0, kind);
         if type_(kind).is != Is::FunctionItem {
-            callee = self.changed_place(callee_tree, call_mode(kind) == BY_MUT);
+            let mode = call_mode(kind, tree(callee_tree).next);
+            callee = self.changed_place(callee_tree, mode == BY_MUT);
         }
         if type_(kind).is == Is::FunctionPointer {
             // The arguments can change the variable that has the pointer

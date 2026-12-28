@@ -764,7 +764,7 @@ unsafe fn use_call(v: u32) {
     if is_plain_function {
         use_value(node.first);
     } else {
-        let mode = call_mode(t);
+        let mode = call_mode(t, tree(node.first).next);
         *GIVES_FUNCTION.add(v as usize) = (mode == BY_COPY) as u8;
         use_new(node.first, mode);
     }
@@ -785,8 +785,19 @@ unsafe fn use_closure(v: u32) {
     OPEN_CLOSURES_COUNT -= 1;
 }
 
+// A tuple with one unknown type for each argument of a call
+unsafe fn unknown_arguments(first_argument: u32) -> u32 {
+    let start = STACK_COUNT;
+    let mut argument = first_argument;
+    while argument != 0 {
+        push(new_variable(ANY));
+        argument = tree(argument).next;
+    }
+    return new_type(Is::Tuple, 0, 0, start);
+}
+
 // How f is used in f(x)
-unsafe fn call_mode(t: u32) -> u32 {
+unsafe fn call_mode(t: u32, first_argument: u32) -> u32 {
     let mut known_type = known(t);
     if type_(known_type).is == Is::Reference {
         return if type_(known_type).subject != 0 {
@@ -811,16 +822,14 @@ unsafe fn call_mode(t: u32) -> u32 {
         }
         return mode;
     }
-    let start = STACK_COUNT;
-    push(new_variable(ANY));
     known_type = simplest(known_type);
-    let can_call_shared = is_true(use_of(FN_TRAIT, known_type, *STACK.add(start)));
+    // The impls for Box ask for a tuple, so one unknown type for all the arguments is not enough
+    let arguments = unknown_arguments(first_argument);
+    let can_call_shared = is_true(use_of(FN_TRAIT, known_type, arguments));
     if can_call_shared {
-        STACK_COUNT = start;
         return BY_REFERENCE;
     }
-    let is_mut = is_true(use_of(FN_MUT_TRAIT, known_type, *STACK.add(start)));
-    STACK_COUNT = start;
+    let is_mut = is_true(use_of(FN_MUT_TRAIT, known_type, arguments));
     return if is_mut { BY_MUT } else { BY_COPY };
 }
 
