@@ -5,6 +5,8 @@
 //
 //     linker -o program file.o library.rlib ...
 //
+// rustc can also start it, with -C linker=linker -C linker-flavor=ld
+//
 // An object file has sections, which are blocks of code or data. Their final addresses are not
 // known, so it also has relocations: a list of the places where an address is missing. The
 // steps are:
@@ -31,6 +33,23 @@ pub fn fail(message: impl Display) -> ! {
     std::process::exit(1);
 }
 
+// Options of rustc that ask for what this linker always does, or that are only for shared
+// libraries
+const IGNORED: [&str; 8] = [
+    "-static",
+    "-Bstatic",
+    "-Bdynamic",
+    "--as-needed",
+    "--gc-sections",
+    "--eh-frame-hdr",
+    "--strip-all",
+    "--strip-debug",
+];
+// The next argument belongs to these options. -L gives a directory for the libraries of -l
+const IGNORED_WITH_VALUE: [&str; 2] = ["-L", "-z"];
+// -lc asks for the C library: runtime/ replaces it, and its file is in the arguments
+const SYSTEM_LIBRARY: &str = "-l";
+
 struct Settings {
     output: String,
     inputs: Vec<String>,
@@ -43,8 +62,15 @@ fn read_settings() -> Settings {
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
+        let is_ignored =
+            IGNORED.contains(&argument.as_str()) || argument.starts_with(SYSTEM_LIBRARY);
+        if is_ignored {
+            continue;
+        }
         if argument == "-o" {
             settings.output = arguments.next().unwrap_or_default();
+        } else if IGNORED_WITH_VALUE.contains(&argument.as_str()) {
+            arguments.next();
         } else if argument.starts_with('-') {
             fail(format!("unknown option {argument}"));
         } else {

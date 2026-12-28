@@ -232,7 +232,8 @@ if [ "$what" = linker ]; then
     compile --emit=obj -o program.o
     compile -C linker=rust-lld -C linker-flavor=ld.lld -o expected
     limited qemu-riscv64 "$rust2" build linker.txt linker || exit 1
-    timeout 60 $rva23 ./linker -o found program.o "$libraries"/lib{core,compiler_builtins}-*.rlib || exit 1
+    # With some options that rustc gives to a linker
+    timeout 60 $rva23 ./linker -static --gc-sections -L . -z now -lc -o found program.o "$libraries"/lib{core,compiler_builtins}-*.rlib || exit 1
     for name in found expected; do timeout 10 $rva23 "./$name" one two > "$name.output"; echo "code $?" >> "$name.output"; done
     cmp found.output expected.output && grep -q "code 42" found.output && echo "same output with our linker"
     exit
