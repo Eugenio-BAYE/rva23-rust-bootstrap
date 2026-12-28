@@ -17,9 +17,11 @@ mod errors;
 mod files;
 mod lock;
 mod memory;
+mod names;
 pub mod process;
 pub mod semaphores;
 mod threads;
+mod unwind;
 
 unsafe extern "C" {
     // rust2 changes this call to the instruction ecall

@@ -351,17 +351,3 @@ pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
     }
     old.handler
 }
-
-// The names of functions for the text of a panic are not known: there is no function in the
-// list
-const END_OF_STACK: i32 = 5;
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _Unwind_Backtrace(_visit: usize, _data: *mut u8) -> i32 {
-    END_OF_STACK
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _Unwind_GetIP(_context: *mut u8) -> usize {
-    0
-}

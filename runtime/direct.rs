@@ -28,6 +28,7 @@ direct! {
     25: fcntl(file: i32, command: i32, argument: i64) -> i32;
     29: ioctl(file: i32, command: u64, argument: i64) -> i32;
     32: flock(file: i32, command: i32) -> i32;
+    34: mkdirat(directory: i32, path: *const u8, rights: u32) -> i32;
     35: unlinkat(directory: i32, path: *const u8, flags: i32) -> i32;
     37: linkat(from: i32, old: *const u8, to: i32, new: *const u8, flags: i32) -> i32;
     46: ftruncate64(file: i32, size: i64) -> i32;
@@ -49,6 +50,8 @@ direct! {
     80: fstat64(file: i32, to: *mut u8) -> i32;
     82: fsync(file: i32) -> i32;
     83: fdatasync(file: i32) -> i32;
+    88: utimensat(directory: i32, path: *const u8, times: *const u8, flags: i32) -> i32;
+    452: fchmodat(directory: i32, path: *const u8, rights: u32, flags: i32) -> i32;
 }
 
 // Processes and time

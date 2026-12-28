@@ -11,6 +11,7 @@ use core::ptr::null_mut;
 
 const LINUX_GETCWD: u64 = 17;
 const LINUX_DUP3: u64 = 24;
+const LINUX_MKNODAT: u64 = 33;
 const LINUX_MKDIRAT: u64 = 34;
 const LINUX_UNLINKAT: u64 = 35;
 const LINUX_SYMLINKAT: u64 = 36;
@@ -30,6 +31,9 @@ const HERE: u64 = -100i64 as u64;
 // Flags of the functions with a directory
 const NOT_BEHIND_LINK: u64 = 0x100;
 const DIRECTORY: u64 = 0x200;
+
+// The kind of a file that two programs use to talk to each other
+const PIPE: u32 = 0o10000;
 
 const GET_FLAGS: i32 = 1;
 // Read the settings of a terminal: TCGETS of Linux, which writes 36 bytes
@@ -120,6 +124,30 @@ pub unsafe extern "C" fn futimens(file: i32, times: *const u8) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rename(from: *const u8, to: *const u8) -> i32 {
     unsafe { here(LINUX_RENAMEAT2, from, HERE, to as u64) as i32 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn renameat(
+    from_directory: i32,
+    from: *const u8,
+    to_directory: i32,
+    to: *const u8,
+) -> i32 {
+    let arguments = [
+        from_directory as u64,
+        from as u64,
+        to_directory as u64,
+        to as u64,
+        0,
+        0,
+    ];
+    unsafe { linux_result(linux(LINUX_RENAMEAT2, arguments)) as i32 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mkfifo(path: *const u8, rights: u32) -> i32 {
+    let kind_and_rights = PIPE | rights;
+    unsafe { here(LINUX_MKNODAT, path, kind_and_rights as u64, 0) as i32 }
 }
 
 // The first path is only a text, so it has no directory
