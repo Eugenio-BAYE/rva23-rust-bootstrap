@@ -20,6 +20,7 @@ The memory is important: rust2 needs 5 GB for `rustc`. On a small computer, star
 | Text of `asm!` | LLVM | `rustc/assembler.rs`, which knows 12 instructions. The library only needs one, `pause`. |
 | Linker | `lld` or GNU `ld` | `linker/` |
 | C library | glibc | `runtime/` |
+| Procedural macros | `dlopen`, from a shared library | Each crate of macros is a program that `rustc` starts. See below. |
 | `gen` blocks | in five files | `rustc/no_generators.patch` replaces them, because rust2 does not support `gen` and `yield`. The functions give the same values. |
 
 ## The sources
@@ -31,6 +32,7 @@ curl -O https://static.rust-lang.org/dist/rustc-1.100.0-src.tar.xz
 echo "90dab90b8084eb57c35ae2b1d0b70c8e5138ace6023b22c60a5a400f586f63b2  rustc-1.100.0-src.tar.xz" | sha256sum -c
 tar xf rustc-1.100.0-src.tar.xz
 patch -d rustc-1.100.0-src -p1 < "$S/rustc/no_generators.patch"
+patch -d rustc-1.100.0-src -p1 < "$S/rustc/macro_programs.patch"
 ```
 
 It does not contain the 34 crates of Cranelift. `rustc/downloads.txt` has their versions and their SHA-256:
@@ -113,11 +115,13 @@ $RUST2 build linker.txt linker
 Then our `rustc` compiles the crates of the library:
 
 ```
-export RUSTC="$RUN $PWD/rustc" LINKER=$PWD/linker LIBRARY=$PWD/library
-"$S/rustc/library.sh" crates
+export RUSTC="$RUN $PWD/rustc" LINKER=$PWD/linker BUILD=$PWD/build
+JOBS=4 "$S/rustc/compile.sh" library
 ```
 
-`core` is the longest one, about 17 minutes. All the crates need about 35 minutes. The messages of each crate are in `library/NAME.log`.
+`JOBS` is the number of crates to compile at the same time. `core` is the longest one, about 17 minutes. All the crates need about 35 minutes. The messages of each crate are in `build/library/NAME.log`. If you stop the command, the next one continues: `NAME.done` says that a crate is ready.
+
+The script uses `make`, only to start the crates in the right order.
 
 ## A program
 
@@ -128,7 +132,7 @@ fn main() {
     println!("hello {sum}");
 }
 END
-"$S/rustc/library.sh" program hello.rs hello
+"$S/rustc/compile.sh" program hello.rs hello
 $RUN ./hello
 ```
 
@@ -144,11 +148,23 @@ It writes `hello 36`. The command for the program gives these options to `rustc`
 
 `runtime/instructions.rs` has these first instructions. They are numbers in a `static`, because Cranelift does not compile `asm!`. rust2 does not use this file: it writes the instructions itself.
 
+## How rustc starts a macro
+
+`rustc` normally loads a crate of macros with `dlopen`, then calls its functions. The two sides exchange blocks of bytes, without any address inside. So the macros can also be in another program, and `rustc/macro_programs.patch` does that:
+
+1. For a crate of macros, `rustc` asks the linker for a shared library, `libNAME.so`. Our linker makes a normal program with this name. It keeps the section `.rustc`, where `rustc` finds the names of the macros.
+2. `rustc/macro_program.rs` is in each of these programs. It has the function `main`, which waits for calls. The table of the macros has a different name in each crate, so the linker also gives it the name `macro_table`.
+3. At the first call of a macro, `rustc` starts the program with a socket as its file 0. The messages are explained at the start of `library/proc_macro/src/bridge/program.rs`, in the patch.
+4. The program ends when `rustc` ends, because the socket is closed.
+
+If a macro panics, its program stops. Then `rustc` gives the normal error `proc macro panicked`, and starts a new program for the next call.
+
 ## What works, and what does not
 
 - The programs `threads`, `collections`, `boxed_functions`, `files` and `panic` of `tests/std/` give the same output with this `rustc` and with the official one.
 - After an error in a program, `rustc` writes the normal message, but it ends with the code 134 and not 1. It uses a panic to stop, and rust2 has no recovery after a panic.
-- `rustc` cannot load procedural macros, because `runtime/` has no `dlopen`. So it cannot compile its own source yet.
+- The three kinds of procedural macros work. `tests/macros/` gives the same output with this `rustc` and with the official one.
+- `rustc` did not compile its own source completely yet.
 - `asm!` with another instruction than the 12 ones stops with an error.
 - Nothing ran on real hardware, only in qemu.
 

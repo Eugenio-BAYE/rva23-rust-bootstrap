@@ -6,6 +6,7 @@
 # Usage: rustc/describe.sh rustc > rustc.txt
 #        rustc/describe.sh generator NAME > NAME.txt
 #        rustc/describe.sh macros NAME > NAME.txt
+#        rustc/describe.sh variables NAME FILE
 # These variables say where the files are. docs/rustc.md explains how to get them:
 #   OPTIONS    the file options.txt of docs/rust2.md
 #   SOURCE     the sources of rustc 1.100.0
@@ -31,9 +32,26 @@ version_of() {
     [[ $1 =~ -([0-9]+\.[0-9]+\.[0-9]+)[^/]*/(src/)?[a-z]+\.rs$ ]] && echo "${BASH_REMATCH[1]}" || echo 0.0.0
 }
 
+# The variables of the environment for the crate $1, with the file $2
+crate_variables() {
+    local version=$(version_of "$2")
+    echo "CARGO_PKG_VERSION=$version"
+    echo "CARGO_PKG_VERSION_PATCH=${version##*.}"
+    if [ -d "$GENERATED/$1" ]; then
+        echo "OUT_DIR=$GENERATED/$1"
+        echo "ISLE_DIR=$GENERATED/$1"
+    fi
+    # What the build of rustc says to its crates
+    echo "CFG_VERSION=$RUSTC_VERSION"
+    echo "CFG_RELEASE=$RUSTC_VERSION"
+    echo "CFG_RELEASE_CHANNEL=stable"
+    echo "RUSTC_INSTALL_BINDIR=bin"
+    echo "CFG_COMPILER_HOST_TRIPLE=riscv64a23-unknown-linux-gnu"
+    echo "CFG_DEFAULT_CODEGEN_BACKEND=cranelift"
+}
+
 describe_crate() {
     local name=$1 edition=$2 file=$3 features=$4 uses=$5 feature use
-    local version=$(version_of "$file")
     echo "crate $name $edition $file"
     [ "$features" = - ] && features=
     for feature in ${features//,/ }; do
@@ -45,19 +63,7 @@ describe_crate() {
     printf 'use %s\n' std core alloc $EXTRA_CRATE
     [ "$uses" = - ] && uses=
     for use in ${uses//,/ }; do echo "use ${use%!}"; done
-    echo "env CARGO_PKG_VERSION=$version"
-    echo "env CARGO_PKG_VERSION_PATCH=${version##*.}"
-    if [ -d "$GENERATED/$name" ]; then
-        echo "env OUT_DIR=$GENERATED/$name"
-        echo "env ISLE_DIR=$GENERATED/$name"
-    fi
-    # What the build of rustc says to its crates
-    echo "env CFG_VERSION=$RUSTC_VERSION"
-    echo "env CFG_RELEASE=$RUSTC_VERSION"
-    echo "env CFG_RELEASE_CHANNEL=stable"
-    echo "env RUSTC_INSTALL_BINDIR=bin"
-    echo "env CFG_COMPILER_HOST_TRIPLE=riscv64a23-unknown-linux-gnu"
-    echo "env CFG_DEFAULT_CODEGEN_BACKEND=cranelift"
+    crate_variables "$name" "$file" | sed 's/^/env /'
 }
 
 # The lines of the crate $2 in the list $1, and of all the crates that it needs
@@ -91,6 +97,12 @@ describe_crates() {
     while read -r line; do describe_crate $line; done < <(places < "$1")
 }
 
+# For rustc/compile.sh
+if [ "$1" = variables ]; then
+    crate_variables "$2" "$3"
+    exit
+fi
+
 [ -f "$OPTIONS" ] || fail "OPTIONS must be the file options.txt of docs/rust2.md"
 [ -d "$library" ] || fail "SOURCE must have the sources of rustc"
 lines=$(mktemp)
@@ -119,5 +131,5 @@ case $1 in
         EXTRA_CRATE=proc_macro describe_crates "$lines"
         sed -n '/^crate start/,$p' "$root/runtime/macros.txt" | sed "s/^use program$/use program=$2/" | places
         ;;
-    *) fail "Usage: rustc/describe.sh rustc | generator NAME | macros NAME" ;;
+    *) fail "Usage: rustc/describe.sh rustc | generator NAME | macros NAME | variables NAME FILE" ;;
 esac
