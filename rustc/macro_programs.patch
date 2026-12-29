@@ -1,0 +1,419 @@
+--- a/library/proc_macro/src/bridge/client.rs
++++ b/library/proc_macro/src/bridge/client.rs
+@@ -5,6 +5,7 @@
+ use std::sync::Once;
+ use std::{fmt, mem, panic};
+ 
++use crate::bridge::program::Program;
+ use crate::bridge::{
+     ApiTags, BridgeConfig, Buffer, Decode, Diagnostic, Encode, ExpnGlobals, Literal, PanicMessage,
+     TokenTree, closure, handle,
+@@ -216,10 +217,12 @@
+ /// Note that the input and output type parameters are erased. They do not
+ /// participate in the ABI, so while using the wrong runN method will likely
+ /// result in a panic, it will not result in UB.
+-#[repr(C)]
+ #[derive(Copy, Clone)]
+-pub struct Client {
+-    pub(super) run: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++pub enum Client {
++    /// In this process.
++    Function { run: extern "C" fn(BridgeConfig<'_>) -> Buffer },
++    /// In another program, with its number in the table of this program.
++    Outside { program: &'static Program, number: u32 },
+ }
+ 
+ fn maybe_install_panic_hook(force_show_panics: bool) {
+@@ -280,7 +283,7 @@
+ 
+ impl Client {
+     pub const fn expand1(f: impl Fn(crate::TokenStream) -> crate::TokenStream + Copy) -> Self {
+-        Client {
++        Client::Function {
+             run: super::selfless_reify::reify_to_extern_c_fn_hrt_bridge(move |bridge| {
+                 run_client(bridge, f)
+             }),
+@@ -290,7 +293,7 @@
+     pub const fn expand2(
+         f: impl Fn(crate::TokenStream, crate::TokenStream) -> crate::TokenStream + Copy,
+     ) -> Self {
+-        Client {
++        Client::Function {
+             run: super::selfless_reify::reify_to_extern_c_fn_hrt_bridge(move |bridge| {
+                 run_client(bridge, |(input, input2)| f(input, input2))
+             }),
+--- a/library/proc_macro/src/bridge/mod.rs
++++ b/library/proc_macro/src/bridge/mod.rs
+@@ -101,6 +101,8 @@
+ #[forbid(unsafe_code)]
+ mod panic_message;
+ #[allow(unsafe_code)]
++pub mod program;
++#[allow(unsafe_code)]
+ mod selfless_reify;
+ #[forbid(unsafe_code)]
+ pub mod server;
+--- a/library/proc_macro/src/bridge/program.rs
++++ b/library/proc_macro/src/bridge/program.rs
+@@ -0,0 +1,129 @@
++//! Macros that are in another program, and not in a shared library.
++//!
++//! The compiler starts the program, and keeps it for the next macros. They talk through a
++//! socket, which is the file 0 of the program. A message is a number, a size, then this
++//! count of bytes. The bytes are the `Buffer` that the two sides also use in one process.
++//!
++//! 1. The compiler sends the number of a macro and its input.
++//! 2. The program sends `QUESTION` and a call of the API. The compiler sends the answer, with
++//!    the number `ANSWER`. This step can happen zero times or more.
++//! 3. The program sends `RESULT` and the output of the macro.
++
++use std::fs::File;
++use std::io::{self, Read, Write};
++use std::os::fd::{FromRawFd, OwnedFd};
++use std::os::unix::net::UnixStream;
++use std::path::PathBuf;
++use std::process::{Command, Stdio, exit};
++use std::sync::Mutex;
++
++use super::client::Client;
++use super::rpc::Encode;
++use super::{BridgeConfig, Buffer, PanicMessage};
++
++const ANSWER: u32 = 0;
++const QUESTION: u32 = 1;
++const RESULT: u32 = 2;
++
++fn send(link: &mut File, number: u32, bytes: &[u8]) -> io::Result<()> {
++    link.write_all(&number.to_le_bytes())?;
++    link.write_all(&(bytes.len() as u32).to_le_bytes())?;
++    link.write_all(bytes)
++}
++
++fn receive_number(link: &mut File) -> io::Result<u32> {
++    let mut bytes = [0; 4];
++    link.read_exact(&mut bytes)?;
++    Ok(u32::from_le_bytes(bytes))
++}
++
++fn receive(link: &mut File) -> io::Result<(u32, Buffer)> {
++    let number = receive_number(link)?;
++    let size = receive_number(link)?;
++    let mut bytes = vec![0; size as usize];
++    link.read_exact(&mut bytes)?;
++    Ok((number, Buffer::from(bytes)))
++}
++
++/// The side of the compiler.
++pub struct Program {
++    path: PathBuf,
++    /// The processes that wait for a macro. There is more than one if a macro calls another
++    /// one of the same program, or if the compiler has several threads.
++    waiting: Mutex<Vec<File>>,
++}
++
++impl Program {
++    /// The path must have a `/`. The program starts at the first call of a macro.
++    pub fn new(path: PathBuf) -> Program {
++        Program { path, waiting: Mutex::new(Vec::new()) }
++    }
++
++    fn start(&self) -> io::Result<File> {
++        let (ours, theirs) = UnixStream::pair()?;
++        // The process ends when the compiler closes its side of the link
++        Command::new(&self.path).stdin(Stdio::from(OwnedFd::from(theirs))).spawn()?;
++        Ok(File::from(OwnedFd::from(ours)))
++    }
++
++    fn try_run(
++        &self,
++        number: u32,
++        input: &Buffer,
++        answer: &mut dyn FnMut(Buffer) -> Buffer,
++    ) -> io::Result<Buffer> {
++        let waiting = self.waiting.lock().unwrap().pop();
++        let mut link = match waiting {
++            Some(link) => link,
++            None => self.start()?,
++        };
++        send(&mut link, number, input)?;
++        loop {
++            let (kind, bytes) = receive(&mut link)?;
++            if kind == RESULT {
++                self.waiting.lock().unwrap().push(link);
++                return Ok(bytes);
++            }
++            send(&mut link, ANSWER, &answer(bytes))?;
++        }
++    }
++
++    pub(super) fn run(
++        &self,
++        number: u32,
++        input: Buffer,
++        answer: &mut dyn FnMut(Buffer) -> Buffer,
++    ) -> Buffer {
++        self.try_run(number, &input, answer).unwrap_or_else(|error| {
++            // The program wrote the message of its panic before it stopped
++            let message = format!("the program of the macro stopped: {error}");
++            let failure: Result<(), PanicMessage> = Err(PanicMessage::String(message));
++            let mut output = Buffer::new();
++            failure.encode(&mut output, &mut ());
++            output
++        })
++    }
++}
++
++/// The side of the macros. It returns when the compiler does not need them.
++pub fn serve(macros: &[Client]) {
++    // SAFETY: the compiler opened this file, and only this function uses it
++    let mut link = unsafe { File::from_raw_fd(0) };
++    while let Ok((number, input)) = receive(&mut link) {
++        let Client::Function { run } = macros[number as usize] else {
++            panic!("the table has a macro of another program");
++        };
++        let mut ask = |question: Buffer| {
++            let answer = send(&mut link, QUESTION, &question).and_then(|()| receive(&mut link));
++            match answer {
++                Ok((_, bytes)) => bytes,
++                Err(_) => exit(1),
++            }
++        };
++        let config = BridgeConfig { input, dispatch: (&mut ask).into(), force_show_panics: true };
++        let output = run(config);
++        if send(&mut link, RESULT, &output).is_err() {
++            return;
++        }
++    }
++}
+--- a/library/proc_macro/src/bridge/server.rs
++++ b/library/proc_macro/src/bridge/server.rs
+@@ -258,7 +258,7 @@
+     strategy: &impl ExecutionStrategy,
+     server: S,
+     input: I,
+-    run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++    client: client::Client,
+     force_show_panics: bool,
+ ) -> Result<O, PanicMessage> {
+     let mut dispatcher = Dispatcher { handle_store: HandleStore::new(), server };
+@@ -269,7 +269,14 @@
+     (<ExpnGlobals<MarkedSpan<S>> as Mark>::mark(globals), input)
+         .encode(&mut buf, &mut dispatcher.handle_store);
+ 
+-    buf = strategy.run_bridge_and_client(&mut dispatcher, buf, run_client, force_show_panics);
++    buf = match client {
++        client::Client::Function { run } => {
++            strategy.run_bridge_and_client(&mut dispatcher, buf, run, force_show_panics)
++        }
++        client::Client::Outside { program, number } => {
++            program.run(number, buf, &mut |question| dispatcher.dispatch(question))
++        }
++    };
+ 
+     Result::decode(&mut &buf[..], &mut dispatcher.handle_store)
+ }
+@@ -285,8 +292,7 @@
+     where
+         S: Server,
+     {
+-        let client::Client { run } = *self;
+-        run_server(strategy, server, <MarkedTokenStream<S>>::mark(input), run, force_show_panics)
++        run_server(strategy, server, <MarkedTokenStream<S>>::mark(input), *self, force_show_panics)
+             .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
+     }
+ 
+@@ -301,12 +307,11 @@
+     where
+         S: Server,
+     {
+-        let client::Client { run } = *self;
+         run_server(
+             strategy,
+             server,
+             (<MarkedTokenStream<S>>::mark(input), <MarkedTokenStream<S>>::mark(input2)),
+-            run,
++            *self,
+             force_show_panics,
+         )
+         .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
+--- a/compiler/rustc_metadata/src/creader.rs
++++ b/compiler/rustc_metadata/src/creader.rs
+@@ -21,7 +21,6 @@
+ use rustc_lint_defs::builtin::UNUSED_CRATE_DEPENDENCIES;
+ use rustc_middle::ty::data_structures::IndexSet;
+ use rustc_middle::ty::{TyCtxt, TyCtxtFeed};
+-use rustc_proc_macro::bridge::client::Client as ProcMacroClient;
+ use rustc_session::Session;
+ use rustc_session::config::mitigation_coverage::DeniedPartialMitigationLevel;
+ use rustc_session::config::{
+@@ -629,17 +628,10 @@
+             private_dep,
+         )?;
+ 
+-        let raw_proc_macros = if crate_root.is_proc_macro_crate() {
+-            let temp_root;
+-            let (dlsym_source, dlsym_root) = match &host_lib {
+-                Some(host_lib) => (&host_lib.source, {
+-                    temp_root = host_lib.metadata.get_root();
+-                    &temp_root
+-                }),
+-                None => (&source, &crate_root),
+-            };
+-            let dlsym_dylib = dlsym_source.dylib.as_ref().expect("no dylib for a proc-macro crate");
+-            Some(self.dlsym_proc_macros(dlsym_dylib, dlsym_root.stable_crate_id())?)
++        let macro_program = if crate_root.is_proc_macro_crate() {
++            let program_source = host_lib.as_ref().map_or(&source, |host_lib| &host_lib.source);
++            let path = program_source.dylib.as_ref().expect("no program for a proc-macro crate");
++            Some(crate::host_dylib::macro_program(path))
+         } else {
+             None
+         };
+@@ -649,7 +641,7 @@
+             metadata,
+             crate_root,
+             unhashed,
+-            raw_proc_macros,
++            macro_program,
+             cnum,
+             cnum_map,
+             dep_kind,
+@@ -954,14 +946,6 @@
+         Ok(crate_num_map)
+     }
+ 
+-    fn dlsym_proc_macros(
+-        &self,
+-        path: &Path,
+-        stable_crate_id: StableCrateId,
+-    ) -> Result<&'static [ProcMacroClient], CrateError> {
+-        Ok(crate::host_dylib::dlsym_proc_macros(path, stable_crate_id)?)
+-    }
+-
+     fn inject_panic_runtime(&mut self, tcx: TyCtxt<'_>, krate: &ast::Crate) {
+         let is_std = attr::contains_name(&krate.attrs, sym::needs_panic_runtime);
+         // If we're only compiling an rlib, then there's no need to select a
+--- a/compiler/rustc_metadata/src/host_dylib.rs
++++ b/compiler/rustc_metadata/src/host_dylib.rs
+@@ -3,8 +3,7 @@
+ use std::time::Duration;
+ 
+ use rustc_fs_util::try_canonicalize;
+-use rustc_proc_macro::bridge::client::Client as ProcMacroClient;
+-use rustc_session::StableCrateId;
++use rustc_proc_macro::bridge::program::Program;
+ use tracing::debug;
+ 
+ use crate::locator::CrateError;
+@@ -123,25 +122,9 @@
+     Ok(*sym)
+ }
+ 
+-pub(crate) fn dlsym_proc_macros(
+-    path: &Path,
+-    stable_crate_id: StableCrateId,
+-) -> Result<&'static [ProcMacroClient], DylibError> {
+-    let sym_name = rustc_session::generate_proc_macro_decls_symbol(stable_crate_id);
+-    debug!("trying to dlsym proc_macros {} for symbol `{}`", path.display(), sym_name);
+-
+-    unsafe {
+-        // FIXME(bjorn3) this depends on the unstable slice memory layout
+-        let result = crate::load_symbol_from_dylib::<*const &[ProcMacroClient]>(path, &sym_name);
+-        match result {
+-            Ok(result) => {
+-                debug!("loaded dlsym proc_macros {} for symbol `{}`", path.display(), sym_name);
+-                Ok(*result)
+-            }
+-            Err(err) => {
+-                debug!("failed to dlsym proc_macros {} for symbol `{}`", path.display(), sym_name);
+-                Err(err.into())
+-            }
+-        }
+-    }
++/// The macros of a crate are a program, and not a shared library. It starts at the first call.
++pub(crate) fn macro_program(path: &Path) -> &'static Program {
++    // The path must have a `/`, or the search for the program is in PATH
++    let path = try_canonicalize(path).unwrap();
++    Box::leak(Box::new(Program::new(path)))
+ }
+--- a/compiler/rustc_metadata/src/locator.rs
++++ b/compiler/rustc_metadata/src/locator.rs
+@@ -994,17 +994,12 @@
+     let metadata =
+         get_metadata_section(&host, CrateFlavor::Dylib, path, metadata_loader, cfg_version, None)
+             .map_err(|err| io::Error::other(err.to_string()))?;
+-    let stable_crate_id = metadata.get_root().stable_crate_id();
+-
+-    let clients = crate::host_dylib::dlsym_proc_macros(path, stable_crate_id).map_err(|err| {
+-        let (crate::DylibError::DlOpen(path, err) | crate::DylibError::DlSym(path, err)) = err;
+-        io::Error::other(format!("{path}{err}"))
+-    })?;
++    let program = crate::host_dylib::macro_program(path);
++    let client = |number: usize| ProcMacroClient::Outside { program, number: number as u32 };
+ 
+     let proc_macro_info = metadata.get_proc_macro_info();
+-    assert_eq!(proc_macro_info.len(), clients.len());
+ 
+-    Ok(clients.into_iter().copied().zip(proc_macro_info).collect())
++    Ok(proc_macro_info.into_iter().enumerate().map(|(i, info)| (client(i), info)).collect())
+ }
+ 
+ // ------------------------------------------ Error reporting -------------------------------------
+--- a/compiler/rustc_metadata/src/rmeta/decoder.rs
++++ b/compiler/rustc_metadata/src/rmeta/decoder.rs
+@@ -27,6 +27,7 @@
+ use rustc_middle::ty::codec::{TyDecoder, forward_all_decoder_methods_to};
+ use rustc_middle::ty::{RestrictionKind, Visibility};
+ use rustc_proc_macro::bridge::client::Client as ProcMacroClient;
++use rustc_proc_macro::bridge::program::Program;
+ use rustc_serialize::opaque::MemDecoder;
+ use rustc_serialize::{Decodable, Decoder};
+ use rustc_session::config::TargetModifier;
+@@ -106,8 +107,8 @@
+     /// These can be introduced using either `#![rustc_coherence_is_core]`
+     /// or `#[rustc_allow_incoherent_impl]`.
+     incoherent_impls: FxIndexMap<SimplifiedType, LazyArray<DefIndex>>,
+-    /// Proc macro function pointers for this crate, if it's a proc macro crate.
+-    raw_proc_macros: Option<&'static [ProcMacroClient]>,
++    /// The program with the macros of this crate, if it's a proc macro crate.
++    macro_program: Option<&'static Program>,
+     /// Source maps for code from the crate.
+     source_map_import_info: Lock<Vec<Option<ImportedSourceFile>>>,
+     /// For every definition in this crate, maps its `DefPathHash` to its `DefIndex`.
+@@ -1012,7 +1013,7 @@
+ 
+     fn raw_proc_macro(&self, tcx: TyCtxt<'_>, id: DefIndex) -> (ProcMacroClient, ProcMacroKind) {
+         // DefIndex's in root.proc_macro_data have a one-to-one correspondence
+-        // with items in 'raw_proc_macros'.
++        // with items in the table of the program.
+         let (pos, (_id, kind)) = self
+             .root
+             .proc_macro_data
+@@ -1023,7 +1024,9 @@
+             .enumerate()
+             .find(|(_pos, (i, _))| *i == id)
+             .unwrap();
+-        (self.raw_proc_macros.unwrap()[pos], kind.decode((self, tcx)))
++        let program = self.macro_program.unwrap();
++        let client = ProcMacroClient::Outside { program, number: pos as u32 };
++        (client, kind.decode((self, tcx)))
+     }
+ 
+     fn opt_item_name(&self, item_index: DefIndex) -> Option<Symbol> {
+@@ -1958,7 +1961,7 @@
+         blob: MetadataBlob,
+         root: CrateRoot,
+         unhashed: CrateRootUnhashed,
+-        raw_proc_macros: Option<&'static [ProcMacroClient]>,
++        macro_program: Option<&'static Program>,
+         cnum: CrateNum,
+         cnum_map: CrateNumMap,
+         dep_kind: CrateDepKind,
+@@ -1984,7 +1987,7 @@
+             unhashed,
+             trait_impls,
+             incoherent_impls: Default::default(),
+-            raw_proc_macros,
++            macro_program,
+             source_map_import_info: Lock::new(Vec::new()),
+             def_path_hash_map,
+             expn_hash_map: Default::default(),
