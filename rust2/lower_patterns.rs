@@ -86,6 +86,24 @@ unsafe fn next_choice_in(first: u32) -> bool {
     return next_choice_in(tree(first).next) || is_pattern(tree(first).kind) && next_choice(first);
 }
 
+unsafe fn condition_has_let(condition: u32) -> bool {
+    let node = tree(condition);
+    if node.kind == Node::LetCondition {
+        return true;
+    }
+    if node.kind == Node::Paren {
+        return condition_has_let(node.first);
+    }
+    let is_and = node.kind == Node::Binary && node.value == op(b'&', b'&', 0);
+    return is_and
+        && (condition_has_let(node.first) || condition_has_let(child(condition, RIGHT_VALUE)));
+}
+
+// A | B if let c = d: each choice has its own c, so it needs its own copy of the arm
+unsafe fn needs_an_arm_for_each_choice(arm: u32) -> bool {
+    return has_choice(tree(arm).first) && condition_has_let(child(arm, ARM_CONDITION));
+}
+
 impl Builder {
     // Go to next if the value is not for this arm. In A | B if c, the condition is tested
     // again with B if it is false with A
@@ -93,7 +111,7 @@ impl Builder {
         let pattern = tree(arm).first;
         let guard = child(arm, ARM_CONDITION);
         let has_guard = tree(guard).kind != Node::Nothing;
-        let is_simple = !has_guard || !has_choice(pattern);
+        let is_simple = !has_guard || !has_choice(pattern) || needs_an_arm_for_each_choice(arm);
         if is_simple {
             self.pattern_code(pattern, slot, next);
             if has_guard {
@@ -137,6 +155,21 @@ impl Builder {
         return false;
     }
 
+    // Returns the new label of the end of the match
+    unsafe fn arm_code(&mut self, arm: u32, slot: &Slot, next: u32, to: u32, end: u32) -> u32 {
+        let mark = self.owned_count;
+        let outside = self.enter_scope();
+        self.arm_test(arm, slot, next);
+        self.bind(tree(arm).first, slot);
+        let has_value = tree(child(arm, ARM_VALUE)).kind != Node::Nothing;
+        if has_value {
+            self.value(child(arm, ARM_VALUE), to);
+        }
+        let new_end = self.end_branch(mark, end);
+        self.depths = outside;
+        return new_end;
+    }
+
     unsafe fn match_code(&mut self, v: u32, to: u32) {
         let first = tree(v).first;
         let mut arm = tree(first).next;
@@ -153,22 +186,21 @@ impl Builder {
         let top = self.top;
         let mut end = self.new_label();
         arm = tree(first).next;
+        let mut is_new_arm = true;
         while arm != 0 {
+            let pattern = tree(arm).first;
+            let has_copies = needs_an_arm_for_each_choice(arm);
+            if has_copies && is_new_arm {
+                start_choices(pattern, 1);
+            }
             let before = self.top;
             let next = self.new_label();
             let mark = self.owned_count;
             let start = self.count;
-            let outside = self.enter_scope();
-            self.arm_test(arm, &slot, next);
+            end = self.arm_code(arm, &slot, next, to, end);
             let always_matches = !self.has_jump_to(next, start);
-            self.bind(tree(arm).first, &slot);
-            let has_value = tree(child(arm, ARM_VALUE)).kind != Node::Nothing;
-            if has_value {
-                self.value(child(arm, ARM_VALUE), to);
-            }
-            end = self.end_branch(mark, end);
-            self.depths = outside;
             if always_matches {
+                start_choices(pattern, ALL_SIDES);
                 // The next arms are never used
                 self.label(end);
                 self.release(top);
@@ -177,7 +209,11 @@ impl Builder {
             self.label(next);
             self.mark_as_absent(mark);
             self.release(before);
-            arm = tree(arm).next;
+            is_new_arm = !has_copies || !next_choice(pattern);
+            if is_new_arm {
+                start_choices(pattern, ALL_SIDES);
+                arm = tree(arm).next;
+            }
         }
         self.stop_here(b"no arm of match for this value");
         self.label(end);
