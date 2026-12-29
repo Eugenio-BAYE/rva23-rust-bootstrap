@@ -50,11 +50,13 @@ lines_of() {
 macro_names() { cut -d' ' -f5 "$root"/rustc/{crates,macros}.txt | tr ',' '\n' | sed -n 's/^\(.*=\)\?\(.*\)!$/\2/p' | sort -u; }
 
 # One rule for each crate of the list $1: it needs the crates that it uses to be ready. rustc
-# adds compiler_builtins to every crate, except to the ones that it needs itself
+# adds compiler_builtins to every crate, except to the ones that it needs itself. The programs
+# also need runtime/ and its instructions, which no crate uses
 rules_of() {
     lines_of "$1" | awk -v list="$1" '{
         is_first = $1 == "core" || $1 == "compiler_builtins"
-        needed = list == "library" ? "library/compiler_builtins.done" : "library/macro_program.done"
+        needed = "library/compiler_builtins.done"
+        if (list != "library") needed = "library/macro_program.done library/instructions.done"
         if (is_first) needed = ""
         count = $5 == "-" ? 0 : split($5, uses, ",")
         for (i = 1; i <= count; i++) {
