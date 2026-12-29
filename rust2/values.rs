@@ -842,7 +842,11 @@ impl Parser {
             return self.labeled(v);
         }
         if is_part(t, K_EXPR) {
-            add_child(v, self.part());
+            let inside = self.part();
+            // vec![1, #[cfg(windows)] 2]: the cfg removes all of this value
+            set_attributes(v, attributes_of(inside));
+            set_attributes(inside, 0);
+            add_child(v, inside);
             return self.close(v);
         }
         if self.accept(b'(') {

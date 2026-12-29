@@ -91,8 +91,23 @@ fn docs() -> u64 {
     text.len() as u64
 }
 
+// A value with a cfg that is false is not in the list, also when a macro gives it
+macro_rules! sum_of_list {
+    ($($value:expr),*) => { [$($value),*].iter().sum::<u64>() };
+}
+
+fn conditions() -> u64 {
+    sum_of_list!(
+        3,
+        #[cfg(not(target_pointer_width = "64"))]
+        100,
+        #[cfg(target_pointer_width = "64")]
+        4
+    )
+}
+
 pub fn test() -> u64 {
     let first = user::sum() * 100 + ALWAYS * 10 + WIDE;
     let second = high_bit!(u64, 12) + held(Holder { value: (1, 20) });
-    docs() * 10_000_000_000 + first * 100000 + second * 100 + lines()
+    docs() * 10_000_000_000 + first * 100000 + second * 100 + lines() + conditions()
 }
