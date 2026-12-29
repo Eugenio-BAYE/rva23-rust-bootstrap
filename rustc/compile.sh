@@ -107,7 +107,7 @@ compile_crate() {
         options+=("${link[@]}" -Ctarget-feature=+crt-static -o "$BUILD/rustc_again")
     elif [ "$list" = macros ] && macro_names | grep -qxF "$name"; then
         options+=("${link[@]}" -Clink-arg="$library/libmacro_program.rlib"
-            --crate-type proc-macro --out-dir "$BUILD/programs")
+            --crate-type proc-macro --extern proc_macro --out-dir "$BUILD/programs")
     else
         options+=(--crate-type rlib --emit=metadata,link --out-dir "$to")
     fi
