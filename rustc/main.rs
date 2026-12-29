@@ -10,6 +10,7 @@
 #![feature(rustc_private)]
 
 mod assembler;
+mod instructions;
 
 use rustc_driver::{Callbacks, run_compiler};
 use rustc_interface::interface::Config;

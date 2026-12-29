@@ -177,6 +177,7 @@ trait T { a }
 fn f() -> { }
 fn f<T(a: T) { }
 END
+check "same bytes as LLVM for the instructions of rustc/assembler.rs" "$root/tests/assembler.sh"
 core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
 if [ -d "$core" ]; then
     check "same tokens as rustc in the sources of core and alloc" "$root/tests/lexer.sh" rust2 "$core" "$core/../alloc" "$root/tests/rare_tokens.rs"

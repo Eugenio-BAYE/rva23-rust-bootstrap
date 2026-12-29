@@ -40,6 +40,7 @@ In the tests, two steps use tools of your computer to save time. `cat` puts the 
 | Same tokens, trees, macros, names, types | rust2 against `rustc` on the source of `core` and `alloc` | No step gives another answer than `rustc` on about 245,000 lines of real code, with their comments | Code in another style |
 | Same results for the programs | `tests/programs/`, as RISC-V and in the interpreter | The result, and also the order of the drops | Speed, and memory use |
 | Programs with `std` | `tests/std/`: files, directories, processes, threads, a panic, collections | The same output and exit code as `rustc`, with our C library in Rust | The functions of `std` that these programs do not use |
+| Small assembler | `tests/assembler.sh`: the instructions of `rustc/instructions.rs` | The same bytes as LLVM for 159 instructions, and 6 wrong lines are refused | The object file that `rustc/assembler.rs` makes: see `rustc.md` |
 | Linker | `tests/linker/program.rs`, compiled by `rustc`, with the `core` of `rustc` | `rust2` builds `linker/`. The program that it makes gives the same output as the one of `rust-lld` | Shared libraries, thread-local data, and other kinds of relocations |
 | Same options | The list of `rust2.md` and the one of `rustc` | The list is complete | |
 | rust2 builds itself | See below | | |
