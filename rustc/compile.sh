@@ -49,10 +49,13 @@ lines_of() {
 # The names with a ! in the two lists
 macro_names() { cut -d' ' -f5 "$root"/rustc/{crates,macros}.txt | tr ',' '\n' | sed -n 's/^\(.*=\)\?\(.*\)!$/\2/p' | sort -u; }
 
-# One rule for each crate of the list $1: it needs the crates that it uses to be ready
+# One rule for each crate of the list $1: it needs the crates that it uses to be ready. rustc
+# adds compiler_builtins to every crate, except to the ones that it needs itself
 rules_of() {
     lines_of "$1" | awk -v list="$1" '{
-        needed = list == "library" ? "" : "library/macro_program.done"
+        is_first = $1 == "core" || $1 == "compiler_builtins"
+        needed = list == "library" ? "library/compiler_builtins.done" : "library/macro_program.done"
+        if (is_first) needed = ""
         count = $5 == "-" ? 0 : split($5, uses, ",")
         for (i = 1; i <= count; i++) {
             directory = sub(/!$/, "", uses[i]) ? "macros" : list
