@@ -15,7 +15,9 @@
 // 3. give an address to each of them (layout.rs)
 // 4. write the missing addresses (relocate.rs), then the file (output.rs)
 //
-// Only for programs without shared libraries, and for the relocations that Cranelift writes.
+// Only for programs without shared libraries, and for the relocations that Cranelift writes. If
+// rustc asks for the shared library of a crate of macros, the result is a program too: see
+// rustc/macro_program.rs.
 // The program has no symbols, no debug information and no tables for unwinding
 
 mod archive;
@@ -35,7 +37,9 @@ pub fn fail(message: impl Display) -> ! {
 
 // Options of rustc that ask for what this linker always does, or that are only for shared
 // libraries
-const IGNORED: [&str; 8] = [
+const IGNORED: [&str; 10] = [
+    "-shared",
+    "--no-undefined-version",
     "-static",
     "-Bstatic",
     "-Bdynamic",
@@ -49,6 +53,8 @@ const IGNORED: [&str; 8] = [
 const IGNORED_WITH_VALUE: [&str; 2] = ["-L", "-z"];
 // -lc asks for the C library: runtime/ replaces it, and its file is in the arguments
 const SYSTEM_LIBRARY: &str = "-l";
+// Which names of a shared library the others can use
+const NAMES_FOR_OTHERS: &str = "--version-script=";
 
 struct Settings {
     output: String,
@@ -62,8 +68,9 @@ fn read_settings() -> Settings {
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
-        let is_ignored =
-            IGNORED.contains(&argument.as_str()) || argument.starts_with(SYSTEM_LIBRARY);
+        let is_ignored = IGNORED.contains(&argument.as_str())
+            || argument.starts_with(SYSTEM_LIBRARY)
+            || argument.starts_with(NAMES_FOR_OTHERS);
         if is_ignored {
             continue;
         }
@@ -106,5 +113,6 @@ fn main() {
     let used = symbols.find_used(&objects);
     let layout = layout::Layout::new(&mut objects, &used, &symbols);
     let image = relocate::make_image(&objects, &symbols, &layout);
-    output::write(&settings.output, &image, &layout);
+    let metadata = objects.iter().find_map(Object::metadata);
+    output::write(&settings.output, image, &layout, metadata);
 }

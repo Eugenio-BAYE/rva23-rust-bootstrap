@@ -11,6 +11,10 @@ use crate::object::{Binding, Object, Place, Relocation};
 use std::collections::{HashMap, HashSet};
 
 const START: &str = "_start";
+// The table of the macros has the number of the crate in its name, so rustc/macro_program.rs
+// cannot know it. It uses the second name
+const MACRO_TABLE_OF_RUSTC: &str = "__rustc_proc_macro_decls_";
+const MACRO_TABLE: &str = "macro_table";
 
 // A section or a symbol: the number of its file, then its number in this file
 pub type Id = (usize, usize);
@@ -41,6 +45,12 @@ impl Symbols {
                     by_name.insert(symbol.name.clone(), (file, i));
                 }
             }
+        }
+        let table = by_name
+            .iter()
+            .find(|(name, _)| name.starts_with(MACRO_TABLE_OF_RUSTC));
+        if let Some((_, &id)) = table {
+            by_name.insert(MACRO_TABLE.to_string(), id);
         }
         Symbols { by_name }
     }

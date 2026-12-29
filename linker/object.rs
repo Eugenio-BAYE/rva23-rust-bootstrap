@@ -32,6 +32,8 @@ const SECTION_LARGE_NUMBERS: u32 = 18;
 
 // Code that is written as data in a Rust file has no mark, only this name
 const CODE_NAME: &str = ".text";
+// What rustc must know about a crate of procedural macros, in the file of this crate
+pub const METADATA_NAME: &str = ".rustc";
 
 pub struct Object {
     pub name: String,
@@ -43,6 +45,7 @@ pub struct Object {
 pub struct Section {
     pub is_writable: bool,
     pub is_code: bool,
+    pub is_metadata: bool,
     pub align: u64,
     pub size: u64,
     // Place in the file. None if all the bytes are 0
@@ -149,12 +152,13 @@ fn read_headers(bytes: &[u8]) -> Vec<Header> {
 fn read_section(bytes: &[u8], header: &Header, names: usize) -> Section {
     const WRITABLE: u64 = 1;
     const CODE: u64 = 4;
-    let has_code_name = read_text(bytes, names + header.name).starts_with(CODE_NAME);
-    let is_code = header.flags & CODE != 0 || has_code_name;
+    let name = read_text(bytes, names + header.name);
+    let is_code = header.flags & CODE != 0 || name.starts_with(CODE_NAME);
     let has_bytes = header.kind != SECTION_WITHOUT_BYTES;
     Section {
         is_writable: header.flags & WRITABLE != 0 && !is_code,
         is_code,
+        is_metadata: name == METADATA_NAME,
         align: header.align.max(1),
         size: header.size as u64,
         start: has_bytes.then_some(header.start),
@@ -207,6 +211,12 @@ fn read_symbols(bytes: &[u8], headers: &[Header], header: &Header) -> Vec<Symbol
 }
 
 impl Object {
+    pub fn metadata(&self) -> Option<&[u8]> {
+        let section = self.sections.iter().find(|section| section.is_metadata)?;
+        let start = section.start?;
+        self.bytes.get(start..start + section.size as usize)
+    }
+
     pub fn read(name: String, bytes: Vec<u8>) -> Object {
         let is_right_kind = bytes.starts_with(MAGIC)
             && read_16(&bytes, 16) == KIND_OBJECT
