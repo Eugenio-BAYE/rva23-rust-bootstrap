@@ -1,6 +1,6 @@
 # rva23-bootstrap
 
-This repository builds a Rust compiler for RISC-V Linux (RVA23) from a program of 220 bytes. A person can read each step, and no step uses C. The goal is to build the real `rustc` from source with this chain. The chain does not reach `rustc` yet.
+This repository builds a Rust compiler for RISC-V Linux (RVA23) from a program of 220 bytes. A person can read each step, and no step uses C. With this chain, one can build the real `rustc` 1.100.0 from source, with Cranelift in place of LLVM. This `rustc` compiles the standard library and programs that use it. The next goal is that it compiles itself.
 
 ## The chain
 
@@ -16,6 +16,7 @@ Each tool is made by the tools above it.
 | rust0 | `rust0_riscv64c.M1` | Compiles a very small part of Rust. |
 | rust1 | `rust1.rs` | Compiles a larger part of Rust, without generics or traits. |
 | rust2 | `rust2/` | Compiles Rust with generics, traits, macros and closures, and the real sources of `core`, `alloc` and `std`. See Limits. |
+| rustc | its real sources, and `rustc/` | The normal Rust compiler, with Cranelift, our linker and our C library in Rust. |
 
 The binary files are only there to start the chain and to compare. The tests build each one again from its source.
 
@@ -23,6 +24,7 @@ The binary files are only there to start the chain and to compare. The tests bui
 
 - `docs/chain.md` follows a small program from hex0 to `rust1`, with commands that you can run.
 - `docs/rust2.md` follows another one through the steps of `rust2`.
+- `docs/rustc.md` builds `rustc` with `rust2`, then the standard library and a program with this `rustc`.
 - `docs/verify.md` explains the tests, what they prove, and what they do not prove.
 
 ## How to read it
@@ -38,6 +40,8 @@ The files of `rust2/` follow the path of a program:
 5. RISC-V program: `inline`, `shorten`, `machine`, `riscv`, `elf`.
 
 `runtime/` is our C library in Rust, for the programs that use `std`.
+
+`rustc/` has what is necessary for the real `rustc`: its `main`, a small assembler, the lists of its crates, and the scripts that build it.
 
 `linker/` puts object files together in one program. `rust2` does not need it, because it writes programs directly. It is for `rustc`, which writes one object file for each part of a crate. Its first file explains the steps.
 

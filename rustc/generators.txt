@@ -1,0 +1,9 @@
+cranelift_srcgen 2024 CRATES/cranelift-srcgen-0.135.12/src/lib.rs - -
+cranelift_assembler_x64_meta 2024 CRATES/cranelift-assembler-x64-meta-0.135.12/src/lib.rs - cranelift_srcgen
+cranelift_assembler_x64 2024 CRATES/cranelift-assembler-x64-0.135.12/build.rs - cranelift_assembler_x64_meta
+cranelift_codegen_shared 2024 CRATES/cranelift-codegen-shared-0.135.12/src/lib.rs - -
+heck 2021 CRATES/heck-0.5.0/src/lib.rs - -
+cranelift_isle 2024 CRATES/cranelift-isle-0.135.0/src/lib.rs - -
+cranelift_codegen_meta 2024 CRATES/cranelift-codegen-meta-0.135.12/src/lib.rs - cranelift_srcgen,cranelift_assembler_x64_meta,cranelift_codegen_shared,heck
+cranelift_codegen 2024 CRATES/cranelift-codegen-0.135.0/build.rs @debug_assertions cranelift_codegen_meta,cranelift_isle
+target_lexicon 2018 CRATES/target-lexicon-0.13.6/build.rs - -
