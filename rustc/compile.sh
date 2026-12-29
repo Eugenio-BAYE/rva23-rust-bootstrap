@@ -70,8 +70,10 @@ compile_crate() {
     # The name of a directory can have a * in place of its version
     file=$(echo $file)
     local to=$BUILD/$list
-    local options=("${common[@]}" --edition "$edition" --crate-name "$name" --cap-lints allow
-        -Zforce-unstable-if-unmarked -Cdebug-assertions=off -Cmetadata="$list")
+    # libc_0_2_189 is the crate libc. Its file keeps the version in its name
+    local version=$(grep -oE '(_[0-9]+){3}$' <<< "$name")
+    local options=("${common[@]}" --edition "$edition" --crate-name "${name%"$version"}" --cap-lints allow
+        -Zforce-unstable-if-unmarked -Cdebug-assertions=off -Cmetadata="$list/$name")
 
     [ "$features" = - ] && features=
     for feature in ${features//,/ }; do
@@ -91,6 +93,7 @@ compile_crate() {
     done
 
     local variables=()
+    [ -z "$version" ] || options+=(-Cextra-filename="$version")
     if [ "$list" != library ]; then
         options+=(-L "$to" -L "$BUILD/programs")
         mapfile -t variables < <("$root/rustc/describe.sh" variables "$name" "$file")
