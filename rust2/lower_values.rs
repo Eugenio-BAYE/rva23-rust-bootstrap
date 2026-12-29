@@ -1499,24 +1499,38 @@ impl Builder {
         return concrete(written_result(self.item), self.arguments);
     }
 
-    // (Type, a.b)
+    // (Type, a.b), or (Enum, Variant.a)
     unsafe fn offset_of(&self, v: u32) -> u64 {
         let node = tree(v);
         let mut t = concrete(type_from(node.first, self.item), self.arguments);
         let end = token(node.other as usize).value as usize;
         let mut i = tree(node.first).token_end as usize;
         let mut offset: u64 = 0;
+        // The variant that the name before this one gives, and its fields
+        let mut variant: u32 = 0;
+        let mut variant_fields: u32 = 0;
         while i < end {
             let kind = token(i).kind;
             let has_text = kind == Kind::Integer || kind == Kind::Name || kind == Kind::RawName;
-            if has_text {
+            if kind == Kind::Float {
+                self.fail(v, b"0.1 in offset_of is not done");
+            }
+            let is_variant = has_text && variant_fields == 0 && is_named(type_(t), Def::Enum);
+            if is_variant {
+                variant_fields = fields_of_variant(t, token(i).value);
+                variant = variant_number(t, variant_fields);
+            } else if has_text {
                 let number_info = if kind == Kind::Integer {
                     integer_value(token_text(token(i))).low as u32
+                } else if variant_fields != 0 {
+                    field_place_number(variant_fields, token(i).value)
                 } else {
                     field_number(t, token(i).value)
                 };
-                offset += field_offset(t, 0, number_info);
-                t = field_kind(t, 0, number_info);
+                offset += field_offset(t, variant, number_info);
+                t = field_kind(t, variant, number_info);
+                variant = 0;
+                variant_fields = 0;
             }
             i += 1;
         }

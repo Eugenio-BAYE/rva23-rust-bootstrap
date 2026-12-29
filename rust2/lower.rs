@@ -1140,6 +1140,19 @@ unsafe fn variant_number(t: u32, fields: u32) -> u32 {
     return index;
 }
 
+// The fields of the variant with this name
+unsafe fn fields_of_variant(t: u32, name: u32) -> u32 {
+    let mut v = first_variant(type_tree(t));
+    while v != 0 && !same_text(tree_name(v), name_text(name)) {
+        v = tree(v).next;
+    }
+    let has_fields = v != 0 && child(v, VARIANT_FIELDS) != 0;
+    if !has_fields {
+        stop(b"no variant with fields and this name");
+    }
+    return child(v, VARIANT_FIELDS);
+}
+
 unsafe fn variant_by_name(t: u32, name: &[u8]) -> u32 {
     let mut v = first_variant(type_tree(t));
     let mut index: u32 = 0;
