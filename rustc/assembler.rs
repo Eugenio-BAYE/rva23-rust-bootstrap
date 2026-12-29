@@ -69,11 +69,20 @@ fn find_text(program: &str) -> &str {
     }
 }
 
+// The crate constant_time_eq has an asm! with only a comment, so that the compiler cannot know a
+// value. A comment next to an instruction is an error, like all the rest
+fn is_comment(line: &str) -> bool {
+    let end = line
+        .strip_prefix("/*")
+        .and_then(|rest| rest.split_once("*/"));
+    matches!(end, Some((_, "")))
+}
+
 fn assemble(text: &str) -> Vec<Function> {
     let mut functions: Vec<Function> = Vec::new();
     for line in text.lines().map(str::trim) {
         let name = line.split_whitespace().next().unwrap_or_default();
-        let is_ignored = name.is_empty() || IGNORED.contains(&name);
+        let is_ignored = name.is_empty() || IGNORED.contains(&name) || is_comment(line);
         if is_ignored {
             continue;
         }
