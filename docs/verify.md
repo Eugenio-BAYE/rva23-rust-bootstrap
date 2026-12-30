@@ -19,20 +19,21 @@ The test needs about three minutes on a computer with 16 cores. It also needs mo
 
 | Thing | Why |
 | --- | --- |
-| `hex0_riscv64c`, 220 bytes | It starts the chain. Each byte is explained in `hex0_riscv64c.hex0`. |
+| `seed`, 451 bytes | It starts the chain. Each byte is explained in `seed.hex`. |
 | qemu and Linux | They run everything. A wrong qemu could hide or create an error. |
 | the source files | A person must read them. This is the purpose of the project. |
 | `core` and `alloc` | They are the files of the Rust project, without a change. |
 
 The other binary files in the repository are only there to compare. `tests/run.sh` builds each one from its source and writes `WRONG` if one byte is different.
 
-In the tests, two steps use tools of your computer to save time. `cat` puts the files of rust2 together, and a rust1 made by `rustc` does the first tests. At the end, the real rust1 from rust0 is compared with it, and must be the same file. `chain.md` and `rust2.md` show the chain without these two helps.
+In the tests, one step uses a tool of your computer to save time: a rust1 made by `rustc` does the first tests. At the end, the real rust1 from rust0 is compared with it, and must be the same file. `chain.md` and `rust2.md` show the chain without this help.
 
 ## What each test proves
 
 | Part of the output | What it does | What it proves | What it does not prove |
 | --- | --- | --- | --- |
-| Chain from hex0 | Builds hex1 to rust0 from hex0 | The binary files come from the sources | That the sources are correct |
+| Chain from seed | Builds seed, asm and rust0 from seed | The binary files come from the sources | That the sources are correct |
+| seed and asm | `tests/first_tools.sh`: all the instructions, with the limits of their numbers, and 346 errors | The same bytes as the assemblers of LLVM and GNU | seed with a distance above 256 KiB |
 | rust1 compiles itself to the same file | rust1 made by `rustc` and rust1 made by rust1 give the same bytes | `rustc` and rust1 agree on the code of rust1 that runs when it compiles itself | The parts of the language that rust1 does not use itself |
 | Wrong programs | 103 programs that rust1 must refuse | These errors are found | Other errors: the start of `rust1.rs` lists some |
 | Programs with a known result | 120 small programs | One result for each part of the language | Mixes of these parts |
@@ -84,5 +85,5 @@ tests/library.sh values /tmp/chain/rust2 alloc
 - Nothing ran on a real RISC-V processor, only in qemu.
 - The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
 - The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
-- hex2, M0 and rust0 know a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of their sources, and no two are equal.
-- The limits of each compiler are at the start of `rust0_riscv64c.M1`, at the start of `rust1.rs`, and at the end of `rust2.md`.
+- rust0 knows a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of `rust1.rs`, and no two are equal. seed only knows the last 8 characters of a label.
+- The limits of each compiler are at the start of `rust0.txt`, at the start of `rust1.rs`, and at the end of `rust2.md`.

@@ -1,0 +1,1124 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+
+# rust0 for RISC-V Linux, RV64I + C. Usage: rust0 input output
+# Compiles a small part of Rust to text for asm. Exit code 1 for a syntax error.
+#   fn name(name: type, ...) -> type { statements }   8 parameters at most
+#   unsafe before fn, mut before a parameter and no -> type are accepted
+#   static mut name: type = number;   or number as type, before its first use
+#   let name: type = value;   let mut name: type = value;
+#   name = value;   *pointer = value;   name(...);   return value;   return;
+#   if value { } else if value { } else { }   while value { }   break;  continue;
+#   types: u64 i64 usize u8 bool, *mut type
+#   values: numbers below 2^32 (capital letters in 0x), true, false, name,
+#   name(value, ...), (value), !value, *pointer, pointer.add(value),
+#   value as type, b'c', b"text".as_ptr(), with \n \t \r \0 \\ \' \",
+#   + - << >> & ^ | == != < > <= >= && ||
+#   syscall(number, 6 values) -> i64 calls Linux
+# The program starts with entry(argc: u64, argv: *mut *mut u8), its value is
+# the exit code. The input is read twice.
+# Limits: from 2^31, the 32 high bits of a number become 1. Types only choose
+# signed or unsigned code, a wrong one is not reported. Also not detected:
+# overflow, a missing argument, a function defined twice, and break outside a
+# loop. asm refuses letters after a decimal number, and more than 256 variables
+# at the same time in a function, with its parameters. There is no division: a /
+# starts a comment, even alone. In *pointer = value, the pointer is computed
+# before the value. Keywords and type names cannot be used as names.
+
+# Generated code: the result is in a0, s0 is the frame. A variable is pushed on
+# the stack at its let, and removed at the end of its block. Labels are numbers.
+
+# a1: I/O buffer (first byte of the argv[0] string), a2: 1
+# a4: next character, s1 and s8: current token, s0: its text, 4 KiB
+# gp and s3: start and end of the table of names, 16 bytes each: hash, then
+#   place in the frame * 32 + type, the place is 0 for a function,
+#   8 for a static
+# s4: input fd, s5: output fd, s7: type of the last value, s9: 1 the second time
+# s10: place of the last variable, s2 and s11: for the current statement
+# s6: next label, t3: label of the current loop
+# Types: 0 number, 1 u64, 2 i64, 3 u8, 5 bool, 7 usize, + 8 for each *mut.
+# Odd types are unsigned
+# Return addresses: t0 getc and putc, t1 puts, ra the others
+
+# Keywords: hash of each name. The first types are numbered like their codes
+keywords:
+    .hex D4 33 00 00 00 00 00 00    # fn
+    .hex DF D0 1D 00 00 00 00 00    # u64
+    .hex D3 C4 1A 00 00 00 00 00    # i64
+    .hex 2D 3B 00 00 00 00 00 00    # u8
+    .hex C5 9F 1B 00 00 00 00 00    # let
+    .hex 2C 7B A6 0C 00 00 00 00    # bool
+    .hex A0 05 AC C1 BA 03 00 00    # return
+    .hex B0 3E 02 9A 07 00 00 00    # usize
+    .hex 40 DC F4 0E 00 00 00 00    # true
+    .hex 0B C5 1E A0 06 00 00 00    # false
+    .hex D6 E8 1B 00 00 00 00 00    # mut
+    .hex 4F 35 00 00 00 00 00 00    # if
+    .hex A9 FE 07 0D 00 00 00 00    # else
+    .hex 19 EB 9C B9 07 00 00 00    # while
+    .hex 85 C6 43 60 06 00 00 00    # break
+    .hex E5 2B 19 DD A5 EA D2 00    # continue
+    .hex 54 31 00 00 00 00 00 00    # as
+    .hex 82 43 DB 49 D4 03 00 00    # unsafe
+    .hex 08 84 16 08 C4 03 00 00    # static
+# Other names with a special use
+name_syscall:
+    .hex FB 5B 91 D0 F2 E5 01 00    # syscall
+name_add:
+    .hex 29 D4 18 00 00 00 00 00    # add
+name_as_ptr:
+    .hex 89 53 A5 40 2E 03 00 00    # as_ptr
+
+# Operators, 64 bytes each: character, next character or 0, precedence, then for
+# signed numbers a character and its place, then the code for a1 op a0 to a0.
+# So sltu becomes slt, and srl becomes sra. The others get the space that they have
+    .balign 64
+operators:
+    .byte '<', '<', 7, 3, ' '
+    .asciz "sll a0, a1, a0\n"
+    .balign 64
+    .byte '<', '=', 3, 3, ' '
+    .asciz "sltu a0, a0, a1\nxori a0, a0, 1\n"
+    .balign 64
+    .byte '<', 0, 3, 3, ' '
+    .asciz "sltu a0, a1, a0\n"
+    .balign 64
+    .byte '>', '>', 7, 2, 'a'
+    .asciz "srl a0, a1, a0\n"
+    .balign 64
+    .byte '>', '=', 3, 3, ' '
+    .asciz "sltu a0, a1, a0\nxori a0, a0, 1\n"
+    .balign 64
+    .byte '>', 0, 3, 3, ' '
+    .asciz "sltu a0, a0, a1\n"
+    .balign 64
+    .byte '=', '=', 3, 3, ' '
+    .asciz "sub a0, a1, a0\nsltiu a0, a0, 1\n"
+    .balign 64
+    .byte '!', '=', 3, 3, ' '
+    .asciz "sub a0, a1, a0\nsltu a0, zero, a0\n"
+    .balign 64
+    .byte '&', '&', 2, 0, 0
+    .asciz ""
+    .balign 64
+    .byte '&', 0, 6, 3, ' '
+    .asciz "and a0, a1, a0\n"
+    .balign 64
+    .byte '|', '|', 1, 0, 0
+    .asciz ""
+    .balign 64
+    .byte '|', 0, 4, 2, ' '
+    .asciz "or a0, a1, a0\n"
+    .balign 64
+    .byte '^', 0, 5, 3, ' '
+    .asciz "xor a0, a1, a0\n"
+    .balign 64
+    .byte '+', 0, 8, 3, ' '
+    .asciz "add a0, a1, a0\n"
+    .balign 64
+    .byte '-', 0, 8, 3, ' '
+    .asciz "sub a0, a1, a0\n"
+    .balign 64
+    .byte 0                         # end
+    .balign 2
+
+# End with the code a0. It is here because a branch can only go 4 KiB away
+exit:
+    addi a7, zero, 93               # sys_exit
+    ecall
+
+# Read a character into a4, 0 at the end of the input
+getc:
+    addi a7, zero, 63
+    c.mv a0, s4
+    ecall
+    c.mv a4, a0
+    blt a0, zero, exit              # read error
+    c.beqz a0, eof
+    lbu a4, 0(a1)
+eof:
+    c.jr t0
+
+# Write a5
+putc:
+    sb a5, 0(a1)
+    addi a7, zero, 64
+    c.mv a0, s5
+    ecall
+    blt a0, zero, exit              # write error
+    c.jr t0
+
+# Write the string that follows the call, then return after it, at the next even
+# address: an instruction cannot start at an odd one
+puts:
+    lbu a5, 0(t1)
+    c.addi t1, 1
+    c.beqz a5, puts_end
+    jal t0, putc
+    c.j puts
+puts_end:
+    c.addi t1, 1
+    andi t1, t1, -2
+    c.jr t1
+
+# Write the current word
+putword:
+    c.mv t2, s0
+putword_loop:
+    lbu a5, 0(t2)
+    c.addi t2, 1
+    c.beqz a5, return
+    jal t0, putc
+    c.j putword_loop
+
+comment:
+    jal t0, getc
+    c.beqz a4, token
+    addi a5, a4, -10
+    c.bnez a5, comment
+# Read a token: a word goes to the buffer, its hash to s1 and its number in the
+# keyword table to s8 (19 if absent). For any other character, the buffer is
+# empty and s1 is the character, 0 at the end
+token:
+    c.li s8, 19
+    c.mv t2, s0
+    c.li s1, 0
+    c.beqz a4, no_word
+    addi a5, a4, -'/'
+    c.beqz a5, comment
+    addi a5, zero, 32
+    blt a5, a4, word
+    jal t0, getc
+    c.j token
+word:
+    addi a5, a4, -'_'
+    c.beqz a5, word_char
+    addi a5, a4, -48
+    sltiu a5, a5, 10
+    c.bnez a5, word_char            # digit
+    ori a5, a4, 32
+    addi a5, a5, -97
+    sltiu a5, a5, 26
+    c.beqz a5, no_word              # not a letter
+word_char:
+    sb a4, 0(t2)
+    c.addi t2, 1
+    slli a5, s1, 7
+    c.add s1, a5
+    c.add s1, a4                    # hash = hash * 129 + c
+    jal t0, getc
+    c.j word
+no_word:
+    sb zero, 0(t2)
+    beq t2, s0, symbol
+    la a5, keywords
+    c.li s8, -1
+keyword:
+    c.addi s8, 1
+    c.li a0, 19
+    beq s8, a0, return
+    c.ld a0, 0(a5)
+    c.addi a5, 8
+    bne a0, s1, keyword
+return:
+    c.jr ra
+symbol:
+    c.mv s1, a4
+    c.beqz a4, return
+    c.mv t0, ra
+    c.j getc
+
+# The current token must be the character a3, read the next one
+expect:
+    beq s1, a3, token
+    jal zero, fail
+
+# Write the lowest 1, 2 or 4 hexadecimal digits of a3
+digit:
+    c.li t2, 0
+    c.j next_digit
+hex_byte:
+    c.li t2, 4
+    c.j next_digit
+hex:
+    c.li t2, 12
+next_digit:
+    srl a5, a3, t2
+    c.andi a5, 15
+    c.addi a5, -10
+    blt a5, zero, decimal
+    c.addi a5, 7
+decimal:
+    addi a5, a5, 58
+    jal t0, putc
+    c.addi t2, -4
+    bge t2, zero, next_digit
+    c.jr ra
+
+# Write the code that gives the address of the static in the buffer
+address:
+    c.mv t5, ra
+    jal t1, puts
+    .asciz "la a0, "
+    .balign 2
+    jal ra, putword
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    c.jr t5
+
+# Read a character of a string into a3
+character:
+    c.mv a3, a4
+    addi a5, a4, -92
+    c.bnez a5, return
+    jal t0, getc
+    c.li a3, 10
+    addi a5, a4, -'n'
+    c.beqz a5, return               # \n
+    c.li a3, 9
+    addi a5, a4, -'t'
+    c.beqz a5, return               # \t
+    c.li a3, 13
+    addi a5, a4, -'r'
+    c.beqz a5, return               # \r
+    c.li a3, 0
+    addi a5, a4, -'0'
+    c.beqz a5, return               # \0
+    c.mv a3, a4
+    c.jr ra
+
+# Find the hash s1 from the last name to the first: a5 = its entry, a3 = value.
+# a5 = 0 if absent
+find:
+    c.mv a5, s3
+find_next:
+    beq a5, gp, absent
+    c.addi a5, -16
+    c.ld a0, 0(a5)
+    bne a0, s1, find_next
+    c.ld a3, 8(a5)
+    c.jr ra
+absent:
+    c.li a5, 0
+    c.li a3, 0
+    c.jr ra
+
+# Add the name s11 with the value a3
+add_name:
+    sd s11, 0(s3)
+    sd a3, 8(s3)
+    c.addi s3, 16
+    c.jr ra
+
+# Read a type into s7
+type:
+    c.li s7, 0
+type_star:
+    addi a5, s1, -'*'
+    c.bnez a5, type_name
+    c.addi s7, 8
+    c.mv t5, ra
+    jal ra, token
+    addi a5, s8, -10
+    bne a5, zero, fail              # mut
+    jal ra, token
+    c.mv ra, t5
+    c.j type_star
+type_name:
+    addi a5, zero, 174
+    srl a5, a5, s8
+    c.andi a5, 1
+    beq a5, zero, fail              # not 1, 2, 3, 5 or 7
+    c.add s7, s8
+    c.j token
+
+_start:
+    lui s0, 0x100
+    sub s0, sp, s0
+    c.lui gp, 1
+    c.add gp, s0
+    c.mv s3, gp
+    c.li s9, 0
+# The whole compilation runs twice: calls need the types of functions that come
+# later. The second time, the output starts again and all the names are known
+pass:
+    c.ldsp a1, 16(sp)               # input
+    addi a0, zero, -100             # AT_FDCWD
+    c.li a2, 0                      # O_RDONLY
+    addi a7, zero, 56               # sys_openat
+    ecall
+    c.mv s4, a0
+    c.ldsp a1, 24(sp)               # output
+    addi a0, zero, -100
+    addi a2, zero, 577              # O_WRONLY|O_CREAT|O_TRUNC
+    addi a3, zero, 384              # mode 0600
+    ecall
+    c.mv s5, a0
+    c.ldsp a1, 8(sp)                # argv[0], as I/O buffer
+    c.li a2, 1
+    c.li s6, 0
+    jal t0, getc
+    jal t1, puts
+    .asciz "_start:\nc.ldsp a0, 0(sp)\nc.addi4spn a1, sp, 8\njal ra, entry\naddi a7, zero, 93\necall\nsyscall:\nc.mv a7, a0\nc.mv a0, a1\nc.mv a1, a2\nc.mv a2, a3\nc.mv a3, a4\nc.mv a4, a5\nc.mv a5, a6\necall\nc.jr ra\n"
+    .balign 2
+    la a5, name_syscall
+    ld s11, 0(a5)
+    c.li a3, 2
+    jal ra, add_name
+    jal ra, token
+
+item:
+    beq s1, zero, end
+    addi a5, s8, -18
+    c.beqz a5, static
+    addi a5, s8, -17
+    c.bnez a5, item_fn              # unsafe
+    jal ra, token
+item_fn:
+    bne s8, zero, fail              # fn
+    jal ra, token
+    c.mv s11, s1
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    jal ra, putword
+    jal t1, puts
+    .asciz ":\nc.addi sp, -16\nc.sdsp ra, 8(sp)\nc.sdsp s0, 0(sp)\nc.mv s0, sp\n"
+    .balign 2
+    jal ra, token
+    c.sdsp s3, 0(sp)
+    c.li a3, 0
+    jal ra, add_name                # the type comes later
+    c.li s10, 0
+    addi a3, zero, '('
+    jal ra, expect
+param:
+    addi a5, s1, -')'
+    c.beqz a5, params_end
+    jal ra, declare
+    jal t1, puts
+    .asciz "c.addi sp, -8\nc.sdsp a"
+    .balign 2
+    srai a3, s10, 3
+    sub a3, zero, a3                # 0 for the first parameter, which is in a0
+    jal ra, digit
+    jal t1, puts
+    .asciz ", 0(sp)\n"
+    .balign 2
+    jal ra, add_local
+    addi a5, s1, -','
+    c.bnez a5, params_end
+    jal ra, token
+    c.j param
+params_end:
+    addi a3, zero, ')'
+    jal ra, expect
+    c.li s7, 0
+    addi a5, s1, -'-'
+    c.bnez a5, no_result
+    jal ra, token
+    addi a3, zero, '>'
+    jal ra, expect
+    jal ra, type
+no_result:
+    c.ldsp a5, 0(sp)
+    sd s7, 8(a5)
+    jal ra, block
+    jal ra, epilogue
+    c.ldsp s3, 0(sp)
+    c.addi s3, 16                   # only keep the function
+    c.j item
+
+static:
+    jal ra, token
+    addi a5, s8, -10
+    bne a5, zero, fail              # mut
+    jal ra, token
+    c.mv s11, s1
+    jal t1, puts
+    .asciz ".balign 4\n"
+    .balign 2
+    jal ra, putword
+    jal ra, token
+    addi a3, zero, ':'
+    jal ra, expect
+    jal ra, type
+    addi a3, s7, 256                # place 8, above the frame
+    jal ra, add_name
+    addi a3, zero, '='
+    jal ra, expect
+    jal ra, check_number
+    jal t1, puts
+    .asciz ": .quad "
+    .balign 2
+    jal ra, putword
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    jal ra, token
+    addi a5, s8, -16
+    c.bnez a5, static_end           # as
+    jal ra, token
+    jal ra, type
+static_end:
+    addi a3, zero, ';'
+    jal ra, expect
+    c.j item
+
+# Read "name: type", with or without mut: name in s11, type in s2
+declare:
+    c.mv t6, ra
+    addi a5, s8, -10
+    c.bnez a5, declare_name
+    jal ra, token                   # mut
+declare_name:
+    c.mv s11, s1
+    jal ra, token
+    addi a3, zero, ':'
+    jal ra, expect
+    jal ra, type
+    c.mv s2, s7
+    c.jr t6
+
+# Add the variable s11 of type s2, at the next place of the frame
+add_local:
+    c.addi s10, -8
+    slli a3, s10, 5
+    c.add a3, s2
+    c.j add_name
+
+# Write the code that leaves the function
+epilogue:
+    jal t1, puts
+    .asciz "c.mv sp, s0\nc.ldsp s0, 0(sp)\nc.ldsp ra, 8(sp)\nc.addi sp, 16\nc.jr ra\n"
+    .balign 2
+    c.jr ra
+
+# Write a jump to the label a3
+jump:
+    jal t1, puts
+    .asciz "jal zero, "
+    .balign 2
+    c.mv t5, ra
+    jal ra, hex
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    c.jr t5
+
+# Write the label a3
+label:
+    c.mv t5, ra
+    jal ra, hex
+    jal t1, puts
+    .asciz ":\n"
+    .balign 2
+    c.jr t5
+
+# Write the code that removes the variables after the place s10 from the stack
+drop:
+    jal t1, puts
+    .asciz "addi sp, s0, -0x"
+    .balign 2
+    sub a3, zero, s10
+    c.mv t5, ra
+    jal ra, hex
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    c.jr t5
+
+# Compile { statements }, the names inside end with it
+block:
+    c.addi sp, -32
+    c.sdsp ra, 0(sp)
+    c.sdsp s3, 8(sp)
+    c.sdsp s10, 16(sp)
+    addi a3, zero, '{'
+    jal ra, expect
+stmt:
+    addi a5, s1, -'}'
+    beq a5, zero, block_end
+    addi a5, s8, -4
+    beq a5, zero, let
+    addi a5, s8, -6
+    beq a5, zero, return_stmt 
+    addi a5, s8, -11
+    beq a5, zero, if_stmt 
+    addi a5, s8, -13
+    beq a5, zero, while_stmt
+    c.mv a3, t3
+    addi a5, s8, -15
+    c.beqz a5, jump_stmt            # continue
+    c.addi a3, 1
+    addi a5, s8, -14
+    c.beqz a5, jump_stmt            # break
+    addi a5, s1, -'*'
+    c.beqz a5, pointer_stmt
+    jal ra, find
+    srai s2, a3, 8
+    c.slli s2, 3
+    c.beqz a5, call_stmt
+    beq s2, zero, call_stmt         # a function
+    blt zero, s2, static_stmt
+    jal ra, token
+    addi a3, zero, '='
+    jal ra, expect
+    jal ra, expr
+    jal t1, puts
+    .asciz "sd a0, -0x"
+    .balign 2
+    sub a3, zero, s2
+    jal ra, hex
+    jal t1, puts
+    .asciz "(s0)\n"
+    .balign 2
+semicolon:
+    addi a3, zero, ';'
+    jal ra, expect
+    c.j stmt
+static_stmt:
+    andi s7, a3, 255
+    c.addi s7, 8
+    jal ra, address
+    jal ra, token
+    c.j pointer_value
+pointer_stmt:
+    jal ra, token
+    jal ra, unary
+pointer_value:
+    addi s2, s7, -11
+    jal ra, push
+    addi a3, zero, '='
+    jal ra, expect
+    jal ra, expr
+    jal t1, puts
+    .asciz "c.ldsp a1, 0(sp)\nc.addi sp, 8\n"
+    .balign 2
+    andi s2, s2, -3
+    beq s2, zero, store_byte        # pointer to u8 or bool
+    jal t1, puts
+    .asciz "c.sd a0, 0(a1)\n"
+    .balign 2
+    c.j semicolon
+store_byte:
+    jal t1, puts
+    .asciz "sb a0, 0(a1)\n"
+    .balign 2
+    c.j semicolon
+call_stmt:
+    jal ra, expr
+    c.j semicolon
+jump_stmt:
+    jal ra, jump
+    jal ra, token
+    c.j semicolon
+if_stmt:
+    jal ra, if
+    c.j stmt
+return_stmt:
+    jal ra, token
+    addi a5, s1, -';'
+    c.beqz a5, return_code
+    jal ra, expr
+return_code:
+    jal ra, epilogue
+    c.j semicolon
+let:
+    jal ra, token
+    jal ra, declare
+    addi a3, zero, '='
+    jal ra, expect
+    jal ra, expr
+    jal ra, push
+    jal ra, add_local
+    c.j semicolon
+# t3: label of the current loop, the next label is its end
+while_stmt:
+    c.sdsp t3, 24(sp)
+    c.mv t3, s6
+    c.addi s6, 2
+    c.mv a3, t3
+    jal ra, label
+    jal ra, drop
+    jal ra, condition
+    addi a3, t3, 1
+    jal ra, jump
+    jal ra, block
+    c.mv a3, t3
+    jal ra, jump
+    addi a3, t3, 1
+    jal ra, label
+    jal ra, drop
+    c.ldsp t3, 24(sp)
+    c.j stmt
+block_end:
+    c.ldsp ra, 0(sp)
+    c.ldsp s3, 8(sp)
+    c.ldsp a5, 16(sp)
+    c.addi16sp sp, 32
+    beq a5, s10, token
+    c.mv s10, a5
+    c.mv s2, ra
+    jal ra, drop
+    c.mv ra, s2
+    c.j token
+
+# Compile a condition and the test that skips the next jump if it is true
+condition:
+    c.mv s2, ra
+    jal ra, token
+    jal ra, expr
+    jal t1, puts
+    .asciz ".hex 19E1 # c.bnez a0, over the next jump\n"
+    .balign 2
+    c.jr s2
+
+# Compile an if, with the else that follows
+if:
+    c.addi sp, -16
+    c.sdsp ra, 0(sp)
+    jal ra, condition
+    c.mv a3, s6
+    c.sdsp s6, 8(sp)
+    c.addi s6, 2
+    jal ra, jump
+    jal ra, block
+    c.ldsp a3, 8(sp)
+    addi a5, s8, -12
+    c.bnez a5, if_end               # else
+    c.addi a3, 1
+    jal ra, jump
+    c.ldsp a3, 8(sp)
+    jal ra, label
+    jal ra, token
+    addi a5, s8, -11
+    c.beqz a5, else_if
+    jal ra, block
+    c.j else_end
+else_if:
+    jal ra, if
+else_end:
+    c.ldsp a3, 8(sp)
+    c.addi a3, 1
+if_end:
+    jal ra, label
+    c.ldsp ra, 0(sp)
+    c.addi sp, 16
+    c.jr ra
+
+# Write the code that saves a0 on the stack
+push:
+    jal t1, puts
+    .asciz "c.addi sp, -8\nc.sdsp a0, 0(sp)\n"
+    .balign 2
+    c.jr ra
+
+# Compile an expression, its value goes to a0 and its type to s7
+expr:
+    c.li a3, 0
+# Same, only with the operators of a precedence above a3
+binary:
+    c.addi sp, -32
+    c.sdsp ra, 0(sp)
+    c.sdsp a3, 8(sp)
+    jal ra, unary
+cast:
+    c.li a5, 16
+    bne s8, a5, binary_next         # as
+    jal ra, token
+    jal ra, type
+    jal ra, mask
+    c.j cast
+binary_next:
+    la t4, operators
+    c.j op_first
+op_next:
+    addi t4, t4, 64
+op_first:
+    lbu a5, 0(t4)
+    beq a5, zero, binary_end 
+    bne a5, s1, op_next
+    lbu a5, 1(t4)
+    c.beqz a5, op_found
+    bne a5, a4, op_next
+op_found:
+    lbu a3, 2(t4)
+    c.ldsp a5, 8(sp)
+    bge a5, a3, binary_end
+    lbu a5, 1(t4)
+    c.beqz a5, op_read
+    jal t0, getc
+op_read:
+    c.sdsp t4, 16(sp)
+    c.sdsp s7, 24(sp)
+    jal ra, token
+    c.ldsp t4, 16(sp)
+    lbu a3, 2(t4)
+    c.li a5, 2
+    bge a5, a3, logic
+    jal ra, push
+    c.ldsp t4, 16(sp)
+    lbu a3, 2(t4)
+    jal ra, binary
+    jal t1, puts
+    .asciz "c.ldsp a1, 0(sp)\nc.addi sp, 8\n"
+    .balign 2
+    c.ldsp t4, 16(sp)
+    lbu a3, 2(t4)
+    c.ldsp t5, 24(sp)
+    c.li a5, 7
+    beq a3, a5, op_typed            # a shift has the type on its left
+    bne t5, zero, op_typed
+    c.mv t5, s7                     # a number takes the type of the other side
+op_typed:
+    c.mv s7, t5
+    addi t2, t4, 5
+    lbu a3, 3(t4)
+    c.add a3, t2
+    andi a5, s7, 1
+    c.beqz a5, op_code
+    c.li a3, 0                      # unsigned: no character to change
+op_code:
+    lbu a5, 0(t2)
+    c.beqz a5, op_type
+    bne t2, a3, op_character
+    lbu a5, 4(t4)
+op_character:
+    jal t0, putc
+    c.addi t2, 1
+    c.j op_code
+op_type:
+    lbu a3, 2(t4)
+    c.addi a3, -3
+    c.bnez a3, op_value
+    c.li s7, 5                      # a comparison gives a bool
+op_value:
+    c.addi a3, -4
+    c.bnez a3, binary_next
+    jal ra, mask                    # << can go over 8 bits
+    c.j binary_next
+# && and ||: the value on the left decides if the other one is needed
+logic:
+    c.addi a3, -1
+    c.beqz a3, logic_or
+    jal t1, puts
+    .asciz ".hex 19E1 # c.bnez a0, over the next jump\n"
+    .balign 2
+    c.j logic_jump
+logic_or:
+    jal t1, puts
+    .asciz ".hex 19C1 # c.beqz a0, over the next jump\n"
+    .balign 2
+logic_jump:
+    c.mv a3, s6
+    c.sdsp s6, 24(sp)
+    c.addi s6, 1
+    jal ra, jump
+    c.ldsp t4, 16(sp)
+    lbu a3, 2(t4)
+    jal ra, binary
+    c.ldsp a3, 24(sp)
+    jal ra, label
+    c.li s7, 5
+    c.j binary_next
+binary_end:
+    c.ldsp ra, 0(sp)
+    c.addi16sp sp, 32
+    c.jr ra
+
+# Write the code that keeps 8 bits, for u8
+mask:
+    addi a5, s7, -3
+    c.bnez a5, mask_end
+    jal t1, puts
+    .asciz "andi a0, a0, 255\n"
+    .balign 2
+mask_end:
+    c.jr ra
+
+# The word must be a number, with capital letters only
+check_number:
+    lbu a5, 0(s0)
+    beq a5, zero, fail
+    addi a5, a5, -58
+    bge a5, zero, fail
+    c.mv t2, s0
+number_next:
+    lbu a5, 0(t2)
+    c.addi t2, 1
+    beq a5, zero, return
+    addi a5, a5, -'x'
+    c.beqz a5, number_next
+    addi a5, a5, 49
+    blt a5, zero, number_next
+    c.j fail
+
+# Compile a value with the ! and * before it
+unary:
+    c.addi sp, -32
+    c.sdsp ra, 0(sp)
+    addi a5, s1, -'*'
+    c.bnez a5, no_star
+    jal ra, token
+    jal ra, unary
+    c.addi s7, -8
+    addi a5, s7, -3
+    c.andi a5, -3
+    c.beqz a5, load_byte            # u8 or bool
+    jal t1, puts
+    .asciz "c.ld a0, 0(a0)\n"
+    .balign 2
+    c.j unary_end
+load_byte:
+    jal t1, puts
+    .asciz "lbu a0, 0(a0)\n"
+    .balign 2
+    c.j unary_end
+no_star:
+    addi a5, s1, -'!'
+    c.bnez a5, primary
+    jal ra, token
+    jal ra, unary
+    addi a5, s7, -3
+    c.beqz a5, not_u8
+    addi a5, s7, -5
+    c.beqz a5, not_bool
+    jal t1, puts
+    .asciz "xori a0, a0, -1\n"
+    .balign 2
+    c.j unary_end
+not_u8:
+    jal t1, puts
+    .asciz "xori a0, a0, 255\n"
+    .balign 2
+    c.j unary_end
+not_bool:
+    jal t1, puts
+    .asciz "xori a0, a0, 1\n"
+    .balign 2
+    c.j unary_end
+primary:
+    addi a5, s1, -'('
+    c.bnez a5, no_paren
+    jal ra, token
+    jal ra, expr
+    c.j close
+no_paren:
+    c.li s7, 5
+    addi a5, s8, -8
+    c.bnez a5, not_true
+    jal t1, puts
+    .asciz "c.li a0, 1\n"
+    .balign 2
+    c.j value_end
+not_true:
+    addi a5, s8, -9
+    c.bnez a5, not_false
+    jal t1, puts
+    .asciz "c.li a0, 0\n"
+    .balign 2
+    c.j value_end
+not_false:
+    c.li a5, 19
+    bne s8, a5, fail
+    lbu a5, 0(s0)
+    beq a5, zero, fail
+    addi a5, a5, -58
+    blt a5, zero, number
+    addi a5, s1, -'b'
+    c.bnez a5, name
+    addi a5, a4, -'"'
+    c.beqz a5, string
+    addi a5, a4, -'\''
+    c.beqz a5, char
+name:
+    jal ra, find
+    andi s7, a3, 255
+    c.srai a3, 8
+    c.slli a3, 3
+    beq a5, zero, unknown
+    beq a3, zero, call
+    blt zero, a3, static_value
+    jal t1, puts
+    .asciz "ld a0, -0x"
+    .balign 2
+    sub a3, zero, a3
+    jal ra, hex
+    jal t1, puts
+    .asciz "(s0)\n"
+    .balign 2
+    c.j value_end
+static_value:
+    jal ra, address
+    jal t1, puts
+    .asciz "c.ld a0, 0(a0)\n"
+    .balign 2
+    c.j value_end
+# A string is in the code, a jump puts its address in a0 and goes over it
+string:
+    jal t1, puts
+    .asciz "jal a0, "
+    .balign 2
+    c.mv a3, s6
+    c.sdsp a3, 16(sp)
+    c.addi s6, 1
+    jal ra, hex
+    jal t1, puts
+    .asciz "\n.hex "
+    .balign 2
+string_next:
+    jal t0, getc
+    addi a5, a4, -'"'
+    c.beqz a5, string_end
+    beq a4, zero, fail
+    jal ra, character
+    jal ra, hex_byte
+    c.j string_next
+string_end:
+    jal t1, puts
+    .asciz "\n.balign 4\n"
+    .balign 2
+    c.ldsp a3, 16(sp)
+    jal ra, label
+    jal t0, getc
+    jal ra, token
+    addi a3, zero, '.'
+    jal ra, expect
+    la a5, name_as_ptr
+    ld a5, 0(a5)
+    bne a5, s1, fail
+    jal ra, token
+    addi a3, zero, '('
+    jal ra, expect
+    c.li s7, 11
+    c.j close
+char:
+    jal t0, getc
+    jal ra, character
+    jal t0, getc
+    addi a5, a4, -'\''
+    bne a5, zero, fail
+    jal t0, getc
+    jal t1, puts
+    .asciz "li a0, 0x"
+    .balign 2
+    jal ra, hex
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+    c.li s7, 3
+    c.j value_end
+unknown:
+    bne s9, zero, fail
+# The name stays in the buffer while the arguments use the rest of it
+call:
+    c.sdsp s0, 8(sp)
+    c.sdsp s7, 16(sp)
+    c.sdsp zero, 24(sp)
+call_name:
+    lbu a5, 0(s0)
+    c.addi s0, 1
+    c.bnez a5, call_name
+    jal ra, token
+    addi a3, zero, '('
+    jal ra, expect
+argument:
+    addi a5, s1, -')'
+    c.beqz a5, argument_pop
+    jal ra, expr
+    jal ra, push
+    c.ldsp a5, 24(sp)
+    c.addi a5, 1
+    c.sdsp a5, 24(sp)
+    addi a5, s1, -','
+    c.bnez a5, argument_pop
+    jal ra, token
+    c.j argument
+argument_pop:
+    c.ldsp a3, 24(sp)
+    c.beqz a3, call_code
+    c.addi a3, -1
+    c.sdsp a3, 24(sp)
+    jal t1, puts
+    .asciz "c.ldsp a"
+    .balign 2
+    jal ra, digit                   # argument 0 goes to a0, 1 to a1
+    jal t1, puts
+    .asciz ", 0(sp)\nc.addi sp, 8\n"
+    .balign 2
+    c.j argument_pop
+call_code:
+    addi a5, zero, ')'
+    bne s1, a5, fail
+    c.ldsp s0, 8(sp)
+    c.ldsp s7, 16(sp)
+    jal t1, puts
+    .asciz "jal ra, "
+    .balign 2
+    jal ra, putword
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+close:
+    addi a3, zero, ')'
+    jal ra, expect
+    c.j method
+number:
+    jal ra, check_number
+    c.li s7, 0
+    jal t1, puts
+    .asciz "li a0, "
+    .balign 2
+    jal ra, putword
+    jal t1, puts
+    .asciz "\n"
+    .balign 2
+value_end:
+    jal ra, token
+method:
+    addi a5, s1, -'.'
+    c.bnez a5, unary_end
+    jal ra, token
+    la a5, name_add
+    ld a5, 0(a5)
+    bne a5, s1, fail
+    c.sdsp s7, 16(sp)
+    jal ra, push
+    jal ra, token
+    addi a3, zero, '('
+    jal ra, expect
+    jal ra, expr
+    c.ldsp s7, 16(sp)
+    addi a5, s7, -11
+    c.andi a5, -3
+    c.beqz a5, add_bytes            # pointer to u8 or bool
+    jal t1, puts
+    .asciz "c.slli a0, 3\n"
+    .balign 2
+add_bytes:
+    jal t1, puts
+    .asciz "c.ldsp a1, 0(sp)\nc.addi sp, 8\nc.add a0, a1\n"
+    .balign 2
+    c.j close
+unary_end:
+    c.ldsp ra, 0(sp)
+    c.addi16sp sp, 32
+    c.jr ra
+
+end:
+    bne s9, zero, finish
+    c.li s9, 1
+    jal zero, pass
+finish:
+    jal t1, puts
+    .asciz "end_of_file:\n"
+    .balign 2
+    c.li a0, 0
+    jal zero, exit
+fail:
+    c.li a0, 1
+    jal zero, exit
+
+end_of_file:

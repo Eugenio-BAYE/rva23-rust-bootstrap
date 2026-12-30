@@ -9,11 +9,11 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in 
 ```
 S=$PWD; cd /tmp/chain
 q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
-q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
+q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
-rust1 reads only one file, so `catm` first puts the 44 files together. rust1 needs about three seconds for the 35,000 lines.
+rust1 reads only one file, so `join` first puts the 44 files together. rust1 needs about three seconds for the 35,000 lines.
 
 ## The example
 

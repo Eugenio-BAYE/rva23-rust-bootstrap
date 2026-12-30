@@ -24,35 +24,26 @@ check() { # check "text" command...
     if "$@"; then echo "ok    $text"; else echo "WRONG $text"; failures=$((failures + 1)); fi
 }
 
-echo "== Chain from hex0"
-small "$root/hex0_riscv64c" "$root/hex0_riscv64c.hex0" hex0
-small ./hex0 "$root/hex1_riscv64c.hex0" hex1
-small ./hex1 "$root/hex2_riscv64c.hex1" hex2
-small ./hex2 "$root/catm_riscv64c.hex2" catm
-small ./hex2 "$root/M0_riscv64c.hex2" M0
-small ./catm rust0.M1 "$root/riscv64c_defs.M1" "$root/rust0_riscv64c.M1"
-small ./M0 rust0.M1 rust0.x
-small ./catm rust0.hex2 "$root/elf_riscv64c.hex2" rust0.x
-small ./hex2 rust0.hex2 rust0
-for tool in hex0 hex1 hex2 catm M0 rust0; do
-    check "$tool is the file of the repository" cmp -s $tool "$root/${tool}_riscv64c"
+echo "== Chain from seed"
+small "$root/seed" seed "$root/seed.hex"
+small ./seed asm "$root/asm.hex"
+small ./asm rust0 "$root/riscv.txt" "$root/elf.txt" "$root/rust0.txt"
+for tool in seed asm rust0; do
+    check "$tool is the file of the repository" cmp -s $tool "$root/$tool"
 done
 
-# hex2, M0 and rust0 only keep the number hash = hash * 129 + c of a name
+# rust0 only keeps the number hash = hash * 129 + c of a name
 python3 -I - "$root" > same_numbers <<'END'
-import glob, re, sys
+import re, sys
 words = {}
-for path in glob.glob(sys.argv[1] + "/*.hex*") + glob.glob(sys.argv[1] + "/*.M1") + [sys.argv[1] + "/rust1.rs"]:
-    text = open(path).read()
-    # With and without the prefix of a reference, such as @ or :
-    for word in text.split() + re.findall(r"\w+", text):
-        number = 0
-        for c in word.encode():
-            number = (number * 129 + c) % 2**64
-        if words.setdefault(number, word) != word:
-            print(word, words[number])
+for word in re.findall(r"\w+", open(sys.argv[1] + "/rust1.rs").read()):
+    number = 0
+    for c in word.encode():
+        number = (number * 129 + c) % 2**64
+    if words.setdefault(number, word) != word:
+        print(word, words[number])
 END
-check "all the names of the first tools have different numbers" [ ! -s same_numbers ]
+check "all the names of rust1 have different numbers for rust0" [ ! -s same_numbers ]
 
 # reference source output: compile a program for rust1 with rustc
 reference() {
@@ -66,10 +57,8 @@ arguments='fn main() {
     std::process::exit(unsafe { entry(n, a.as_mut_ptr()) } as i32)
 }'
 echo "== rust1"
-check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.M1
-small ./M0 rust1.M1 rust1.x
-small ./catm rust1.hex2 "$root/elf_riscv64c.hex2" rust1.x
-small ./hex2 rust1.hex2 rust1_a
+check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.txt
+small ./asm rust1_a "$root/riscv.txt" "$root/elf.txt" rust1.txt
 # Slow with qemu, because rust0 puts variables and code in the same pages. The
 # other tests use the rust1 made by rustc, and both are compared at the end
 timeout 300 qemu-riscv64 ./rust1_a "$root/rust1.rs" rust1_b &
@@ -77,6 +66,7 @@ slow=$!
 reference "$root/rust1.rs" rust1_host "$arguments"
 ./rust1_host "$root/rust1.rs" rust1
 run ./rust1 "$root/rust1.rs" rust1_c
+run ./rust1 "$root/join.rs" join
 check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
 
 echo "== Wrong programs"
@@ -131,7 +121,7 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-cat "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs > rust2.rs
+run ./join rust2.rs "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")

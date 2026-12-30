@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // rust2 for RISC-V Linux, written in the language of rust1. The files of this
-// directory are put together with catm.
+// directory are put together with join.rs.
 
 // Linux calls
 
