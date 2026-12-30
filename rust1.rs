@@ -2282,9 +2282,28 @@ unsafe fn postfix(want: u64) -> u64 {
     return t;
 }
 
+// After &: raw mut, raw const, mut or nothing
+unsafe fn read_address_kind() -> u64 {
+    if accept_word(W_MUT) {
+        return REF_MUT;
+    }
+    let start: usize = TOKEN_START;
+    if !accept_word(W_RAW) {
+        return REF;
+    }
+    if accept_word(W_MUT) {
+        return RAW_MUT;
+    }
+    if accept_word(W_CONST) {
+        return RAW_CONST;
+    }
+    // raw is the name of a variable here
+    rewind(start);
+    return REF;
+}
+
 // After &: raw mut place, raw const place, mut value or value
 unsafe fn address_value(want: u64) -> u64 {
-    let mut kind: u64 = REF;
     let mut inside: u64 = INTEGER;
     if is_pointer(want) {
         inside = target(want);
@@ -2292,20 +2311,7 @@ unsafe fn address_value(want: u64) -> u64 {
     if is_slice(want) {
         inside = want;
     }
-    if is_keyword(W_RAW) {
-        let start: usize = TOKEN_START;
-        next();
-        // raw can also be the name of a variable
-        if accept_word(W_MUT) {
-            kind = RAW_MUT;
-        } else if accept_word(W_CONST) {
-            kind = RAW_CONST;
-        } else {
-            rewind(start);
-        }
-    } else if accept_word(W_MUT) {
-        kind = REF_MUT;
-    }
+    let kind: u64 = read_address_kind();
     let start: usize = TOKEN_START;
     let size: usize = SIZE;
     let labels: usize = LABELS;
@@ -3142,6 +3148,21 @@ unsafe fn load_subject(place: u64, offset: u64, t: u64) {
     load(t);
 }
 
+// pattern => or pattern if condition =>
+unsafe fn arm_test(place: u64, subject: u64, other: usize) {
+    accept(b'|');
+    patterns(place, 0, subject, NO_KIND, other);
+    if accept_word(W_IF) {
+        same_type(BOOL, expression(ANY_LEVEL, BOOL));
+        emit_goto_if_false(other);
+    }
+    let is_arrow_missing: bool = !is_symbol_of_two(b'=', b'>');
+    if is_arrow_missing {
+        fail(b"=> expected\0".as_ptr() as *mut u8);
+    }
+    next();
+}
+
 // Each arm is: test the patterns, go to the next arm if they are wrong, write the value, go
 // to the end
 unsafe fn match_value(want: u64) -> u64 {
@@ -3161,17 +3182,7 @@ unsafe fn match_value(want: u64) -> u64 {
     while !is_symbol(b'}') {
         let other: usize = new_label();
         let arm: u64 = FRAME;
-        accept(b'|');
-        patterns(place, 0, subject, NO_KIND, other);
-        if accept_word(W_IF) {
-            same_type(BOOL, expression(ANY_LEVEL, BOOL));
-            emit_goto_if_false(other);
-        }
-        let is_arrow_missing: bool = !is_symbol_of_two(b'=', b'>');
-        if is_arrow_missing {
-            fail(b"=> expected\0".as_ptr() as *mut u8);
-        }
-        next();
+        arm_test(place, subject, other);
         let mut arm_want: u64 = want;
         let has_new_type: bool = want == INTEGER && total != NEVER && is_integer(total);
         if has_new_type {
@@ -3602,13 +3613,52 @@ unsafe fn function_code(symbol: usize) {
     *SYMBOL_FRAME.add(symbol) = FRAME_SIZE;
 }
 
+// Keep the return address and the frame of the caller, then make the new frame
+unsafe fn function_start(symbol: usize) {
+    *SYMBOL_VALUE.add(symbol) = SIZE as u64;
+    emit2(0x1141); // c.addi sp,-16
+    emit2(0xE406); // c.sdsp ra,8(sp)
+    emit2(0xE022); // c.sdsp s0,0(sp)
+    emit2(0x840A); // c.mv s0,sp
+    emit_frame(0x40113, 0x28113, 0 - *SYMBOL_FRAME.add(symbol)); // addi sp
+}
+
+// (name: type, name: type). The result is true if the first one is self
+unsafe fn read_parameters(step: u64) -> bool {
+    let mut has_self: bool = false;
+    let mut number: u64 = 0;
+    expect(b'(');
+    while !is_symbol(b')') {
+        if read_parameter(step, number) {
+            has_self = true;
+        }
+        number = number + 1;
+        if !accept(b',') {
+            break;
+        }
+    }
+    expect(b')');
+    return has_self;
+}
+
+// The parameters are the ones after first in PARAMETER_TYPE
+unsafe fn add_function(name: u64, first: u64, has_self: bool) {
+    let mut symbol: usize = 0;
+    if OWNER == 0 {
+        symbol = add_global(name, FUNCTION, RESULT, 0);
+    } else {
+        symbol = add_method_symbol(name, RESULT);
+    }
+    *SYMBOL_SELF.add(symbol) = has_self as u64;
+    *SYMBOL_PARAMETERS.add(symbol) = first;
+    *SYMBOL_COUNT.add(symbol) = PARAMETERS - first;
+}
+
 // Read a function. A step before READ_FUNCTIONS only goes over it
 unsafe fn function(step: u64) {
     let name: u64 = new_name();
     let first: u64 = PARAMETERS;
-    let mut parameters: u64 = 0;
     let mut symbol: usize = *GLOBAL_OF_NAME.add(name as usize) as usize;
-    let mut with_self: u64 = 0;
     if OWNER != 0 {
         symbol = find_method(OWNER, name);
     }
@@ -3620,25 +3670,10 @@ unsafe fn function(step: u64) {
     FRAME = 0;
     FRAME_SIZE = 0;
     if step == WRITE_CODE {
-        *SYMBOL_VALUE.add(symbol) = SIZE as u64;
-        emit2(0x1141); // c.addi sp,-16
-        emit2(0xE406); // c.sdsp ra,8(sp)
-        emit2(0xE022); // c.sdsp s0,0(sp)
-        emit2(0x840A); // c.mv s0,sp
-        emit_frame(0x40113, 0x28113, 0 - *SYMBOL_FRAME.add(symbol)); // addi sp
+        function_start(symbol);
     }
     accept_lifetimes();
-    expect(b'(');
-    while !is_symbol(b')') {
-        if read_parameter(step, parameters) {
-            with_self = 1;
-        }
-        parameters = parameters + 1;
-        if !accept(b',') {
-            break;
-        }
-    }
-    expect(b')');
+    let has_self: bool = read_parameters(step);
     RESULT = UNIT;
     let has_result: bool = is_symbol_of_two(b'-', b'>');
     if has_result {
@@ -3649,15 +3684,7 @@ unsafe fn function(step: u64) {
         function_code(symbol);
         return;
     }
-    let mut new: usize = 0;
-    if OWNER == 0 {
-        new = add_global(name, FUNCTION, RESULT, 0);
-    } else {
-        new = add_method_symbol(name, RESULT);
-    }
-    *SYMBOL_SELF.add(new) = with_self;
-    *SYMBOL_PARAMETERS.add(new) = first;
-    *SYMBOL_COUNT.add(new) = parameters;
+    add_function(name, first, has_self);
     skip_block();
 }
 
