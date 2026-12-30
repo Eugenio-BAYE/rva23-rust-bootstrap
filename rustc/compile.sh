@@ -1,12 +1,12 @@
 #!/bin/bash
 # Copyright (C) 2026 Eugenio BAYE
 #
-# Compile with our rustc: the standard library, rustc itself, or a program.
+# Compile with the rustc of the chain: the standard library, rustc itself, or a program.
 # Usage: rustc/compile.sh library
 #        rustc/compile.sh rustc
 #        rustc/compile.sh program SOURCE TO
 # These variables say where the files are:
-#   RUSTC    the command that starts our rustc, like "qemu-riscv64 -cpu rva23s64 ./rustc"
+#   RUSTC    the command that starts this rustc, like "qemu-riscv64 -cpu rva23s64 ./rustc"
 #   LINKER   the program made from linker/
 #   BUILD    the directory for the crates
 #   JOBS     how many crates to compile at the same time, 1 if it is not there
@@ -21,7 +21,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 export RUSTC_BOOTSTRAP=1 STD_ENV_ARCH=riscv64
 library=$BUILD/library
 
-# std must not use thread-local data of the processor: our linker does not know it
+# std must not use thread-local data of the processor: linker/ does not know it
 common=(--target riscv64a23-unknown-linux-gnu -Cpanic=abort -Zhas-thread-local=no -L "$library")
 link=(-Crelocation-model=static -Ccodegen-units=1 -Clinker="$LINKER" -Clinker-flavor=ld
     -Clink-arg="$library/libruntime.rlib" -Clink-arg="$library/libinstructions.rlib")

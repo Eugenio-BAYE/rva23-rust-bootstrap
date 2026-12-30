@@ -20,7 +20,7 @@ pub unsafe extern "C" fn dlerror() -> *const u8 {
     c"this runtime has no shared libraries".as_ptr()
 }
 
-// std uses this to find functions that some C libraries do not have: we have none of them
+// std uses this to find functions that some C libraries do not have. This one has none of them
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dlsym(_library: *mut u8, _name: *const u8) -> *mut u8 {
     null_mut()

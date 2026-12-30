@@ -31,7 +31,7 @@ const TEXT_START: &str = "r###\"";
 const TEXT_END: &str = "\"###";
 const INSTRUCTION_SIZE: u64 = 4;
 
-// What we do not need: the functions have the same sections and sizes in all the blocks.
+// Not needed here: the functions have the same sections and sizes in all the blocks.
 // .option gives the names of more instructions
 const IGNORED: [&str; 6] = [".globl", ".type", ".section", ".size", ".text", ".option"];
 

@@ -10,9 +10,9 @@
 // instruction at all.
 //
 // All the writes stay, so the frame is always right, and it is never wrong to forget something.
-// We forget a register when it changes, and a place when it is written. We forget all after a
-// call, and where a jump can arrive, because the registers can come from another path there.
-// A write with an address that is not sp can change any place, so we forget all the places.
+// A register is forgotten when it changes, and a place when it is written. All are forgotten
+// after a call, and where a jump can arrive: the registers can come from another path there.
+// A write with an address that is not sp can change any place, so all the places are forgotten.
 
 // If the register is read again, it gives the same number as this load from sp
 struct KnownPlace {
@@ -33,7 +33,7 @@ static mut KNOWN_PLACES_COUNT: usize = 0;
 static mut UNSIGNED_SIZE: [u8; 32] = [8; 32];
 static mut SIGNED_SIZE: [u8; 32] = [8; 32];
 
-// True in the code that only runs if the function jumps: what we know is for the other path
+// True in the code that only runs if the function jumps: the known places are for the other path
 static mut IS_LEAVING: bool = false;
 
 // Fields of an instruction

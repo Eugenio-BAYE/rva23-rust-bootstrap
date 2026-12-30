@@ -34,7 +34,7 @@ unsafe fn wanted_right_type(operator_trait: u32, left: u32, is_compare: bool) ->
 }
 
 impl Body {
-    // wanted_type is only what we hope, or 0
+    // wanted_type is only a hope, or 0
     unsafe fn infer_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let type_id = self.value_type(value_tree, wanted_type);
         if resolve_variable(type_id) == NEVER {

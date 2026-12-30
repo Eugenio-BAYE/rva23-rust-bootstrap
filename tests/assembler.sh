@@ -29,7 +29,7 @@ registers="zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s
 
 {
     echo '#![no_std]'
-    # norvc: only instructions of 4 bytes, like ours
+    # norvc: only instructions of 4 bytes, like the ones of the small assembler
     echo 'core::arch::global_asm!(r"'
     echo '.option norvc'
     cat lines

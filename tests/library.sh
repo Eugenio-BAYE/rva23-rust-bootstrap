@@ -175,7 +175,7 @@ if [ "$what" = random ]; then
     exit
 fi
 
-# The programs of tests/std, with std and our C library: same output and same exit code
+# The programs of tests/std, with std and the C library of runtime/: same output and same exit code
 compare_std() {
     { sed '/^crate/,$d' "$1.txt"; fill std.txt "$root/tests/std/$1.rs"; } > "$1.build"
     # Without unwinding, like rust2
@@ -234,7 +234,7 @@ if [ "$what" = linker ]; then
     # With some options that rustc gives to a linker
     timeout 60 $rva23 ./linker -static --gc-sections -L . -z now -lc -o found program.o "$libraries"/lib{core,compiler_builtins}-*.rlib || exit 1
     for name in found expected; do timeout 10 $rva23 "./$name" one two > "$name.output"; echo "code $?" >> "$name.output"; done
-    cmp found.output expected.output && grep -q "code 42" found.output && echo "same output with our linker"
+    cmp found.output expected.output && grep -q "code 42" found.output && echo "same output with linker/"
     exit
 fi
 

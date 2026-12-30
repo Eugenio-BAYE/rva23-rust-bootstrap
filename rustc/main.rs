@@ -14,7 +14,7 @@ mod instructions;
 use rustc_driver::{Callbacks, run_compiler};
 use rustc_interface::interface::Config;
 
-// Only Cranelift gives this option to our program
+// Only Cranelift gives this option to this program
 const ASKS_FOR_LLVM: &str = "-Zcodegen-backend=llvm";
 
 struct WithCranelift;

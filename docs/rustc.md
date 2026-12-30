@@ -9,7 +9,7 @@ S=$PWD; mkdir -p ~/rustc_build; cd ~/rustc_build
 cp /tmp/chain/{rust2,options.txt} .
 ```
 
-The memory is important: rust2 needs 5 GB for `rustc`. On a small computer, start each command with a limit, for example `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`.
+rust2 needs 5 GB of memory to compile `rustc`. On a small computer, start each command with a limit, for example `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`.
 
 ## What is different from the official rustc
 
@@ -47,7 +47,7 @@ done
 
 ## The list of crates
 
-Cargo normally reads the files `Cargo.toml` and chooses the crates, their versions and their features. We do not have cargo, so the result is in two lists, with one line for each crate:
+Cargo normally reads the files `Cargo.toml` and chooses the crates, their versions and their features. The chain has no cargo, so its choices are in two lists, with one line for each crate:
 
 - `rustc/crates.txt` has the 258 crates of `rustc` and Cranelift.
 - `rustc/macros.txt` has the 46 crates of the 17 programs with procedural macros.
@@ -58,7 +58,7 @@ This is a line of the first one. It has the name, the edition, the file, the fea
 thiserror 2021 SOURCE/vendor/thiserror-2.0.17/src/lib.rs default,std thiserror_impl!
 ```
 
-The `!` says that `thiserror_impl` is a program with macros. If two versions of a crate are necessary, the version is in the name, such as `log_0_4_28` and `log_0_4_35`.
+The `!` says that `thiserror_impl` is a program with macros. If `rustc` needs two versions of a crate, the version is in the name, such as `log_0_4_28` and `log_0_4_35`.
 
 The lists come from cargo: from `cargo build --unit-graph` for the version 1.100.0. You can check a line with the `Cargo.toml` of the crate. `rustc/describe.sh` changes the lists to a description for rust2, like the ones of `rust2.md`.
 
@@ -102,7 +102,7 @@ It writes `rustc 1.100.0`.
 
 ## The standard library
 
-`rustc` needs a linker. rust2 compiles ours:
+`rustc` needs a linker. rust2 compiles the one in `linker/`:
 
 ```
 {
@@ -112,14 +112,14 @@ It writes `rustc 1.100.0`.
 $RUST2 build linker.txt linker
 ```
 
-Then our `rustc` compiles the crates of the library:
+Then the new `rustc` compiles the crates of the library:
 
 ```
 export RUSTC="$RUN $PWD/rustc" LINKER=$PWD/linker BUILD=$PWD/build
 JOBS=4 "$S/rustc/compile.sh" library
 ```
 
-`JOBS` is the number of crates to compile at the same time. `core` is the longest one, about 17 minutes. All the crates need about 35 minutes. The messages of each crate are in `build/library/NAME.log`. If you stop the command, the next one continues: `NAME.done` says that a crate is ready.
+`JOBS` is the number of crates to compile at the same time. On a recent computer, the whole library needs about 22 minutes in qemu, and `core` alone needs 12. The messages of each crate are in `build/library/NAME.log`. If you stop the command, the next one continues: `NAME.done` says that a crate is ready.
 
 The script uses `make`, only to start the crates in the right order.
 
@@ -143,9 +143,9 @@ It writes `hello 36`. The command for the program gives these options to `rustc`
 | Option | Why |
 | --- | --- |
 | `-Cpanic=abort` | `runtime/` cannot go back through the functions after a panic. |
-| `-Zhas-thread-local=no` | Our linker does not know the data that the processor finds with `tp`. `std` uses functions of `runtime/` in place of it. |
-| `-Crelocation-model=static` | Our linker makes programs with fixed addresses. |
-| `-Clinker=...`, `-Clinker-flavor=ld` | Start our linker directly. The normal way is to start a C compiler. |
+| `-Zhas-thread-local=no` | `linker/` does not know the data that the processor finds with `tp`. `std` uses functions of `runtime/` in place of it. |
+| `-Crelocation-model=static` | `linker/` makes programs with fixed addresses. |
+| `-Clinker=...`, `-Clinker-flavor=ld` | Start `linker/` directly. The normal way is to start a C compiler. |
 | `-Clink-arg=...` | `runtime/`, and the first instructions of a program. |
 
 `runtime/instructions.rs` has these first instructions. They are numbers in a `static`, because Cranelift does not compile `asm!`. rust2 does not use this file: it writes the instructions itself.
@@ -156,7 +156,7 @@ It writes `hello 36`. The command for the program gives these options to `rustc`
 JOBS=4 "$S/rustc/compile.sh" rustc
 ```
 
-It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is the program `build/rustc_again`. The times of all the crates together are about 25 hours, and `rustc_borrowck` alone needs more than 2 hours. The last step, our linker, needs about 5 minutes and 4 GB of memory.
+It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is the program `build/rustc_again`. A large crate such as `rustc_hir_analysis` needs about 13 minutes alone on a recent computer, and the whole work needs about 2 hours and 30 minutes with `JOBS=7`. The last step, the linker, needs about 5 minutes and 4 GB of memory.
 
 `rustc` can use several threads for one crate: add `-Zthreads=8` at the end of `RUSTC`. With it, `rustc_ast` needs 3 minutes and not 8, and its files are the same byte by byte.
 
@@ -164,7 +164,7 @@ It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is
 
 `rustc` normally loads a crate of macros with `dlopen`, then calls its functions. The two sides exchange blocks of bytes, without any address inside. So the macros can also be in another program, and `rustc/macro_programs.patch` does that:
 
-1. For a crate of macros, `rustc` asks the linker for a shared library, `libNAME.so`. Our linker makes a normal program with this name. It keeps the section `.rustc`, where `rustc` finds the names of the macros.
+1. For a crate of macros, `rustc` asks the linker for a shared library, `libNAME.so`. `linker/` makes a normal program with this name. It keeps the section `.rustc`, where `rustc` finds the names of the macros.
 2. `rustc/macro_program.rs` is in each of these programs. It has the function `main`, which waits for calls. The table of the macros has a different name in each crate, so the linker also gives it the name `macro_table`.
 3. At the first call of a macro, `rustc` starts the program with a socket as its file 0. The messages are explained at the start of `library/proc_macro/src/bridge/program.rs`, in the patch.
 4. The program ends when `rustc` ends, because the socket is closed.
@@ -176,10 +176,11 @@ If a macro panics, its program stops. Then `rustc` gives the normal error `proc 
 - The programs `threads`, `collections`, `boxed_functions`, `files` and `panic` of `tests/std/` give the same output with this `rustc` and with the official one.
 - After an error in a program, `rustc` writes the normal message, but it ends with the code 134 and not 1. It uses a panic to stop, and rust2 has no recovery after a panic.
 - The three kinds of procedural macros work. `tests/macros/` gives the same output with this `rustc` and with the official one.
-- `rustc` compiles its own source: 304 crates, then a new `rustc`. The new one gives the same `hello` as the first one, byte by byte, but it is 2 to 3 times slower.
+- `rustc` compiles its own source: 304 crates, then a new `rustc`. The new one compiles the 18 crates of the library again. The 36 files (`.rlib` and `.rmeta`) are the same as the ones of the first `rustc`, byte by byte. `hello` is also the same.
+- The new `rustc` is about 5 times slower than the first one: it needs 1 hour and 50 minutes for the library. `rustc/compile.sh` does not ask Cranelift to optimize.
 - The new `rustc` did not compile the 304 crates again yet. So it is not proved that it makes itself, byte by byte.
 - `asm!` with another instruction than these 9 stops with an error.
-- Nothing ran on real hardware, only in qemu.
+- Only tested in qemu, never on real hardware.
 
 ## How it is tested
 

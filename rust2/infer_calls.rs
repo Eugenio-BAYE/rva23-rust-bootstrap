@@ -202,7 +202,7 @@ impl Body {
     }
 
     // An argument whose parameter has the type type_id. hoped is this type, if the
-    // result is what we want
+    // result is the wanted one
     unsafe fn infer_argument(&mut self, value_tree: u32, type_id: u32, hoped: u32) {
         // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
         // fn f<W: Write>(to: &W, text: &W::Text)
@@ -238,7 +238,7 @@ impl Body {
     ) -> u32 {
         let types = resolve_variable(type_part(signature, SIGNATURE_PARAMETERS));
         let result = type_part(signature, SIGNATURE_RESULT);
-        // If the result is what we want, what are the arguments?
+        // If the result is the wanted one, what are the arguments?
         let mut hopes = types;
         let wants_known_type =
             wanted_type != 0 && type_(resolve_variable(wanted_type)).kind != TypeKind::Variable;

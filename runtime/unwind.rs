@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // Unwinding is to go back through the functions that are running, after a panic or for a
-// backtrace. Our programs stop at the first panic, and they have no tables for this.
+// backtrace. The programs of rust2 stop at the first panic, and they have no tables for this.
 //
 // The functions with a context are never called, because nothing makes a context. They are
 // here because Cranelift puts all the data of an object file together: a program that uses one

@@ -7,7 +7,7 @@
 // end. The number that std uses for a thread is the address of its Thread.
 //
 // Linux keeps this address in the register tp of each thread. It is 0 for the first one,
-// that Linux started without us.
+// that Linux started, not new_thread.
 //
 // A thread cannot free its own stack, because it uses it until its last instruction.
 // pthread_join does it, or the next pthread_create if nobody waits for the thread.

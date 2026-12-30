@@ -1,10 +1,10 @@
 # From 451 bytes to rust1
 
-This page follows one small program through each tool of the chain. The program counts to 42 and exits with the code 42. You can run every command of this page.
+This page follows one small program through each tool of the chain. The program counts to 42 and exits with the code 42. You can run every command on this page.
 
 ## Before you start
 
-You need `qemu-riscv64` (it runs RISC-V programs on another processor) and a shell. Start in the root of the repository and work in a copy:
+You need `qemu-riscv64` (it runs RISC-V programs on another processor) and a shell. Start at the root of the repository and work in a copy:
 
 ```
 mkdir -p /tmp/chain && cp seed seed.hex asm.hex riscv.txt elf.txt rust0.txt rust1.rs join.rs /tmp/chain && cd /tmp/chain
@@ -24,12 +24,12 @@ Three things are hidden in most RISC-V listings:
 
 ## Why there is no C
 
-Most chains that start from a small binary go to a C compiler first, then to GCC. This project goes directly to Rust. That was a choice of the author, not a technical need.
+Most chains that start from a small binary go to a C compiler first, then to GCC. This project goes directly to Rust. C would also work, but the goal is a chain with only Rust after the assembler.
 
 - `mrustc`, the usual way to build `rustc` without `rustc`, is a C++ program. It needs a C++ compiler, so it is not used here.
 - `rustc` uses LLVM, which is also C++. Here it uses Cranelift instead, which is written in Rust, and the linker of this repository, also in Rust. `rustc.md` explains this part.
 
-The result is one compiler in three sizes: `rust0`, `rust1` and `rust2`. Each one accepts just enough Rust to compile the next one.
+So there are three Rust compilers, from small to large: `rust0`, `rust1` and `rust2`. Each one accepts just enough Rust to compile the next one.
 
 ## Step 1: seed, bytes written by hand
 
@@ -45,7 +45,7 @@ If you do not trust the binary, you can make the 451 bytes with any other tool, 
 
 Linux needs an ELF file: a header, then a list of the parts to load. The format comes from the [ELF specification](https://gabi.xinuos.com/), and the RISC-V values come from the [RISC-V ELF document](https://github.com/riscv-non-isa/riscv-elf-psabi-doc). The smallest file has a header of 64 bytes and one entry of 56 bytes, so the code starts at byte 120, or `0x78`.
 
-These values are choices of the project:
+These values are specific to this chain:
 
 | Value | Where | Why |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ These values are choices of the project:
 | `07 00 00 00` | rights: read, write, execute | With one part for code and data, the header stays short. |
 | `01 00 00 00` | flags: the program has 2-byte instructions | RISC-V value for the extension C. |
 
-seed does not compute the size of the file, so you must count the bytes. Our program has 24 bytes of code, and 120 + 24 = 144 = `0x90`. This command takes the header of seed and changes its size in the file, `C3 01` (451), and its size in memory:
+seed does not compute the size of the file, so you must count the bytes. The program below has 24 bytes of code, and 120 + 24 = 144 = `0x90`. This command takes the header of seed and changes its size in the file, `C3 01` (451), and its size in memory:
 
 ```
 sed -n '/^7F 45/,/# alignment/p' seed.hex | sed 's/^C3 01/90 00/; s/^00 00 A0/90 00 00/' > header
@@ -89,7 +89,7 @@ The branch `E34EF5FE` is the hard one. Read it from the last byte to the first: 
 | 11 to 7 | `11101` | bits 4 to 1, then bit 11 of the distance |
 | 6 to 0 | `1100011` | a branch |
 
-The distance is -4, from the branch at `0x600084` to `0x600080`. The distance is cut in two so that the registers stay at the same place in every type of instruction. Its bits are out of order so that most of them, and the sign, are at the same place as in the other types. This is good for the processor and bad for a person: if you add one instruction in the loop, you must compute the four bytes again. The labels remove this work.
+The distance is -4, from the branch at `0x600084` to `0x600080`. The distance is cut in two so that the registers stay at the same place in every type of instruction. Its bits are out of order so that most of them, and the sign, are at the same place as in the other types. This helps the processor, but it is painful by hand: if you add one instruction in the loop, you must compute the four bytes again. Labels remove this work.
 
 ## Step 2: the labels of seed
 
@@ -122,10 +122,10 @@ END
 q ./asm count2 riscv.txt elf.txt count.txt && cmp count0 count2 && echo same
 ```
 
-asm is an assembler of 1,816 bytes. It reads all its inputs as one text, so no other tool is necessary to put them together.
+asm is an assembler of 1,816 bytes. It reads all its inputs as one text, so you do not need another tool to join them.
 
 - `riscv.txt` has the names and the bits of the registers and of the instructions. They are not in asm, so you can compare this table with the RISC-V manual line by line.
-- `elf.txt` is a header that works for all the next programs. It uses the labels `_start` and `end_of_file`, so nobody counts bytes any more.
+- `elf.txt` is a header that works for all the next programs. It uses the labels `_start` and `end_of_file`, so you do not have to count bytes any more.
 
 This is how the table describes `addi`:
 
@@ -192,9 +192,9 @@ sltu a0, a1, a0
 jal zero, 0001
 ```
 
-The frame is the memory on the stack for one call of a function, and `s0` contains its address. `addi sp, s0, -0x0018` removes the values of the last loop turn from the stack. Our `blt` became `sltu`, `c.bnez` and `jal`. rust0 writes the same two instructions for every number: here `li` is `lui` with 0, then `addiw`. The `c.bnez` jumps over a `jal` because `c.bnez` reaches only 256 bytes, and `jal` reaches 1 MiB. Its bytes are written directly, because asm has no name for "the instruction after the next one".
+The frame is the memory on the stack for one call of a function, and `s0` contains its address. `addi sp, s0, -0x0018` removes the values of the last loop turn from the stack. The `blt` became `sltu`, `c.bnez` and `jal`. rust0 writes the same two instructions for every number: here `li` is `lui` with 0, then `addiw`. The `c.bnez` jumps over a `jal` because `c.bnez` reaches only 256 bytes, and `jal` reaches 1 MiB. Its bytes are written directly, because asm has no name for "the instruction after the next one".
 
-rust0 accepts only what `rust1.rs` needs: functions, `if`, `while`, integers, pointers and `static`. Every `let` needs its type. It does not check the types. This is not a danger here, because the real `rustc` also accepts `rust1.rs`, and the tests check it.
+rust0 accepts only what `rust1.rs` needs: functions, `if`, `while`, integers, pointers and `static`. Every `let` needs its type. It does not check the types. This is fine here, because the real `rustc` also accepts `rust1.rs`, and the tests check it.
 
 ## Step 5: rust1, a compiler in Rust
 
@@ -218,7 +218,7 @@ rust1 writes an ELF file directly, so `asm` is not used after this step. From he
 
 rust0 puts all the variables at the start of the file, and the code in the next page. A page is 4,096 bytes of memory. qemu translates the code page by page, and it must translate a page again after each write in it. The first rust0 put the variables between the functions, in the same pages. `rust1_a` then needed 75 seconds for its work. Now it needs less than one second.
 
-rust1 reads only one file, and `rust2` has 44. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
+rust1 reads only one file, and `rust2` has 46. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
 
 ```
 timeout 60 qemu-riscv64 ./rust1_b join.rs join
@@ -228,7 +228,7 @@ rust1 adds what `rust2` needs: structs, enums, `match`, references, slices, and 
 
 ## Choices that changed on the way
 
-- The first version of the chain had five small tools before rust0: hex0, hex1, hex2, catm and M0. They were changed versions of tools of the project [stage0](https://github.com/oriansj/stage0), which gave the idea to start from hexadecimal text. seed and asm replace them. They were written from a description, without a look at these tools. There are fewer tools and formats to read, but seed is larger than hex0, which had 220 bytes.
+- The first version of the chain had five small tools before rust0: hex0, hex1, hex2, catm and M0. They were modified versions of tools from [stage0](https://github.com/oriansj/stage0), and the idea of starting from hexadecimal text comes from there too. seed and asm replace them. They are new programs, written from a description and not from the code of stage0. There are fewer tools and formats to read, but seed is larger than hex0, which had 220 bytes.
 - rust0 wrote hexadecimal text for M0. It now writes normal assembly. The rust1 that it makes did not change by one byte.
 - One reading of the source is not enough for a compiler. A call needs the result type of a function that can come later, so rust0 and rust1 read their source several times.
 - `rust1.rs` cannot have the usual style of Rust. `const` does not exist in rust0, so the constants of `rust1.rs` are `static mut`. This is why the file does not look like normal Rust.

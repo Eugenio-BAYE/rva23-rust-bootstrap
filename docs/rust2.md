@@ -1,10 +1,10 @@
 # From Rust to RISC-V in rust2
 
-rust2 is the last compiler that this project writes. The next one is the real `rustc`: see `rustc.md`. rust2 reads normal Rust, with generics, traits, macros and closures, and it writes a RISC-V program. This page follows one small program through its steps. The outputs are real, but some are cut.
+rust2 is the last compiler written for this project. After it comes the real `rustc`: see `rustc.md`. rust2 reads normal Rust, with generics, traits, macros and closures, and it writes a RISC-V program. This page follows one small program through its steps. The outputs are real, but some are cut.
 
 ## Build rust2
 
-First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in the root of the repository:
+First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, at the root of the repository:
 
 ```
 S=$PWD; cd /tmp/chain
@@ -57,7 +57,7 @@ END
 
 A trait is a list of functions that a type promises to have, and an `impl` gives these functions to one type. rust2 must find which `area` each call uses.
 
-A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. These sources come from the Rust project. The archive has only source files, no program:
+A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. These sources come from the Rust project. The archive contains only source files, no binaries:
 
 ```
 curl -O https://static.rust-lang.org/dist/rust-src-1.100.0.tar.xz
@@ -65,7 +65,7 @@ echo "107afa7819b500c573b21a160b08f1a20bc2dfd99550717e1ffbbdb09da7ec6e  rust-src
 tar xf rust-src-1.100.0.tar.xz
 ```
 
-The same sources are for all the machines. Some parts have a condition, such as `#[cfg(target_pointer_width = "64")]`: "only if an address has 64 bits". So rust2 needs the list of what is true for our machine:
+Every machine uses the same sources, but some parts have a condition, such as `#[cfg(target_pointer_width = "64")]`: "only if an address has 64 bits". So rust2 needs the list of what is true for the target machine:
 
 ```
 cat > options.txt << 'END'
@@ -158,10 +158,10 @@ option unix
 END
 ```
 
-This list is not our work: it is what `rustc` 1.100.0 writes with `rustc --target riscv64a23-unknown-linux-gnu --print cfg`. You do not need `rustc` to follow this page. `tests/run.sh` compares the list with `rustc`. Four options are missing here because we choose them:
+This list is the output of `rustc` 1.100.0 for `rustc --target riscv64a23-unknown-linux-gnu --print cfg`. You do not need `rustc` to follow this page. `tests/run.sh` compares the list with `rustc`. Four options are left out:
 
-- `debug_assertions`, `ub_checks` and `overflow_checks` add checks to the library, and the programs would be slower.
-- `target_thread_local` says that the compiler can give each thread its own copy of a `static`. rust2 cannot. Without this option, `std` uses functions of the C library for it. With it, all the threads would share the same copy, without an error message.
+- `debug_assertions`, `ub_checks` and `overflow_checks` add checks to the library and make the programs slower.
+- `target_thread_local` says that the compiler can give each thread its own copy of a `static`. rust2 cannot. Without this option, `std` uses functions of the C library for it. With it, all the threads share the same copy, and nothing warns you.
 
 A text file says where everything is:
 
@@ -304,7 +304,7 @@ And this is the `+` of `total`:
 
 The registers `s2` to `s11` are only for these values. `a0` to `a7` are for the work inside one intermediate instruction. No function saves the registers of the function that called it, so nothing stays in a register during a call.
 
-A better compiler also keeps variables in registers for a whole function. rust2 does not: it must choose which ones, and save them around the calls. With the present rule, one can check a block without the other ones.
+A better compiler also keeps variables in registers for a whole function. rust2 does not: it must choose which ones, and save them around the calls. With the simple rule, you can check one block without reading the others.
 
 `registers.rs` removes some of the reads from memory. It remembers which places of the frame are still in a register. The write to memory stays, so it is always correct to forget a register. rust2 forgets all of them after a call and at the target of a jump, and it forgets the places after a write with any other pointer than `sp`.
 
@@ -319,7 +319,7 @@ riscv64-linux-gnu-objdump -D -b binary -m riscv:rv64 --adjust-vma=0x1010000000 a
 
 Some lines are `.insn`: this `objdump` command does not know the vector instructions. rust2 uses them to copy and compare memory. They are in RVA23. This small program contains them but does not run them. Larger programs do, so the commands always use `-cpu rva23s64`.
 
-`elf.rs` writes the file. The program starts at `0x1000000000` and its code at `0x1010000000`. These addresses are a choice of the project. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
+`elf.rs` writes the file. The program starts at `0x1000000000` and its code at `0x1010000000`. Other addresses are possible, with one condition. rust2 computes the constants of the program at their final addresses, in its own memory, so these addresses must be free in rust2 itself.
 
 ## A program with `std`
 
@@ -404,7 +404,7 @@ It writes `Circle`. rust2 starts `shapes` itself, so Linux must know how to run 
 
 Each token that rust2 sends has a number. A macro that gives a token back also gives this number, so rust2 still knows where the token was in the source, and which variable it means.
 
-Three things are not like in `rustc`:
+Three things differ from `rustc`:
 
 - `to_string()` writes `a :: b` where `rustc` writes `a::b`, if the text comes directly from the source.
 - `Span::join` always gives `None`.
@@ -415,7 +415,7 @@ Three things are not like in `rustc`:
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
 - It does not support `asm!`, `async`, and the recovery after a panic.
 - It does not check that a program asks for the unstable parts of the language that it uses. For example, `[first, ..]` is accepted for a `Vec` without `#![feature(deref_patterns)]`.
-- It does not make fast code.
+- It does not make code as fast as `rustc` does. It only has the simple optimizations of step 6.
 - With `type X = impl Trait`, the function that gives the real type must use the same names for its type parameters as `X`.
 - With `impl X<{ length }>`, rust2 only computes simple lengths, such as `2 + 2` or `size_of::<u32>()`. For another one, it stops with an error.
 - If a `match` has an arm that can never be used, and the arm takes a part of an array, the items of the array can be dropped in another order than with `rustc`. `rustc` gives a warning for such an arm.

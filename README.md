@@ -1,10 +1,14 @@
-# rva23-bootstrap
+# rva23-rust-bootstrap
 
-This repository builds a Rust compiler for RISC-V Linux (RVA23) from a program of 451 bytes. A person can read each step, and no step uses C. With this chain, one can build the real `rustc` 1.100.0 from source, with Cranelift in place of LLVM. This `rustc` compiles the standard library and programs that use it. It also compiles its own source: the result is a second `rustc`, which works. The next goal is that the second one makes the same file again.
+This repository builds a Rust compiler for RISC-V Linux (RVA23), starting from a program of 451 bytes. Every step has readable source code, and no step uses C.
+
+This is a proof of concept: it works in qemu, and nobody tested it on real hardware yet.
+
+At the end of the chain, you get the real `rustc` 1.100.0, built from source with Cranelift instead of LLVM. It compiles the standard library and programs that use it. It also compiles its own source. The second `rustc` that comes out builds the same standard library as the first one, byte by byte. The next goal is that the second `rustc` compiles `rustc` again and gives exactly the same file.
 
 ## The chain
 
-Each tool is made by the tools above it.
+Each tool is built with the tools above it.
 
 | Tool | Source | What it does |
 | --- | --- | --- |
@@ -13,16 +17,16 @@ Each tool is made by the tools above it.
 | rust0 | `rust0.txt` | Compiles a very small part of Rust. |
 | rust1 | `rust1.rs` | Compiles a larger part of Rust, without generics or traits. |
 | rust2 | `rust2/` | Compiles Rust with generics, traits, macros and closures, and the real sources of `core`, `alloc` and `std`. See Limits. |
-| rustc | its real sources, and `rustc/` | The normal Rust compiler, with Cranelift, our linker and our C library in Rust. |
+| rustc | its real sources, and `rustc/` | The normal Rust compiler, with Cranelift, and with the linker and the C library of this repository, both in Rust. |
 
-The binary files are only there to start the chain and to compare. The tests build each one again from its source.
+The repository also contains the binaries of `seed`, `asm` and `rust0`. Only `seed` is needed to start. The other two are there to compare, and the tests rebuild all three from source.
 
 ## Documentation
 
-- `docs/chain.md` follows a small program from seed to `rust1`, with commands that you can run.
-- `docs/rust2.md` follows another one through the steps of `rust2`.
-- `docs/rustc.md` builds `rustc` with `rust2`, then the standard library and a program with this `rustc`.
-- `docs/verify.md` explains the tests, what they prove, and what they do not prove.
+- [`docs/chain.md`](docs/chain.md) follows a small program from `seed` to `rust1`, with commands that you can run.
+- [`docs/rust2.md`](docs/rust2.md) follows another one through the steps of `rust2`.
+- [`docs/rustc.md`](docs/rustc.md) builds `rustc` with `rust2`, then the standard library and a program with this `rustc`.
+- [`docs/verify.md`](docs/verify.md) explains the tests, what they prove, and what they do not prove.
 
 ## How to read it
 
@@ -31,16 +35,16 @@ Start with `seed.hex`. Each line has the bytes and the instruction that they mak
 The files of `rust2/` follow the path of a program:
 
 1. Text to tree: `lexer`, `parser`, `items`, `values`, `tree`.
-2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `definitions`, `resolve`.
+2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `outside`, `definitions`, `resolve`.
 3. Types: `types`, `traits`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`, `layout`.
 4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
-5. RISC-V program: `inline`, `shorten`, `machine`, `riscv`, `elf`.
+5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine`, `registers`, `riscv`, `elf`.
 
-`runtime/` is our C library in Rust, for the programs that use `std`.
+`runtime/` is a C library written in Rust, for the programs that use `std`.
 
-`rustc/` has what is necessary for the real `rustc`: its `main`, a small assembler, the lists of its crates, and the scripts that build it.
+`rustc/` has what the real `rustc` needs: its `main`, a small assembler, the lists of its crates, and the scripts that build it.
 
-`linker/` puts object files together in one program. `rust2` does not need it, because it writes programs directly. It is for `rustc`, which writes one object file for each part of a crate. Its first file explains the steps.
+`linker/` joins object files into one program. `rust2` writes programs directly and does not need it, but `rustc` writes one object file for each part of a crate. `linker/main.rs` explains the steps.
 
 `memory`, `names`, `keywords`, `literal`, `crates`, `wide` and `float` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
@@ -53,7 +57,7 @@ The files of `rust2/` follow the path of a program:
 - The first word of a function says which step it belongs to. For an `if`, `read_if_value` reads the source and makes the tree, `resolve_tree` finds what the names in it mean, `infer_if_value` finds its type, and `write_if` writes its instructions.
 - A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `type_part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
 
-These words are frequent in the source:
+You will see these words often in the source:
 
 | Word | Meaning |
 | --- | --- |
@@ -69,22 +73,24 @@ These words are frequent in the source:
 
 ## How to test it
 
-You need `qemu-riscv64`, and `rustc` with its sources (`rust-src`). The tests use `rustc` only to compare results. It is not a part of the chain.
+You need `qemu-riscv64`, and `rustc` with its sources (`rust-src`). The tests use `rustc` only to compare results. It is not part of the chain.
 
 ```
 tests/run.sh 40
 ```
 
-This command builds the chain from seed. Then it compares `rust1` with `rustc` on small programs and 40 random ones, and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 other random ones. The programs of `tests/std` do this with `std`, on several threads. At the end, `rust2` builds itself two times, and the two files must be the same.
+This command builds the chain from `seed`. Then it compares `rust1` with `rustc` on small programs and 40 random ones, and `rust2` with `rustc` on the sources of `core` and `alloc`, on test programs, and on 40 other random ones. The programs of `tests/std` do this with `std`, on several threads. At the end, `rust2` builds itself two times, and the two files must be the same.
 
 ## Limits
 
-- Nothing ran on real hardware, only in qemu.
+- Only tested in qemu, never on real hardware.
 - `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests and `rustc` need. If one is missing, the program stops and writes its name.
 - `rust2` does not support `asm!`, `async`, or unwinding: a panic ends the program.
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
-- The programs that `rust2` makes are slow, because it does not optimize them.
+- The programs that `rust2` makes are slower than the ones of `rustc`. It only does a few simple optimizations, and most variables stay in memory.
 
 ## Origin
 
-The idea to start from hexadecimal text comes from the project [stage0](https://github.com/oriansj/stage0). `docs/chain.md` explains what changed.
+The idea of starting from hexadecimal text comes from [stage0](https://github.com/oriansj/stage0). The first version of this chain used modified stage0 tools. `docs/chain.md` explains what replaced them.
+
+> 451 bytes of seed, like the book about burning books. No book burned here, but I cooked my computer for several hours to test the whole chain.

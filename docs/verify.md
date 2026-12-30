@@ -1,10 +1,10 @@
 # How to check the chain
 
-This page says how to run the tests, what each one proves, and what stays unknown.
+This page explains how to run the tests, what each one proves, and what it does not prove.
 
 ## Run everything
 
-You need Linux with `bash`, `python3`, `qemu-riscv64`, and `rustc` with its sources. The tests were done with qemu 10.2.1 and rustc 1.100.0. With `rustup`:
+You need Linux with `bash`, `python3`, `qemu-riscv64`, and `rustc` with its sources. The tests pass with qemu 10.2.1 and rustc 1.100.0. With `rustup`:
 
 ```
 rustup component add rust-src
@@ -13,7 +13,7 @@ tests/run.sh 40
 
 The test needs about four minutes with 9 cores. It also needs about 12 GB of memory, because many programs run at the same time. The last line must be `ALL OK`. The number is the count of random programs. A second number chooses other programs: `tests/run.sh 40 5000` starts at the program 5000. The same number always gives the same program.
 
-`rustc` is not a part of the chain. It is only there to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
+`rustc` is not part of the chain. The tests only use it to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
 
 ## What you must trust
 
@@ -21,8 +21,8 @@ The test needs about four minutes with 9 cores. It also needs about 12 GB of mem
 | --- | --- |
 | `seed`, 451 bytes | It starts the chain. Each byte is explained in `seed.hex`. |
 | qemu and Linux | They run everything. A wrong qemu could hide or create an error. |
-| the source files | A person must read them. This is the purpose of the project. |
-| `core` and `alloc` | They are the files of the Rust project, without a change. |
+| the source files | Nothing checks them for you, so you must read them. The project tries to make this possible. |
+| `core` and `alloc` | They are the original files of the Rust project. |
 
 The other binary files in the repository are only there to compare. `tests/run.sh` builds each one from its source and writes `WRONG` if one byte is different.
 
@@ -36,11 +36,11 @@ In the tests, one step uses a tool of your computer to save time: a rust1 made b
 | seed and asm | `tests/first_tools.sh`: all the instructions, with the limits of their numbers, and 346 errors | The same bytes as the assemblers of LLVM and GNU | seed with a distance above 256 KiB |
 | rust1 compiles itself to the same file | rust1 made by `rustc` and rust1 made by rust1 give the same bytes | `rustc` and rust1 agree on the code of rust1 that runs when it compiles itself | The parts of the language that rust1 does not use itself |
 | Wrong programs | 103 programs that rust1 must refuse | These errors are found | Other errors: the start of `rust1.rs` lists some |
-| Programs with a known result | 120 small programs | One result for each part of the language | Mixes of these parts |
-| Random programs | The same program with rust1 and `rustc`, then other programs with rust2 and `rustc` | Mixes that nobody thought about | Shapes that the generators do not write |
+| Programs with a known result | 120 small programs | One result for each part of the language | Combinations of these parts |
+| Random programs | The same program with rust1 and `rustc`, then other programs with rust2 and `rustc` | Combinations that the written tests do not have | Shapes that the generators do not write |
 | Same tokens, trees, macros, names, types | rust2 against `rustc` on the source of `core` and `alloc` | No step gives another answer than `rustc` on about 245,000 lines of real code, with their comments | Code in another style |
 | Same results for the programs | `tests/programs/`, as RISC-V and in the interpreter | The result, and also the order of the drops | Speed, and memory use |
-| Programs with `std` | `tests/std/`: files, directories, processes, threads, a panic, collections | The same output and exit code as `rustc`, with our C library in Rust | The functions of `std` that these programs do not use |
+| Programs with `std` | `tests/std/`: files, directories, processes, threads, a panic, collections | The same output and exit code as `rustc`, with the C library of `runtime/` | The functions of `std` that these programs do not use |
 | Small assembler | `tests/assembler.sh`: the instructions of `rustc/instructions.rs` | The same bytes as LLVM for 159 instructions, and 6 wrong lines are refused | The object file that `rustc/assembler.rs` makes: see `rustc.md` |
 | Linker | `tests/linker/program.rs`, compiled by `rustc`, with the `core` of `rustc` | `rust2` builds `linker/`. The program that it makes gives the same output as the one of `rust-lld` | Shared libraries, thread-local data, and other kinds of relocations |
 | Same options | The list of `rust2.md` and the one of `rustc` | The list is complete | |
@@ -55,6 +55,16 @@ In the tests, one step uses a tool of your computer to save time: a rust1 made b
 
 rust2 made by rust1 and rust2 made by rust2 have different instructions, but they must do the same work. If they write the same file, then the code that rust2 made gave the right result in this one large run. The parts of rust2 that this run does not use are not tested by it. An error that both have in the same way stays invisible: this is why the comparison with `rustc` is also necessary.
 
+### The test where rustc builds the library twice
+
+`tests/run.sh` does not do this test, because it needs more than 4 hours. The commands are in `rustc.md`.
+
+1. The first `rustc`, made by rust2, compiles the library and `hello`. Then it compiles its own source. The result is a second `rustc`.
+2. Move the directory `build` to another place, and use `build/rustc_again` from it as the new `rustc`.
+3. The second `rustc` compiles the library and `hello` again, with the same paths. All the files must be the same.
+
+The two `rustc` have different instructions, because rust2 made one and Cranelift made the other. They gave the same 36 files for the library, and the same `hello`. An error of rust2 or Cranelift that changes these files in only one of the two is therefore visible. The parts of `rustc` that this work does not use are not tested. The second `rustc` did not compile `rustc` again, so this does not prove that it makes itself.
+
 ### How to read the counts
 
 The comparison with `rustc` writes lines such as this one:
@@ -66,7 +76,7 @@ core: 170686 the same, 0 wrong, 483 not computed, 15001 at another place
 - `the same`: the same type for the same place in the source.
 - `wrong`: another type. It must be 0.
 - `not computed`: a part of the type is written `?`, by rust2 or by `rustc`. Most often it is a constant, such as the length of an array, that is not computed yet at this step.
-- `at another place`: rust2 has a type for a place where `rustc` writes nothing. For code from a macro, `rustc` gives the place of the macro. Nobody checked these lines one by one.
+- `at another place`: rust2 has a type for a place where `rustc` writes nothing. For code from a macro, `rustc` gives the place of the macro. These lines are not checked one by one.
 
 ## Test one thing
 
@@ -82,7 +92,7 @@ tests/library.sh values /tmp/chain/rust2 alloc
 
 ## Known limits
 
-- Nothing ran on a real RISC-V processor, only in qemu.
+- Only tested in qemu, never on a real RISC-V processor.
 - The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
 - The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
 - rust0 knows a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of `rust1.rs`, and no two are equal. seed only knows the last 8 characters of a label.
