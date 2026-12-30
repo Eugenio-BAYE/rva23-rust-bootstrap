@@ -19,6 +19,10 @@
 // rustc asks for the shared library of a crate of macros, the result is a program too: see
 // rustc/macro_program.rs.
 // The program has no symbols, no debug information and no tables for unwinding
+//
+// Some crates ask to call a function before main, with an address in the section .init_array.
+// Nothing here calls it, and there is no error. std has one, but it does not need it: lang_start
+// does the same work
 
 mod archive;
 mod layout;
