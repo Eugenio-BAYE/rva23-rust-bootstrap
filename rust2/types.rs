@@ -130,6 +130,7 @@ unsafe fn init_types() {
     KNOWN_TYPES = reserve_large() as *mut Type;
     TYPE_FIRST = reserve() as *mut u32;
     PARTS = reserve() as *mut u32;
+    IMPL_TYPES = reserve() as *mut u32;
     STACK = reserve() as *mut u32;
     DRAFTS = reserve() as *mut u32;
     IMPL_TREES = reserve() as *mut u32;
@@ -1014,10 +1015,22 @@ unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
     return named_types(base, after, item);
 }
 
+// By tree of an impl: its type, 0 if it is not known now
+static mut IMPL_TYPES: *mut u32 = 0 as *mut u32;
+
+unsafe fn impl_type(t: u32) -> u32 {
+    let known_type = &mut *IMPL_TYPES.add(t as usize);
+    if *known_type == 0 {
+        *known_type = type_from(child(t, IMPL_TYPE), t);
+    }
+    return *known_type;
+}
+
+// The type Self inside an item
 unsafe fn self_type(t: u32) -> u32 {
     let kind = tree(t).kind;
     if kind == Node::Impl {
-        return type_from(child(t, IMPL_TYPE), t);
+        return impl_type(t);
     }
     let is_in_trait = kind == Node::Trait || kind == Node::TraitAlias;
     if is_in_trait {
@@ -1032,8 +1045,7 @@ unsafe fn impl_trait(t: u32) -> u32 {
     if tree(name).kind == Node::Nothing {
         return 0;
     }
-    let own_type = type_from(child(t, IMPL_TYPE), t);
-    return trait_use(tree(name).first, own_type, t);
+    return trait_use(tree(name).first, impl_type(t), t);
 }
 
 unsafe fn definition_type(meaning: u32, segment: u32, item: u32) -> u32 {

@@ -762,8 +762,7 @@ unsafe fn collect_impls() {
         IMPL_TREES_DONE += 1;
         let of = impl_trait(t);
         if of == 0 {
-            let own_type = type_from(child(t, IMPL_TYPE), t);
-            check_lengths(own_type);
+            check_lengths(impl_type(t));
             add_members(t, t);
         }
         // impl !Trait for T

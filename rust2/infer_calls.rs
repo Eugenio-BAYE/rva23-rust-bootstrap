@@ -656,19 +656,22 @@ impl Body {
     }
 
     unsafe fn unify_member(&self, owner: u32, member: u32, t: u32, is_method: bool) -> bool {
+        let own = self_type(owner);
+        let written = if is_method {
+            self_parameter_type(first_parameter(member), member)
+        } else {
+            own
+        };
+        // Most members with this name are for other types. This says it without new variables
+        if !may_match(written, t) {
+            return false;
+        }
         let arguments = new_arguments(parameters_count(owner));
         MEMBER_ARGUMENTS = arguments;
-        let is_trait = tree(owner).kind == Node::Trait;
-        let own = if is_trait {
-            simple_type(Is::Parameter, 0, K_SELF_TYPE)
-        } else {
-            type_from(child(owner, IMPL_TYPE), owner)
-        };
         MEMBER_SELF = settle(replace(own, arguments));
         if !is_method {
             return unify(MEMBER_SELF, t);
         }
-        let parameter = first_parameter(member);
         // The type of self can have parameters of the function
         let all = parameters_count(member);
         let start = STACK_COUNT;
@@ -678,7 +681,6 @@ impl Body {
         }
         let with_own = new_type(Is::Tuple, 0, 0, start);
         METHOD_ARGUMENTS = with_own;
-        let written = self_parameter_type(parameter, member);
         return unify(settle(replace(written, with_own)), t);
     }
 
