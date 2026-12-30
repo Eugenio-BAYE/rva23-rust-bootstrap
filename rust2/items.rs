@@ -122,7 +122,7 @@ impl Parser {
     }
 
     unsafe fn visibility(&mut self) -> u32 {
-        let v = self.open(Node::Visibility);
+        let visibility_tree = self.open(Node::Visibility);
         if !self.accept_word(K_PUB) {
             return self.nothing();
         }
@@ -131,11 +131,11 @@ impl Parser {
             if self.is_place_word_at(1) {
                 self.next();
                 self.accept_word(K_IN);
-                add_child(v, self.path(Style::Plain));
+                add_child(visibility_tree, self.path(Style::Plain));
                 self.expect(b')');
             }
         }
-        return self.close(v);
+        return self.close(visibility_tree);
     }
 
     // in_trait is only for the edition 2015: fn f(u8); is possible in a trait
@@ -545,18 +545,18 @@ impl Parser {
 
     unsafe fn variant(&mut self) -> u32 {
         let attributes = self.attributes(false);
-        let v = self.open(Node::Variant);
-        set_attributes(v, attributes);
-        add_child(v, self.visibility());
-        tree(v).value = self.name();
-        add_child(v, self.fields());
+        let variant_tree = self.open(Node::Variant);
+        set_attributes(variant_tree, attributes);
+        add_child(variant_tree, self.visibility());
+        tree(variant_tree).value = self.name();
+        add_child(variant_tree, self.fields());
         let number = if self.accept(b'=') {
             self.value()
         } else {
             self.nothing()
         };
-        add_child(v, number);
-        return self.close(v);
+        add_child(variant_tree, number);
+        return self.close(variant_tree);
     }
 
     unsafe fn trait_(&mut self, i: u32) {

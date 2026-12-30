@@ -169,8 +169,8 @@ impl Builder {
         return new_end;
     }
 
-    unsafe fn match_code(&mut self, v: u32, to: u32) {
-        let first = tree(v).first;
+    unsafe fn match_code(&mut self, value_tree: u32, to: u32) {
+        let first = tree(value_tree).first;
         let mut arm = tree(first).next;
         let mut is_mut = false;
         while arm != 0 {

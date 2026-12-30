@@ -24,10 +24,10 @@ const FIRST_HIDDEN_NAME: u32 = 0x80000000;
 // Added to the number of the import of the prelude, until it is found
 const PRELUDE_IMPORT: u32 = 0x80000000;
 
-unsafe fn new_macro(t: u32, builtin: u32, module: u32) -> u32 {
+unsafe fn new_macro(macro_tree: u32, builtin: u32, module: u32) -> u32 {
     MACROS_COUNT += 1;
     *MACROS_.add(MACROS_COUNT as usize) = Macro {
-        tree: t,
+        tree: macro_tree,
         builtin,
         owner: definition(module).owner,
         module,
@@ -49,8 +49,8 @@ unsafe fn add_scope(name: u32, meaning: u32) {
 
 // The crate where a macro with #[macro_export(local_inner_macros)] finds the macros that it
 // calls. 0 if the token is not from such a macro
-unsafe fn inner_macros_crate(t: u32) -> u32 {
-    let context = token(t as usize).context;
+unsafe fn inner_macros_crate(token_id: u32) -> u32 {
+    let context = token(token_id as usize).context;
     if context == 0 {
         return 0;
     }
@@ -124,14 +124,14 @@ unsafe fn note_call(start: usize, call: u32) {
         parent: 0,
         call,
     };
-    let mut t = start;
-    while t < TOKENS_COUNT {
-        let token_info = token(t);
+    let mut token_id = start;
+    while token_id < TOKENS_COUNT {
+        let token_info = token(token_id);
         let is_made_by_macro = token_info.file == 0 && token_info.context == 0;
         if is_made_by_macro {
             token_info.context = CONTEXTS_COUNT;
         }
-        t += 1;
+        token_id += 1;
     }
 }
 
@@ -157,14 +157,14 @@ unsafe fn check_end(parser: &Parser) {
 // Items
 
 unsafe fn visibility_module(item: u32, module: u32) -> u32 {
-    let v = tree(item).first;
-    if tree(v).kind == Node::Nothing {
+    let visibility_tree = tree(item).first;
+    if tree(visibility_tree).kind == Node::Nothing {
         return real_module(module);
     }
-    if tree(v).first == 0 {
+    if tree(visibility_tree).first == 0 {
         return 0;
     }
-    let first = path_steps(tree(v).first);
+    let first = path_steps(tree(visibility_tree).first);
     let meaning = find_path(first, STEPS_COUNT, module, TYPES, 0, true);
     STEPS_COUNT = first;
     if meaning == 0 {
@@ -289,11 +289,11 @@ unsafe fn file_exists(path: *mut u8) -> bool {
 
 // The text of #[path = "text"], empty if there is none
 unsafe fn path_attribute<'a>(item: u32) -> &'a [u8] {
-    let t = find_attribute(item, K_PATH);
-    if t == 0 {
+    let attribute_token = find_attribute(item, K_PATH);
+    if attribute_token == 0 {
         return b"";
     }
-    return text_in_token(t + 1);
+    return text_in_token(attribute_token + 1);
 }
 
 // mod a; reads a.rs, or a/mod.rs if there is no a.rs
@@ -339,12 +339,12 @@ unsafe fn read_module(item: u32, meaning: u32, module: u32) {
     add_attributes(item, attributes_of(file_number));
 }
 
-unsafe fn add_attributes(t: u32, more: u32) {
-    if attributes_of(t) == 0 {
-        set_attributes(t, more);
+unsafe fn add_attributes(tree_id: u32, more: u32) {
+    if attributes_of(tree_id) == 0 {
+        set_attributes(tree_id, more);
         return;
     }
-    let mut last = attributes_of(t);
+    let mut last = attributes_of(tree_id);
     while tree(last).next != 0 {
         last = tree(last).next;
     }
@@ -625,8 +625,8 @@ unsafe fn collect_foreign_items(block: u32, module: u32) {
     }
 }
 
-unsafe fn child(t: u32, number: u32) -> u32 {
-    let mut current = tree(t).first;
+unsafe fn child(tree_id: u32, number: u32) -> u32 {
+    let mut current = tree(tree_id).first;
     let mut i = number;
     while i > 0 {
         current = tree(current).next;
@@ -649,26 +649,39 @@ unsafe fn collect_type(item: u32, module: u32, visibility: u32) {
         }
     } else {
         let meaning = define_type(Def::Enum, item, module, visibility);
-        let mut v = child(item, FIRST_VARIANT);
-        while v != 0 {
-            let variant = define(Def::Variant, tree(v).value, meaning, v);
-            bind(meaning, TYPES, tree(v).value, variant, 0, 0, false);
-            define_constructor(variant, meaning, child(v, VARIANT_FIELDS), 0);
-            v = tree(v).next;
+        let mut variant_tree = child(item, FIRST_VARIANT);
+        while variant_tree != 0 {
+            let variant = define(
+                Def::Variant,
+                tree(variant_tree).value,
+                meaning,
+                variant_tree,
+            );
+            bind(
+                meaning,
+                TYPES,
+                tree(variant_tree).value,
+                variant,
+                0,
+                0,
+                false,
+            );
+            define_constructor(variant, meaning, child(variant_tree, VARIANT_FIELDS), 0);
+            variant_tree = tree(variant_tree).next;
         }
     }
 }
 
 // Remove the fields, variants... with a cfg that is false
-unsafe fn remove_disabled(t: u32, owner: u32) {
-    let mut current = tree(t).first;
+unsafe fn remove_disabled(tree_id: u32, owner: u32) {
+    let mut current = tree(tree_id).first;
     let mut last: u32 = 0;
     while current != 0 {
         let next = tree(current).next;
         let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
             if last == 0 {
-                tree(t).first = next;
+                tree(tree_id).first = next;
             } else {
                 tree(last).next = next;
             }
@@ -678,12 +691,12 @@ unsafe fn remove_disabled(t: u32, owner: u32) {
         }
         current = next;
     }
-    tree(t).last = last;
+    tree(tree_id).last = last;
 }
 
 // The names in a trait, for paths like Trait::name
-unsafe fn define_members(t: u32, meaning: u32) {
-    let mut item = tree(t).first;
+unsafe fn define_members(tree_id: u32, meaning: u32) {
+    let mut item = tree(tree_id).first;
     while item != 0 {
         let name = tree(item).value;
         match tree(item).kind {
@@ -728,28 +741,28 @@ unsafe fn define_members(t: u32, meaning: u32) {
 }
 
 // The inside of a trait, of an impl or of an extern block
-unsafe fn collect_members(t: u32, module: u32) {
-    if !finish_members(t, module) {
-        add_later(t, module);
+unsafe fn collect_members(tree_id: u32, module: u32) {
+    if !finish_members(tree_id, module) {
+        add_later(tree_id, module);
     }
 }
 
 // False if the name of a macro inside has no meaning yet
-unsafe fn finish_members(t: u32, module: u32) -> bool {
-    if !expand_members(t, module) {
+unsafe fn finish_members(tree_id: u32, module: u32) -> bool {
+    if !expand_members(tree_id, module) {
         return false;
     }
-    match tree(t).kind {
-        Node::Trait => define_members(t, tree(t).other),
-        Node::ExternBlock => collect_foreign_items(t, module),
+    match tree(tree_id).kind {
+        Node::Trait => define_members(tree_id, tree(tree_id).other),
+        Node::ExternBlock => collect_foreign_items(tree_id, module),
         _ => {}
     }
     return true;
 }
 
 // Macros between the members. False if one is not found
-unsafe fn expand_members(t: u32, module: u32) -> bool {
-    let mut item = tree(t).first;
+unsafe fn expand_members(tree_id: u32, module: u32) -> bool {
+    let mut item = tree(tree_id).first;
     let mut last: u32 = 0;
     let mut is_finished = true;
     while item != 0 {
@@ -757,7 +770,7 @@ unsafe fn expand_members(t: u32, module: u32) -> bool {
         let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
         if is_disabled {
             if last == 0 {
-                tree(t).first = next;
+                tree(tree_id).first = next;
             } else {
                 tree(last).next = next;
             }
@@ -770,7 +783,7 @@ unsafe fn expand_members(t: u32, module: u32) -> bool {
         last = item;
         item = next;
     }
-    tree(t).last = last;
+    tree(tree_id).last = last;
     return is_finished;
 }
 
@@ -837,15 +850,15 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
 
 // The inside of functions, types...
 
-unsafe fn replace_tree(t: u32, other: u32) {
-    let next = tree(t).next;
-    *TREES.add(t as usize) = copy_tree(other);
-    set_attributes(t, attributes_of(other));
-    tree(t).next = next;
+unsafe fn replace_tree(tree_id: u32, other: u32) {
+    let next = tree(tree_id).next;
+    *TREES.add(tree_id as usize) = copy_tree(other);
+    set_attributes(tree_id, attributes_of(other));
+    tree(tree_id).next = next;
 }
 
-unsafe fn copy_tree(t: u32) -> Tree {
-    let node = tree(t);
+unsafe fn copy_tree(tree_id: u32) -> Tree {
+    let node = tree(tree_id);
     return Tree {
         kind: node.kind,
         token: node.token,
@@ -864,7 +877,7 @@ unsafe fn copy_tree(t: u32) -> Tree {
 unsafe fn macro_or_fail(path: u32, module: u32) -> u32 {
     let meaning = find_macro(path, module);
     if meaning == 0 {
-        let t = token(tree(path).token as usize);
+        let token_info = token(tree(path).token as usize);
         let last_segment = tree(path).last;
         write(2, tree_name(last_segment));
         write(2, b"! ");
@@ -874,17 +887,17 @@ unsafe fn macro_or_fail(path: u32, module: u32) -> u32 {
 }
 
 // The values of format_args!("text {}", a, b = c)
-unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
-    let path = tree(t).first;
-    tree(t).kind = Node::FormatArguments;
+unsafe fn read_format(tree_id: u32, open: usize, module: u32, call: u32) {
+    let path = tree(tree_id).first;
+    tree(tree_id).kind = Node::FormatArguments;
     // With a new line at the end
     let macro_number = definition(find_macro(path, module)).code;
     let has_new_line = (*MACROS_.add(macro_number as usize)).builtin == K_FORMAT_ARGS_NL;
     if has_new_line {
-        tree(t).flags = FLAG_STAR;
+        tree(tree_id).flags = FLAG_STAR;
     }
-    tree(t).first = 0;
-    tree(t).last = 0;
+    tree(tree_id).first = 0;
+    tree(tree_id).last = 0;
     let edition = file_edition(token(open).file);
     let mut parser = new_parser(open + 1, edition);
     while parser.token(0).kind != Kind::Close {
@@ -896,22 +909,22 @@ unsafe fn read_format(t: u32, open: usize, module: u32, call: u32) {
             parser.next();
             parser.next();
             add_child(field, parser.value());
-            add_child(t, parser.close(field));
+            add_child(tree_id, parser.close(field));
         } else {
-            add_child(t, parser.value());
+            add_child(tree_id, parser.value());
         }
         if !parser.accept(b',') {
             break;
         }
     }
-    expand_children(t, module);
+    expand_children(tree_id, module);
 }
 
 // asm!("text {}", in(reg) a, x = out("t0") b, inout(reg) c => d, options(nostack))
-unsafe fn read_assembly(t: u32, open: usize, module: u32) {
-    tree(t).kind = Node::Assembly;
-    tree(t).first = 0;
-    tree(t).last = 0;
+unsafe fn read_assembly(tree_id: u32, open: usize, module: u32) {
+    tree(tree_id).kind = Node::Assembly;
+    tree(tree_id).first = 0;
+    tree(tree_id).last = 0;
     let edition = file_edition(token(open).file);
     let mut parser = new_parser(open + 1, edition);
     while parser.token(0).kind != Kind::Close {
@@ -919,7 +932,7 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
         let attributes = parser.attributes(false);
         let operand = parser.assembly_operand();
         set_attributes(operand, attributes);
-        add_child(t, operand);
+        add_child(tree_id, operand);
         if !parser.accept(b',') {
             break;
         }
@@ -927,7 +940,7 @@ unsafe fn read_assembly(t: u32, open: usize, module: u32) {
     if parser.token(0).kind != Kind::Close {
         parser.fail(b", expected");
     }
-    expand_children(t, module);
+    expand_children(tree_id, module);
 }
 
 impl Parser {
@@ -974,11 +987,11 @@ impl Parser {
 
 // Replace a macro in a value, a type or a pattern by what it gives. The tree keeps its
 // number, so the trees around do not change
-unsafe fn expand_value(t: u32, module: u32) {
-    let path = tree(t).first;
+unsafe fn expand_value(tree_id: u32, module: u32) {
+    let path = tree(tree_id).first;
     let call = tree(path).token;
     let meaning = macro_or_fail(path, module);
-    let open = tree(t).other as usize;
+    let open = tree(tree_id).other as usize;
     let first = expand_call(meaning, open, call, module);
     if first == 0 {
         let builtin = (*MACROS_.add(definition(meaning).code as usize)).builtin;
@@ -986,14 +999,14 @@ unsafe fn expand_value(t: u32, module: u32) {
             || builtin == K_FORMAT_ARGS_NL
             || builtin == K_CONST_FORMAT_ARGS;
         if is_format {
-            read_format(t, open, module, call);
+            read_format(tree_id, open, module, call);
         } else {
-            read_assembly(t, open, module);
+            read_assembly(tree_id, open, module);
         }
         return;
     }
     let mut parser = macro_parser(meaning, first, call);
-    let kind = tree(t).kind;
+    let kind = tree(tree_id).kind;
     let mut other: u32 = 0;
     if kind == Node::TypeMacro {
         other = parser.type_();
@@ -1006,40 +1019,40 @@ unsafe fn expand_value(t: u32, module: u32) {
     check_end(&parser);
     // In a value, what a macro gives is like between ( )
     if kind == Node::MacroValue {
-        let next = tree(t).next;
-        *TREES.add(t as usize) = empty_tree(Node::Paren, tree(other).start);
-        set_attributes(t, 0);
-        tree(t).token = tree(other).token;
-        tree(t).next = next;
-        add_child(t, other);
+        let next = tree(tree_id).next;
+        *TREES.add(tree_id as usize) = empty_tree(Node::Paren, tree(other).start);
+        set_attributes(tree_id, 0);
+        tree(tree_id).token = tree(other).token;
+        tree(tree_id).next = next;
+        add_child(tree_id, other);
     } else {
-        replace_tree(t, other);
+        replace_tree(tree_id, other);
     }
-    expand_tree(t, module);
+    expand_tree(tree_id, module);
 }
 
-unsafe fn expand_type_macro(t: u32, module: u32) {
-    let meaning = macro_or_fail(tree(t).first, module);
+unsafe fn expand_type_macro(tree_id: u32, module: u32) {
+    let meaning = macro_or_fail(tree(tree_id).first, module);
     let is_other_macro =
         (*MACROS_.add(definition(meaning).code as usize)).builtin != K_PATTERN_TYPE;
     if is_other_macro {
-        expand_value(t, module);
+        expand_value(tree_id, module);
         return;
     }
     // u32 is 1..=5
-    let open = tree(t).other as usize;
+    let open = tree(tree_id).other as usize;
     let edition = file_edition(token(open).file);
     let mut parser = new_parser(open + 1, edition);
-    tree(t).kind = Node::TypePattern;
-    tree(t).first = 0;
-    add_child(t, parser.type_());
+    tree(tree_id).kind = Node::TypePattern;
+    tree(tree_id).first = 0;
+    add_child(tree_id, parser.type_());
     parser.next();
-    add_child(t, parser.pattern());
-    expand_children(t, module);
+    add_child(tree_id, parser.pattern());
+    expand_children(tree_id, module);
 }
 
-unsafe fn expand_children(t: u32, module: u32) {
-    let mut current = tree(t).first;
+unsafe fn expand_children(tree_id: u32, module: u32) {
+    let mut current = tree(tree_id).first;
     let mut last: u32 = 0;
     let owner = definition(module).owner;
     while current != 0 {
@@ -1047,7 +1060,7 @@ unsafe fn expand_children(t: u32, module: u32) {
         let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
             if last == 0 {
-                tree(t).first = next;
+                tree(tree_id).first = next;
             } else {
                 tree(last).next = next;
             }
@@ -1057,15 +1070,15 @@ unsafe fn expand_children(t: u32, module: u32) {
         }
         current = next;
     }
-    tree(t).last = last;
+    tree(tree_id).last = last;
 }
 
-unsafe fn expand_tree(t: u32, module: u32) {
-    match tree(t).kind {
-        Node::MacroValue | Node::PatternMacro => expand_value(t, module),
-        Node::TypeMacro => expand_type_macro(t, module),
-        Node::Block => expand_block(t, module),
-        _ => expand_children(t, module),
+unsafe fn expand_tree(tree_id: u32, module: u32) {
+    match tree(tree_id).kind {
+        Node::MacroValue | Node::PatternMacro => expand_value(tree_id, module),
+        Node::TypeMacro => expand_type_macro(tree_id, module),
+        Node::Block => expand_block(tree_id, module),
+        _ => expand_children(tree_id, module),
     }
 }
 
@@ -1157,14 +1170,14 @@ unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32
         } else {
             Node::StatementValue
         };
-        let v = tree_from(Node::MacroValue, path);
+        let value_tree = tree_from(Node::MacroValue, path);
         tree(path).next = 0;
-        add_child(v, path);
-        tree(v).other = open as u32;
-        tree(statement).first = v;
-        tree(statement).last = v;
+        add_child(value_tree, path);
+        tree(value_tree).other = open as u32;
+        tree(statement).first = value_tree;
+        tree(statement).last = value_tree;
         add_child(block, statement);
-        expand_tree(v, module);
+        expand_tree(value_tree, module);
         return;
     }
     let mut parser = macro_parser(meaning, first, tree(path).token);

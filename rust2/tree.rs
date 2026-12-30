@@ -278,8 +278,8 @@ struct Tree {
 static mut TREES: *mut Tree = 0 as *mut Tree;
 static mut TREES_COUNT: u32 = 0;
 
-unsafe fn tree<'a>(t: u32) -> &'a mut Tree {
-    return &mut *TREES.add(t as usize);
+unsafe fn tree<'a>(tree_id: u32) -> &'a mut Tree {
+    return &mut *TREES.add(tree_id as usize);
 }
 
 unsafe fn new_tree(kind: Node, start: u32) -> u32 {
@@ -309,14 +309,14 @@ unsafe fn empty_tree(kind: Node, start: u32) -> Tree {
 
 // A tree that starts at the same place as another one
 unsafe fn tree_from(kind: Node, first: u32) -> u32 {
-    let t = new_tree(kind, tree(first).start);
-    tree(t).token = tree(first).token;
-    return t;
+    let tree_id = new_tree(kind, tree(first).start);
+    tree(tree_id).token = tree(first).token;
+    return tree_id;
 }
 
 // Place in the file after the last token
-unsafe fn end_of_tree(t: u32) -> u32 {
-    let node = tree(t);
+unsafe fn end_of_tree(tree_id: u32) -> u32 {
+    let node = tree(tree_id);
     if node.token_end != 0 {
         return token(node.token_end as usize - 1).end;
     }
@@ -336,14 +336,14 @@ unsafe fn end_of_tree(t: u32) -> u32 {
 // By tree: the first Attribute, or 0. Only a few trees have one, so they are not in Tree
 static mut ATTRIBUTES: *mut u32 = 0 as *mut u32;
 
-unsafe fn attributes_of(t: u32) -> u32 {
-    return *ATTRIBUTES.add(t as usize);
+unsafe fn attributes_of(tree_id: u32) -> u32 {
+    return *ATTRIBUTES.add(tree_id as usize);
 }
 
-unsafe fn set_attributes(t: u32, first: u32) {
+unsafe fn set_attributes(tree_id: u32, first: u32) {
     // Linux gives memory for a 0 that is written
-    if attributes_of(t) != first {
-        *ATTRIBUTES.add(t as usize) = first;
+    if attributes_of(tree_id) != first {
+        *ATTRIBUTES.add(tree_id as usize) = first;
     }
 }
 
@@ -358,20 +358,20 @@ unsafe fn add_child(parent: u32, child: u32) {
 }
 
 // Edition of the file where a tree is written
-unsafe fn tree_edition(t: u32) -> u32 {
-    return file_edition(tree_file(t));
+unsafe fn tree_edition(tree_id: u32) -> u32 {
+    return file_edition(tree_file(tree_id));
 }
 
 unsafe fn file_edition(file: u16) -> u32 {
     return (*FILES.add(file as usize)).edition;
 }
 
-unsafe fn tree_file(t: u32) -> u16 {
-    let first_token = tree(t).token as usize;
+unsafe fn tree_file(tree_id: u32) -> u16 {
+    let first_token = tree(tree_id).token as usize;
     return token(first_token).file;
 }
 
 // Text of the name in the value of a tree
-unsafe fn tree_name<'a>(t: u32) -> &'a [u8] {
-    return name_text(tree(t).value);
+unsafe fn tree_name<'a>(tree_id: u32) -> &'a [u8] {
+    return name_text(tree(tree_id).value);
 }

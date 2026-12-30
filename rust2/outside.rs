@@ -241,15 +241,15 @@ unsafe fn answer_name() -> u32 {
 // Send tokens
 
 // A symbol that touches the next one, like the first one of ->
-unsafe fn is_joined_symbol(t: usize) -> bool {
-    return token(t).kind == Kind::Symbol && is_joined(token(t), token(t + 1));
+unsafe fn is_joined_symbol(token_id: usize) -> bool {
+    return token(token_id).kind == Kind::Symbol && is_joined(token(token_id), token(token_id + 1));
 }
 
-unsafe fn sent_kind(t: usize) -> u32 {
-    if is_joined_symbol(t) {
+unsafe fn sent_kind(token_id: usize) -> u32 {
+    if is_joined_symbol(token_id) {
         return SENT_JOINED_SYMBOL;
     }
-    return match token(t).kind {
+    return match token(token_id).kind {
         Kind::Name => SENT_NAME,
         Kind::RawName => SENT_RAW_NAME,
         Kind::Lifetime => SENT_LIFETIME,
@@ -260,13 +260,14 @@ unsafe fn sent_kind(t: usize) -> u32 {
     };
 }
 
-unsafe fn send_token(t: usize, place: u32) {
-    let token_info = token(t);
-    send_number(sent_kind(t));
+unsafe fn send_token(token_id: usize, place: u32) {
+    let token_info = token(token_id);
+    send_number(sent_kind(token_id));
     send_number(place);
     let is_name = token_info.kind == Kind::Name || token_info.kind == Kind::RawName;
     // The brackets around what $a:expr found have no text
-    let is_without_text = is_hidden_bracket(t, Kind::Open) || is_hidden_bracket(t, Kind::Close);
+    let is_without_text =
+        is_hidden_bracket(token_id, Kind::Open) || is_hidden_bracket(token_id, Kind::Close);
     if is_name {
         send_text(name_text(token_info.value));
     } else if is_without_text {
@@ -277,36 +278,37 @@ unsafe fn send_token(t: usize, place: u32) {
 }
 
 // What $a:vis found is between brackets without text
-unsafe fn is_hidden_bracket(t: usize, kind: Kind) -> bool {
-    return token(t).kind == kind && token(t).symbol == 0;
+unsafe fn is_hidden_bracket(token_id: usize, kind: Kind) -> bool {
+    return token(token_id).kind == kind && token(token_id).symbol == 0;
 }
 
 // An item can start or end inside hidden brackets, then only one of the two is in its tokens
-unsafe fn is_hidden_bracket_without_other(t: usize, from: usize, to: usize) -> bool {
-    let is_hidden = is_hidden_bracket(t, Kind::Open) || is_hidden_bracket(t, Kind::Close);
+unsafe fn is_hidden_bracket_without_other(token_id: usize, from: usize, to: usize) -> bool {
+    let is_hidden =
+        is_hidden_bracket(token_id, Kind::Open) || is_hidden_bracket(token_id, Kind::Close);
     if !is_hidden {
         return false;
     }
-    let other = token(t).value as usize;
+    let other = token(token_id).value as usize;
     return other < from || other >= to;
 }
 
 // The result is the count of tokens
 unsafe fn send_part(from: usize, to: usize) -> u32 {
     let mut count: u32 = 0;
-    let mut t = from;
-    while t < to {
-        if is_hidden_bracket_without_other(t, from, to) {
-            t += 1;
+    let mut token_id = from;
+    while token_id < to {
+        if is_hidden_bracket_without_other(token_id, from, to) {
+            token_id += 1;
             continue;
         }
-        if token(t).kind == Kind::Doc {
-            count += send_doc(t);
+        if token(token_id).kind == Kind::Doc {
+            count += send_doc(token_id);
         } else {
-            send_token(t, t as u32);
+            send_token(token_id, token_id as u32);
             count += 1;
         }
-        t += 1;
+        token_id += 1;
     }
     return count;
 }
@@ -316,21 +318,21 @@ unsafe fn send_doc(comment: usize) -> u32 {
     let first = TOKENS_COUNT;
     emit_doc(token_text(token(comment)));
     let end = TOKENS_COUNT;
-    let mut t = first;
-    while t < end {
-        send_token(t, comment as u32);
-        t += 1;
+    let mut token_id = first;
+    while token_id < end {
+        send_token(token_id, comment as u32);
+        token_id += 1;
     }
     TOKENS_COUNT = first;
     return (end - first) as u32;
 }
 
 // //! text is about the file or the module, not about the next item
-unsafe fn is_doc_of_next(t: usize) -> bool {
-    if token(t).kind != Kind::Doc {
+unsafe fn is_doc_of_next(token_id: usize) -> bool {
+    if token(token_id).kind != Kind::Doc {
         return false;
     }
-    return token_text(token(t))[2] != b'!';
+    return token_text(token(token_id))[2] != b'!';
 }
 
 // The comments just before an attribute, an item or a field
@@ -365,9 +367,9 @@ unsafe fn send_list(from: usize, to: usize) {
 }
 
 // The attributes of an item, a field or a variant, without the ones that rust2 has used
-unsafe fn send_attributes(t: u32) -> u32 {
+unsafe fn send_attributes(tree_id: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut attribute = attributes_of(t);
+    let mut attribute = attributes_of(tree_id);
     while attribute != 0 {
         let name = meta_name(attribute);
         let is_used = name == K_CFG
@@ -437,9 +439,9 @@ unsafe fn is_closed_after(from: usize, to: usize) -> bool {
 }
 
 // The first token of an item or a field, with the hidden brackets around its start
-unsafe fn first_token(t: u32) -> usize {
-    let mut from = tree(t).token as usize;
-    let to = tree(t).token_end as usize;
+unsafe fn first_token(tree_id: u32) -> usize {
+    let mut from = tree(tree_id).token as usize;
+    let to = tree(tree_id).token_end as usize;
     while is_opened_before(from, to) {
         from -= 1;
     }
@@ -447,9 +449,9 @@ unsafe fn first_token(t: u32) -> usize {
 }
 
 // The token after an item or a field, and after the hidden brackets around its end
-unsafe fn token_after(t: u32) -> usize {
-    let from = first_token(t);
-    let mut to = tree(t).token_end as usize;
+unsafe fn token_after(tree_id: u32) -> usize {
+    let from = first_token(tree_id);
+    let mut to = tree(tree_id).token_end as usize;
     while is_closed_after(from, to) {
         to += 1;
     }
@@ -457,16 +459,16 @@ unsafe fn token_after(t: u32) -> usize {
 }
 
 // A type or a variant, without its attributes
-unsafe fn send_type(t: u32) -> u32 {
-    let from = first_token(t);
-    let to = token_after(t);
+unsafe fn send_type(tree_id: u32) -> u32 {
+    let from = first_token(tree_id);
+    let to = token_after(tree_id);
     let mut open: usize = 0;
     let mut first: u32 = 0;
-    if tree(t).kind == Node::Enum {
-        open = token(tree(t).token_end as usize - 1).value as usize;
-        first = child(t, FIRST_VARIANT);
-    } else if tree(t).kind != Node::Field {
-        let fields = variant_fields(t);
+    if tree(tree_id).kind == Node::Enum {
+        open = token(tree(tree_id).token_end as usize - 1).value as usize;
+        first = child(tree_id, FIRST_VARIANT);
+    } else if tree(tree_id).kind != Node::Field {
+        let fields = variant_fields(tree_id);
         first = tree(fields).first;
         open = tree(fields).token as usize;
     }
@@ -525,10 +527,10 @@ unsafe fn add_answer_token(call: u32, context_inside: u32) {
         PLACE_INSIDE => context_inside,
         _ => token(names as usize).context,
     };
-    let mut t = first;
-    while t < TOKENS_COUNT {
-        token(t).context = context;
-        t += 1;
+    let mut token_id = first;
+    while token_id < TOKENS_COUNT {
+        token(token_id).context = context;
+        token_id += 1;
     }
 }
 
@@ -580,10 +582,10 @@ unsafe fn answer_tokens(link: u64) {
     finish_tokens(first);
     start_message();
     send_number((end - first) as u32);
-    let mut t = first;
-    while t < end {
-        send_token(t, PLACE_CALL);
-        t += 1;
+    let mut token_id = first;
+    while token_id < end {
+        send_token(token_id, PLACE_CALL);
+        token_id += 1;
     }
     finish_message(link);
 }
@@ -695,12 +697,12 @@ unsafe fn copy_item(item: u32) -> usize {
     emit(b"(");
     let from = tree(item).token as usize;
     let to = tree(item).token_end as usize;
-    let mut t = from;
-    while t < to {
-        if !is_hidden_bracket_without_other(t, from, to) {
-            add_token_copy(t);
+    let mut token_id = from;
+    while token_id < to {
+        if !is_hidden_bracket_without_other(token_id, from, to) {
+            add_token_copy(token_id);
         }
-        t += 1;
+        token_id += 1;
     }
     emit(b")");
     finish_tokens(first);
@@ -765,12 +767,12 @@ unsafe fn is_read_by_derive(item: u32, attribute: u32, name: u32) -> bool {
     while before != attribute {
         if derive_name(before) == K_DERIVE {
             let open = derive_place(before) + 1;
-            let mut t = open;
-            while t < token(open).value as usize {
-                if is_helper(token(t).value, name) {
+            let mut token_id = open;
+            while token_id < token(open).value as usize {
+                if is_helper(token(token_id).value, name) {
                     return true;
                 }
-                t += 1;
+                token_id += 1;
             }
         }
         before = tree(before).next;
@@ -846,9 +848,9 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
 }
 
 // Also derive, because the item is read again
-unsafe fn send_all_attributes(t: u32) -> u32 {
+unsafe fn send_all_attributes(tree_id: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut attribute = attributes_of(t);
+    let mut attribute = attributes_of(tree_id);
     while attribute != 0 {
         let name = meta_name(attribute);
         let is_used = name == K_CFG || name == K_CFG_ATTR;
@@ -983,16 +985,16 @@ unsafe fn emit_macro(item: u32) {
 // a, b in (Name, attributes(a, b))
 unsafe fn emit_helpers(open: usize) {
     let end = token(open).value as usize;
-    let mut t = open + 2;
-    while t < end && !is_open(t, b'(') {
-        t += 1;
+    let mut token_id = open + 2;
+    while token_id < end && !is_open(token_id, b'(') {
+        token_id += 1;
     }
-    while t < end {
-        if token(t).kind == Kind::Name {
-            add_text_token(Kind::Text, name_text(token(t).value));
+    while token_id < end {
+        if token(token_id).kind == Kind::Name {
+            add_text_token(Kind::Text, name_text(token(token_id).value));
             emit(b",");
         }
-        t += 1;
+        token_id += 1;
     }
 }
 

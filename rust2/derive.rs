@@ -36,21 +36,24 @@ unsafe fn emit_many(first: &[u8], count: u32) {
 }
 
 // Copy a part of the source. A hidden bracket is only copied with its pair
-unsafe fn emit_tree(t: u32) {
-    emit_range(tree(t).token as usize, tree(t).token_end as usize);
+unsafe fn emit_tree(tree_id: u32) {
+    emit_range(
+        tree(tree_id).token as usize,
+        tree(tree_id).token_end as usize,
+    );
 }
 
 unsafe fn emit_range(from: usize, to: usize) {
-    let mut t = from;
-    while t < to {
-        let token_info = token(t);
+    let mut token_id = from;
+    while token_id < to {
+        let token_info = token(token_id);
         let is_bracket = token_info.kind == Kind::Open || token_info.kind == Kind::Close;
         let is_kept =
             !is_bracket || token_info.value as usize >= from && (token_info.value as usize) < to;
         if is_kept {
-            add_token_copy(t);
+            add_token_copy(token_id);
         }
-        t += 1;
+        token_id += 1;
     }
 }
 
@@ -79,32 +82,32 @@ unsafe fn end_before_default(parameter: u32) -> usize {
         return tree(parameter).token_end as usize;
     }
     // A hidden bracket can be between = and the default value, if a macro wrote it
-    let mut t = tree(default).token as usize - 1;
-    while !is_symbol(t, b'=') {
-        t -= 1;
+    let mut token_id = tree(default).token as usize - 1;
+    while !is_symbol(token_id, b'=') {
+        token_id -= 1;
     }
-    return t;
+    return token_id;
 }
 
 impl Derive {
     // T::Item: Clone is also needed, if a field has this type
-    unsafe fn emit_field_bounds(&self, t: u32) {
+    unsafe fn emit_field_bounds(&self, tree_id: u32) {
         let is_plain_path =
-            tree(t).kind == Node::TypePath && tree(tree(t).first).kind == Node::Path;
+            tree(tree_id).kind == Node::TypePath && tree(tree(tree_id).first).kind == Node::Path;
         if is_plain_path {
-            let path = tree(t).first;
+            let path = tree(tree_id).first;
             let first = tree(path).first;
             let starts_with_parameter =
                 tree(first).next != 0 && self.is_parameter(tree(first).value);
             if starts_with_parameter {
-                emit_tree(t);
+                emit_tree(tree_id);
                 emit(b":");
                 emit(derive_path(self.name));
                 emit(b",");
                 return;
             }
         }
-        let mut current = tree(t).first;
+        let mut current = tree(tree_id).first;
         while current != 0 {
             self.emit_field_bounds(current);
             current = tree(current).next;
@@ -163,10 +166,10 @@ impl Derive {
         }
         if with_bounds {
             if tree(self.item).kind == Node::Enum {
-                let mut v = child(self.item, FIRST_VARIANT);
-                while v != 0 {
-                    self.emit_field_bounds(child(v, VARIANT_FIELDS));
-                    v = tree(v).next;
+                let mut variant_tree = child(self.item, FIRST_VARIANT);
+                while variant_tree != 0 {
+                    self.emit_field_bounds(child(variant_tree, VARIANT_FIELDS));
+                    variant_tree = tree(variant_tree).next;
                 }
             } else {
                 self.emit_field_bounds(child(self.item, STRUCT_FIELDS));
@@ -192,14 +195,14 @@ impl Derive {
         emit(b">");
     }
 
-    // Self { a: ref x0, 1: ref x1 } for a pattern. For a struct, v is the item
-    unsafe fn emit_pattern(&self, v: u32, letter: &[u8]) {
-        self.emit_variant(v);
+    // Self { a: ref x0, 1: ref x1 } for a pattern. For a struct, variant_tree is the item
+    unsafe fn emit_pattern(&self, variant_tree: u32, letter: &[u8]) {
+        self.emit_variant(variant_tree);
         emit(b"{");
-        let mut field = tree(variant_fields(v)).first;
+        let mut field = tree(variant_fields(variant_tree)).first;
         let mut index: u32 = 0;
         while field != 0 {
-            emit_field_name(v, field, index);
+            emit_field_name(variant_tree, field, index);
             emit(if self.is_packed { b":" } else { b": ref" });
             emit_many(letter, index);
             emit(b",");
@@ -209,13 +212,13 @@ impl Derive {
         emit(b"}");
     }
 
-    unsafe fn emit_variant(&self, v: u32) {
+    unsafe fn emit_variant(&self, variant_tree: u32) {
         emit(b"Self");
-        if v == self.item {
+        if variant_tree == self.item {
             return;
         }
         emit(b"::");
-        copy_name(v);
+        copy_name(variant_tree);
     }
 
     // x0 is a reference to the field, except in a packed struct
@@ -237,8 +240,12 @@ impl Derive {
         };
     }
 
-    unsafe fn next_variant(&self, v: u32) -> u32 {
-        return if v == self.item { 0 } else { tree(v).next };
+    unsafe fn next_variant(&self, variant_tree: u32) -> u32 {
+        return if variant_tree == self.item {
+            0
+        } else {
+            tree(variant_tree).next
+        };
     }
 
     unsafe fn has_many(&self) -> bool {
@@ -254,16 +261,16 @@ impl Derive {
             return;
         }
         emit(b"match *self {");
-        let mut v = self.first_variant();
-        while v != 0 {
-            self.emit_pattern(v, b"x");
+        let mut variant_tree = self.first_variant();
+        while variant_tree != 0 {
+            self.emit_pattern(variant_tree, b"x");
             emit(b"=>");
-            self.emit_variant(v);
+            self.emit_variant(variant_tree);
             emit(b"{");
-            let mut field = tree(variant_fields(v)).first;
+            let mut field = tree(variant_fields(variant_tree)).first;
             let mut index: u32 = 0;
             while field != 0 {
-                emit_field_name(v, field, index);
+                emit_field_name(variant_tree, field, index);
                 emit(b": $crate::clone::Clone::clone(");
                 self.emit_field(b"x", index);
                 emit(b"),");
@@ -271,32 +278,35 @@ impl Derive {
                 index += 1;
             }
             emit(b"},");
-            v = self.next_variant(v);
+            variant_tree = self.next_variant(variant_tree);
         }
         emit(b"} }");
     }
 
     unsafe fn emit_default(&self) {
         emit(b"#[inline] fn default() -> Self {");
-        let mut v = self.first_variant();
-        while v != self.item && v != 0 && find_attribute(v, K_DEFAULT) == 0 {
-            v = self.next_variant(v);
+        let mut variant_tree = self.first_variant();
+        while variant_tree != self.item
+            && variant_tree != 0
+            && find_attribute(variant_tree, K_DEFAULT) == 0
+        {
+            variant_tree = self.next_variant(variant_tree);
         }
-        if v == 0 {
+        if variant_tree == 0 {
             fail_at(
                 tree_file(self.item),
                 tree(self.item).start as usize,
                 b"no default variant",
             );
         }
-        self.emit_variant(v);
+        self.emit_variant(variant_tree);
         emit(b"{");
-        let mut field = tree(variant_fields(v)).first;
+        let mut field = tree(variant_fields(variant_tree)).first;
         let mut index: u32 = 0;
         let mut has_default_value = false;
         while field != 0 {
             if constant_value(field) == 0 {
-                emit_field_name(v, field, index);
+                emit_field_name(variant_tree, field, index);
                 emit(b": $crate::default::Default::default(),");
             } else {
                 has_default_value = true;
@@ -314,10 +324,10 @@ impl Derive {
     // }
     unsafe fn emit_debug(&self) {
         emit(b"fn fmt(&self, f: &mut $crate::fmt::Formatter<'_>) -> $crate::fmt::Result { match *self {");
-        let mut v = self.first_variant();
-        while v != 0 {
-            let fields = variant_fields(v);
-            self.emit_pattern(v, b"x");
+        let mut variant_tree = self.first_variant();
+        while variant_tree != 0 {
+            let fields = variant_fields(variant_tree);
+            self.emit_pattern(variant_tree, b"x");
             let with_names = tree(fields).flags & FLAG_BRACE != 0;
             let is_empty = tree(fields).first == 0;
             emit(if is_empty {
@@ -327,7 +337,7 @@ impl Derive {
             } else {
                 b"=> $crate::fmt::Formatter::debug_tuple(f,"
             });
-            add_text_token(Kind::Text, tree_name(v));
+            add_text_token(Kind::Text, tree_name(variant_tree));
             emit(b")");
             let mut field = tree(fields).first;
             let mut index: u32 = 0;
@@ -344,7 +354,7 @@ impl Derive {
                 index += 1;
             }
             emit(if is_empty { b"," } else { b".finish()," });
-            v = self.next_variant(v);
+            variant_tree = self.next_variant(variant_tree);
         }
         emit(b"} }");
     }
@@ -357,11 +367,11 @@ impl Derive {
             );
         }
         emit(b"match *self {");
-        let mut v = self.first_variant();
-        while v != 0 {
-            self.emit_pattern(v, b"x");
+        let mut variant_tree = self.first_variant();
+        while variant_tree != 0 {
+            self.emit_pattern(variant_tree, b"x");
             emit(b"=> {");
-            let mut field = tree(variant_fields(v)).first;
+            let mut field = tree(variant_fields(variant_tree)).first;
             let mut index: u32 = 0;
             while field != 0 {
                 emit(b"$crate::hash::Hash::hash(");
@@ -371,7 +381,7 @@ impl Derive {
                 index += 1;
             }
             emit(b"}");
-            v = self.next_variant(v);
+            variant_tree = self.next_variant(variant_tree);
         }
         emit(b"} }");
     }
@@ -412,13 +422,13 @@ impl Derive {
         } else {
             b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering { match *self {"
         });
-        let mut v = self.first_variant();
-        while v != 0 {
-            self.emit_pattern(v, b"x");
+        let mut variant_tree = self.first_variant();
+        while variant_tree != 0 {
+            self.emit_pattern(variant_tree, b"x");
             emit(b"=> match *other {");
-            self.emit_pattern(v, b"y");
+            self.emit_pattern(variant_tree, b"y");
             emit(b"=>");
-            let mut field = tree(variant_fields(v)).first;
+            let mut field = tree(variant_fields(variant_tree)).first;
             let mut index: u32 = 0;
             while field != 0 {
                 self.emit_field_compare(index);
@@ -447,7 +457,7 @@ impl Derive {
                 });
             }
             emit(b"},");
-            v = self.next_variant(v);
+            variant_tree = self.next_variant(variant_tree);
         }
         emit(b"} }");
     }
@@ -518,27 +528,27 @@ unsafe fn add_allocator(item: u32, module: u32) {
 }
 
 // The name of a struct, a variant or a parameter, with its context
-unsafe fn copy_name(t: u32) {
-    let mut place = tree(t).token as usize;
+unsafe fn copy_name(tree_id: u32) {
+    let mut place = tree(tree_id).token as usize;
     while token(place).kind != Kind::Name && token(place).kind != Kind::RawName
-        || token(place).value != tree(t).value
+        || token(place).value != tree(tree_id).value
     {
         place += 1;
     }
     add_token_copy(place);
 }
 
-unsafe fn variant_fields(v: u32) -> u32 {
-    let number = if tree(v).kind == Node::Variant {
+unsafe fn variant_fields(variant_tree: u32) -> u32 {
+    let number = if tree(variant_tree).kind == Node::Variant {
         VARIANT_FIELDS
     } else {
         STRUCT_FIELDS
     };
-    return child(v, number);
+    return child(variant_tree, number);
 }
 
-unsafe fn emit_field_name(v: u32, field: u32, number: u32) {
-    if tree(variant_fields(v)).flags & FLAG_BRACE != 0 {
+unsafe fn emit_field_name(variant_tree: u32, field: u32, number: u32) {
+    if tree(variant_fields(variant_tree)).flags & FLAG_BRACE != 0 {
         emit_name(tree(field).value);
     } else {
         add_number_token(number as u64, 0);
@@ -550,13 +560,14 @@ unsafe fn is_packed(item: u32) -> bool {
     if open == 0 {
         return false;
     }
-    let mut t = open;
-    while t < token(open).value as usize {
-        let is_packed_word = token(t).value == K_PACKED && token(t).kind == Kind::Name;
+    let mut token_id = open;
+    while token_id < token(open).value as usize {
+        let is_packed_word =
+            token(token_id).value == K_PACKED && token(token_id).kind == Kind::Name;
         if is_packed_word {
             return true;
         }
-        t += 1;
+        token_id += 1;
     }
     return false;
 }

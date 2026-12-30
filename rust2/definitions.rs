@@ -223,8 +223,11 @@ struct Step {
 static mut STEPS: *mut Step = 0 as *mut Step;
 static mut STEPS_COUNT: usize = 0;
 
-unsafe fn add_step(name: u32, t: u32) {
-    *STEPS.add(STEPS_COUNT) = Step { name, token: t };
+unsafe fn add_step(name: u32, token_id: u32) {
+    *STEPS.add(STEPS_COUNT) = Step {
+        name,
+        token: token_id,
+    };
     STEPS_COUNT += 1;
 }
 
@@ -348,8 +351,8 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
 
 // The names in the body of a macro 2.0 have their meaning in the module of the
 // macro. This is not true for macro_rules
-unsafe fn macro_module(t: u32) -> u32 {
-    let mut context = token(t as usize).context;
+unsafe fn macro_module(token_id: u32) -> u32 {
+    let mut context = token(token_id as usize).context;
     while context != 0 {
         let context_info = &*CONTEXTS.add(context as usize);
         let macro_info = &*MACROS_.add(context_info.code as usize);

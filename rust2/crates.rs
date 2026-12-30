@@ -87,9 +87,9 @@ unsafe fn add_seen_crate(name: u32) {
 }
 
 // The crate that has a tree
-unsafe fn crate_with_tree(t: u32) -> u32 {
+unsafe fn crate_with_tree(tree_id: u32) -> u32 {
     let mut number = CRATES_COUNT;
-    while number > 1 && crate_(number).trees >= t {
+    while number > 1 && crate_(number).trees >= tree_id {
         number -= 1;
     }
     return number;

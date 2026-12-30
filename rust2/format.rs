@@ -57,8 +57,8 @@ struct Template {
     size: u32,
 }
 
-unsafe fn new_format<'a>(t: u32) -> Format<'a> {
-    let mut literal = tree(t).first;
+unsafe fn new_format<'a>(tree_id: u32) -> Format<'a> {
+    let mut literal = tree(tree_id).first;
     while tree(literal).kind == Node::Paren {
         literal = tree(literal).first;
     }
@@ -66,7 +66,7 @@ unsafe fn new_format<'a>(t: u32) -> Format<'a> {
     return Format {
         text,
         at: 0,
-        tree: t,
+        tree: tree_id,
         next: 0,
         value: 0,
         flags: 0,
@@ -395,8 +395,8 @@ unsafe fn core_method(name: &[u8]) -> u32 {
 impl Builder {
     // format_args!("{} {:>4}", a, b): make the arguments (address and function of each
     // value) and the template, the form in which core reads the text
-    unsafe fn format_code(&mut self, v: u32, to: u32) {
-        let values = tree(tree(v).first).next;
+    unsafe fn format_code(&mut self, value_tree: u32, to: u32) {
+        let values = tree(tree(value_tree).first).next;
         let addresses = self.space(patterns_count(values) as u64 * 8, 8);
         let mut index: u32 = 0;
         let mut current = values;
@@ -410,7 +410,7 @@ impl Builder {
         }
         let kind = simple_type(Is::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
         let size = layout(kind).size;
-        let mut format = new_format(v);
+        let mut format = new_format(value_tree);
         let mut placeholders: u64 = 0;
         let mut i: usize = 0;
         while i < format.text.len() {
@@ -442,10 +442,10 @@ impl Builder {
             }
         }
         // format_args_nl
-        if tree(v).flags & FLAG_STAR != 0 {
+        if tree(value_tree).flags & FLAG_STAR != 0 {
             template.put(b'\n' as u32, 1);
         }
-        let result = self.kind(v);
+        let result = self.kind(value_tree);
         let args = to + field_offset(result, 0, 1) as u32;
         if template.count == 0 {
             // Only a text, with its size
@@ -510,12 +510,12 @@ impl Builder {
     // Add an Argument for the value n, and give its place in the list
     unsafe fn format_argument(
         &mut self,
-        t: u32,
+        tree_id: u32,
         template: &mut Template,
         number: u32,
         function: &[u8],
     ) -> u32 {
-        let value = child(t, number + 1);
+        let value = child(tree_id, number + 1);
         let kind = self.final_kind(format_value(value));
         let start = begin_arguments();
         push_argument(

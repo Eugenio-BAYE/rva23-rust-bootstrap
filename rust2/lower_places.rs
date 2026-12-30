@@ -296,17 +296,17 @@ impl Builder {
         return self.concrete_type(*TREE_TYPES.add(self.closure as usize));
     }
 
-    unsafe fn fail(&self, t: u32, message: &[u8]) {
+    unsafe fn fail(&self, tree_id: u32, message: &[u8]) {
         flush();
         write(2, instance_name(self.instance));
         write(2, b": ");
-        fail_at(tree_file(t), tree(t).start as usize, message);
+        fail_at(tree_file(tree_id), tree(tree_id).start as usize, message);
     }
 
     // Slot of a value before its changes. A value that is not in a variable gets a
     // temporary place
-    unsafe fn place(&mut self, v: u32, is_mut: bool) -> Slot {
-        let node = tree(v);
+    unsafe fn place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
+        let node = tree(value_tree);
         match node.kind {
             Node::Paren => return self.changed_place(node.first, is_mut),
             Node::ValuePath => {
@@ -320,7 +320,7 @@ impl Builder {
                     let static_instance = instance(VALUE, item, UNIT);
                     let memory = value_address(static_instance);
                     self.emit(Op::Memory, 8, 0, at, memory as u32, (memory >> 32) as u32);
-                    return new_place(true, at, self.kind(v));
+                    return new_place(true, at, self.kind(value_tree));
                 }
             }
             Node::FieldValue => {
@@ -329,7 +329,7 @@ impl Builder {
             }
             Node::TupleField => {
                 let base = self.changed_place(node.first, is_mut);
-                return self.field_place(&base, 0, tuple_field_number(v));
+                return self.field_place(&base, 0, tuple_field_number(value_tree));
             }
             Node::Unary => {
                 if node.value as u8 == b'*' {
@@ -337,28 +337,29 @@ impl Builder {
                     return self.behind(&base, is_mut);
                 }
             }
-            Node::Index => return self.index_place(v, is_mut),
+            Node::Index => return self.index_place(value_tree, is_mut),
             _ => {}
         }
-        let kind = self.kind(v);
-        let can_be_static = !is_mut && is_fixed(v) && is_shared_value(v, self.arguments);
+        let kind = self.kind(value_tree);
+        let can_be_static =
+            !is_mut && is_fixed(value_tree) && is_shared_value(value_tree, self.arguments);
         if can_be_static {
             // The value lives as long as the program
-            *IS_PROMOTED.add(v as usize) = 1;
-            *VALUE_ITEMS.add(v as usize) = self.item;
+            *IS_PROMOTED.add(value_tree as usize) = 1;
+            *VALUE_ITEMS.add(value_tree as usize) = self.item;
             let at = self.space(8, 8);
-            let constant_instance = instance(VALUE, v, self.arguments);
+            let constant_instance = instance(VALUE, value_tree, self.arguments);
             self.memory_address(at, value_address(constant_instance));
             return new_place(true, at, kind);
         }
         let to = self.temporary(kind);
-        self.plain_value(v, to);
-        return self.temporary_place(v, to, kind);
+        self.plain_value(value_tree, to);
+        return self.temporary_place(value_tree, to, kind);
     }
 
-    unsafe fn temporary_place(&mut self, v: u32, at: u32, kind: u32) -> Slot {
+    unsafe fn temporary_place(&mut self, value_tree: u32, at: u32, kind: u32) -> Slot {
         let mut slot = new_place(false, at, kind);
-        let is_extended = *IS_EXTENDED.add(v as usize) != 0;
+        let is_extended = *IS_EXTENDED.add(value_tree as usize) != 0;
         // The value of a constant can keep a reference to it
         let is_dropped_here = !is_extended || !self.is_constant;
         if is_extended {
@@ -370,25 +371,26 @@ impl Builder {
             } else {
                 Role::Temporary
             };
-            slot.path = self.own(v, &slot, role);
+            slot.path = self.own(value_tree, &slot, role);
         }
         return slot;
     }
 
-    unsafe fn changed_place(&mut self, v: u32, is_mut: bool) -> Slot {
-        let is_other_type = *BORROW.add(v as usize) != 0 || *CHANGE.add(v as usize) != 0;
+    unsafe fn changed_place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
+        let is_other_type =
+            *BORROW.add(value_tree as usize) != 0 || *CHANGE.add(value_tree as usize) != 0;
         if is_other_type {
-            let kind = self.final_kind(v);
+            let kind = self.final_kind(value_tree);
             let to = self.temporary(kind);
-            self.value(v, to);
-            return self.temporary_place(v, to, kind);
+            self.value(value_tree, to);
+            return self.temporary_place(value_tree, to, kind);
         }
-        return self.place_behind(v, is_mut);
+        return self.place_behind(value_tree, is_mut);
     }
 
-    unsafe fn place_behind(&mut self, v: u32, is_mut: bool) -> Slot {
-        let mut slot = self.place(v, is_mut);
-        let mut derefs = *DEREFS.add(v as usize);
+    unsafe fn place_behind(&mut self, value_tree: u32, is_mut: bool) -> Slot {
+        let mut slot = self.place(value_tree, is_mut);
+        let mut derefs = *DEREFS.add(value_tree as usize);
         while derefs > 0 {
             slot = self.behind(&slot, is_mut);
             derefs -= 1;
@@ -396,20 +398,20 @@ impl Builder {
         return slot;
     }
 
-    unsafe fn index_place(&mut self, v: u32, is_mut: bool) -> Slot {
+    unsafe fn index_place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
         let outside = self.site;
-        self.site = v;
-        let slot = self.site_index_place(v, is_mut);
+        self.site = value_tree;
+        let slot = self.site_index_place(value_tree, is_mut);
         self.site = outside;
         return slot;
     }
 
     // a[i]. If a is not an array or a slice, the place is what index() or index_mut()
     // gives
-    unsafe fn site_index_place(&mut self, v: u32, is_mut: bool) -> Slot {
-        let first = tree(v).first;
+    unsafe fn site_index_place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
+        let first = tree(value_tree).first;
         let base = self.changed_place(first, is_mut);
-        let i = child(v, INDEX_NUMBER);
+        let i = child(value_tree, INDEX_NUMBER);
         let index_kind = self.final_kind(i);
         let is = type_(base.kind).is;
         let index = self.temporary(index_kind);
@@ -429,7 +431,7 @@ impl Builder {
         let own = type_of(Is::Reference, is_mut as u32, base.kind);
         let argument = self.temporary(own);
         self.address(&base, argument);
-        let kind = self.kind(v);
+        let kind = self.kind(value_tree);
         let result = type_of(Is::Reference, is_mut as u32, kind);
         let to = self.temporary(result);
         let start = begin_arguments();

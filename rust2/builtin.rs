@@ -42,15 +42,15 @@ unsafe fn emit(text: &[u8]) {
     // So that two texts never touch
     write_source(b" ");
     let mut to = first;
-    let mut t = first;
-    while t < TOKENS_COUNT {
-        *TOKENS.add(to) = copy_token(t);
-        let is_crate_name = is_symbol(t, b'$') && t + 1 < TOKENS_COUNT;
+    let mut token_id = first;
+    while token_id < TOKENS_COUNT {
+        *TOKENS.add(to) = copy_token(token_id);
+        let is_crate_name = is_symbol(token_id, b'$') && token_id + 1 < TOKENS_COUNT;
         if is_crate_name {
             *TOKENS.add(to) = crate_token(find_crate(K_CORE));
-            t += 1;
+            token_id += 1;
         }
-        t += 1;
+        token_id += 1;
         to += 1;
     }
     TOKENS_COUNT = to;
@@ -133,10 +133,10 @@ unsafe fn add_text_token(kind: Kind, text: &[u8]) {
 }
 
 unsafe fn copy_tokens(from: usize, to: usize) {
-    let mut t = from;
-    while t < to {
-        add_token_copy(t);
-        t += 1;
+    let mut token_id = from;
+    while token_id < to {
+        add_token_copy(token_id);
+        token_id += 1;
     }
 }
 
@@ -219,17 +219,21 @@ impl Parser {
 
 // unsafe(no_mangle) is no_mangle
 unsafe fn meta_place(left: u32) -> usize {
-    let t = tree(left).other as usize;
-    let is_unsafe_list = token(t).kind == Kind::Name
-        && token(t).value == K_UNSAFE
-        && token(t + 1).kind == Kind::Open;
-    return if is_unsafe_list { t + 2 } else { t };
+    let token_id = tree(left).other as usize;
+    let is_unsafe_list = token(token_id).kind == Kind::Name
+        && token(token_id).value == K_UNSAFE
+        && token(token_id + 1).kind == Kind::Open;
+    return if is_unsafe_list {
+        token_id + 2
+    } else {
+        token_id
+    };
 }
 
 unsafe fn meta_name(left: u32) -> u32 {
-    let t = tree(left).other as usize;
+    let token_id = tree(left).other as usize;
     // rustc_diagnostic::x has no meaning here
-    let is_long_path = is_symbol(t + 1, b':') && is_symbol(t + 2, b':');
+    let is_long_path = is_symbol(token_id + 1, b':') && is_symbol(token_id + 2, b':');
     if is_long_path {
         return 0;
     }
@@ -237,8 +241,8 @@ unsafe fn meta_name(left: u32) -> u32 {
 }
 
 // The token after the name of an attribute, 0 if the tree does not have it
-unsafe fn find_attribute(t: u32, name: u32) -> usize {
-    let mut attribute = attributes_of(t);
+unsafe fn find_attribute(tree_id: u32, name: u32) -> usize {
+    let mut attribute = attributes_of(tree_id);
     while attribute != 0 {
         if meta_name(attribute) == name {
             return meta_place(attribute) + 1;
@@ -272,8 +276,8 @@ unsafe fn attributes_of_cfg_attr(open: usize, owner: u32, after: u32) -> u32 {
 }
 
 // Replace the cfg_attr, and see if all the cfg are true
-unsafe fn is_enabled(t: u32, owner: u32) -> bool {
-    let mut attribute = attributes_of(t);
+unsafe fn is_enabled(tree_id: u32, owner: u32) -> bool {
+    let mut attribute = attributes_of(tree_id);
     let mut before: u32 = 0;
     while attribute != 0 {
         // The brackets of $( #[$m] )* are not a name
@@ -297,7 +301,7 @@ unsafe fn is_enabled(t: u32, owner: u32) -> bool {
         if name == K_CFG_ATTR {
             let first = attributes_of_cfg_attr(open, owner, after);
             if before == 0 {
-                set_attributes(t, first);
+                set_attributes(tree_id, first);
             } else {
                 tree(before).next = first;
             }
@@ -333,9 +337,9 @@ fn needs_space(left: &Token, right: &Token) -> bool {
 unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     let start = TEXTS_SIZE;
     let mut before: usize = 0;
-    let mut t = from;
-    while t < to {
-        let token_info = token(t);
+    let mut token_id = from;
+    while token_id < to {
+        let token_info = token(token_id);
         let is_part = token_info.symbol == 0
             && (token_info.kind == Kind::Open || token_info.kind == Kind::Close);
         if !is_part {
@@ -350,25 +354,25 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
             } else {
                 token_text(token_info)
             });
-            before = t;
+            before = token_id;
         }
-        t += 1;
+        token_id += 1;
     }
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }
 
 // Token of the source where the first of the calls is
 unsafe fn first_call<'a>(call: u32) -> &'a Token {
-    let mut t = token(call as usize);
-    while t.context != 0 {
-        t = token((*CONTEXTS.add(t.context as usize)).call as usize);
+    let mut token_info = token(call as usize);
+    while token_info.context != 0 {
+        token_info = token((*CONTEXTS.add(token_info.context as usize)).call as usize);
     }
-    return t;
+    return token_info;
 }
 
 unsafe fn call_fail(call: u32, message: &[u8]) {
-    let t = first_call(call);
-    fail_at(t.file, t.start as usize, message);
+    let token_info = first_call(call);
+    fail_at(token_info.file, token_info.start as usize, message);
 }
 
 // A path in the folder of a file. The result ends with 0
@@ -412,30 +416,30 @@ unsafe fn add_float_text(text: &[u8]) {
 }
 
 // The value of a literal, as concat!() writes it
-unsafe fn add_literal_text(v: u32, call: u32) {
-    let kind = tree(v).kind;
+unsafe fn add_literal_text(value_tree: u32, call: u32) {
+    let kind = tree(value_tree).kind;
     if kind == Node::Paren {
-        add_literal_text(tree(v).first, call);
+        add_literal_text(tree(value_tree).first, call);
         return;
     }
-    let is_negative = kind == Node::Unary && tree(v).value == b'-' as u32;
+    let is_negative = kind == Node::Unary && tree(value_tree).value == b'-' as u32;
     if is_negative {
         add_text(b'-');
-        add_literal_text(tree(v).first, call);
+        add_literal_text(tree(value_tree).first, call);
         return;
     }
     if kind != Node::Literal {
         call_fail(call, b"concat!() needs literals");
     }
-    let t = token(tree(v).value as usize);
-    let text = token_text(t);
-    match t.kind {
+    let token_info = token(tree(value_tree).value as usize);
+    let text = token_text(token_info);
+    match token_info.kind {
         Kind::Text => {
             text_value(Kind::Text, text);
         }
         Kind::Character => add_character(character_value(text, 1).value),
         Kind::Integer => add_integer_text(text, call),
-        Kind::Name => add_all_text(name_text(t.value)),
+        Kind::Name => add_all_text(name_text(token_info.value)),
         Kind::Float => add_float_text(text),
         _ => call_fail(call, b"concat!() needs literals"),
     }
@@ -444,10 +448,10 @@ unsafe fn add_literal_text(v: u32, call: u32) {
 // The first argument of a macro, that can be another macro like concat!()
 unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
     let mut parser = new_parser(open + 1, call_edition(call));
-    let v = parser.value();
-    expand_tree(v, module);
+    let value_tree = parser.value();
+    expand_tree(value_tree, module);
     let start = TEXTS_SIZE;
-    add_literal_text(v, call);
+    add_literal_text(value_tree, call);
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
 }
 
@@ -591,19 +595,19 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
     let mut parser = new_parser(open + 1, call_edition(call));
     let start = TEXTS_SIZE;
     while parser.token(0).kind != Kind::Close {
-        let v = parser.value();
+        let value_tree = parser.value();
         // The macros inside also use TEXTS
         let before = TEXTS_SIZE;
-        expand_tree(v, module);
+        expand_tree(value_tree, module);
         if TEXTS_SIZE != before {
             let text = TEXTS_SIZE;
             add_all_text(bytes(TEXTS.add(start), before - start));
-            add_literal_text(v, call);
+            add_literal_text(value_tree, call);
             let size = TEXTS_SIZE - text;
             copy_memory(TEXTS.add(start), TEXTS.add(text), size);
             TEXTS_SIZE = start + size;
         } else {
-            add_literal_text(v, call);
+            add_literal_text(value_tree, call);
         }
         if !parser.accept(b',') {
             break;

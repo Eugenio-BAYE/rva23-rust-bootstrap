@@ -2,7 +2,7 @@
 
 // Types of the patterns, like Some(x) in "if let Some(x) = v"
 //
-// pattern(pattern, t, mode) gives the type t to the pattern, and a type to each name in it.
+// pattern(pattern, type_id, mode) gives this type to the pattern, and a type to each name in it.
 // With BY_VALUE, a name has the type of its part. If the value is behind a & and the pattern
 // does not say it, the names are references: BY_REFERENCE for &, BY_MUT for &mut.
 
@@ -18,11 +18,11 @@ unsafe fn fields_count(fields: u32) -> u32 {
 
 impl Body {
     // a..b, where a and b can be Nothing
-    unsafe fn range_pattern(&mut self, first: u32, t: u32) {
+    unsafe fn range_pattern(&mut self, first: u32, type_id: u32) {
         let mut current = first;
         while current != 0 {
             if tree(current).kind != Node::Nothing {
-                unify(self.value(current, t), t);
+                unify(self.value(current, type_id), type_id);
             }
             current = tree(current).next;
         }
@@ -31,45 +31,47 @@ impl Body {
     // mode says if the variables take a reference, because a & was removed
     unsafe fn pattern(&mut self, pattern_tree: u32, given: u32, mode: u32) {
         let node = tree(pattern_tree);
-        let mut t = given;
+        let mut type_id = given;
         let mut own_mode = mode;
         if self.sees_through(pattern_tree) {
-            t = solid(t);
-            while type_(t).is == Is::Reference || self.sees_through_pointer(pattern_tree, t) {
+            type_id = solid(type_id);
+            while type_(type_id).is == Is::Reference
+                || self.sees_through_pointer(pattern_tree, type_id)
+            {
                 *DEREFS.add(pattern_tree as usize) += 1;
-                if type_(t).is == Is::Reference {
-                    let is_shared = type_(t).subject == 0 || own_mode == BY_REFERENCE;
+                if type_(type_id).is == Is::Reference {
+                    let is_shared = type_(type_id).subject == 0 || own_mode == BY_REFERENCE;
                     own_mode = if is_shared { BY_REFERENCE } else { BY_MUT };
                 }
-                t = deref(t);
+                type_id = deref(type_id);
             }
         }
-        self.save(pattern_tree, t);
+        self.save(pattern_tree, type_id);
         match node.kind {
-            Node::PatternName => self.name_pattern(pattern_tree, t, own_mode),
-            Node::PatternParen => self.pattern(node.first, t, own_mode),
-            Node::PatternOr => self.patterns(node.first, t, own_mode),
+            Node::PatternName => self.name_pattern(pattern_tree, type_id, own_mode),
+            Node::PatternParen => self.pattern(node.first, type_id, own_mode),
+            Node::PatternOr => self.patterns(node.first, type_id, own_mode),
             Node::PatternPath => {
-                let v = new_tree(Node::ValuePath, node.start);
-                tree(v).first = node.first;
-                tree(v).other = node.other;
-                unify(self.path_use(v, pattern_tree), t);
+                let value_tree = new_tree(Node::ValuePath, node.start);
+                tree(value_tree).first = node.first;
+                tree(value_tree).other = node.other;
+                unify(self.path_use(value_tree, pattern_tree), type_id);
             }
             Node::PatternValue => {
-                let found = self.value(node.first, t);
-                try_unify(found, t);
+                let found = self.value(node.first, type_id);
+                try_unify(found, type_id);
             }
             Node::PatternRange => {
-                self.range_pattern(node.first, t);
+                self.range_pattern(node.first, type_id);
             }
-            Node::PatternReference => self.reference_pattern(pattern_tree, t),
-            Node::PatternTuple => self.pattern_tuple(pattern_tree, t, own_mode),
-            Node::PatternSlice => self.slice_pattern(pattern_tree, t, own_mode),
+            Node::PatternReference => self.reference_pattern(pattern_tree, type_id),
+            Node::PatternTuple => self.pattern_tuple(pattern_tree, type_id, own_mode),
+            Node::PatternSlice => self.slice_pattern(pattern_tree, type_id, own_mode),
             Node::PatternTupleStruct | Node::PatternStruct => {
-                self.variant_pattern(pattern_tree, t, own_mode)
+                self.variant_pattern(pattern_tree, type_id, own_mode)
             }
             Node::PatternBox => {
-                let inside = deref(t);
+                let inside = deref(type_id);
                 if inside != 0 {
                     self.pattern(node.first, inside, own_mode);
                 }
@@ -78,19 +80,19 @@ impl Body {
         }
     }
 
-    unsafe fn name_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
+    unsafe fn name_pattern(&mut self, pattern: u32, type_id: u32, mode: u32) {
         let node = tree(pattern);
         // mut a is a copy of its part, also behind a reference
         let is_value = mode == BY_VALUE || node.flags & FLAG_MUT != 0;
         let mut own = if is_value {
-            t
+            type_id
         } else {
-            type_of(Is::Reference, (mode == BY_MUT) as u32, t)
+            type_of(Is::Reference, (mode == BY_MUT) as u32, type_id)
         };
         if node.flags & FLAG_REF != 0 {
-            own = type_of(Is::Reference, node.flags & FLAG_MUT, t);
+            own = type_of(Is::Reference, node.flags & FLAG_MUT, type_id);
         }
-        if own != t {
+        if own != type_id {
             keep_type(BORROW.add(pattern as usize), own);
         }
         if node.other == pattern {
@@ -99,14 +101,14 @@ impl Body {
             unify(*VARIABLE_TYPES.add(node.other as usize), own);
         }
         if tree(node.first).kind != Node::Nothing {
-            self.pattern(node.first, t, mode);
+            self.pattern(node.first, type_id, mode);
         }
     }
 
-    unsafe fn reference_pattern(&mut self, pattern: u32, t: u32) {
+    unsafe fn reference_pattern(&mut self, pattern: u32, type_id: u32) {
         let node = tree(pattern);
         let inside = new_variable(ANY);
-        let known_type = solid(t);
+        let known_type = solid(type_id);
         if type_(known_type).is == Is::Reference {
             unify(inside, part(known_type, INSIDE_TYPE));
         } else {
@@ -119,13 +121,13 @@ impl Body {
     }
 
     // [a, b, ..]
-    unsafe fn slice_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
+    unsafe fn slice_pattern(&mut self, pattern: u32, type_id: u32, mode: u32) {
         let node = tree(pattern);
-        let mut known_type = solid(t);
+        let mut known_type = solid(type_id);
         if type_(known_type).is == Is::Variable {
             // let [a, b] = v.try_into().unwrap(): the pattern gives the length
             unify(known_type, self.any_array());
-            known_type = known(t);
+            known_type = known(type_id);
         }
         let is_list = type_(known_type).is == Is::Array || type_(known_type).is == Is::Slice;
         let one = if is_list {
@@ -158,15 +160,15 @@ impl Body {
     }
 
     // Name(a, b) and Name { a, b }
-    unsafe fn variant_pattern(&mut self, pattern: u32, t: u32, mode: u32) {
+    unsafe fn variant_pattern(&mut self, pattern: u32, type_id: u32, mode: u32) {
         let node = tree(pattern);
         let mut fields: u32 = 0;
         if node.kind == Node::PatternStruct {
             fields = self.struct_path(node.first);
         } else {
-            let v = new_tree(Node::ValuePath, node.start);
-            tree(v).first = node.first;
-            let constructor = self.path_value(v);
+            let value_tree = new_tree(Node::ValuePath, node.start);
+            tree(value_tree).first = node.first;
+            let constructor = self.path_value(value_tree);
             let is_constructor =
                 type_(constructor).is == Is::FunctionItem && type_(constructor).detail == 1;
             if is_constructor {
@@ -177,9 +179,9 @@ impl Body {
             }
         }
         let own = STRUCT_TYPE;
-        unify(own, t);
+        unify(own, type_id);
         if fields == 0 {
-            wrong_type(pattern, t, 0);
+            wrong_type(pattern, type_id, 0);
             return;
         }
         *CALLS.add(pattern as usize) = fields;
@@ -235,8 +237,8 @@ impl Body {
         return has_fields && variant_named(STRUCT_TYPE, name) != 0;
     }
 
-    // If the pattern is written with the type t itself, like Some(x) for an Option
-    unsafe fn names_type(&self, pattern: u32, t: u32) -> bool {
+    // If the pattern is written with the type itself, like Some(x) for an Option
+    unsafe fn names_type(&self, pattern: u32, type_id: u32) -> bool {
         let node = tree(pattern);
         let has_path = node.kind == Node::PatternTupleStruct
             || node.kind == Node::PatternStruct
@@ -247,7 +249,7 @@ impl Body {
         let path = tree(node.first);
         if path.value == MEANS_SELF {
             let own = self_type(outside_item(self.item));
-            return type_(own).subject == type_(t).subject;
+            return type_(own).subject == type_(type_id).subject;
         }
         let mut meaning = path.other;
         if definition(meaning).kind == Def::Constructor {
@@ -256,26 +258,26 @@ impl Body {
         if definition(meaning).kind == Def::Variant {
             meaning = definition(meaning).parent;
         }
-        return meaning == type_(t).subject || definition(meaning).kind == Def::TypeAlias;
+        return meaning == type_(type_id).subject || definition(meaning).kind == Def::TypeAlias;
     }
 
-    // If t is a pointer like Box or Vec and the pattern is for what is behind it, like (a, b)
+    // If the type is a pointer like Box or Vec and the pattern is for what is behind it, like (a, b)
     // for a Box<(u8, u8)> and [a, b] for a Vec<u8>. The trait DerefPure says which types can
     // do this
-    unsafe fn sees_through_pointer(&self, pattern: u32, t: u32) -> bool {
-        let cannot_be_pointer = type_(t).is != Is::Named
+    unsafe fn sees_through_pointer(&self, pattern: u32, type_id: u32) -> bool {
+        let cannot_be_pointer = type_(type_id).is != Is::Named
             || tree(pattern).kind == Node::PatternBox
-            || self.names_type(pattern, t);
+            || self.names_type(pattern, type_id);
         if cannot_be_pointer {
             return false;
         }
-        return is_true(use_of(CORE[C_DEREF_PURE], t, 0));
+        return is_true(use_of(CORE[C_DEREF_PURE], type_id, 0));
     }
 
-    unsafe fn patterns(&mut self, first: u32, t: u32, mode: u32) {
+    unsafe fn patterns(&mut self, first: u32, type_id: u32, mode: u32) {
         let mut current = first;
         while current != 0 {
-            self.pattern(current, t, mode);
+            self.pattern(current, type_id, mode);
             current = tree(current).next;
         }
     }
@@ -305,16 +307,16 @@ impl Body {
     }
 
     // Type of name @ .. in [a, name @ .., b]
-    unsafe fn rest_type(&self, first: u32, t: u32) -> u32 {
+    unsafe fn rest_type(&self, first: u32, type_id: u32) -> u32 {
         let mut index: u64 = 0;
         let mut current = first;
         while current != 0 {
             index += 1;
             current = tree(current).next;
         }
-        let count = known(part(t, ARRAY_COUNT));
+        let count = known(part(type_id, ARRAY_COUNT));
         let start = STACK_COUNT;
-        push(part(t, INSIDE_TYPE));
+        push(part(type_id, INSIDE_TYPE));
         push(if type_(count).is == Is::Number {
             number(number_value(count) + 1 - index)
         } else {
@@ -323,8 +325,8 @@ impl Body {
         return new_type(Is::Array, 0, 0, start);
     }
 
-    unsafe fn pattern_tuple(&mut self, pattern: u32, t: u32, mode: u32) {
-        let known_type = solid(t);
+    unsafe fn pattern_tuple(&mut self, pattern: u32, type_id: u32, mode: u32) {
+        let known_type = solid(type_id);
         let mut count: u32 = 0;
         let mut has_rest = false;
         let mut current = tree(pattern).first;
@@ -342,7 +344,7 @@ impl Body {
         }
         let own = known(known_type);
         if type_(own).is != Is::Tuple {
-            wrong_type(pattern, t, 0);
+            wrong_type(pattern, type_id, 0);
             return;
         }
         let mut index: u32 = 0;

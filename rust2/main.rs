@@ -40,12 +40,12 @@ fn mix(hash: u64, number: u64) -> u64 {
 
 // The value of a token as bytes: a name, a text, 4 bytes for a character, or 16
 // bytes for an integer and then its type
-unsafe fn token_value<'a>(t: &Token) -> &'a [u8] {
-    let text = token_text(t);
+unsafe fn token_value<'a>(token_info: &Token) -> &'a [u8] {
+    let text = token_text(token_info);
     let start = TEXTS_SIZE;
-    match t.kind {
-        Kind::Name | Kind::RawName | Kind::Lifetime => return name_text(t.value),
-        Kind::Text | Kind::ByteText | Kind::CText => return text_value(t.kind, text),
+    match token_info.kind {
+        Kind::Name | Kind::RawName | Kind::Lifetime => return name_text(token_info.value),
+        Kind::Text | Kind::ByteText | Kind::CText => return text_value(token_info.kind, text),
         Kind::Character | Kind::Byte => {
             let slot = character_value(text, quote_place(text) + 1).value;
             add_number(slot as u64, 4);
@@ -78,24 +78,27 @@ unsafe fn put_tokens(with_hash: bool) {
     let mut i: usize = 0;
     // Without End
     while i + 1 < TOKENS_COUNT {
-        let t = token(i);
-        if t.kind == Kind::Doc {
+        let token_info = token(i);
+        if token_info.kind == Kind::Doc {
             i += 1;
             continue;
         }
         let texts = TEXTS_SIZE;
-        let value = token_value(t);
+        let value = token_value(token_info);
         TEXTS_SIZE = texts;
         if !with_hash {
-            put_byte(kind_letter(t.kind));
+            put_byte(kind_letter(token_info.kind));
             put(b" ");
-            put_number(t.start as u64);
+            put_number(token_info.start as u64);
             put(b" ");
-            put_number(t.end as u64);
+            put_number(token_info.end as u64);
             put(b" ");
         }
-        let with_kind = mix(hash, kind_letter(t.kind) as u64);
-        hash = mix(mix(with_kind, t.start as u64), t.end as u64);
+        let with_kind = mix(hash, kind_letter(token_info.kind) as u64);
+        hash = mix(
+            mix(with_kind, token_info.start as u64),
+            token_info.end as u64,
+        );
         let mut column: usize = 0;
         while column < value.len() {
             hash = mix(hash, value[column] as u64);

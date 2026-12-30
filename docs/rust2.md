@@ -220,7 +220,7 @@ Expr Path 23:16 23:17           b
 
 The number 2021 is the edition: the version of the Rust rules for this file. The names in the output are the ones of `rustc`, because the tests compare the two trees.
 
-A tree is not a pointer in rust2. It is a number, the place of the tree in one large table. `tree(t)` gives the content of the tree number `t`. Other tables use the same number, for example `TREE_TYPES` has the type of each value. This style comes from rust1, which has no `Vec` and no `Box`.
+A tree is not a pointer in rust2. It is a number, the place of the tree in one large table. `tree(tree_id)` gives the content of the tree with the number `tree_id`. Other tables use the same number, for example `TREE_TYPES` has the type of each value. This style comes from rust1, which has no `Vec` and no `Box`.
 
 ## Step 3: macros and names
 

@@ -69,19 +69,19 @@ unsafe fn file_text<'a>(file: u16) -> &'a [u8] {
     return bytes(file_info.text, file_info.size);
 }
 
-unsafe fn token<'a>(t: usize) -> &'a mut Token {
-    return &mut *TOKENS.add(t);
+unsafe fn token<'a>(token_id: usize) -> &'a mut Token {
+    return &mut *TOKENS.add(token_id);
 }
 
-unsafe fn token_text<'a>(t: &Token) -> &'a [u8] {
-    return &file_text(t.file)[t.start as usize..t.end as usize];
+unsafe fn token_text<'a>(token_info: &Token) -> &'a [u8] {
+    return &file_text(token_info.file)[token_info.start as usize..token_info.end as usize];
 }
 
-unsafe fn add_token(t: Token) {
+unsafe fn add_token(token_info: Token) {
     if TOKENS_COUNT as u64 > TABLE_SIZE / 32 {
         stop(b"too many tokens");
     }
-    *TOKENS.add(TOKENS_COUNT) = t;
+    *TOKENS.add(TOKENS_COUNT) = token_info;
     TOKENS_COUNT += 1;
 }
 
@@ -125,11 +125,11 @@ unsafe fn line_in_text(text: &[u8], place: usize) -> u64 {
 
 // The place in the source of a call whose code has an error
 unsafe fn put_call(call: u32) {
-    let t = first_call(call);
+    let token_info = first_call(call);
     put(b"in the code of the macro at ");
-    put(text_of_path((*FILES.add(t.file as usize)).path));
+    put(text_of_path((*FILES.add(token_info.file as usize)).path));
     put(b":");
-    let line = line_in_text(file_text(t.file), t.start as usize);
+    let line = line_in_text(file_text(token_info.file), token_info.start as usize);
     put_number(line);
     put(b"\n");
 }

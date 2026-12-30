@@ -2,7 +2,7 @@
 
 // Code for the calls
 //
-// push_argument notes where each argument is in the frame of the caller. pass(start, to, t)
+// push_argument notes where each argument is in the frame of the caller. pass(start, to, type_id)
 // makes the list for one call: the place of the result, then the arguments. The call copies
 // the arguments into the frame of the called function, after the space for its result. At the
 // end, the result is copied to "to".
@@ -88,8 +88,8 @@ impl Builder {
     }
 
     // Call a function whose type is known, with the arguments from start
-    unsafe fn call_function(&mut self, t: u32, start: usize, to: u32, result: u32) {
-        let type_info = type_(t);
+    unsafe fn call_function(&mut self, type_id: u32, start: usize, to: u32, result: u32) {
+        let type_info = type_(type_id);
         if type_info.detail == 1 {
             // Make a struct or a variant
             let variant = variant_number(result, fields_of(type_info.subject));
@@ -108,7 +108,7 @@ impl Builder {
             self.set_variant(to, result, variant);
             return;
         }
-        choose_function(t);
+        choose_function(type_id);
         let function = RESOLVED_ITEM;
         let arguments = RESOLVED_ARGUMENTS;
         match RESOLVED {
@@ -125,7 +125,7 @@ impl Builder {
                 ARGUMENTS_COUNT = start;
                 self.copy(to, ARGUMENTS[start], 8);
             }
-            _ => self.call_table(t, start, to, result),
+            _ => self.call_table(type_id, start, to, result),
         }
     }
 
@@ -359,8 +359,8 @@ impl Builder {
         }
     }
 
-    unsafe fn call(&mut self, v: u32, to: u32) {
-        let callee_tree = tree(v).first;
+    unsafe fn call(&mut self, value_tree: u32, to: u32) {
+        let callee_tree = tree(value_tree).first;
         let kind = self.final_kind(callee_tree);
         let mut callee = new_place(false, 0, kind);
         if type_(kind).is != Is::FunctionItem {
@@ -377,8 +377,8 @@ impl Builder {
         let mark = self.owned_count;
         self.arguments_code(tree(callee_tree).next);
         self.forget_parts(mark);
-        self.call_place(&callee, start, to, self.kind(v));
-        let must_end_callee = *GIVES_FUNCTION.add(v as usize) != 0 && callee.path != 0;
+        self.call_place(&callee, start, to, self.kind(value_tree));
+        let must_end_callee = *GIVES_FUNCTION.add(value_tree as usize) != 0 && callee.path != 0;
         if must_end_callee {
             // Nothing happens if the call itself took the value
             self.drop_tracked(&callee);
@@ -395,31 +395,31 @@ impl Builder {
         }
     }
 
-    unsafe fn argument(&mut self, v: u32) {
-        let kind = self.final_kind(v);
+    unsafe fn argument(&mut self, value_tree: u32) {
+        let kind = self.final_kind(value_tree);
         if layout(kind).is_unsized {
             // dyn FnOnce takes itself by value: only its address is given
-            let slot = self.changed_place(v, true);
+            let slot = self.changed_place(value_tree, true);
             let at = self.space(16, 8);
             self.address(&slot, at);
             self.move_out(&slot);
             push_argument(at, type_of(Is::Pointer, 1, kind));
             return;
         }
-        let at = self.new_value(v);
-        self.own_part(v, at, tree(v).next);
+        let at = self.new_value(value_tree);
+        self.own_part(value_tree, at, tree(value_tree).next);
         push_argument(at, kind);
     }
 
-    unsafe fn method_call(&mut self, v: u32, to: u32) {
-        let first = tree(v).first;
+    unsafe fn method_call(&mut self, value_tree: u32, to: u32) {
+        let first = tree(value_tree).first;
         let start = begin_arguments();
         let mark = self.owned_count;
         self.argument(first);
         let other_arguments = tree(tree(first).next).next;
         self.arguments_code(other_arguments);
         self.forget_parts(mark);
-        let called = self.concrete_type(*CALLS.add(v as usize));
-        self.call_function(called, start, to, self.kind(v));
+        let called = self.concrete_type(*CALLS.add(value_tree as usize));
+        self.call_function(called, start, to, self.kind(value_tree));
     }
 }

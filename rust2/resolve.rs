@@ -100,11 +100,11 @@ unsafe fn hidden_context(kind: RibKind, context: u32) -> u32 {
     return 0;
 }
 
-unsafe fn add_rib(kind: RibKind, name: u32, t: u32, tree: u32) {
-    let context = if t == 0 {
+unsafe fn add_rib(kind: RibKind, name: u32, token_id: u32, tree: u32) {
+    let context = if token_id == 0 {
         0
     } else {
-        hidden_context(kind, token(t as usize).context)
+        hidden_context(kind, token(token_id as usize).context)
     };
     *RIBS.add(RIBS_COUNT) = Rib {
         kind,
@@ -121,8 +121,8 @@ unsafe fn set_meaning(path: u32, meaning: u32, other: u32, rest: u32) {
     tree(path).rest = rest;
 }
 
-unsafe fn tree_fail(t: u32, message: &[u8]) {
-    let token_info = token(tree(t).token as usize);
+unsafe fn tree_fail(tree_id: u32, message: &[u8]) {
+    let token_info = token(tree(tree_id).token as usize);
     if token_info.context == 0 {
         fail_at(token_info.file, token_info.start as usize, message);
     }
@@ -246,8 +246,8 @@ impl Resolver {
         return 0;
     }
 
-    unsafe fn find_rib(&self, name: u32, t: u32, space: u32) -> usize {
-        let mut context = token(t as usize).context;
+    unsafe fn find_rib(&self, name: u32, token_id: u32, space: u32) -> usize {
+        let mut context = token(token_id as usize).context;
         loop {
             let found = self.find_rib_in(name, context, space);
             let is_finished = found != 0 || context == 0;
@@ -380,8 +380,8 @@ impl Resolver {
         }
     }
 
-    unsafe fn walk_children(&mut self, t: u32) {
-        let mut current = tree(t).first;
+    unsafe fn walk_children(&mut self, tree_id: u32) {
+        let mut current = tree(tree_id).first;
         while current != 0 {
             self.walk(current);
             current = tree(current).next;
@@ -461,8 +461,8 @@ impl Resolver {
     }
 
     // In a pattern, a name can be a constant, or a struct or variant without fields
-    unsafe fn find_constant(&self, name: u32, t: u32) -> u32 {
-        let rib = self.find_rib(name, t, VALUES);
+    unsafe fn find_constant(&self, name: u32, token_id: u32) -> u32 {
+        let rib = self.find_rib(name, token_id, VALUES);
         let mut meaning: u32 = 0;
         let is_in_block = rib != 0 && (*RIBS.add(rib - 1)).kind == RibKind::Block;
         if is_in_block {
@@ -470,7 +470,7 @@ impl Resolver {
             meaning = bound_definition(find_binding(enum_tree, VALUES, name));
         } else {
             let steps = STEPS_COUNT;
-            add_step(name, t);
+            add_step(name, token_id);
             meaning = find_path(steps, STEPS_COUNT, self.module, VALUES, 0, false);
             STEPS_COUNT = steps;
         }
@@ -602,24 +602,24 @@ impl Resolver {
 
     // Find the meaning of the paths in a tree. The names that a block adds are lost at its
     // end
-    unsafe fn walk(&mut self, t: u32) {
-        let kind = tree(t).kind;
+    unsafe fn walk(&mut self, tree_id: u32) {
+        let kind = tree(tree_id).kind;
         if is_item(kind) {
-            self.item(t);
+            self.item(tree_id);
             return;
         }
         let ribs = RIBS_COUNT;
-        let first = tree(t).first;
+        let first = tree(tree_id).first;
         match kind {
             Node::ValuePath => {
-                tree(t).other = self.module;
+                tree(tree_id).other = self.module;
                 self.path(first, VALUES);
             }
             Node::Field | Node::MethodCall => {
-                tree(t).other = self.module;
-                self.walk_children(t);
+                tree(tree_id).other = self.module;
+                self.walk_children(tree_id);
             }
-            Node::TypePath => self.type_path(t),
+            Node::TypePath => self.type_path(tree_id),
             Node::StructValue => {
                 self.path(first, TYPES);
                 let mut current = tree(first).next;
@@ -635,64 +635,64 @@ impl Resolver {
                 self.path(tree(first).next, TYPES);
                 RIBS_COUNT = ribs;
             }
-            Node::Generics => self.generics(t),
+            Node::Generics => self.generics(tree_id),
             Node::Predicate
             | Node::TypeFunction
             | Node::TypeBinder
             | Node::While
             | Node::Match
             | Node::Closure => {
-                self.walk_children(t);
+                self.walk_children(tree_id);
                 RIBS_COUNT = ribs;
             }
-            Node::Block => self.block(t),
+            Node::Block => self.block(tree_id),
             Node::Let => {
                 // The value does not see the new variables
-                self.walk(child(t, LET_TYPE));
-                self.walk(child(t, LET_VALUE));
-                self.walk(child(t, LET_ELSE));
+                self.walk(child(tree_id, LET_TYPE));
+                self.walk(child(tree_id, LET_VALUE));
+                self.walk(child(tree_id, LET_ELSE));
                 self.pattern(first, RIBS_COUNT);
             }
             Node::LetCondition => {
-                self.walk(child(t, LET_CONDITION_VALUE));
+                self.walk(child(tree_id, LET_CONDITION_VALUE));
                 self.pattern(first, RIBS_COUNT);
             }
             Node::If => {
                 self.walk(first);
-                self.walk(child(t, IF_BLOCK));
+                self.walk(child(tree_id, IF_BLOCK));
                 RIBS_COUNT = ribs;
-                self.walk(child(t, IF_ELSE));
+                self.walk(child(tree_id, IF_ELSE));
             }
             Node::For => {
-                self.walk(child(t, FOR_VALUE));
+                self.walk(child(tree_id, FOR_VALUE));
                 self.pattern(first, RIBS_COUNT);
-                self.walk(child(t, FOR_BLOCK));
+                self.walk(child(tree_id, FOR_BLOCK));
                 RIBS_COUNT = ribs;
             }
             Node::Arm => {
                 self.pattern(first, RIBS_COUNT);
-                self.walk(child(t, ARM_CONDITION));
-                self.walk(child(t, ARM_VALUE));
+                self.walk(child(tree_id, ARM_CONDITION));
+                self.walk(child(tree_id, ARM_VALUE));
                 RIBS_COUNT = ribs;
             }
-            Node::Parameters => self.parameters(t),
+            Node::Parameters => self.parameters(tree_id),
             Node::SelfParameter => {
-                self.walk_children(t);
-                add_rib(RibKind::Variable, K_SELF, self_token(t), t);
+                self.walk_children(tree_id);
+                add_rib(RibKind::Variable, K_SELF, self_token(tree_id), tree_id);
             }
             Node::TypePattern => {
                 self.walk(first);
-                self.pattern(child(t, TYPE_PATTERN), RIBS_COUNT);
+                self.pattern(child(tree_id, TYPE_PATTERN), RIBS_COUNT);
                 RIBS_COUNT = ribs;
             }
-            Node::FormatArguments => self.format(t),
-            _ => self.walk_children(t),
+            Node::FormatArguments => self.format(tree_id),
+            _ => self.walk_children(tree_id),
         }
     }
 
-    unsafe fn parameters(&mut self, t: u32) {
+    unsafe fn parameters(&mut self, tree_id: u32) {
         let first = RIBS_COUNT;
-        let mut parameter = tree(t).first;
+        let mut parameter = tree(tree_id).first;
         while parameter != 0 {
             if tree(parameter).kind == Node::Parameter {
                 self.walk(child(parameter, PARAMETER_TYPE));
@@ -705,8 +705,8 @@ impl Resolver {
         }
     }
 
-    unsafe fn type_path(&mut self, t: u32) {
-        let path = tree(t).first;
+    unsafe fn type_path(&mut self, tree_id: u32) {
+        let path = tree(tree_id).first;
         if tree(path).kind != Node::Path {
             self.path(path, TYPES);
             return;
@@ -719,13 +719,13 @@ impl Resolver {
         if !self.find(path, VALUES) {
             self.fail_path(path);
         }
-        tree(t).kind = Node::ValuePath;
+        tree(tree_id).kind = Node::ValuePath;
     }
 
     // format_args!("{x}") uses the variable x
-    unsafe fn format(&mut self, t: u32) {
-        self.walk_children(t);
-        let mut literal = tree(t).first;
+    unsafe fn format(&mut self, tree_id: u32) {
+        self.walk_children(tree_id);
+        let mut literal = tree(tree_id).first;
         while tree(literal).kind == Node::Paren {
             literal = tree(literal).first;
         }
@@ -754,7 +754,7 @@ impl Resolver {
                 }
                 let is_name = i > start && !is_digit(text[start]) && (is_first || text[i] == b'$');
                 if is_name {
-                    self.capture(t, name_number(&text[start..i]), place);
+                    self.capture(tree_id, name_number(&text[start..i]), place);
                 }
                 is_first = false;
                 if text[i] == b':' {
@@ -769,8 +769,8 @@ impl Resolver {
         }
     }
 
-    unsafe fn capture(&mut self, t: u32, name: u32, place: u32) {
-        let mut argument = tree(t).first;
+    unsafe fn capture(&mut self, tree_id: u32, name: u32, place: u32) {
+        let mut argument = tree(tree_id).first;
         while argument != 0 {
             let is_captured =
                 tree(argument).kind == Node::StructField && tree(argument).value == name;
@@ -779,24 +779,24 @@ impl Resolver {
             }
             argument = tree(argument).next;
         }
-        let field = tree_from(Node::StructField, t);
+        let field = tree_from(Node::StructField, tree_id);
         tree(field).value = name;
         tree(field).flags = FLAG_SHORT;
-        let v = tree_from(Node::ValuePath, t);
-        let path = tree_from(Node::Path, t);
-        let segment = tree_from(Node::Segment, t);
+        let value_tree = tree_from(Node::ValuePath, tree_id);
+        let path = tree_from(Node::Path, tree_id);
+        let segment = tree_from(Node::Segment, tree_id);
         tree(segment).token = place;
         tree(segment).value = name;
         add_child(path, segment);
-        add_child(v, path);
-        add_child(field, v);
-        add_child(t, field);
+        add_child(value_tree, path);
+        add_child(field, value_tree);
+        add_child(tree_id, field);
         self.path(path, VALUES);
     }
 }
 
-unsafe fn self_token(t: u32) -> u32 {
-    let mut number = tree(t).token;
+unsafe fn self_token(tree_id: u32) -> u32 {
+    let mut number = tree(tree_id).token;
     while token(number as usize).kind != Kind::Name || token(number as usize).value != K_SELF {
         number += 1;
     }

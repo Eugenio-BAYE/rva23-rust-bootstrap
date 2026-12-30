@@ -16,9 +16,9 @@ const TABLE_FUNCTIONS: u32 = 3;
 static mut TABLES: *mut u64 = 0 as *mut u64;
 
 // Main trait of dyn Trait for a type. The definition is 0 if there is none
-unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
+unsafe fn main_trait(meaning: u32, type_id: u32) -> u32 {
     let start = STACK_COUNT;
-    push(t);
+    push(type_id);
     let mut i: u32 = 0;
     while i < type_(meaning).count {
         let bound = part(meaning, i);
@@ -33,9 +33,9 @@ unsafe fn main_trait(meaning: u32, t: u32) -> u32 {
 }
 
 // Number of the function f in its trait, or the count of functions if f is 0
-unsafe fn function_number(t: u32, function: u32, first: u32) -> u32 {
+unsafe fn function_number(tree_id: u32, function: u32, first: u32) -> u32 {
     let mut number = first;
-    let mut member = tree(t).first;
+    let mut member = tree(tree_id).first;
     while member != 0 {
         if member == function {
             return number;
@@ -55,8 +55,8 @@ unsafe fn function_number(t: u32, function: u32, first: u32) -> u32 {
     return number;
 }
 
-unsafe fn is_inside_items(t: u32, function: u32) -> bool {
-    let mut member = tree(t).first;
+unsafe fn is_inside_items(tree_id: u32, function: u32) -> bool {
+    let mut member = tree(tree_id).first;
     while member != 0 {
         let is_inside = member == function
             || tree(member).kind == Node::Items && is_inside_items(member, function);
@@ -101,9 +101,9 @@ unsafe fn is_in_table(function: u32) -> bool {
     return true;
 }
 
-unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
+unsafe fn fill_table(of: u32, tree_id: u32, words: *mut u64, first: u32) -> u32 {
     let mut number = first;
-    let mut member = tree(t).first;
+    let mut member = tree(tree_id).first;
     while member != 0 {
         if tree(member).kind == Node::Items {
             number = fill_table(of, member, words, number);
@@ -122,16 +122,16 @@ unsafe fn fill_table(of: u32, t: u32, words: *mut u64, first: u32) -> u32 {
     return number;
 }
 
-unsafe fn table_function(t: u32) -> u32 {
-    let function = type_(t).subject;
+unsafe fn table_function(type_id: u32) -> u32 {
+    let function = type_(type_id).subject;
     let own = parameter_type(first_parameter(function), function);
     // The table has only the address of self
     let is_self = type_(own).is == Is::Parameter && type_(own).subject == 0;
     if is_self {
-        return instance(POINTER_SHIM, t, UNIT);
+        return instance(POINTER_SHIM, type_id, UNIT);
     }
-    choose_function(t);
-    return found_instance(t);
+    choose_function(type_id);
+    return found_instance(type_id);
 }
 
 // The trait n that a trait needs, or 0 after the last one
@@ -168,7 +168,7 @@ unsafe fn table(of: u32) -> u64 {
         return *at;
     }
     let meaning = type_(of).subject;
-    let t = part(of, USE_SELF);
+    let type_id = part(of, USE_SELF);
     let functions = if meaning == 0 {
         0
     } else {
@@ -180,11 +180,11 @@ unsafe fn table(of: u32) -> u64 {
     }
     let words = new_memory((TABLE_FUNCTIONS + functions + needed) as u64 * 8, 8) as *mut u64;
     *at = words as u64;
-    let own_layout = layout(t);
+    let own_layout = layout(type_id);
     *words.add(TABLE_SIZE_WORD as usize) = own_layout.size;
     *words.add(TABLE_ALIGN_WORD as usize) = own_layout.align;
-    if needs_drop(t) {
-        *words = address_of(instance(DROP, t, UNIT));
+    if needs_drop(type_id) {
+        *words = address_of(instance(DROP, type_id, UNIT));
     }
     if meaning != 0 {
         fill_table(of, definition(meaning).tree, words, TABLE_FUNCTIONS);
@@ -250,18 +250,18 @@ impl Builder {
     }
 
     // The arguments are ready. The first one has the address of the value and its table
-    unsafe fn call_table(&mut self, t: u32, start: usize, to: u32, result: u32) {
-        let callee = type_(t).subject;
+    unsafe fn call_table(&mut self, type_id: u32, start: usize, to: u32, result: u32) {
+        let callee = type_(type_id).subject;
         let owner = outside_item(callee);
         let first = STACK_COUNT;
         let mut i: u32 = 0;
         while i < parameters_count(owner) {
-            push(part(t, i));
+            push(part(type_id, i));
             i += 1;
         }
         let of = new_type(Is::TraitUse, tree(owner).other, 0, first);
         let own = ARGUMENTS[start];
-        let own_type = part(t, USE_SELF);
+        let own_type = part(type_id, USE_SELF);
         let table_at = self.find_table(own + 8, main_trait(own_type, own_type), of);
         let function = self.space(8, 8);
         self.table_word(
@@ -318,8 +318,8 @@ impl Builder {
     }
 
     // Function that calls another one, for what has no address of its own
-    unsafe fn shim_code(&mut self, t: u32, is_pointer: bool) {
-        let signature = finish(function_signature(t));
+    unsafe fn shim_code(&mut self, type_id: u32, is_pointer: bool) {
+        let signature = finish(function_signature(type_id));
         let result = part(signature, SIGNATURE_RESULT);
         let types = part(signature, SIGNATURE_PARAMETERS);
         let to = self.temporary(result);
@@ -343,6 +343,6 @@ impl Builder {
             self.load(&slot, own);
             ARGUMENTS[start] = own;
         }
-        self.call_function(t, start, to, result);
+        self.call_function(type_id, start, to, result);
     }
 }

@@ -100,9 +100,9 @@ impl Parser {
         if self.is_literal() {
             return self.literal();
         }
-        let v = self.open(Node::ValuePath);
-        add_child(v, self.path(Style::Value));
-        return self.close(v);
+        let value_tree = self.open(Node::ValuePath);
+        add_child(value_tree, self.path(Style::Value));
+        return self.close(value_tree);
     }
 
     // After the first value. first is 0 if there is none
@@ -220,12 +220,12 @@ impl Parser {
             || self.is_word(K_CONST)
             || is_part(self.token(0), K_EXPR);
         if starts_value {
-            let v = self.pattern_value();
+            let value_tree = self.pattern_value();
             if self.is_range() {
-                return self.pattern_range(pattern, v);
+                return self.pattern_range(pattern, value_tree);
             }
             tree(pattern).kind = Node::PatternValue;
-            add_child(pattern, v);
+            add_child(pattern, value_tree);
             return self.close(pattern);
         }
         let starts_name = self.is_word(K_REF) || self.is_word(K_MUT) || self.is_pattern_name();
@@ -294,9 +294,9 @@ impl Parser {
             return self.close(pattern);
         }
         if self.is_range() {
-            let v = tree_from(Node::ValuePath, path);
-            add_child(v, path);
-            return self.pattern_range(pattern, self.close(v));
+            let value_tree = tree_from(Node::ValuePath, path);
+            add_child(value_tree, path);
+            return self.pattern_range(pattern, self.close(value_tree));
         }
         add_child(pattern, path);
         tree(pattern).kind = Node::PatternPath;
@@ -326,9 +326,9 @@ impl Parser {
         if self.token(0).kind != Kind::Integer {
             return self.name();
         }
-        let t = self.token(0);
+        let token_info = self.token(0);
         self.next();
-        return name_number(token_text(t));
+        return name_number(token_text(token_info));
     }
 
     unsafe fn pattern_field(&mut self, attributes: u32) -> u32 {
@@ -511,17 +511,17 @@ impl Parser {
         let before = self.limits;
         self.limits = limits;
         let attributes = self.attributes(false);
-        let v = self.first_value(attributes, 0);
+        let value_tree = self.first_value(attributes, 0);
         self.limits = before;
-        return v;
+        return value_tree;
     }
 
     // A value like if { }, that does not need ; after it
-    unsafe fn is_complete(&self, v: u32) -> bool {
+    unsafe fn is_complete(&self, value_tree: u32) -> bool {
         if self.limits & STATEMENT == 0 {
             return false;
         }
-        return match tree(v).kind {
+        return match tree(value_tree).kind {
             Node::If
             | Node::Match
             | Node::BlockValue
@@ -584,39 +584,39 @@ impl Parser {
             if is_operator_later {
                 return left;
             }
-            let v = tree_from(Node::Binary, left);
-            add_child(v, left);
+            let value_tree = tree_from(Node::Binary, left);
+            add_child(value_tree, left);
             if is_cast {
                 self.next();
-                tree(v).kind = Node::Cast;
-                add_child(v, self.type_without_plus());
-                left = self.close(v);
+                tree(value_tree).kind = Node::Cast;
+                add_child(value_tree, self.type_without_plus());
+                left = self.close(value_tree);
                 continue;
             }
             if own_level == LEVEL_RANGE {
-                tree(v).kind = Node::Range;
-                left = self.range_end(v);
+                tree(value_tree).kind = Node::Range;
+                left = self.range_end(value_tree);
                 continue;
             }
             self.accept_operator(operator);
-            tree(v).value = operator;
+            tree(value_tree).value = operator;
             if own_level == LEVEL_ASSIGN {
-                tree(v).kind = if operator == op(b'=', 0, 0) {
+                tree(value_tree).kind = if operator == op(b'=', 0, 0) {
                     Node::Assign
                 } else {
                     Node::AssignOperator
                 };
-                add_child(v, self.value_from(LEVEL_ASSIGN));
+                add_child(value_tree, self.value_from(LEVEL_ASSIGN));
             } else {
-                add_child(v, self.value_from(own_level + 1));
+                add_child(value_tree, self.value_from(own_level + 1));
             }
-            left = self.close(v);
+            left = self.close(value_tree);
         }
     }
 
     unsafe fn starts_value(&self) -> bool {
-        let t = self.token(0);
-        return match t.kind {
+        let token_info = self.token(0);
+        return match token_info.kind {
             Kind::Close | Kind::End => false,
             Kind::Symbol => match self.character(0) {
                 b'!' | b'-' | b'*' | b'|' | b'&' | b'<' | b'#' => true,
@@ -625,10 +625,10 @@ impl Parser {
                 _ => false,
             },
             Kind::Name => {
-                if !self.is_reserved(t.value) {
+                if !self.is_reserved(token_info.value) {
                     return true;
                 }
-                match t.value {
+                match token_info.value {
                     K_ASYNC | K_DO | K_BREAK | K_CONST | K_CONTINUE | K_FALSE | K_FOR | K_IF
                     | K_LET | K_LOOP | K_MATCH | K_MOVE | K_RETURN | K_TRUE | K_TRY | K_UNSAFE
                     | K_WHILE | K_YIELD | K_STATIC | K_BECOME | K_GEN | K_SELF | K_SELF_TYPE
@@ -648,11 +648,11 @@ impl Parser {
             let first = self.primary();
             return self.after(first);
         }
-        let v = self.open(Node::Unary);
-        tree(v).value = character as u32;
+        let value_tree = self.open(Node::Unary);
+        tree(value_tree).value = character as u32;
         self.next();
         if character == b'&' {
-            tree(v).kind = Node::Reference;
+            tree(value_tree).kind = Node::Reference;
             // &raw const x, or &pin const x
             let has_mode =
                 self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST) && !self.is_at(2, b'{');
@@ -660,14 +660,14 @@ impl Parser {
             let is_pinned = self.is_word(K_PIN) && has_mode;
             if is_raw_reference {
                 self.next();
-                tree(v).flags = FLAG_RAW;
+                tree(value_tree).flags = FLAG_RAW;
                 self.accept_word(K_CONST);
             } else if is_pinned {
                 self.next();
                 self.accept_word(K_CONST);
             }
             if self.accept_word(K_MUT) {
-                tree(v).flags |= FLAG_MUT;
+                tree(value_tree).flags |= FLAG_MUT;
             }
         }
         let attributes = self.attributes(false);
@@ -675,15 +675,15 @@ impl Parser {
         if attributes != 0 {
             set_attributes(inside, attributes);
         }
-        add_child(v, inside);
-        return self.close(v);
+        add_child(value_tree, inside);
+        return self.close(value_tree);
     }
 
     // Values with , between them, up to the token that closes
-    unsafe fn add_values(&mut self, v: u32, end: u8) -> bool {
+    unsafe fn add_values(&mut self, value_tree: u32, end: u8) -> bool {
         let mut comma = false;
         while !self.is(end) {
-            add_child(v, self.value());
+            add_child(value_tree, self.value());
             comma = self.accept(b',');
             if !comma {
                 break;
@@ -704,76 +704,76 @@ impl Parser {
             if is_finished {
                 return left;
             }
-            let v = tree_from(Node::Try, left);
-            add_child(v, left);
+            let value_tree = tree_from(Node::Try, left);
+            add_child(value_tree, left);
             if self.accept(b'(') {
-                tree(v).kind = Node::Call;
-                self.add_values(v, b')');
+                tree(value_tree).kind = Node::Call;
+                self.add_values(value_tree, b')');
             } else if self.accept(b'[') {
-                tree(v).kind = Node::Index;
-                add_child(v, self.value());
+                tree(value_tree).kind = Node::Index;
+                add_child(value_tree, self.value());
                 self.expect(b']');
             } else {
                 self.next();
                 if is_dot {
-                    left = self.member(v);
+                    left = self.member(value_tree);
                     continue;
                 }
             }
-            left = self.close(v);
+            left = self.close(value_tree);
         }
     }
 
     // After the dot
-    unsafe fn member(&mut self, v: u32) -> u32 {
-        let t = self.token(0);
-        if t.kind == Kind::Integer {
-            tree(v).kind = Node::TupleField;
-            tree(v).value = self.at as u32;
+    unsafe fn member(&mut self, value_tree: u32) -> u32 {
+        let token_info = self.token(0);
+        if token_info.kind == Kind::Integer {
+            tree(value_tree).kind = Node::TupleField;
+            tree(value_tree).value = self.at as u32;
             self.next();
-            return self.close(v);
+            return self.close(value_tree);
         }
-        if t.kind == Kind::Float {
-            return self.two_fields(v);
+        if token_info.kind == Kind::Float {
+            return self.two_fields(value_tree);
         }
         let is_await = self.is_word(K_AWAIT) && self.edition >= 2018;
         if is_await {
-            tree(v).kind = Node::Await;
+            tree(value_tree).kind = Node::Await;
             self.next();
-            return self.close(v);
+            return self.close(value_tree);
         }
         let step = self.segment(Style::Value);
         if self.accept(b'(') {
-            tree(v).kind = Node::MethodCall;
-            add_child(v, step);
-            self.add_values(v, b')');
+            tree(value_tree).kind = Node::MethodCall;
+            add_child(value_tree, step);
+            self.add_values(value_tree, b')');
         } else {
-            tree(v).kind = Node::FieldValue;
-            tree(v).value = tree(step).value;
+            tree(value_tree).kind = Node::FieldValue;
+            tree(value_tree).value = tree(step).value;
         }
-        return self.close(v);
+        return self.close(value_tree);
     }
 
     // The lexer makes one number of 0.1 in a.0.1, and of 0. in a.0. 1
-    unsafe fn two_fields(&mut self, v: u32) -> u32 {
-        let t = self.token(0);
-        let mut dot = t.start;
-        while file_text(t.file)[dot as usize] != b'.' {
+    unsafe fn two_fields(&mut self, value_tree: u32) -> u32 {
+        let token_info = self.token(0);
+        let mut dot = token_info.start;
+        while file_text(token_info.file)[dot as usize] != b'.' {
             dot += 1;
-            if dot == t.end {
+            if dot == token_info.end {
                 self.fail(b"name of a field expected");
             }
         }
-        tree(v).kind = Node::TupleField;
-        tree(v).value = self.at as u32;
-        tree(v).other = 1;
+        tree(value_tree).kind = Node::TupleField;
+        tree(value_tree).value = self.at as u32;
+        tree(value_tree).other = 1;
         self.next();
-        let second = tree_from(Node::TupleField, v);
-        add_child(second, v);
-        if dot + 1 == t.end {
+        let second = tree_from(Node::TupleField, value_tree);
+        add_child(second, value_tree);
+        if dot + 1 == token_info.end {
             return self.member(second);
         }
-        tree(second).value = tree(v).value;
+        tree(second).value = tree(value_tree).value;
         tree(second).other = 2;
         return self.close(second);
     }
@@ -832,88 +832,91 @@ impl Parser {
     }
 
     // A value without operator before it: a number, a name, ( ), [ ], a block
-    unsafe fn builtin_value(&mut self, v: u32) -> u32 {
+    unsafe fn builtin_value(&mut self, value_tree: u32) -> u32 {
         // builtin # offset_of(type, field)
         self.next();
         self.next();
-        tree(v).kind = Node::BuiltinValue;
-        tree(v).value = self.token(0).value;
+        tree(value_tree).kind = Node::BuiltinValue;
+        tree(value_tree).value = self.token(0).value;
         self.next();
-        tree(v).other = self.at as u32;
-        let has_field_argument = tree(v).value == K_OFFSET_OF || tree(v).value == K_FIELD_OF;
+        tree(value_tree).other = self.at as u32;
+        let has_field_argument =
+            tree(value_tree).value == K_OFFSET_OF || tree(value_tree).value == K_FIELD_OF;
         if has_field_argument {
             self.next();
-            add_child(v, self.type_());
-            self.go(tree(v).other as usize);
+            add_child(value_tree, self.type_());
+            self.go(tree(value_tree).other as usize);
             self.skip_group();
-            return self.close(v);
+            return self.close(value_tree);
         }
         // builtin # type_ascribe(value, type)
         self.expect(b'(');
-        add_child(v, self.value());
+        add_child(value_tree, self.value());
         if self.accept(b',') {
-            add_child(v, self.type_());
+            add_child(value_tree, self.type_());
         }
         self.expect(b')');
-        return self.close(v);
+        return self.close(value_tree);
     }
 
     // async move { ... }, gen { ... }
-    unsafe fn async_block(&mut self, v: u32) -> u32 {
-        tree(v).kind = Node::AsyncBlock;
+    unsafe fn async_block(&mut self, value_tree: u32) -> u32 {
+        tree(value_tree).kind = Node::AsyncBlock;
         if self.accept_word(K_ASYNC) {
-            tree(v).flags |= FLAG_ASYNC;
+            tree(value_tree).flags |= FLAG_ASYNC;
         }
         if self.is_word(K_GEN) {
             self.next();
-            tree(v).flags |= FLAG_GEN;
+            tree(value_tree).flags |= FLAG_GEN;
         }
         if self.accept_word(K_MOVE) {
-            tree(v).flags |= FLAG_MOVE;
+            tree(value_tree).flags |= FLAG_MOVE;
         }
-        add_child(v, self.block());
-        return self.close(v);
+        add_child(value_tree, self.block());
+        return self.close(value_tree);
     }
 
     unsafe fn primary(&mut self) -> u32 {
         if self.is_literal() {
             return self.literal();
         }
-        let v = self.open(Node::Paren);
-        let t = self.token(0);
-        if t.kind == Kind::Lifetime {
-            return self.labeled(v);
+        let value_tree = self.open(Node::Paren);
+        let token_info = self.token(0);
+        if token_info.kind == Kind::Lifetime {
+            return self.labeled(value_tree);
         }
-        if is_part(t, K_EXPR) {
+        if is_part(token_info, K_EXPR) {
             let inside = self.part();
             // vec![1, #[cfg(windows)] 2]: the cfg removes all of this value
-            set_attributes(v, attributes_of(inside));
+            set_attributes(value_tree, attributes_of(inside));
             set_attributes(inside, 0);
-            add_child(v, inside);
-            return self.close(v);
+            add_child(value_tree, inside);
+            return self.close(value_tree);
         }
         if self.accept(b'(') {
-            let comma = self.add_values(v, b')');
-            let is_one = tree(v).first != 0 && tree(v).first == tree(v).last && !comma;
+            let comma = self.add_values(value_tree, b')');
+            let is_one = tree(value_tree).first != 0
+                && tree(value_tree).first == tree(value_tree).last
+                && !comma;
             if !is_one {
-                tree(v).kind = Node::Tuple;
+                tree(value_tree).kind = Node::Tuple;
             }
-            return self.close(v);
+            return self.close(value_tree);
         }
         if self.accept(b'[') {
-            return self.array(v);
+            return self.array(value_tree);
         }
         if self.is(b'{') {
-            tree(v).kind = Node::BlockValue;
-            add_child(v, self.block());
-            return self.close(v);
+            tree(value_tree).kind = Node::BlockValue;
+            add_child(value_tree, self.block());
+            return self.close(value_tree);
         }
         let is_builtin = self.is_word(K_BUILTIN) && self.is_at(1, b'#');
         if is_builtin {
-            return self.builtin_value(v);
+            return self.builtin_value(value_tree);
         }
         if self.is_closure() {
-            return self.closure(v);
+            return self.closure(value_tree);
         }
         if self.starts_path() {
             let path = self.path(Style::Value);
@@ -927,52 +930,52 @@ impl Parser {
             }
             return self.after_path(path);
         }
-        if t.kind != Kind::Name {
+        if token_info.kind != Kind::Name {
             self.fail(b"value expected");
         }
         if self.is_block_with(K_UNSAFE) {
             self.next();
-            tree(v).kind = Node::BlockValue;
-            tree(v).flags = FLAG_UNSAFE;
-            add_child(v, self.block());
-            tree(tree(v).first).start = tree(v).start;
-            return self.close(v);
+            tree(value_tree).kind = Node::BlockValue;
+            tree(value_tree).flags = FLAG_UNSAFE;
+            add_child(value_tree, self.block());
+            tree(tree(value_tree).first).start = tree(value_tree).start;
+            return self.close(value_tree);
         }
         if self.is_block_with(K_CONST) {
             self.next();
-            tree(v).kind = Node::ConstBlock;
-            add_child(v, self.block());
-            return self.close(v);
+            tree(value_tree).kind = Node::ConstBlock;
+            add_child(value_tree, self.block());
+            return self.close(value_tree);
         }
         let is_async_block = self.is_word(K_ASYNC) || self.is_block_with(K_GEN);
         if is_async_block {
-            return self.async_block(v);
+            return self.async_block(value_tree);
         }
-        return self.keyword_value(v, t.value);
+        return self.keyword_value(value_tree, token_info.value);
     }
 
-    unsafe fn keyword_value(&mut self, v: u32, word: u32) -> u32 {
+    unsafe fn keyword_value(&mut self, value_tree: u32, word: u32) -> u32 {
         self.next();
         match word {
-            K__ => tree(v).kind = Node::AnyPlace,
-            K_TRY => self.try_value(v),
-            K_IF => self.if_value(v),
+            K__ => tree(value_tree).kind = Node::AnyPlace,
+            K_TRY => self.try_value(value_tree),
+            K_IF => self.if_value(value_tree),
             K_LET => {
-                tree(v).kind = Node::LetCondition;
-                add_child(v, self.pattern());
+                tree(value_tree).kind = Node::LetCondition;
+                add_child(value_tree, self.pattern());
                 self.expect(b'=');
                 let limits = self.limits;
                 self.limits = limits & !STATEMENT;
-                add_child(v, self.value_from(LEVEL_AND + 1));
+                add_child(value_tree, self.value_from(LEVEL_AND + 1));
                 self.limits = limits;
             }
-            K_WHILE | K_FOR | K_LOOP => self.any_loop(v, word),
-            K_MATCH => self.match_value(v),
-            K_RETURN | K_YIELD | K_BECOME | K_DO | K_BREAK => self.exit_value(v, word),
+            K_WHILE | K_FOR | K_LOOP => self.any_loop(value_tree, word),
+            K_MATCH => self.match_value(value_tree),
+            K_RETURN | K_YIELD | K_BECOME | K_DO | K_BREAK => self.exit_value(value_tree, word),
             K_CONTINUE => {
-                tree(v).kind = Node::Continue;
+                tree(value_tree).kind = Node::Continue;
                 if self.token(0).kind == Kind::Lifetime {
-                    tree(v).value = self.token(0).value;
+                    tree(value_tree).value = self.token(0).value;
                     self.next();
                 }
             }
@@ -980,11 +983,11 @@ impl Parser {
                 self.fail(b"value expected");
             }
         }
-        return self.close(v);
+        return self.close(value_tree);
     }
 
-    unsafe fn try_value(&mut self, v: u32) {
-        tree(v).kind = Node::TryBlock;
+    unsafe fn try_value(&mut self, value_tree: u32) {
+        tree(value_tree).kind = Node::TryBlock;
         let mut result: u32 = 0;
         let has_type_word = self.is_word(K_AS) || self.is_word(K_DO);
         if has_type_word {
@@ -993,16 +996,19 @@ impl Parser {
         if !self.is(b'{') {
             result = self.type_();
         }
-        add_child(v, self.block());
-        add_child(v, if result == 0 { self.nothing() } else { result });
+        add_child(value_tree, self.block());
+        add_child(
+            value_tree,
+            if result == 0 { self.nothing() } else { result },
+        );
     }
 
-    unsafe fn if_value(&mut self, v: u32) {
-        tree(v).kind = Node::If;
-        add_child(v, self.limited_value(NO_STRUCT));
-        add_child(v, self.block());
+    unsafe fn if_value(&mut self, value_tree: u32) {
+        tree(value_tree).kind = Node::If;
+        add_child(value_tree, self.limited_value(NO_STRUCT));
+        add_child(value_tree, self.block());
         if !self.accept_word(K_ELSE) {
-            self.add_nothing(v);
+            self.add_nothing(value_tree);
         } else {
             let attributes = self.attributes(false);
             let is_wrong_else = !self.is_word(K_IF) && !self.is(b'{');
@@ -1011,24 +1017,24 @@ impl Parser {
             }
             let other = self.primary();
             set_attributes(other, attributes);
-            add_child(v, other);
+            add_child(value_tree, other);
         }
     }
 
-    unsafe fn match_value(&mut self, v: u32) {
-        tree(v).kind = Node::Match;
-        add_child(v, self.limited_value(NO_STRUCT));
+    unsafe fn match_value(&mut self, value_tree: u32) {
+        tree(value_tree).kind = Node::Match;
+        add_child(value_tree, self.limited_value(NO_STRUCT));
         self.expect(b'{');
-        self.add_inner_attributes(v);
+        self.add_inner_attributes(value_tree);
         while !self.is(b'}') {
-            add_child(v, self.arm());
+            add_child(value_tree, self.arm());
         }
         self.next();
     }
 
     // return, break, yield and become, with or without a value
-    unsafe fn exit_value(&mut self, v: u32, word: u32) {
-        tree(v).kind = match word {
+    unsafe fn exit_value(&mut self, value_tree: u32, word: u32) {
+        tree(value_tree).kind = match word {
             K_RETURN => Node::Return,
             K_YIELD => Node::Yield,
             K_BECOME => Node::Become,
@@ -1042,7 +1048,7 @@ impl Parser {
             && self.token(0).kind == Kind::Lifetime
             && self.operator_at(1) != op(b':', 0, 0);
         if has_label {
-            tree(v).value = self.token(0).value;
+            tree(value_tree).value = self.token(0).value;
             self.next();
         }
         let is_block = self.is(b'{') && self.limits & NO_STRUCT != 0;
@@ -1052,46 +1058,46 @@ impl Parser {
         } else {
             self.nothing()
         };
-        add_child(v, given_value);
+        add_child(value_tree, given_value);
     }
 
-    unsafe fn any_loop(&mut self, v: u32, word: u32) {
+    unsafe fn any_loop(&mut self, value_tree: u32, word: u32) {
         if word == K_LOOP {
-            tree(v).kind = Node::Loop;
+            tree(value_tree).kind = Node::Loop;
         } else if word == K_WHILE {
-            tree(v).kind = Node::While;
-            add_child(v, self.limited_value(NO_STRUCT));
+            tree(value_tree).kind = Node::While;
+            add_child(value_tree, self.limited_value(NO_STRUCT));
         } else {
-            tree(v).kind = Node::For;
-            add_child(v, self.pattern());
+            tree(value_tree).kind = Node::For;
+            add_child(value_tree, self.pattern());
             self.expect_word(K_IN);
-            add_child(v, self.limited_value(NO_STRUCT));
+            add_child(value_tree, self.limited_value(NO_STRUCT));
         }
-        add_child(v, self.block());
+        add_child(value_tree, self.block());
         // The attributes inside are the ones of the loop
-        let body = tree(v).last;
-        set_attributes(v, attributes_of(body));
+        let body = tree(value_tree).last;
+        set_attributes(value_tree, attributes_of(body));
         set_attributes(body, 0);
     }
 
     // 'name: before a loop or a block
-    unsafe fn labeled(&mut self, v: u32) -> u32 {
-        tree(v).value = self.token(0).value;
+    unsafe fn labeled(&mut self, value_tree: u32) -> u32 {
+        tree(value_tree).value = self.token(0).value;
         self.next();
         self.expect(b':');
         let word = self.token(0).value;
         let is_loop = self.is_word(K_LOOP) || self.is_word(K_WHILE) || self.is_word(K_FOR);
         if self.is(b'{') {
-            tree(v).kind = Node::BlockValue;
-            add_child(v, self.block());
-            tree(tree(v).first).start = tree(v).start;
+            tree(value_tree).kind = Node::BlockValue;
+            add_child(value_tree, self.block());
+            tree(tree(value_tree).first).start = tree(value_tree).start;
         } else if is_loop {
             self.next();
-            self.any_loop(v, word);
+            self.any_loop(value_tree, word);
         } else {
             self.fail(b"loop or block expected");
         }
-        return self.close(v);
+        return self.close(value_tree);
     }
 
     unsafe fn arm(&mut self) -> u32 {
@@ -1113,12 +1119,12 @@ impl Parser {
             }
             return self.close(arm_tree);
         }
-        let v = self.limited_value(STATEMENT);
-        add_child(arm_tree, v);
+        let value_tree = self.limited_value(STATEMENT);
+        add_child(arm_tree, value_tree);
         self.close(arm_tree);
         let limits = self.limits;
         self.limits = STATEMENT;
-        let is_complete = self.is_complete(v);
+        let is_complete = self.is_complete(value_tree);
         self.limits = limits;
         let needs_comma = !self.accept(b',') && !is_complete && !self.is(b'}');
         if needs_comma {
@@ -1127,44 +1133,44 @@ impl Parser {
         return arm_tree;
     }
 
-    unsafe fn array(&mut self, v: u32) -> u32 {
-        tree(v).kind = Node::Array;
+    unsafe fn array(&mut self, value_tree: u32) -> u32 {
+        tree(value_tree).kind = Node::Array;
         if self.accept(b']') {
-            return self.close(v);
+            return self.close(value_tree);
         }
-        add_child(v, self.value());
+        add_child(value_tree, self.value());
         if self.accept(b';') {
-            tree(v).kind = Node::Repeat;
-            add_child(v, self.value());
+            tree(value_tree).kind = Node::Repeat;
+            add_child(value_tree, self.value());
             self.expect(b']');
         } else if self.accept(b',') {
-            self.add_values(v, b']');
+            self.add_values(value_tree, b']');
         } else {
             self.expect(b']');
         }
-        return self.close(v);
+        return self.close(value_tree);
     }
 
     // Path, or Path { field: value, ..base }
     unsafe fn after_path(&mut self, path: u32) -> u32 {
-        let v = tree_from(Node::ValuePath, path);
-        add_child(v, path);
+        let value_tree = tree_from(Node::ValuePath, path);
+        add_child(value_tree, path);
         let is_only_a_path = !self.is(b'{') || self.limits & NO_STRUCT != 0;
         if is_only_a_path {
-            return self.close(v);
+            return self.close(value_tree);
         }
         self.next();
-        tree(v).kind = Node::StructValue;
+        tree(value_tree).kind = Node::StructValue;
         while !self.is(b'}') {
             let attributes = self.attributes(false);
             if self.accept_operator(TWO_DOTS) {
-                tree(v).flags = FLAG_REST;
+                tree(value_tree).flags = FLAG_REST;
                 let base = if self.is(b'}') {
                     self.nothing()
                 } else {
                     self.value()
                 };
-                add_child(v, base);
+                add_child(value_tree, base);
                 break;
             }
             let field = self.open(Node::StructField);
@@ -1180,31 +1186,31 @@ impl Parser {
                 add_child(name, self.path(Style::Plain));
                 add_child(field, self.close(name));
             }
-            add_child(v, self.close(field));
+            add_child(value_tree, self.close(field));
             if !self.accept(b',') {
                 break;
             }
         }
         self.expect(b'}');
-        return self.close(v);
+        return self.close(value_tree);
     }
 
     // The words before the first |. It returns the generics of for<'a>, or 0
-    unsafe fn closure_words(&mut self, v: u32) -> u32 {
+    unsafe fn closure_words(&mut self, value_tree: u32) -> u32 {
         let mut generics: u32 = 0;
         loop {
             if self.accept_word(K_FOR) {
                 generics = self.generics();
             } else if self.accept_word(K_CONST) {
-                tree(v).flags |= FLAG_CONST;
+                tree(value_tree).flags |= FLAG_CONST;
             } else if self.accept_word(K_STATIC) {
-                tree(v).flags |= FLAG_STATIC;
+                tree(value_tree).flags |= FLAG_STATIC;
             } else if self.accept_word(K_ASYNC) {
-                tree(v).flags |= FLAG_ASYNC;
+                tree(value_tree).flags |= FLAG_ASYNC;
             } else if self.accept_word(K_GEN) {
-                tree(v).flags |= FLAG_GEN;
+                tree(value_tree).flags |= FLAG_GEN;
             } else if self.accept_word(K_MOVE) || self.accept_word(K_USE) {
-                tree(v).flags |= FLAG_MOVE;
+                tree(value_tree).flags |= FLAG_MOVE;
             } else {
                 break;
             }
@@ -1226,15 +1232,15 @@ impl Parser {
         return self.close(parameter);
     }
 
-    unsafe fn closure(&mut self, v: u32) -> u32 {
-        tree(v).kind = Node::Closure;
-        let generics = self.closure_words(v);
+    unsafe fn closure(&mut self, value_tree: u32) -> u32 {
+        tree(value_tree).kind = Node::Closure;
+        let generics = self.closure_words(value_tree);
         let given_generics = if generics == 0 {
             self.nothing()
         } else {
             generics
         };
-        add_child(v, given_generics);
+        add_child(value_tree, given_generics);
         let list = self.open(Node::Parameters);
         self.expect(b'|');
         while !self.is(b'|') {
@@ -1244,9 +1250,9 @@ impl Parser {
             }
         }
         self.expect(b'|');
-        add_child(v, self.close(list));
+        add_child(value_tree, self.close(list));
         let result = self.result_type(true);
-        add_child(v, result);
+        add_child(value_tree, result);
         // With a type, the closure ends after the block: || -> u8 { 1 }() is a call
         let with_type = tree(result).kind != Node::Nothing;
         let body = if with_type {
@@ -1254,7 +1260,7 @@ impl Parser {
         } else {
             self.limited_value(self.limits & NO_STRUCT)
         };
-        add_child(v, body);
-        return self.close(v);
+        add_child(value_tree, body);
+        return self.close(value_tree);
     }
 }
