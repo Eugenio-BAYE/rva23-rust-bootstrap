@@ -175,15 +175,22 @@ if [ -d "$core" ]; then
     sed -n '/^option /p' "$root/docs/rust2.md" > options
     RUSTC_BOOTSTRAP=1 rustc --target riscv64a23-unknown-linux-gnu --print cfg | sed 's/"//g; s/^/option /' | grep -vE '(debug_assertions|ub_checks|overflow_checks|target_thread_local)$' > options.rustc
     check "same options as rustc in the documentation" cmp options options.rustc
-    # At the same time, because rustc needs some seconds for each
+    # At the same time, because rustc needs some seconds for each, but in two groups: all of them
+    # together need more than 12 GB of memory, and the build of rust2 by itself becomes too slow
     library() { "$root/tests/library.sh" "$1" rust2 "${@:2}" > "$1.log" 2>&1; }
     library programs & programs=$!
     library random "$first" "$count" & random=$!
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
-    library self & self=$!
     library std & std=$!
     library outside & outside=$!
     library linker & linker=$!
+    check "same results as rustc for the programs" wait $programs
+    check "same results as rustc for the programs with std" wait $std
+    check "same results as rustc for a program with procedural macros" wait $outside
+    check "same result as the linker of rustc" wait $linker
+    check "same results as rustc for the programs of the edition 2024" wait $new_edition
+    check "same results as rustc for $count random programs" wait $random
+    library self & self=$!
     library macros alloc core & macros=$!
     library names alloc core rare_names & names=$!
     library types alloc core & types=$!
@@ -192,12 +199,6 @@ if [ -d "$core" ]; then
     check "same meaning of names as rustc in core, in alloc and in rare cases" wait $names
     check "same types of functions as rustc in core and alloc" wait $types
     check "same types of values as rustc in core and alloc" wait $values
-    check "same results as rustc for the programs" wait $programs
-    check "same results as rustc for the programs with std" wait $std
-    check "same results as rustc for a program with procedural macros" wait $outside
-    check "same result as the linker of rustc" wait $linker
-    check "same results as rustc for the programs of the edition 2024" wait $new_edition
-    check "same results as rustc for $count random programs" wait $random
     check "rust2 builds itself for RVA23, then again to the same file" wait $self
     cat programs.log std.log outside.log linker.log new_edition.log random.log self.log macros.log names.log types.log values.log
 else
