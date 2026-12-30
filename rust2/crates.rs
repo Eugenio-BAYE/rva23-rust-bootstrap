@@ -182,7 +182,7 @@ fn year(text: &[u8]) -> u32 {
 unsafe fn add_crate(name: &[u8], edition: u32, path: &[u8]) {
     CRATES_COUNT += 1;
     if CRATES_COUNT == CRATES_MAX {
-        stop(b"too many crates");
+        stop_with_message(b"too many crates");
     }
     *crate_(CRATES_COUNT) = Crate {
         name: name_number(name),
@@ -204,7 +204,7 @@ unsafe fn add_macros_crate(text: &[u8]) {
         end += 1;
     }
     if end == text.len() {
-        stop(b"macros name=program expected in the description of the program");
+        stop_with_message(b"macros name=program expected in the description of the program");
     }
     add_crate(&text[..end], 0, &text[end + 1..]);
     crate_(CRATES_COUNT).is_program = true;
@@ -253,7 +253,7 @@ unsafe fn read_program(path: *mut u8) {
                 &text[starts[3]..ends[3]],
             );
         } else if count != 2 {
-            stop(b"wrong line in the description of the program");
+            stop_with_message(b"wrong line in the description of the program");
         } else if same_text(word, b"macros") {
             add_macros_crate(&text[starts[1]..ends[1]]);
         } else if same_text(word, b"option") {
@@ -269,7 +269,7 @@ unsafe fn read_program(path: *mut u8) {
         } else if same_text(word, b"env") {
             add_setting(Subject::Env, &text[starts[1]..ends[1]]);
         } else {
-            stop(b"unknown word in the description of the program");
+            stop_with_message(b"unknown word in the description of the program");
         }
     }
 }

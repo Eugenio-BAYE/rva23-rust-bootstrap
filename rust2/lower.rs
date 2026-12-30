@@ -10,9 +10,9 @@
 // An instance is a function with real types. Vec<T>::push for T = u8 and for T = String
 // are two instances, with two codes. An instance is made when something uses it.
 //
-// value(value_tree, to) writes the code that computes the value at the place "to" of
-// the frame. The frame is the part of the stack for one call of the function: a place is a number
-// of bytes from its start. place(value_tree) does not read the value: it says where the value is,
+// write_value(value_tree, target_place) writes the code that computes the value and puts it
+// at this place of the frame. The frame is the part of the stack for one call of the function:
+// a place is a number of bytes from its start. place(value_tree) does not read the value: it says where the value is,
 // in a Slot, for example to write it or to take its address
 
 const NO_PLACE: u32 = 0xffffffff;
@@ -21,11 +21,11 @@ const NO_PLACE: u32 = 0xffffffff;
 struct Slot {
     // The place in the frame has the address of the value, or the value itself
     is_address: bool,
-    at: u32,
+    frame_place: u32,
     offset: u32,
     // Slot in the frame of the length or of the table of the methods, or NO_PLACE
     extra: u32,
-    kind: u32,
+    type_id: u32,
     // See drops.rs. 0 if the value is not from a variable
     path: u32,
     // Part of a variable of the function around, that is larger than what the closure has
@@ -145,18 +145,18 @@ unsafe fn is_plain_type(type_id: u32) -> bool {
 
 // If one value can be used by all the runs of a function: nothing changes it or drops it
 unsafe fn can_be_shared(type_id: u32) -> bool {
-    let real_type = known_all(type_id);
+    let real_type = resolve_all_variables(type_id);
     let is_not_real = type_(real_type).has & HAS_PARAMETER != 0;
     if is_not_real {
         return true;
     }
-    let finished_type = finish(real_type);
-    return !layout(finished_type).has_cell && !needs_drop(finished_type);
+    let finished_type = finish_type(real_type);
+    return !layout_of(finished_type).has_cell && !needs_drop(finished_type);
 }
 
 // A type where only the parts of a value can change or have something to drop
 unsafe fn depends_on_parts(type_id: u32) -> bool {
-    if type_(type_id).is != Is::Named {
+    if type_(type_id).kind != TypeKind::Named {
         return true;
     }
     let meaning = type_(type_id).subject;
@@ -169,9 +169,9 @@ unsafe fn depends_on_parts(type_id: u32) -> bool {
 unsafe fn is_shared_value(value_tree: u32, arguments: u32) -> bool {
     let written_type = known_type_of(value_tree);
     let type_id = if arguments != 0 {
-        concrete(known_all(written_type), arguments)
+        concrete(resolve_all_variables(written_type), arguments)
     } else {
-        known_all(written_type)
+        resolve_all_variables(written_type)
     };
     if can_be_shared(type_id) {
         return true;
@@ -233,15 +233,17 @@ unsafe fn is_literal_not_zero(value_tree: u32) -> bool {
         return false;
     }
     let token_info = token(tree(value_tree).value as usize);
-    return token_info.kind == Kind::Integer && integer_value(token_text(token_info)).low != 0;
+    return token_info.kind == TokenKind::Integer && integer_value(token_text(token_info)).low != 0;
 }
 
 // If the operator only computes: no function, no jump, and no division that can stop the program
 unsafe fn is_operator_fixed(value_tree: u32) -> bool {
     let operator = tree(value_tree).value;
-    let is_division = operator == op(b'/', 0, 0) || operator == op(b'%', 0, 0);
+    let is_division =
+        operator == operator_made_of(b'/', 0, 0) || operator == operator_made_of(b'%', 0, 0);
     let can_stop = is_division && !is_literal_not_zero(child(value_tree, RIGHT_VALUE));
-    let has_jump = operator == op(b'&', b'&', 0) || operator == op(b'|', b'|', 0);
+    let has_jump =
+        operator == operator_made_of(b'&', b'&', 0) || operator == operator_made_of(b'|', b'|', 0);
     return !can_stop && !has_jump && is_plain_type(known_type_of(tree(value_tree).first));
 }
 
@@ -279,7 +281,8 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
         }
         Node::Call => {
             let type_info = type_(known_type_of(node.first));
-            let is_not_constructor = type_info.is != Is::FunctionItem || type_info.detail != 1;
+            let is_not_constructor =
+                type_info.kind != TypeKind::FunctionItem || type_info.detail != 1;
             if is_not_constructor {
                 return false;
             }
@@ -320,14 +323,14 @@ unsafe fn init_lower() {
     init_shorten();
     init_layout();
     init_drops();
-    SIDES = reserve() as *mut u32;
-    TABLES = reserve() as *mut u64;
+    SIDES = reserve_memory() as *mut u32;
+    TABLES = reserve_memory() as *mut u64;
     ALL_CODE = reserve_large() as *mut Code;
-    IS_INFERRED = reserve();
-    IS_PROMOTED = reserve();
-    FINISHED = reserve() as *mut u32;
-    VALUES_AT = reserve() as *mut u64;
-    SYMBOLS = reserve() as *mut u32;
+    IS_INFERRED = reserve_memory();
+    IS_PROMOTED = reserve_memory();
+    FINISHED = reserve_memory() as *mut u32;
+    VALUES_AT = reserve_memory() as *mut u64;
+    SYMBOLS = reserve_memory() as *mut u32;
     collect_symbols(FUNCTIONS, FUNCTIONS_COUNT as usize);
     collect_symbols(CONSTANTS, CONSTANTS_COUNT as usize);
     LAST_TURN += 1;
@@ -363,7 +366,7 @@ unsafe fn real_type_of(opaque: u32) -> u32 {
     if *HIDDEN.add(place as usize) == 0 {
         fail_type(b"unknown type for ", opaque);
     }
-    return replace(known_all(*HIDDEN.add(place as usize)), opaque);
+    return replace_parameters(resolve_all_variables(*HIDDEN.add(place as usize)), opaque);
 }
 
 // For a function of a trait: what its impl gives there. 0 if the code is in the trait
@@ -378,7 +381,7 @@ unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
     let resolved_arguments = RESOLVED_ARGUMENTS;
     let start = STACK_COUNT;
     push_parts(opaque);
-    choose_function(new_type(Is::FunctionItem, item, 0, start));
+    choose_function(new_type(TypeKind::FunctionItem, item, 0, start));
     let mut found: u32 = 0;
     if RESOLVED_ITEM != item {
         let given = concrete(written_result(RESOLVED_ITEM), RESOLVED_ARGUMENTS);
@@ -392,13 +395,13 @@ unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
 
 // In Option<impl Trait> and Option<u8>, this is u8. 0 if impl Trait is not in the first type
 unsafe fn type_at_opaque(written: u32, given: u32, place: u32) -> u32 {
-    let is_here = type_(written).is == Is::Opaque && type_(written).subject == place;
+    let is_here = type_(written).kind == TypeKind::Opaque && type_(written).subject == place;
     if is_here {
         return given;
     }
     let mut i: u32 = 0;
     while i < type_(written).count && i < type_(given).count {
-        let found = type_at_opaque(part(written, i), part(given, i), place);
+        let found = type_at_opaque(type_part(written, i), type_part(given, i), place);
         if found != 0 {
             return found;
         }
@@ -413,7 +416,7 @@ unsafe fn type_at_opaque(written: u32, given: u32, place: u32) -> u32 {
 static mut FINISHED: *mut u32 = 0 as *mut u32;
 
 // Replace what is left: names of traits, impl Trait, and constants that are not computed
-unsafe fn finish(type_id: u32) -> u32 {
+unsafe fn finish_type(type_id: u32) -> u32 {
     if type_(type_id).has & (HAS_PROJECTION | HAS_HIDDEN) == 0 {
         return type_id;
     }
@@ -423,24 +426,24 @@ unsafe fn finish(type_id: u32) -> u32 {
     }
     let type_info = type_(type_id);
     let mut answer: u32 = 0;
-    if type_info.is == Is::Computation {
+    if type_info.kind == TypeKind::Computation {
         answer = compute_constant(type_id);
     } else {
         let start = STACK_COUNT;
         let mut i: u32 = 0;
         while i < type_info.count {
-            push(finish(part(type_id, i)));
+            push_type(finish_type(type_part(type_id, i)));
             i += 1;
         }
-        let rebuilt = new_type(type_info.is, type_info.subject, type_info.detail, start);
-        if type_info.is == Is::Projection {
-            let simpler = known_all(normal(rebuilt));
+        let rebuilt = new_type(type_info.kind, type_info.subject, type_info.detail, start);
+        if type_info.kind == TypeKind::Projection {
+            let simpler = resolve_all_variables(without_projections(rebuilt));
             if simpler == rebuilt {
                 fail_type(b"no type for ", rebuilt);
             }
-            answer = finish(simpler);
-        } else if type_info.is == Is::Opaque {
-            answer = finish(real_type_of(rebuilt));
+            answer = finish_type(simpler);
+        } else if type_info.kind == TypeKind::Opaque {
+            answer = finish_type(real_type_of(rebuilt));
         } else {
             answer = rebuilt;
         }
@@ -497,14 +500,14 @@ unsafe fn value_type_of(number: u32) -> u32 {
     if needs_its_length {
         need_length(i.item);
     }
-    let closure_type = known_all(type_of_tree(i.item));
+    let closure_type = resolve_all_variables(type_of_tree(i.item));
     return concrete(closure_type, i.arguments);
 }
 
 unsafe fn value_address(number: u32) -> u64 {
     let at = VALUES_AT.add(number as usize);
     if *at == 0 {
-        let own_layout = layout(value_type_of(number));
+        let own_layout = layout_of(value_type_of(number));
         let size = own_layout.size;
         let memory = new_memory(size, own_layout.align);
         *at = memory as u64;
@@ -522,7 +525,7 @@ unsafe fn compute_constant(type_id: u32) -> u32 {
     let length_instance = instance(VALUE, type_(type_id).subject, tuple_type(start));
     let memory = value_address(length_instance) as *mut u8;
     let length_type = value_type_of(length_instance);
-    let size = layout(length_type).size;
+    let size = layout_of(length_type).size;
     let high = if size == 16 {
         read_number(memory.add(8), 8)
     } else {
@@ -562,18 +565,18 @@ static mut RESOLVED_ARGUMENTS: u32 = 0;
 
 // The code of a trait function in an impl, or in a more general impl if this one does not
 // write it. 0 if only the trait has it
-unsafe fn member_of_impl(found: u32, of: u32, function: u32) -> u32 {
+unsafe fn member_of_impl(found: u32, trait_use_id: u32, function: u32) -> u32 {
     let kind = tree(function).kind;
     let name = tree(function).value;
     let member = impl_member(found, kind, name);
     if member != 0 {
         return member;
     }
-    let other = impl_with_member(of, kind, name);
+    let other = impl_with_member(trait_use_id, kind, name);
     if other == 0 {
         return 0;
     }
-    try_impl(other, of);
+    try_impl(other, trait_use_id);
     return impl_member(impl_with_number(other).tree, kind, name);
 }
 
@@ -599,11 +602,11 @@ unsafe fn places_count(first: u32) -> u32 {
 // The function of a trait: find it in the impl for this type
 unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
     let function = type_(type_id).subject;
-    let of = use_of_trait(trait_tree, type_id);
-    let answer = solve(of);
+    let trait_use_id = use_of_trait(trait_tree, type_id);
+    let answer = solve(trait_use_id);
     let found = FOUND_IMPL;
     let member = if found != 0 {
-        member_of_impl(found, of, function)
+        member_of_impl(found, trait_use_id, function)
     } else {
         0
     };
@@ -614,8 +617,8 @@ unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
         let start = STACK_COUNT;
         push_parts(FOUND_ARGUMENTS);
         push_after(type_id, parameters_count(trait_tree));
-        let all = new_type(Is::Tuple, 0, 0, start);
-        RESOLVED_ARGUMENTS = finish(known_all(all));
+        let all = new_type(TypeKind::Tuple, 0, 0, start);
+        RESOLVED_ARGUMENTS = finish_type(resolve_all_variables(all));
         RESOLVED_ITEM = member;
     }
     // The code is in the impl, or in the trait itself
@@ -623,9 +626,10 @@ unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
         return;
     }
     if answer == NO {
-        fail_type(b"no impl for ", of);
+        fail_type(b"no impl for ", trait_use_id);
     }
-    let is_in_dyn_table = type_(part(type_id, USE_SELF)).is == Is::Dyn && !has_own_code(function);
+    let is_in_dyn_table =
+        type_(type_part(type_id, USE_SELF)).kind == TypeKind::Dyn && !has_own_code(function);
     if is_in_dyn_table {
         RESOLVED = METHOD_OF_TABLE;
         return;
@@ -652,7 +656,7 @@ unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
 unsafe fn choose_function(type_id: u32) {
     let start = STACK_COUNT;
     push_parts(type_id);
-    let arguments = new_type(Is::Tuple, 0, 0, start);
+    let arguments = new_type(TypeKind::Tuple, 0, 0, start);
     RESOLVED = FOUND;
     RESOLVED_ITEM = type_(type_id).subject;
     RESOLVED_ARGUMENTS = arguments;
@@ -767,7 +771,7 @@ unsafe fn defined_static(item: u32) -> u32 {
     let found = find_symbol(item);
     if found == 0 {
         write(2, tree_name(item));
-        stop(b": no crate has this static");
+        stop_with_message(b": no crate has this static");
     }
     return found;
 }
@@ -781,16 +785,16 @@ unsafe fn has_own_code(function: u32) -> bool {
     return tree(first_parameter(function)).kind != Node::SelfParameter;
 }
 
-unsafe fn impl_with_member(of: u32, kind: Node, name: u32) -> u32 {
-    let mut number = first_impl_of(type_(of).subject);
+unsafe fn impl_with_member(trait_use_id: u32, kind: Node, name: u32) -> u32 {
+    let mut number = first_impl_of(type_(trait_use_id).subject);
     while number != 0 {
         let impl_info = impl_with_number(number);
         // may_match is first because it is faster
         let has_member =
-            may_match(impl_info.of, of) && impl_member(impl_info.tree, kind, name) != 0;
+            may_match(impl_info.of, trait_use_id) && impl_member(impl_info.tree, kind, name) != 0;
         if has_member {
             let before = TRAIL_COUNT;
-            let answer = try_impl(number, of);
+            let answer = try_impl(number, trait_use_id);
             go_back(before);
             if answer != NO {
                 return number;
@@ -871,21 +875,21 @@ unsafe fn call_location(tree_id: u32) -> u64 {
         file = call.file;
         place = call.start;
     }
-    let kind = named(core_item(b"panic", b"Location"), 0);
-    let memory = new_memory(layout(kind).size, layout(kind).align);
+    let type_id = named_type(core_item(b"panic", b"Location"), 0);
+    let memory = new_memory(layout_of(type_id).size, layout_of(type_id).align);
     let path = file_with_number(file).path;
     let name = FILE_NAMES.add(file as usize);
     if *name == 0 {
         *name = new_text(text_of_path(path));
     }
-    let name_offset = offset_by_name(kind, b"filename");
+    let name_offset = offset_by_name(type_id, b"filename");
     let name_at = memory.add(name_offset as usize);
     write_number(name_at, *name, 8);
     write_number(name_at.add(8), length(path) as u64, 8);
     let line = line_of(file, place);
-    let line_offset = offset_by_name(kind, b"line");
+    let line_offset = offset_by_name(type_id, b"line");
     write_number(memory.add(line_offset as usize), line as u64, 4);
-    let column_offset = offset_by_name(kind, b"col");
+    let column_offset = offset_by_name(type_id, b"col");
     write_number(
         memory.add(column_offset as usize),
         column_of(file, place, line),
@@ -896,9 +900,9 @@ unsafe fn call_location(tree_id: u32) -> u64 {
 }
 
 // Place of a field in a struct, from its name
-unsafe fn offset_by_name(kind: u32, name: &[u8]) -> u64 {
-    let number = field_number(kind, name_number(name));
-    return field_offset(kind, 0, number);
+unsafe fn offset_by_name(type_id: u32, name: &[u8]) -> u64 {
+    let number = field_number(type_id, name_number(name));
+    return field_offset(type_id, 0, number);
 }
 
 fn flag_of_name(name: u32) -> u8 {
@@ -910,7 +914,7 @@ fn flag_of_name(name: u32) -> u8 {
 }
 
 unsafe fn flag_of(type_id: u32) -> u8 {
-    return if type_(type_id).is == Is::Primitive {
+    return if type_(type_id).kind == TypeKind::Primitive {
         flag_of_name(type_(type_id).subject)
     } else {
         0
@@ -918,26 +922,26 @@ unsafe fn flag_of(type_id: u32) -> u8 {
 }
 
 unsafe fn is_simple_number(type_id: u32) -> bool {
-    return type_(type_id).is == Is::Primitive && type_(type_id).subject != K_STR
-        || type_(type_id).is == Is::Pointer
-        || type_(type_id).is == Is::FunctionPointer;
+    return type_(type_id).kind == TypeKind::Primitive && type_(type_id).subject != K_STR
+        || type_(type_id).kind == TypeKind::Pointer
+        || type_(type_id).kind == TypeKind::FunctionPointer;
 }
 
-unsafe fn new_place(is_address: bool, at: u32, kind: u32) -> Slot {
+unsafe fn new_place(is_address: bool, frame_place: u32, type_id: u32) -> Slot {
     return Slot {
         is_address,
-        at,
+        frame_place: frame_place,
         offset: 0,
         extra: NO_PLACE,
-        kind,
+        type_id: type_id,
         path: 0,
         is_virtual: false,
     };
 }
 
 // The part of another place at this offset, with its own type
-unsafe fn slot_at(whole: &Slot, offset: u32, kind: u32) -> Slot {
-    let mut slot = new_place(whole.is_address, whole.at, kind);
+unsafe fn slot_at(whole: &Slot, offset: u32, type_id: u32) -> Slot {
+    let mut slot = new_place(whole.is_address, whole.frame_place, type_id);
     slot.offset = whole.offset + offset;
     return slot;
 }
@@ -950,20 +954,19 @@ unsafe fn begin_arguments() -> usize {
 static mut ARGUMENTS: [u32; ARGUMENTS_MAX] = [0; ARGUMENTS_MAX];
 static mut ARGUMENTS_COUNT: usize = 0;
 
-// at is in the frame
-unsafe fn push_argument(at: u32, kind: u32) {
+unsafe fn push_argument(frame_place: u32, type_id: u32) {
     if ARGUMENTS_COUNT + 2 > ARGUMENTS_MAX {
-        stop(b"too many arguments");
+        stop_with_message(b"too many arguments");
     }
-    ARGUMENTS[ARGUMENTS_COUNT] = at;
-    ARGUMENTS[ARGUMENTS_COUNT + 1] = kind;
+    ARGUMENTS[ARGUMENTS_COUNT] = frame_place;
+    ARGUMENTS[ARGUMENTS_COUNT + 1] = type_id;
     ARGUMENTS_COUNT += 2;
 }
 
 // The arguments from start, after the result, for a call
-unsafe fn pass(start: usize, to: u32, result: u32) -> u32 {
+unsafe fn pass(start: usize, target_place: u32, result: u32) -> u32 {
     let first = PASSED_COUNT;
-    add_passed(to, result);
+    add_passed(target_place, result);
     let mut i = start;
     while i < ARGUMENTS_COUNT {
         add_passed(ARGUMENTS[i], ARGUMENTS[i + 1]);
@@ -979,8 +982,8 @@ unsafe fn pass(start: usize, to: u32, result: u32) -> u32 {
     return first;
 }
 
-unsafe fn add_passed(place: u32, kind: u32) {
-    let own_layout = layout(kind);
+unsafe fn add_passed(place: u32, type_id: u32) {
+    let own_layout = layout_of(type_id);
     *passed_with_number(PASSED_COUNT as usize) = Passed {
         place,
         size: own_layout.size as u32,
@@ -990,11 +993,19 @@ unsafe fn add_passed(place: u32, kind: u32) {
 }
 
 unsafe fn tuple_type(start: usize) -> u32 {
-    return new_type(Is::Tuple, 0, 0, start);
+    return new_type(TypeKind::Tuple, 0, 0, start);
 }
 
 impl Builder {
-    unsafe fn emit(&mut self, op: Op, size: u64, flag: u8, left: u32, second: u32, third: u32) {
+    unsafe fn emit_instruction(
+        &mut self,
+        op: Op,
+        size: u64,
+        flag: u8,
+        left: u32,
+        second: u32,
+        third: u32,
+    ) {
         *self.code.add(self.count) = Code {
             op,
             size: size as u8,
@@ -1008,21 +1019,21 @@ impl Builder {
 
     // The frame
 
-    unsafe fn space(&mut self, size: u64, align: u64) -> u32 {
-        let at = round_up(self.top as u64, align);
-        if at + size > LARGEST_FRAME {
-            stop(b"too many variables in a function");
+    unsafe fn reserve_in_frame(&mut self, size: u64, align: u64) -> u32 {
+        let frame_place = round_up(self.top as u64, align);
+        if frame_place + size > LARGEST_FRAME {
+            stop_with_message(b"too many variables in a function");
         }
-        self.top = (at + size) as u32;
+        self.top = (frame_place + size) as u32;
         if self.top > self.highest {
             self.highest = self.top;
         }
-        return at as u32;
+        return frame_place as u32;
     }
 
-    unsafe fn temporary(&mut self, type_id: u32) -> u32 {
-        let own_layout = layout(type_id);
-        return self.space(own_layout.size, own_layout.align);
+    unsafe fn reserve_for_type(&mut self, type_id: u32) -> u32 {
+        let own_layout = layout_of(type_id);
+        return self.reserve_in_frame(own_layout.size, own_layout.align);
     }
 
     unsafe fn new_label(&mut self) -> u32 {
@@ -1030,38 +1041,45 @@ impl Builder {
         return self.labels_count;
     }
 
-    unsafe fn label(&mut self, label_number: u32) {
+    unsafe fn place_label(&mut self, label_number: u32) {
         *self.labels.add(label_number as usize) = self.count as u32;
     }
 
-    unsafe fn jump(&mut self, label: u32) {
-        self.emit(Op::Jump, 0, 0, label, 0, 0);
+    unsafe fn write_jump(&mut self, label: u32) {
+        self.emit_instruction(Op::Jump, 0, 0, label, 0, 0);
     }
 
-    unsafe fn jump_if_zero(&mut self, at: u32, label: u32) {
-        self.emit(Op::JumpIfZero, 0, 0, label, at, 0);
+    unsafe fn jump_if_zero(&mut self, frame_place: u32, label: u32) {
+        self.emit_instruction(Op::JumpIfZero, 0, 0, label, frame_place, 0);
     }
 
-    unsafe fn number(&mut self, to: u32, value: u64, size: u64) {
-        self.emit(Op::Number, size, 0, to, value as u32, (value >> 32) as u32);
+    unsafe fn write_number_at(&mut self, target_place: u32, value: u64, size: u64) {
+        self.emit_instruction(
+            Op::Number,
+            size,
+            0,
+            target_place,
+            value as u32,
+            (value >> 32) as u32,
+        );
     }
 
     unsafe fn new_number(&mut self, number: u64) -> u32 {
-        let at = self.space(8, 8);
-        self.number(at, number, 8);
-        return at;
+        let frame_place = self.reserve_in_frame(8, 8);
+        self.write_number_at(frame_place, number, 8);
+        return frame_place;
     }
 
-    unsafe fn copy(&mut self, to: u32, from: u32, size: u64) {
-        let is_needed = size != 0 && to != from;
+    unsafe fn write_copy(&mut self, target_place: u32, source_place: u32, size: u64) {
+        let is_needed = size != 0 && target_place != source_place;
         if is_needed {
-            self.emit(Op::Copy, 0, 0, to, from, size as u32);
+            self.emit_instruction(Op::Copy, 0, 0, target_place, source_place, size as u32);
         }
     }
 
     unsafe fn stop_here(&mut self, message: &[u8]) {
         let text_place = message.as_ptr() as u64;
-        self.emit(
+        self.emit_instruction(
             Op::Stop,
             0,
             0,
@@ -1074,28 +1092,28 @@ impl Builder {
     // Types
 
     unsafe fn concrete_type(&self, type_id: u32) -> u32 {
-        return concrete(known_all(type_id), self.arguments);
+        return concrete(resolve_all_variables(type_id), self.arguments);
     }
 
     // Type of a value before its changes
-    unsafe fn kind(&self, value_tree: u32) -> u32 {
+    unsafe fn type_before_changes(&self, value_tree: u32) -> u32 {
         MAKING_TREE = value_tree;
         return self.concrete_type(type_of_tree(value_tree));
     }
 
     // Type of a value after its changes
-    unsafe fn final_kind(&self, value_tree: u32) -> u32 {
+    unsafe fn type_after_changes(&self, value_tree: u32) -> u32 {
         if changed_type_of(value_tree) != 0 {
             return self.concrete_type(changed_type_of(value_tree));
         }
         if borrow_type_of(value_tree) != 0 {
             return self.concrete_type(borrow_type_of(value_tree));
         }
-        let mut type_id = known_all(type_of_tree(value_tree));
+        let mut type_id = resolve_all_variables(type_of_tree(value_tree));
         let mut derefs = derefs_count_of(value_tree);
         type_id = self.concrete_type(type_id);
         while derefs > 0 {
-            type_id = finish(deref(type_id));
+            type_id = finish_type(type_after_deref(type_id));
             derefs -= 1;
         }
         return type_id;
@@ -1143,7 +1161,7 @@ fn assign_name(place: usize) -> &'static [u8] {
 }
 
 unsafe fn size_type(size: u64) -> u32 {
-    return primitive(if size == 1 {
+    return primitive_type(if size == 1 {
         K_U8
     } else if size == 2 {
         K_U16
@@ -1168,7 +1186,7 @@ unsafe fn variant_number(type_id: u32, fields: u32) -> u32 {
         variant_tree = tree(variant_tree).next;
     }
     if variant_tree == 0 {
-        stop(b"variant not found");
+        stop_with_message(b"variant not found");
     }
     return index;
 }
@@ -1181,7 +1199,7 @@ unsafe fn fields_of_variant(type_id: u32, name: u32) -> u32 {
     }
     let has_fields = variant_tree != 0 && child(variant_tree, VARIANT_FIELDS) != 0;
     if !has_fields {
-        stop(b"no variant with fields and this name");
+        stop_with_message(b"no variant with fields and this name");
     }
     return child(variant_tree, VARIANT_FIELDS);
 }
@@ -1198,7 +1216,7 @@ unsafe fn variant_by_name(type_id: u32, name: &[u8]) -> u32 {
 
 unsafe fn has_negative(type_id: u32) -> bool {
     let mut i: u32 = 0;
-    while i < layout(type_id).count {
+    while i < layout_of(type_id).count {
         let is_negative = (shape_of(type_id, i).discriminant as i64) < 0;
         if is_negative {
             return true;
@@ -1210,7 +1228,7 @@ unsafe fn has_negative(type_id: u32) -> bool {
 
 // Tag of a variant that is not the one with data
 unsafe fn tag_of(type_id: u32, variant: u32) -> u64 {
-    let own_layout = layout(type_id);
+    let own_layout = layout_of(type_id);
     let tag = if own_layout.data_variant == NO_VARIANT {
         shape_of(type_id, variant).discriminant
     } else {
@@ -1295,7 +1313,7 @@ unsafe fn patterns_count(first: u32) -> u32 {
 unsafe fn pattern_changes(pattern: u32) -> bool {
     let borrow = borrow_type_of(pattern);
     let is_borrowed_name = tree(pattern).kind == Node::PatternName && borrow != 0;
-    let is_borrowed_mut = is_borrowed_name && type_(known(borrow)).subject != 0;
+    let is_borrowed_mut = is_borrowed_name && type_(resolve_variable(borrow)).subject != 0;
     if is_borrowed_mut {
         return true;
     }
@@ -1433,7 +1451,7 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
 unsafe fn make_code(number: u32) {
     let i = instance_with_number(number);
     if LEVEL == WORKPLACES_MAX {
-        stop(b"too many constants inside each other");
+        stop_with_message(b"too many constants inside each other");
     }
     if WORKPLACES[LEVEL] as u64 == 0 {
         WORKPLACES[LEVEL] = reserve_large();
@@ -1445,13 +1463,13 @@ unsafe fn make_code(number: u32) {
     MAKING = number;
     MAKING_TREE = instance_with_number(number).item;
     let mut builder = new_builder(number, work);
-    builder.instance_code(i.kind, i.item);
+    builder.write_instance(i.kind, i.item);
     if builder.has_new_flag {
         // Now the parts that are moved are known from the start
         builder.start_again();
-        builder.instance_code(i.kind, i.item);
+        builder.write_instance(i.kind, i.item);
         if builder.has_new_flag {
-            stop(b"the code of a function changes");
+            stop_with_message(b"the code of a function changes");
         }
     }
     builder.highest = round_up(builder.highest as u64, 8) as u32;
@@ -1474,24 +1492,24 @@ unsafe fn make_code(number: u32) {
 impl Builder {
     // The code depends on the kind of the instance: a function of the source, or a
     // function that the compiler makes, like the drop of a type
-    unsafe fn instance_code(&mut self, kind: u32, item: u32) {
+    unsafe fn write_instance(&mut self, kind: u32, item: u32) {
         if kind == VALUE {
             if is_constant_item(item) {
                 need_types(item);
                 let type_id = value_type_of(self.instance);
-                self.result = self.temporary(type_id);
+                self.result = self.reserve_for_type(type_id);
                 if is_foreign_static(item) {
                     self.weak_value(item);
                     return;
                 }
-                extend(constant_value(item));
-                self.value(constant_value(item), self.result);
+                extend_life(constant_value(item));
+                self.write_value(constant_value(item), self.result);
             } else {
-                self.result = self.temporary(value_type_of(self.instance));
+                self.result = self.reserve_for_type(value_type_of(self.instance));
                 if tree(item).kind == Node::Block {
-                    self.block(item, self.result, false);
+                    self.write_block(item, self.result, false);
                 } else {
-                    self.plain_value(item, self.result);
+                    self.write_plain_value(item, self.result);
                 }
             }
             self.end_scope(0);
@@ -1500,17 +1518,17 @@ impl Builder {
         } else if kind == DROP {
             self.drop_code(item);
         } else {
-            self.function_code(kind);
+            self.write_function(kind);
         }
-        self.emit(Op::Return, 0, 0, 0, 0, 0);
+        self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
     }
 
     unsafe fn weak_value(&mut self, item: u32) {
         let found = find_symbol(item);
         if found == 0 {
-            self.number(self.result, 0, 8);
+            self.write_number_at(self.result, 0, 8);
         } else {
-            self.emit(
+            self.emit_instruction(
                 Op::Function,
                 8,
                 0,
@@ -1519,7 +1537,7 @@ impl Builder {
                 0,
             );
         }
-        self.emit(Op::Return, 0, 0, 0, 0, 0);
+        self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
     }
 
     // The closure is called only once: it drops its own variables, the first one first
@@ -1531,7 +1549,7 @@ impl Builder {
         while number > 0 {
             let path = self.capture_path(number);
             let slot = self.captured_place(path, UNIT);
-            let one = self.captured_place(path, slot.kind);
+            let one = self.captured_place(path, slot.type_id);
             if one.path != 0 {
                 self.own_path(path, &one, Role::Variable);
             }
@@ -1549,10 +1567,10 @@ impl Builder {
 
     // The start of the frame is the result, then the address of the captures for a
     // closure, then the parameters. The variables are after them
-    unsafe fn function_code(&mut self, kind: u32) {
+    unsafe fn write_function(&mut self, kind: u32) {
         need_types(self.item);
         let result = self.result_type();
-        self.result = self.temporary(result);
+        self.result = self.reserve_for_type(result);
         // The arguments are after the result, and their patterns are read after them all
         let mut first: u32 = 0;
         let mut body: u32 = 0;
@@ -1563,7 +1581,7 @@ impl Builder {
             first = tree(child(self.closure, CLOSURE_PARAMETERS)).first;
             body = child(self.closure, CLOSURE_BODY);
             if kind == CLOSURE {
-                self.captured = self.space(8, 8);
+                self.captured = self.reserve_in_frame(8, 8);
             }
             self.note_captures();
         }
@@ -1574,15 +1592,15 @@ impl Builder {
             let type_id = if self.closure == 0 {
                 concrete(parameter_type(parameter, self.item), self.arguments)
             } else {
-                part(part(self.closure_type(), SIGNATURE_PARAMETERS), number)
+                type_part(type_part(self.closure_type(), SIGNATURE_PARAMETERS), number)
             };
-            push_argument(self.temporary(type_id), type_id);
+            push_argument(self.reserve_for_type(type_id), type_id);
             number += 1;
             parameter = tree(parameter).next;
         }
         let needs_location = self.closure == 0 && is_tracked(self.item);
         self.own_site = if needs_location {
-            self.space(8, 8)
+            self.reserve_in_frame(8, 8)
         } else {
             NO_PLACE
         };
@@ -1597,13 +1615,13 @@ impl Builder {
         while parameter != 0 {
             let place = new_place(false, ARGUMENTS[i], ARGUMENTS[i + 1]);
             if tree(parameter).kind == Node::SelfParameter {
-                self.set_variable_place(parameter, place.at);
-                self.own(parameter, &place, Role::Variable);
+                self.set_variable_place(parameter, place.frame_place);
+                self.drop_with_scope(parameter, &place, Role::Variable);
             } else {
-                let mut whole = new_place(false, place.at, place.kind);
-                whole.path = self.own(parameter, &place, Role::Variable);
-                self.pattern_code(tree(parameter).first, &whole, 0);
-                self.bind(tree(parameter).first, &whole);
+                let mut whole = new_place(false, place.frame_place, place.type_id);
+                whole.path = self.drop_with_scope(parameter, &place, Role::Variable);
+                self.write_pattern(tree(parameter).first, &whole, 0);
+                self.bind_pattern(tree(parameter).first, &whole);
             }
             i += 2;
             parameter = tree(parameter).next;
@@ -1612,20 +1630,20 @@ impl Builder {
         if self.closure == 0 {
             self.keep_block(body, self.result);
         } else {
-            self.value(body, self.result);
+            self.write_value(body, self.result);
         }
         self.end_scope(0);
     }
 }
 
 impl Builder {
-    unsafe fn push_tuple(&mut self, tuple: u32, tuple_kind: u32) {
-        let count = type_(tuple_kind).count;
+    unsafe fn push_tuple(&mut self, tuple: u32, tuple_type: u32) {
+        let count = type_(tuple_type).count;
         let mut i: u32 = 0;
         while i < count {
             push_argument(
-                tuple + field_offset(tuple_kind, 0, i) as u32,
-                part(tuple_kind, i),
+                tuple + field_offset(tuple_type, 0, i) as u32,
+                type_part(tuple_type, i),
             );
             i += 1;
         }

@@ -164,37 +164,51 @@ unsafe fn new_text(text: &[u8]) -> u64 {
 }
 
 impl Builder {
-    unsafe fn memory_address(&mut self, to: u32, address: u64) {
-        self.emit(Op::Memory, 8, 0, to, address as u32, (address >> 32) as u32);
+    unsafe fn memory_address(&mut self, target_place: u32, address: u64) {
+        self.emit_instruction(
+            Op::Memory,
+            8,
+            0,
+            target_place,
+            address as u32,
+            (address >> 32) as u32,
+        );
     }
 
     // to = from op n, on 8 bytes
-    unsafe fn with_number(&mut self, op: Op, flag: u8, to: u32, from: u32, number: u64) {
-        let at = self.new_number(number);
-        self.emit(op, 8, flag, to, from, at);
+    unsafe fn with_number(
+        &mut self,
+        op: Op,
+        flag: u8,
+        target_place: u32,
+        source_place: u32,
+        number: u64,
+    ) {
+        let frame_place = self.new_number(number);
+        self.emit_instruction(op, 8, flag, target_place, source_place, frame_place);
     }
 
     // Size and alignment of a value. extra is the length or the table
-    unsafe fn value_size(&mut self, kind: u32, extra: u32, size: u32, align: u32) {
-        let own_layout = layout(kind);
+    unsafe fn value_size(&mut self, type_id: u32, extra: u32, size: u32, align: u32) {
+        let own_layout = layout_of(type_id);
         let fixed = own_layout.size;
         let own_align = own_layout.align;
-        self.number(align, own_align, 8);
-        let what = extra_of(kind);
-        let type_info = type_(kind);
+        self.write_number_at(align, own_align, 8);
+        let what = extra_of(type_id);
+        let type_info = type_(type_id);
         if what == THIN {
-            self.number(size, fixed, 8);
+            self.write_number_at(size, fixed, 8);
             return;
         }
-        if type_info.is == Is::Dyn {
+        if type_info.kind == TypeKind::Dyn {
             self.table_word(extra, TABLE_SIZE_WORD, size);
             self.table_word(extra, TABLE_ALIGN_WORD, align);
             return;
         }
-        let is_list = type_info.is == Is::Slice || is_primitive(kind, K_STR);
+        let is_list = type_info.kind == TypeKind::Slice || is_primitive(type_id, K_STR);
         if is_list {
-            let one = if type_info.is == Is::Slice {
-                layout(part(kind, INSIDE_TYPE)).size
+            let one = if type_info.kind == TypeKind::Slice {
+                layout_of(type_part(type_id, INSIDE_TYPE)).size
             } else {
                 1
             };
@@ -202,30 +216,31 @@ impl Builder {
             return;
         }
         // Struct: the last field starts after the others, with its own alignment
-        let count = shape_of(kind, 0).count;
-        let last = field_kind(kind, 0, count - 1);
-        let last_size = self.space(8, 8);
-        let last_align = self.space(8, 8);
+        let count = shape_of(type_id, 0).count;
+        let last = type_of_variant_field(type_id, 0, count - 1);
+        let last_size = self.reserve_in_frame(8, 8);
+        let last_align = self.reserve_in_frame(8, 8);
         self.value_size(last, extra, last_size, last_align);
-        let is_less = self.space(1, 1);
+        let is_less = self.reserve_in_frame(1, 1);
         let end = self.new_label();
-        self.emit(Op::Less, 8, 0, is_less, align, last_align);
+        self.emit_instruction(Op::Less, 8, 0, is_less, align, last_align);
         self.jump_if_zero(is_less, end);
-        self.copy(align, last_align, 8);
-        self.label(end);
-        self.number(size, self.end_before_last(kind), 8);
+        self.write_copy(align, last_align, 8);
+        self.place_label(end);
+        self.write_number_at(size, self.end_before_last(type_id), 8);
         self.round_to(size, last_align);
-        self.emit(Op::Add, 8, 0, size, size, last_size);
+        self.emit_instruction(Op::Add, 8, 0, size, size, last_size);
         self.round_to(size, align);
     }
 
     // First byte that is free for the last field of a struct
-    unsafe fn end_before_last(&self, kind: u32) -> u64 {
-        let count = shape_of(kind, 0).count;
+    unsafe fn end_before_last(&self, type_id: u32) -> u64 {
+        let count = shape_of(type_id, 0).count;
         let mut end: u64 = 0;
         let mut i: u32 = 0;
         while i + 1 < count {
-            let one = field_offset(kind, 0, i) + layout(field_kind(kind, 0, i)).size;
+            let one =
+                field_offset(type_id, 0, i) + layout_of(type_of_variant_field(type_id, 0, i)).size;
             if one > end {
                 end = one;
             }
@@ -235,38 +250,45 @@ impl Builder {
     }
 
     // at = the next multiple of the number in align
-    unsafe fn round_to(&mut self, at: u32, align: u32) {
-        let mask = self.space(8, 8);
+    unsafe fn round_to(&mut self, frame_place: u32, align: u32) {
+        let mask = self.reserve_in_frame(8, 8);
         self.with_number(Op::Sub, 0, mask, align, 1);
-        self.emit(Op::Add, 8, 0, at, at, mask);
-        self.emit(Op::Not, 8, 0, mask, mask, 0);
-        self.emit(Op::And, 8, 0, at, at, mask);
+        self.emit_instruction(Op::Add, 8, 0, frame_place, frame_place, mask);
+        self.emit_instruction(Op::Not, 8, 0, mask, mask, 0);
+        self.emit_instruction(Op::And, 8, 0, frame_place, frame_place, mask);
     }
 
-    // The largest number of a type, or the smallest one if the sign bit of from is set
-    unsafe fn limit(&mut self, to: u32, from: u32, size: u64) {
-        let count = self.space(16, 16);
-        let largest = self.space(16, 16);
-        self.number(count, size * 8 - 1, 16);
-        self.emit(Op::ShiftRight, size, WITH_SIGN, to, from, count);
-        self.number(largest, 0, 16);
-        self.emit(Op::Not, size, 0, largest, largest, 0);
-        let one = self.space(16, 16);
-        self.number(one, 1, 16);
-        self.emit(Op::ShiftRight, size, 0, largest, largest, one);
-        self.emit(Op::Xor, size, 0, to, to, largest);
+    // The largest number of a type, or the smallest one if the sign bit of source_place is set
+    unsafe fn limit(&mut self, target_place: u32, source_place: u32, size: u64) {
+        let count = self.reserve_in_frame(16, 16);
+        let largest = self.reserve_in_frame(16, 16);
+        self.write_number_at(count, size * 8 - 1, 16);
+        self.emit_instruction(
+            Op::ShiftRight,
+            size,
+            WITH_SIGN,
+            target_place,
+            source_place,
+            count,
+        );
+        self.write_number_at(largest, 0, 16);
+        self.emit_instruction(Op::Not, size, 0, largest, largest, 0);
+        let one = self.reserve_in_frame(16, 16);
+        self.write_number_at(one, 1, 16);
+        self.emit_instruction(Op::ShiftRight, size, 0, largest, largest, one);
+        self.emit_instruction(Op::Xor, size, 0, target_place, target_place, largest);
     }
 
     // catch_unwind(function, data, _): a panic stops the program, so there is nothing to catch
-    unsafe fn call_without_catch(&mut self, start: usize, to: u32) {
+    unsafe fn call_without_catch(&mut self, start: usize, target_place: u32) {
         let callee = new_place(false, ARGUMENTS[start], ARGUMENTS[start + 1]);
         let data = ARGUMENTS[start + 2];
-        let data_kind = ARGUMENTS[start + 3];
+        let data_type = ARGUMENTS[start + 3];
         ARGUMENTS_COUNT = start;
-        push_argument(data, data_kind);
-        let nothing = self.space(0, 1);
+        push_argument(data, data_type);
+        let nothing = self.reserve_in_frame(0, 1);
         self.call_place(&callee, start, nothing, UNIT);
-        self.number(to, 0, 1);
+        self.write_number_at(target_place, 0, 1);
     }
 
     unsafe fn integer_operation(
@@ -275,21 +297,21 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
     ) {
         let mut second_at = second;
         let is_shift = operation == Op::ShiftLeft || operation == Op::ShiftRight;
         if is_shift {
             // The count can have another type. Its first byte is enough
-            second_at = self.space(16, 16);
-            self.number(second_at, 0, 16);
-            self.copy(second_at, second, 1);
+            second_at = self.reserve_in_frame(16, 16);
+            self.write_number_at(second_at, 0, 16);
+            self.write_copy(second_at, second, 1);
         }
-        self.emit(
+        self.emit_instruction(
             operation,
-            layout(type_id).size,
+            layout_of(type_id).size,
             flag_of(type_id),
-            to,
+            target_place,
             first,
             second_at,
         );
@@ -301,14 +323,14 @@ impl Builder {
         first: u32,
         second: u32,
         third: u32,
-        to: u32,
+        target_place: u32,
         size: u64,
     ) {
-        let all = self.space(size * 3, size);
-        self.copy(all, first, size);
-        self.copy(all + size as u32, second, size);
-        self.copy(all + size as u32 * 2, third, size);
-        self.emit(Op::MulAdd, size, WITH_FLOAT, to, all, 0);
+        let all = self.reserve_in_frame(size * 3, size);
+        self.write_copy(all, first, size);
+        self.write_copy(all + size as u32, second, size);
+        self.write_copy(all + size as u32 * 2, third, size);
+        self.emit_instruction(Op::MulAdd, size, WITH_FLOAT, target_place, all, 0);
     }
 
     // An intrinsic is a function of core without a body, that the compiler makes itself
@@ -317,7 +339,7 @@ impl Builder {
         function: u32,
         arguments: u32,
         start: usize,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) {
         let name = tree_name(function);
@@ -326,40 +348,49 @@ impl Builder {
         let second = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
         let third = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
         let type_id = if type_(arguments).count > 0 {
-            part(arguments, FIRST_ARGUMENT)
+            type_part(arguments, FIRST_ARGUMENT)
         } else {
             UNIT
         };
         if same_text(name, b"const_eval_select") {
-            self.select_code(start, to, result);
+            self.select_code(start, target_place, result);
             return;
         }
         if same_text(name, b"catch_unwind") {
-            self.call_without_catch(start, to);
+            self.call_without_catch(start, target_place);
             return;
         }
         ARGUMENTS_COUNT = start;
         let operation = operation_of(name);
         if operation != NO_OPERATION {
-            self.integer_operation(operation, type_id, first, second, to);
+            self.integer_operation(operation, type_id, first, second, target_place);
             return;
         }
         let unary = unary_of(name);
         if unary != NO_OPERATION {
-            self.emit(unary, layout(type_id).size, 0, to, first, 0);
+            self.emit_instruction(unary, layout_of(type_id).size, 0, target_place, first, 0);
             return;
         }
         if starts_with(name, b"atomic_") {
-            self.atomic(&name[7..], type_id, first, second, third, to, result);
+            self.atomic(
+                &name[7..],
+                type_id,
+                first,
+                second,
+                third,
+                target_place,
+                result,
+            );
             return;
         }
         if starts_with(name, b"fmaf") {
-            self.multiply_then_add(first, second, third, to, layout(result).size);
+            self.multiply_then_add(first, second, third, target_place, layout_of(result).size);
             return;
         }
-        let is_done = self.memory_intrinsic(name, type_id, first, second, third, to, result)
-            || self.type_intrinsic(name, type_id, first, second, to, result)
-            || self.number_intrinsic(name, type_id, first, second, to, result);
+        let is_done =
+            self.memory_intrinsic(name, type_id, first, second, third, target_place, result)
+                || self.type_intrinsic(name, type_id, first, second, target_place, result)
+                || self.number_intrinsic(name, type_id, first, second, target_place, result);
         if is_done {
             return;
         }
@@ -367,31 +398,36 @@ impl Builder {
         if has_body {
             // The arguments are still there
             ARGUMENTS_COUNT = start + count * 2;
-            self.call_instance(instance(PLAIN, function, arguments), start, to, result);
+            self.call_instance(
+                instance(PLAIN, function, arguments),
+                start,
+                target_place,
+                result,
+            );
             return;
         }
         self.stop_here(name);
     }
 
     // const_eval_select((a, b), in_constant, in_program)
-    unsafe fn select_code(&mut self, start: usize, to: u32, result: u32) {
+    unsafe fn select_code(&mut self, start: usize, target_place: u32, result: u32) {
         let tuple = ARGUMENTS[start];
-        let tuple_kind = ARGUMENTS[start + 1];
+        let tuple_type = ARGUMENTS[start + 1];
         let constant = new_place(false, ARGUMENTS[start + 2], ARGUMENTS[start + 3]);
         let normal_one = new_place(false, ARGUMENTS[start + 4], ARGUMENTS[start + 5]);
         ARGUMENTS_COUNT = start;
-        let is_constant = self.space(1, 1);
+        let is_constant = self.reserve_in_frame(1, 1);
         let other = self.new_label();
         let end = self.new_label();
-        self.emit(Op::IsConstant, 1, 0, is_constant, 0, 0);
+        self.emit_instruction(Op::IsConstant, 1, 0, is_constant, 0, 0);
         self.jump_if_zero(is_constant, other);
-        self.push_tuple(tuple, tuple_kind);
-        self.call_place(&constant, start, to, result);
-        self.jump(end);
-        self.label(other);
-        self.push_tuple(tuple, tuple_kind);
-        self.call_place(&normal_one, start, to, result);
-        self.label(end);
+        self.push_tuple(tuple, tuple_type);
+        self.call_place(&constant, start, target_place, result);
+        self.write_jump(end);
+        self.place_label(other);
+        self.push_tuple(tuple, tuple_type);
+        self.call_place(&normal_one, start, target_place, result);
+        self.place_label(end);
     }
 
     unsafe fn atomic(
@@ -401,45 +437,52 @@ impl Builder {
         first: u32,
         second: u32,
         third: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) {
         // The fences only have an order
         let is_fence = same_text(name, b"fence") || same_text(name, b"singlethreadfence");
         if is_fence {
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit_instruction(Op::Fence, 0, 0, 0, 0, 0);
             return;
         }
-        let size = layout(type_id).size;
+        let size = layout_of(type_id).size;
         if same_text(name, b"load") {
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
-            self.emit(Op::Load, 0, 0, to, first, size as u32);
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit_instruction(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit_instruction(Op::Load, 0, 0, target_place, first, size as u32);
+            self.emit_instruction(Op::Fence, 0, 0, 0, 0, 0);
         } else if same_text(name, b"store") {
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
-            self.emit(Op::Store, 0, 0, first, second, size as u32);
-            self.emit(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit_instruction(Op::Fence, 0, 0, 0, 0, 0);
+            self.emit_instruction(Op::Store, 0, 0, first, second, size as u32);
+            self.emit_instruction(Op::Fence, 0, 0, 0, 0, 0);
         } else if starts_with(name, b"cxchg") {
             // The old value and the new one, side by side
-            let both = self.space(size * 2, size);
-            self.copy(both, second, size);
-            self.copy(both + size as u32, third, size);
-            let old = to + field_offset(result, 0, 0) as u32;
-            self.emit(Op::CompareExchange, size, 0, old, first, both);
-            self.emit(
+            let both = self.reserve_in_frame(size * 2, size);
+            self.write_copy(both, second, size);
+            self.write_copy(both + size as u32, third, size);
+            let old = target_place + field_offset(result, 0, 0) as u32;
+            self.emit_instruction(Op::CompareExchange, size, 0, old, first, both);
+            self.emit_instruction(
                 Op::Equal,
                 size,
                 0,
-                to + field_offset(result, 0, 1) as u32,
+                target_place + field_offset(result, 0, 1) as u32,
                 old,
                 both,
             );
         } else if same_text(name, b"xsub") {
-            let value = self.space(size, size);
-            self.emit(Op::Negate, size, 0, value, second, 0);
-            self.emit(Op::Atomic, size, FETCH_ADD, to, first, value);
+            let value = self.reserve_in_frame(size, size);
+            self.emit_instruction(Op::Negate, size, 0, value, second, 0);
+            self.emit_instruction(Op::Atomic, size, FETCH_ADD, target_place, first, value);
         } else {
-            self.emit(Op::Atomic, size, atomic_of(name), to, first, second);
+            self.emit_instruction(
+                Op::Atomic,
+                size,
+                atomic_of(name),
+                target_place,
+                first,
+                second,
+            );
         }
     }
 
@@ -453,13 +496,13 @@ impl Builder {
         first: u32,
         second: u32,
         third: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
-        return self.access_intrinsic(name, type_id, first, second, to, result)
-            || self.bytes_intrinsic(name, type_id, first, second, third, to)
-            || self.address_intrinsic(name, type_id, first, second, to, result)
-            || self.value_intrinsic(name, type_id, first, to, result);
+        return self.access_intrinsic(name, type_id, first, second, target_place, result)
+            || self.bytes_intrinsic(name, type_id, first, second, third, target_place)
+            || self.address_intrinsic(name, type_id, first, second, target_place, result)
+            || self.value_intrinsic(name, type_id, first, target_place, result);
     }
 
     // Read or write one value
@@ -469,7 +512,7 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
         let is_load = same_text(name, b"read_via_copy")
@@ -477,7 +520,7 @@ impl Builder {
             || same_text(name, b"unaligned_volatile_load");
         if is_load {
             let slot = new_place(true, first, type_id);
-            self.load(&slot, to);
+            self.write_load(&slot, target_place);
             return true;
         }
         let is_store = same_text(name, b"write_via_move")
@@ -486,14 +529,14 @@ impl Builder {
             || same_text(name, b"nontemporal_store");
         if is_store {
             let slot = new_place(true, first, type_id);
-            self.store(&slot, second);
+            self.write_store(&slot, second);
             return true;
         }
         if same_text(name, b"write_box_via_move") {
             // The first word of a Box is the address
             let slot = new_place(true, first, type_id);
-            self.store(&slot, second);
-            self.copy(to, first, layout(result).size);
+            self.write_store(&slot, second);
+            self.write_copy(target_place, first, layout_of(result).size);
             return true;
         }
         return false;
@@ -501,16 +544,16 @@ impl Builder {
 
     // Size of count values, in a new place
     unsafe fn bytes_of(&mut self, count: u32, value_size: u64) -> u32 {
-        let bytes = self.space(8, 8);
+        let bytes = self.reserve_in_frame(8, 8);
         self.with_number(Op::Mul, 0, bytes, count, value_size);
         return bytes;
     }
 
     // CompareMemory reads its two addresses side by side
     unsafe fn two_addresses(&mut self, first: u32, second: u32) -> u32 {
-        let both = self.space(16, 8);
-        self.copy(both, first, 8);
-        self.copy(both + 8, second, 8);
+        let both = self.reserve_in_frame(16, 8);
+        self.write_copy(both, first, 8);
+        self.write_copy(both + 8, second, 8);
         return both;
     }
 
@@ -522,40 +565,40 @@ impl Builder {
         first: u32,
         second: u32,
         third: u32,
-        to: u32,
+        target_place: u32,
     ) -> bool {
         let is_copy_call = same_text(name, b"copy") || same_text(name, b"copy_nonoverlapping");
         if is_copy_call {
-            let bytes = self.bytes_of(third, layout(type_id).size);
-            self.emit(Op::CopyMemory, 0, 0, second, first, bytes);
+            let bytes = self.bytes_of(third, layout_of(type_id).size);
+            self.emit_instruction(Op::CopyMemory, 0, 0, second, first, bytes);
             return true;
         }
         let is_volatile_copy = same_text(name, b"volatile_copy_memory")
             || same_text(name, b"volatile_copy_nonoverlapping_memory");
         if is_volatile_copy {
-            let bytes = self.bytes_of(third, layout(type_id).size);
-            self.emit(Op::CopyMemory, 0, 0, first, second, bytes);
+            let bytes = self.bytes_of(third, layout_of(type_id).size);
+            self.emit_instruction(Op::CopyMemory, 0, 0, first, second, bytes);
             return true;
         }
         let is_fill = same_text(name, b"write_bytes") || same_text(name, b"volatile_set_memory");
         if is_fill {
-            let bytes = self.bytes_of(third, layout(type_id).size);
-            self.emit(Op::SetMemory, 0, 0, first, second, bytes);
+            let bytes = self.bytes_of(third, layout_of(type_id).size);
+            self.emit_instruction(Op::SetMemory, 0, 0, first, second, bytes);
             return true;
         }
         if same_text(name, b"compare_bytes") {
             let both = self.two_addresses(first, second);
-            self.emit(Op::CompareMemory, 0, 0, to, both, third);
+            self.emit_instruction(Op::CompareMemory, 0, 0, target_place, both, third);
             return true;
         }
         if same_text(name, b"raw_eq") {
             let both = self.two_addresses(first, second);
-            let size = self.new_number(layout(type_id).size);
-            let answer = self.space(4, 4);
-            let zero = self.space(4, 4);
-            self.emit(Op::CompareMemory, 0, 0, answer, both, size);
-            self.number(zero, 0, 4);
-            self.emit(Op::Equal, 4, 0, to, answer, zero);
+            let size = self.new_number(layout_of(type_id).size);
+            let answer = self.reserve_in_frame(4, 4);
+            let zero = self.reserve_in_frame(4, 4);
+            self.emit_instruction(Op::CompareMemory, 0, 0, answer, both, size);
+            self.write_number_at(zero, 0, 4);
+            self.emit_instruction(Op::Equal, 4, 0, target_place, answer, zero);
             return true;
         }
         return false;
@@ -568,48 +611,54 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
         let is_offset = same_text(name, b"offset") || same_text(name, b"arith_offset");
         if is_offset {
             let one = if same_text(name, b"offset") {
-                part(type_id, INSIDE_TYPE)
+                type_part(type_id, INSIDE_TYPE)
             } else {
                 type_id
             };
-            let bytes = self.bytes_of(second, layout(one).size);
-            self.emit(Op::Add, 8, 0, to, first, bytes);
+            let bytes = self.bytes_of(second, layout_of(one).size);
+            self.emit_instruction(Op::Add, 8, 0, target_place, first, bytes);
             return true;
         }
         if same_text(name, b"slice_get_unchecked") {
-            let item_size = layout(part(result, INSIDE_TYPE)).size;
+            let item_size = layout_of(type_part(result, INSIDE_TYPE)).size;
             let bytes = self.bytes_of(second, item_size);
-            self.emit(Op::Add, 8, 0, to, first, bytes);
+            self.emit_instruction(Op::Add, 8, 0, target_place, first, bytes);
             return true;
         }
         let is_distance =
             same_text(name, b"ptr_offset_from") || same_text(name, b"ptr_offset_from_unsigned");
         if is_distance {
-            self.emit(Op::Sub, 8, 0, to, first, second);
-            self.with_number(Op::Div, WITH_SIGN, to, to, layout(type_id).size);
+            self.emit_instruction(Op::Sub, 8, 0, target_place, first, second);
+            self.with_number(
+                Op::Div,
+                WITH_SIGN,
+                target_place,
+                target_place,
+                layout_of(type_id).size,
+            );
             return true;
         }
         if same_text(name, b"ptr_mask") {
-            self.emit(Op::And, 8, 0, to, first, second);
+            self.emit_instruction(Op::And, 8, 0, target_place, first, second);
             return true;
         }
         if same_text(name, b"aggregate_raw_ptr") {
-            self.copy(to, first, 8);
-            let has_extra = extra_of(part(result, INSIDE_TYPE)) != THIN;
+            self.write_copy(target_place, first, 8);
+            let has_extra = extra_of(type_part(result, INSIDE_TYPE)) != THIN;
             if has_extra {
-                self.copy(to + 8, second, 8);
+                self.write_copy(target_place + 8, second, 8);
             }
             return true;
         }
         if same_text(name, b"ptr_metadata") {
             if extra_of(type_id) != THIN {
-                self.copy(to, first + 8, 8);
+                self.write_copy(target_place, first + 8, 8);
             }
             return true;
         }
@@ -622,28 +671,28 @@ impl Builder {
         name: &[u8],
         type_id: u32,
         first: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
         let is_same_bytes = same_text(name, b"transmute")
             || same_text(name, b"transmute_unchecked")
             || same_text(name, b"black_box");
         if is_same_bytes {
-            let size = layout(result).size;
-            if layout(type_id).size != size {
+            let size = layout_of(result).size;
+            if layout_of(type_id).size != size {
                 self.stop_here(b"transmute with two sizes");
             } else {
-                self.copy(to, first, size);
+                self.write_copy(target_place, first, size);
             }
             return true;
         }
         if same_text(name, b"drop_glue") {
             let slot = Slot {
                 is_address: true,
-                at: first,
+                frame_place: first,
                 offset: 0,
                 extra: first + 8,
-                kind: type_id,
+                type_id: type_id,
                 path: 0,
                 is_virtual: false,
             };
@@ -673,27 +722,27 @@ impl Builder {
         name: &[u8],
         type_id: u32,
         value_place: u32,
-        to: u32,
+        target_place: u32,
     ) -> bool {
         let is_size_or_align = same_text(name, b"size_of") || same_text(name, b"align_of");
         if is_size_or_align {
-            let own_layout = layout(type_id);
+            let own_layout = layout_of(type_id);
             let number = if same_text(name, b"size_of") {
                 own_layout.size
             } else {
                 own_layout.align
             };
-            self.number(to, number, 8);
+            self.write_number_at(target_place, number, 8);
             return true;
         }
         if same_text(name, b"size_of_val") {
-            let other = self.space(8, 8);
-            self.value_size(type_id, value_place + 8, to, other);
+            let other = self.reserve_in_frame(8, 8);
+            self.value_size(type_id, value_place + 8, target_place, other);
             return true;
         }
         if same_text(name, b"align_of_val") {
-            let other = self.space(8, 8);
-            self.value_size(type_id, value_place + 8, other, to);
+            let other = self.reserve_in_frame(8, 8);
+            self.value_size(type_id, value_place + 8, other, target_place);
             return true;
         }
         let is_from_table = same_text(name, b"vtable_size") || same_text(name, b"vtable_align");
@@ -703,13 +752,13 @@ impl Builder {
             } else {
                 TABLE_ALIGN_WORD
             };
-            self.table_word(value_place, word, to);
+            self.table_word(value_place, word, target_place);
             return true;
         }
         return false;
     }
 
-    unsafe fn type_name(&mut self, type_id: u32, to: u32) {
+    unsafe fn type_name(&mut self, type_id: u32, target_place: u32) {
         // put_type writes at the end of the output. The name is copied, then removed from there
         if OUTPUT_SIZE + LONGEST_NAME > OUTPUT.len() {
             flush();
@@ -717,18 +766,18 @@ impl Builder {
         let start = OUTPUT_SIZE;
         put_type(type_id);
         let text = &OUTPUT[start..OUTPUT_SIZE];
-        self.memory_address(to, new_text(text));
-        self.number(to + 8, text.len() as u64, 8);
+        self.memory_address(target_place, new_text(text));
+        self.write_number_at(target_place + 8, text.len() as u64, 8);
         OUTPUT_SIZE = start;
     }
 
-    unsafe fn caller_location(&mut self, to: u32) {
+    unsafe fn caller_location(&mut self, target_place: u32) {
         if self.own_site != NO_PLACE {
-            self.copy(to, self.own_site, 8);
+            self.write_copy(target_place, self.own_site, 8);
             return;
         }
         let site = if self.site == 0 { self.item } else { self.site };
-        self.memory_address(to, call_location(site));
+        self.memory_address(target_place, call_location(site));
     }
 
     // Intrinsics about a type. Most of them are numbers that are known here
@@ -738,25 +787,25 @@ impl Builder {
         type_id: u32,
         value_place: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
-        if self.size_intrinsic(name, type_id, value_place, to) {
+        if self.size_intrinsic(name, type_id, value_place, target_place) {
             return true;
         }
         if same_text(name, b"needs_drop") {
-            self.number(to, needs_drop(type_id) as u64, 1);
+            self.write_number_at(target_place, needs_drop(type_id) as u64, 1);
             return true;
         }
         if same_text(name, b"variant_count") {
-            self.number(to, layout(type_id).count as u64, 8);
+            self.write_number_at(target_place, layout_of(type_id).count as u64, 8);
             return true;
         }
         if same_text(name, b"discriminant_value") {
             let slot = new_place(true, value_place, type_id);
-            let at = self.space(8, 8);
-            self.read_discriminant(&slot, at);
-            self.copy(to, at, layout(result).size);
+            let frame_place = self.reserve_in_frame(8, 8);
+            self.read_discriminant(&slot, frame_place);
+            self.write_copy(target_place, frame_place, layout_of(result).size);
             return true;
         }
         if same_text(name, b"offset_of") {
@@ -765,16 +814,16 @@ impl Builder {
             return true;
         }
         if same_text(name, b"type_id") {
-            self.number(to, type_id as u64 * 0x9E3779B97F4A7C15, 8);
-            self.number(to + 8, type_id as u64, 8);
+            self.write_number_at(target_place, type_id as u64 * 0x9E3779B97F4A7C15, 8);
+            self.write_number_at(target_place + 8, type_id as u64, 8);
             return true;
         }
         if same_text(name, b"type_name") {
-            self.type_name(type_id, to);
+            self.type_name(type_id, target_place);
             return true;
         }
         if same_text(name, b"caller_location") {
-            self.caller_location(to);
+            self.caller_location(target_place);
             return true;
         }
         return false;
@@ -787,7 +836,7 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) {
         let mut operation = Op::Mul;
@@ -800,19 +849,26 @@ impl Builder {
             operation = Op::Sub;
             overflow = Op::SubOverflow;
         }
-        let size = layout(type_id).size;
+        let size = layout_of(type_id).size;
         let flag = flag_of(type_id);
-        let number = to + field_offset(result, 0, 0) as u32;
-        let is_over = to + field_offset(result, 0, 1) as u32;
-        self.emit(operation, size, flag, number, first, second);
-        self.emit(overflow, size, flag, is_over, first, second);
+        let number = target_place + field_offset(result, 0, 0) as u32;
+        let is_over = target_place + field_offset(result, 0, 1) as u32;
+        self.emit_instruction(operation, size, flag, number, first, second);
+        self.emit_instruction(overflow, size, flag, is_over, first, second);
     }
 
     // saturating_add and saturating_sub: the limit of the type if the result is too large
-    unsafe fn saturating(&mut self, is_add: bool, type_id: u32, first: u32, second: u32, to: u32) {
-        let size = layout(type_id).size;
+    unsafe fn saturating(
+        &mut self,
+        is_add: bool,
+        type_id: u32,
+        first: u32,
+        second: u32,
+        target_place: u32,
+    ) {
+        let size = layout_of(type_id).size;
         let flag = flag_of(type_id);
-        let is_over = self.space(1, 1);
+        let is_over = self.reserve_in_frame(1, 1);
         let end = self.new_label();
         let operation = if is_add { Op::Add } else { Op::Sub };
         let overflow = if is_add {
@@ -820,18 +876,18 @@ impl Builder {
         } else {
             Op::SubOverflow
         };
-        self.emit(operation, size, flag, to, first, second);
-        self.emit(overflow, size, flag, is_over, first, second);
+        self.emit_instruction(operation, size, flag, target_place, first, second);
+        self.emit_instruction(overflow, size, flag, is_over, first, second);
         self.jump_if_zero(is_over, end);
         if flag == WITH_SIGN {
-            self.limit(to, first, size);
+            self.limit(target_place, first, size);
         } else {
-            self.number(to, 0, size);
+            self.write_number_at(target_place, 0, size);
             if is_add {
-                self.emit(Op::Not, size, 0, to, to, 0);
+                self.emit_instruction(Op::Not, size, 0, target_place, target_place, 0);
             }
         }
-        self.label(end);
+        self.place_label(end);
     }
 
     unsafe fn float_intrinsic(
@@ -840,21 +896,42 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
         if starts_with(name, b"sqrtf") {
-            self.emit(Op::Root, layout(result).size, WITH_FLOAT, to, first, 0);
+            self.emit_instruction(
+                Op::Root,
+                layout_of(result).size,
+                WITH_FLOAT,
+                target_place,
+                first,
+                0,
+            );
             return true;
         }
         let how = rounding_of(name);
         if how != NO_ROUNDING {
-            self.emit(Op::Round, layout(result).size, WITH_FLOAT, to, first, how);
+            self.emit_instruction(
+                Op::Round,
+                layout_of(result).size,
+                WITH_FLOAT,
+                target_place,
+                first,
+                how,
+            );
             return true;
         }
         let code = float_operation_of(name);
         if code != NO_OPERATION {
-            self.emit(code, layout(type_id).size, WITH_FLOAT, to, first, second);
+            self.emit_instruction(
+                code,
+                layout_of(type_id).size,
+                WITH_FLOAT,
+                target_place,
+                first,
+                second,
+            );
             return true;
         }
         if same_text(name, b"float_to_int_unchecked") {
@@ -863,12 +940,12 @@ impl Builder {
             } else {
                 0
             };
-            let how = layout(result).size as u32 | sign;
-            self.emit(
+            let how = layout_of(result).size as u32 | sign;
+            self.emit_instruction(
                 Op::Convert,
-                layout(type_id).size,
+                layout_of(type_id).size,
                 WITH_FLOAT,
-                to,
+                target_place,
                 first,
                 how,
             );
@@ -884,43 +961,43 @@ impl Builder {
         type_id: u32,
         first: u32,
         second: u32,
-        to: u32,
+        target_place: u32,
         result: u32,
     ) -> bool {
         let can_overflow = same_text(name, b"add_with_overflow")
             || same_text(name, b"sub_with_overflow")
             || same_text(name, b"mul_with_overflow");
         if can_overflow {
-            self.with_overflow(name, type_id, first, second, to, result);
+            self.with_overflow(name, type_id, first, second, target_place, result);
             return true;
         }
         if starts_with(name, b"saturating_") {
             let is_add = same_text(name, b"saturating_add");
-            self.saturating(is_add, type_id, first, second, to);
+            self.saturating(is_add, type_id, first, second, target_place);
             return true;
         }
         if same_text(name, b"three_way_compare") {
-            let is_less = self.space(1, 1);
-            let is_more = self.space(1, 1);
-            self.emit(
+            let is_less = self.reserve_in_frame(1, 1);
+            let is_more = self.reserve_in_frame(1, 1);
+            self.emit_instruction(
                 Op::Less,
-                layout(type_id).size,
+                layout_of(type_id).size,
                 flag_of(type_id),
                 is_less,
                 first,
                 second,
             );
-            self.emit(
+            self.emit_instruction(
                 Op::Less,
-                layout(type_id).size,
+                layout_of(type_id).size,
                 flag_of(type_id),
                 is_more,
                 second,
                 first,
             );
-            self.emit(Op::Sub, 1, 0, to, is_more, is_less);
+            self.emit_instruction(Op::Sub, 1, 0, target_place, is_more, is_less);
             return true;
         }
-        return self.float_intrinsic(name, type_id, first, second, to, result);
+        return self.float_intrinsic(name, type_id, first, second, target_place, result);
     }
 }

@@ -25,7 +25,7 @@ unsafe fn emit_many(first: &[u8], count: u32) {
     let end = (*FILES).size as u32 - 1;
     let text = &file_text(0)[start as usize..end as usize];
     add_token(Token {
-        kind: Kind::Name,
+        kind: TokenKind::Name,
         symbol: 0,
         file: 0,
         context: 0,
@@ -47,7 +47,7 @@ unsafe fn emit_range(from: usize, to: usize) {
     let mut token_id = from;
     while token_id < to {
         let token_info = token(token_id);
-        let is_bracket = token_info.kind == Kind::Open || token_info.kind == Kind::Close;
+        let is_bracket = token_info.kind == TokenKind::Open || token_info.kind == TokenKind::Close;
         let is_kept =
             !is_bracket || token_info.value as usize >= from && (token_info.value as usize) < to;
         if is_kept {
@@ -337,14 +337,14 @@ impl Derive {
             } else {
                 b"=> $crate::fmt::Formatter::debug_tuple(f,"
             });
-            add_text_token(Kind::Text, tree_name(variant_tree));
+            add_text_token(TokenKind::Text, tree_name(variant_tree));
             emit(b")");
             let mut field = tree(fields).first;
             let mut index: u32 = 0;
             while field != 0 {
                 emit(b".field(");
                 if with_names {
-                    add_text_token(Kind::Text, tree_name(field));
+                    add_text_token(TokenKind::Text, tree_name(field));
                     emit(b",");
                 }
                 emit(b"&");
@@ -491,7 +491,7 @@ unsafe fn read_items(first: usize, module: u32) {
 // made_by is the procedural macro that gave the tokens, 0 for the derives of rust2
 unsafe fn read_items_of(first: usize, module: u32, edition: u32, made_by: u32) {
     let mut parser = new_parser(first, edition);
-    let file = parser.file();
+    let file = parser.read_file();
     tree(file).other = made_by;
     collect_items(file, module);
     *DERIVED.add(DERIVED_COUNT) = Later {
@@ -530,7 +530,7 @@ unsafe fn add_allocator(item: u32, module: u32) {
 // The name of a struct, a variant or a parameter, with its context
 unsafe fn copy_name(tree_id: u32) {
     let mut place = tree(tree_id).token as usize;
-    while token(place).kind != Kind::Name && token(place).kind != Kind::RawName
+    while token(place).kind != TokenKind::Name && token(place).kind != TokenKind::RawName
         || token(place).value != tree(tree_id).value
     {
         place += 1;
@@ -563,7 +563,7 @@ unsafe fn is_packed(item: u32) -> bool {
     let mut token_id = open;
     while token_id < token(open).value as usize {
         let is_packed_word =
-            token(token_id).value == K_PACKED && token(token_id).kind == Kind::Name;
+            token(token_id).value == K_PACKED && token(token_id).kind == TokenKind::Name;
         if is_packed_word {
             return true;
         }
@@ -576,8 +576,8 @@ unsafe fn is_packed(item: u32) -> bool {
 unsafe fn expand_derive(item: u32, module: u32, attribute: u32, is_constant: bool) {
     let open = derive_place(attribute) + 1;
     let mut parser = new_parser(open + 1, 2021);
-    while !parser.is(b')') {
-        let path = parser.path(Style::Plain);
+    while !parser.next_is(b')') {
+        let path = parser.read_path(Style::Plain);
         add_derive(item, module, path, is_constant);
         parser.accept(b',');
     }
@@ -626,7 +626,7 @@ unsafe fn derive_place(attribute: u32) -> usize {
 
 unsafe fn derive_name(attribute: u32) -> u32 {
     let last = token(derive_place(attribute));
-    return if last.kind == Kind::Name {
+    return if last.kind == TokenKind::Name {
         last.value
     } else {
         0

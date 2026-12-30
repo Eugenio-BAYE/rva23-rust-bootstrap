@@ -284,7 +284,7 @@ unsafe fn tree<'a>(tree_id: u32) -> &'a mut Tree {
 
 unsafe fn new_tree(kind: Node, start: u32) -> u32 {
     if TREES_COUNT as u64 > TABLE_SIZE / 64 {
-        stop(b"too many trees");
+        stop_with_message(b"too many trees");
     }
     TREES_COUNT += 1;
     *TREES.add(TREES_COUNT as usize) = empty_tree(kind, start);

@@ -44,12 +44,12 @@ unsafe fn reserve_size(size: u64) -> *mut u8 {
     let address = syscall(LINUX_MMAP, 0, size, READ_WRITE, NEW_MEMORY, NO_FILE, 0);
     let has_failed = address < 0 && address >= LAST_ERROR;
     if has_failed {
-        stop(b"not enough memory");
+        stop_with_message(b"not enough memory");
     }
     return address as *mut u8;
 }
 
-unsafe fn reserve() -> *mut u8 {
+unsafe fn reserve_memory() -> *mut u8 {
     return reserve_size(SMALL_TABLE_SIZE);
 }
 
@@ -86,7 +86,7 @@ unsafe fn write(file: u64, text: &[u8]) {
     }
 }
 
-unsafe fn stop(message: &[u8]) {
+unsafe fn stop_with_message(message: &[u8]) {
     write(2, message);
     write(2, b"\n");
     exit(1);
@@ -97,7 +97,7 @@ const LONGEST_TEXT: usize = 0x10000000;
 // The memory from an address, as a slice
 unsafe fn bytes<'a>(start: *mut u8, size: usize) -> &'a [u8] {
     if size > LONGEST_TEXT {
-        stop(b"text too long");
+        stop_with_message(b"text too long");
     }
     let all = &*(start as *mut [u8; LONGEST_TEXT]);
     return &all[..size];
@@ -130,10 +130,10 @@ unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
     let file = open_file(path, READ_ONLY);
     if file < 0 {
         write(2, text_of_path(path));
-        stop(b": cannot open this file");
+        stop_with_message(b": cannot open this file");
     }
     if TEXTS_SIZE as u64 > TABLE_SIZE - 2 * LONGEST_TEXT as u64 {
-        stop(b"too much text");
+        stop_with_message(b"too much text");
     }
     let start = TEXTS.add(TEXTS_SIZE);
     let mut size: usize = 0;
@@ -148,7 +148,7 @@ unsafe fn read_file<'a>(path: *mut u8) -> &'a [u8] {
             0,
         );
         if read_now < 0 {
-            stop(b"cannot read a file");
+            stop_with_message(b"cannot read a file");
         }
         if read_now == 0 {
             break;

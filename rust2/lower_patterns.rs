@@ -2,13 +2,13 @@
 
 // Code for match and for the patterns
 //
-// pattern_code(pattern, slot, other) tests the value in slot and writes the variables of the
+// write_pattern(pattern, slot, other) tests the value in slot and writes the variables of the
 // pattern. If the value does not match, the code jumps to the label "other". In a let, "other"
 // is 0 because the value always matches.
 
 // If the program must know which side of A | B matched, to drop the parts that did not move
 unsafe fn has_side_to_drop(place: &Slot) -> bool {
-    return place.path != 0 && needs_drop(place.kind);
+    return place.path != 0 && needs_drop(place.type_id);
 }
 
 // By A | B pattern: the number of the only side to test now, from 1, or ALL_SIDES
@@ -101,7 +101,7 @@ unsafe fn condition_has_let(condition: u32) -> bool {
     if node.kind == Node::Paren {
         return condition_has_let(node.first);
     }
-    let is_and = node.kind == Node::Binary && node.value == op(b'&', b'&', 0);
+    let is_and = node.kind == Node::Binary && node.value == operator_made_of(b'&', b'&', 0);
     return is_and
         && (condition_has_let(node.first) || condition_has_let(child(condition, RIGHT_VALUE)));
 }
@@ -120,9 +120,9 @@ impl Builder {
         let has_guard = tree(guard).kind != Node::Nothing;
         let is_simple = !has_guard || !has_choice(pattern) || needs_an_arm_for_each_choice(arm);
         if is_simple {
-            self.pattern_code(pattern, slot, next);
+            self.write_pattern(pattern, slot, next);
             if has_guard {
-                self.condition(guard, next);
+                self.write_condition(guard, next);
             }
             return;
         }
@@ -133,18 +133,18 @@ impl Builder {
         loop {
             let wrong = self.new_label();
             self.has_variables = true;
-            self.pattern_code(pattern, slot, wrong);
+            self.write_pattern(pattern, slot, wrong);
             self.has_variables = false;
-            self.condition(guard, wrong);
-            self.jump(good);
-            self.label(wrong);
+            self.write_condition(guard, wrong);
+            self.write_jump(good);
+            self.place_label(wrong);
             if !next_choice(pattern) {
                 break;
             }
         }
         start_choices(pattern, ALL_SIDES);
-        self.jump(next);
-        self.label(good);
+        self.write_jump(next);
+        self.place_label(good);
     }
 
     // If the code after start can go to this label
@@ -163,21 +163,28 @@ impl Builder {
     }
 
     // Returns the new label of the end of the match
-    unsafe fn arm_code(&mut self, arm: u32, slot: &Slot, next: u32, to: u32, end: u32) -> u32 {
+    unsafe fn write_arm(
+        &mut self,
+        arm: u32,
+        slot: &Slot,
+        next: u32,
+        target_place: u32,
+        end: u32,
+    ) -> u32 {
         let mark = self.owned_count;
         let outside = self.enter_scope();
         self.arm_test(arm, slot, next);
-        self.bind(tree(arm).first, slot);
+        self.bind_pattern(tree(arm).first, slot);
         let has_value = tree(child(arm, ARM_VALUE)).kind != Node::Nothing;
         if has_value {
-            self.value(child(arm, ARM_VALUE), to);
+            self.write_value(child(arm, ARM_VALUE), target_place);
         }
         let new_end = self.end_branch(mark, end);
         self.depths = outside;
         return new_end;
     }
 
-    unsafe fn match_code(&mut self, value_tree: u32, to: u32) {
+    unsafe fn write_match(&mut self, value_tree: u32, target_place: u32) {
         let first = tree(value_tree).first;
         let mut arm = tree(first).next;
         let mut is_mut = false;
@@ -205,18 +212,18 @@ impl Builder {
             let next = self.new_label();
             let mark = self.owned_count;
             let start = self.count;
-            end = self.arm_code(arm, &slot, next, to, end);
+            end = self.write_arm(arm, &slot, next, target_place, end);
             let always_matches = !self.has_jump_to(next, start);
             if always_matches {
                 start_choices(pattern, ALL_SIDES);
                 // The next arms are never used
-                self.label(end);
-                self.release(top);
+                self.place_label(end);
+                self.free_frame_after(top);
                 return;
             }
-            self.label(next);
+            self.place_label(next);
             self.mark_as_absent(mark);
-            self.release(before);
+            self.free_frame_after(before);
             is_new_arm = !has_copies || !next_choice(pattern);
             if is_new_arm {
                 start_choices(pattern, ALL_SIDES);
@@ -224,15 +231,15 @@ impl Builder {
             }
         }
         self.stop_here(b"no arm of match for this value");
-        self.label(end);
-        self.release(top);
+        self.place_label(end);
+        self.free_frame_after(top);
     }
 
     // Patterns
 
     // Jump to other if the variant is not this one
     unsafe fn test_variant(&mut self, slot: &Slot, variant: u32, other: u32) {
-        let own_layout = layout(slot.kind);
+        let own_layout = layout_of(slot.type_id);
         let always_matches = other == 0 || self.is_binding;
         if always_matches {
             return;
@@ -242,7 +249,7 @@ impl Builder {
             let is_other_variant =
                 own_layout.data_variant != NO_VARIANT && own_layout.data_variant != variant;
             if is_other_variant {
-                self.jump(other);
+                self.write_jump(other);
             }
             return;
         }
@@ -252,109 +259,113 @@ impl Builder {
             size_type(own_layout.tag_size),
         );
         let size = own_layout.tag_size;
-        let at = self.temporary(tag.kind);
-        self.load(&tag, at);
-        let is_right = self.space(1, 1);
-        let expected = self.space(size, size);
+        let frame_place = self.reserve_for_type(tag.type_id);
+        self.write_load(&tag, frame_place);
+        let is_right = self.reserve_in_frame(1, 1);
+        let expected = self.reserve_in_frame(size, size);
         let has_other_tag = own_layout.data_variant != NO_VARIANT
             && own_layout.data_variant != variant
             && variant - own_layout.tag_variant >= own_layout.tag_count;
         if has_other_tag {
-            self.jump(other);
+            self.write_jump(other);
             return;
         }
         if own_layout.data_variant != variant {
-            self.number(expected, tag_of(slot.kind, variant), size);
-            self.emit(Op::Equal, size, 0, is_right, at, expected);
+            self.write_number_at(expected, tag_of(slot.type_id, variant), size);
+            self.emit_instruction(Op::Equal, size, 0, is_right, frame_place, expected);
         } else {
             // All the values but the ones of the other variants
-            self.number(expected, own_layout.first_tag, size);
-            self.emit(Op::Sub, size, 0, at, at, expected);
-            self.number(expected, own_layout.tag_count as u64, size);
-            self.emit(Op::LessEqual, size, 0, is_right, expected, at);
+            self.write_number_at(expected, own_layout.first_tag, size);
+            self.emit_instruction(Op::Sub, size, 0, frame_place, frame_place, expected);
+            self.write_number_at(expected, own_layout.tag_count as u64, size);
+            self.emit_instruction(Op::LessEqual, size, 0, is_right, expected, frame_place);
         }
         self.jump_if_zero(is_right, other);
     }
 
     // Test a pattern and give a value to its variables. It always matches if other is 0
-    unsafe fn pattern_code(&mut self, pattern: u32, given: &Slot, other: u32) {
+    unsafe fn write_pattern(&mut self, pattern: u32, given: &Slot, other: u32) {
         let node = tree(pattern);
         let mut place = Slot {
             is_address: given.is_address,
-            at: given.at,
+            frame_place: given.frame_place,
             offset: given.offset,
             extra: given.extra,
-            kind: given.kind,
+            type_id: given.type_id,
             path: given.path,
             is_virtual: given.is_virtual,
         };
         let mut derefs = derefs_count_of(pattern);
         let is_mut = derefs > 0 && pattern_mode(pattern) == BY_MUT;
         while derefs > 0 {
-            place = self.behind(&place, is_mut);
+            place = self.pointed_place(&place, is_mut);
             derefs -= 1;
         }
         match node.kind {
-            Node::PatternName => self.name_pattern_code(pattern, other, &place),
-            Node::PatternParen => self.pattern_code(node.first, &place, other),
+            Node::PatternName => self.write_name_pattern(pattern, other, &place),
+            Node::PatternParen => self.write_pattern(node.first, &place, other),
             Node::PatternAny | Node::PatternRest | Node::PatternNever => {}
             Node::PatternOr if self.is_binding => self.bind_sides(pattern, &place),
             Node::PatternPath | Node::PatternValue | Node::PatternRange if self.is_binding => {}
-            Node::PatternOr => self.or_pattern_code(pattern, other, &place),
+            Node::PatternOr => self.write_or_pattern(pattern, other, &place),
             Node::PatternReference | Node::PatternBox => {
-                let inside = self.behind(&place, false);
-                self.pattern_code(node.first, &inside, other);
+                let inside = self.pointed_place(&place, false);
+                self.write_pattern(node.first, &inside, other);
             }
             Node::PatternTuple => self.pattern_list(pattern, &place, 0, node.first, other),
             Node::PatternTupleStruct | Node::PatternStruct => {
-                self.variant_pattern_code(pattern, other, &place)
+                self.write_variant_pattern(pattern, other, &place)
             }
-            Node::PatternPath => self.path_pattern_code(pattern, other, &place),
-            Node::PatternValue => self.value_pattern_code(pattern, other, &place),
-            Node::PatternRange => self.range_pattern_code(pattern, other, &place),
+            Node::PatternPath => self.write_path_pattern(pattern, other, &place),
+            Node::PatternValue => self.write_value_pattern(pattern, other, &place),
+            Node::PatternRange => self.write_range_pattern(pattern, other, &place),
             Node::PatternSlice => self.pattern_slice(pattern, &place, other),
             _ => self.fail(pattern, b"this pattern is not done"),
         }
     }
 
     // Copy the value to the variable, or its address with ref
-    unsafe fn name_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_name_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
         let borrow = borrow_type_of(pattern);
         let variable = node.other;
         if self.is_binding {
             if tree(node.first).kind != Node::Nothing {
-                self.pattern_code(node.first, place, 0);
+                self.write_pattern(node.first, place, 0);
             }
             if borrow != 0 {
                 return;
             }
             self.move_matched(place);
             if variable == pattern {
-                let own = new_place(false, *self.variables.add(pattern as usize) - 1, place.kind);
-                self.own(pattern, &own, Role::Variable);
+                let own = new_place(
+                    false,
+                    *self.variables.add(pattern as usize) - 1,
+                    place.type_id,
+                );
+                self.drop_with_scope(pattern, &own, Role::Variable);
             }
             return;
         }
-        let mut at = *self.variables.add(variable as usize);
-        let is_own_variable = at == 0 || variable == pattern && !self.has_variables;
+        let mut frame_place = *self.variables.add(variable as usize);
+        let is_own_variable = frame_place == 0 || variable == pattern && !self.has_variables;
         if is_own_variable {
-            let kind = self.concrete_type(type_of_variable(variable));
-            at = self.temporary(kind) + 1;
-            self.set_variable_place(variable, at - 1);
+            let type_id = self.concrete_type(type_of_variable(variable));
+            frame_place = self.reserve_for_type(type_id) + 1;
+            self.set_variable_place(variable, frame_place - 1);
         }
         if tree(node.first).kind != Node::Nothing {
-            self.pattern_code(node.first, place, other);
+            self.write_pattern(node.first, place, other);
         }
         if borrow != 0 {
-            self.address(place, at - 1);
+            self.write_address(place, frame_place - 1);
         } else {
-            self.load(place, at - 1);
+            self.write_load(place, frame_place - 1);
         }
     }
 
     // Try each side of A | B, or only the chosen one
-    unsafe fn or_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_or_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let first = tree(pattern).first;
         if !self.has_variables {
             self.make_variables(first, false);
@@ -363,7 +374,7 @@ impl Builder {
         let mut side_place = *self.variables.add(pattern as usize);
         let needs_place = must_note_side && (side_place == 0 || !self.has_variables);
         if needs_place {
-            side_place = self.space(4, 4) + 1;
+            side_place = self.reserve_in_frame(4, 4) + 1;
             self.set_variable_place(pattern, side_place - 1);
         }
         let chosen = side_to_test(pattern);
@@ -376,18 +387,18 @@ impl Builder {
             let is_last = chosen != ALL_SIDES || tree(current).next == 0;
             if is_chosen {
                 let next = if is_last { other } else { self.new_label() };
-                self.pattern_code(current, place, next);
+                self.write_pattern(current, place, next);
                 if must_note_side {
-                    self.number(side_place - 1, number as u64, 4);
+                    self.write_number_at(side_place - 1, number as u64, 4);
                 }
                 if !is_last {
-                    self.jump(done);
-                    self.label(next);
+                    self.write_jump(done);
+                    self.place_label(next);
                 }
             }
             current = tree(current).next;
         }
-        self.label(done);
+        self.place_label(done);
     }
 
     // Only the side of A | B that matched moves its parts
@@ -402,18 +413,18 @@ impl Builder {
         let mut number: u64 = 1;
         let mut current = first;
         while current != 0 {
-            let this_side = self.space(4, 4);
-            let is_matched = self.space(1, 1);
+            let this_side = self.reserve_in_frame(4, 4);
+            let is_matched = self.reserve_in_frame(1, 1);
             let end = self.new_label();
-            self.number(is_matched, 0, 1);
+            self.write_number_at(is_matched, 0, 1);
             if outside != NO_PLACE {
                 self.jump_if_zero(outside, end);
             }
-            self.number(this_side, number, 4);
-            self.emit(Op::Equal, 4, 0, is_matched, side, this_side);
-            self.label(end);
+            self.write_number_at(this_side, number, 4);
+            self.emit_instruction(Op::Equal, 4, 0, is_matched, side, this_side);
+            self.place_label(end);
             self.matched = is_matched;
-            self.pattern_code(current, place, 0);
+            self.write_pattern(current, place, 0);
             number += 1;
             current = tree(current).next;
         }
@@ -429,13 +440,13 @@ impl Builder {
         let end = self.new_label();
         self.jump_if_zero(self.matched, end);
         self.move_out(place);
-        self.label(end);
+        self.place_label(end);
     }
 
-    unsafe fn variant_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_variant_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
         let fields = used_by_tree(pattern);
-        let variant = variant_number(place.kind, fields);
+        let variant = variant_number(place.type_id, fields);
         self.test_variant(place, variant, other);
         if node.kind == Node::PatternTupleStruct {
             self.pattern_list(pattern, place, variant, tree(node.first).next, other);
@@ -446,62 +457,62 @@ impl Builder {
             if tree(current).kind == Node::PatternField {
                 let number = field_place_number(fields, tree(current).value);
                 let inside = self.field_place(place, variant, number);
-                self.pattern_code(tree(current).first, &inside, other);
+                self.write_pattern(tree(current).first, &inside, other);
             }
             current = tree(current).next;
         }
     }
 
-    unsafe fn path_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_path_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let used = self.concrete_type(used_by_tree(pattern));
         if type_(used).detail == 1 {
-            let variant = variant_number(place.kind, fields_of(type_(used).subject));
+            let variant = variant_number(place.type_id, fields_of(type_(used).subject));
             self.test_variant(place, variant, other);
             return;
         }
-        let at = self.temporary(place.kind);
-        self.use_item(used, at, place.kind);
-        self.test_equal(place, at, other);
+        let frame_place = self.reserve_for_type(place.type_id);
+        self.use_item(used, frame_place, place.type_id);
+        self.test_equal(place, frame_place, other);
     }
 
-    unsafe fn value_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_value_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
-        let kind = self.final_kind(node.first);
-        let at = self.new_value(node.first);
-        let has_other_target = type_(kind).is == Is::Reference
-            && type_(place.kind).is == Is::Reference
-            && part(kind, INSIDE_TYPE) != part(place.kind, INSIDE_TYPE);
+        let type_id = self.type_after_changes(node.first);
+        let frame_place = self.new_value(node.first);
+        let has_other_target = type_(type_id).kind == TypeKind::Reference
+            && type_(place.type_id).kind == TypeKind::Reference
+            && type_part(type_id, INSIDE_TYPE) != type_part(place.type_id, INSIDE_TYPE);
         if has_other_target {
             // b"text" for a slice
-            let own = self.temporary(place.kind);
-            self.change(at, kind, own, place.kind);
+            let own = self.reserve_for_type(place.type_id);
+            self.write_changed_value(frame_place, type_id, own, place.type_id);
             self.test_equal(place, own, other);
         } else {
-            self.test_equal(place, at, other);
+            self.test_equal(place, frame_place, other);
         }
     }
 
-    unsafe fn range_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
+    unsafe fn write_range_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
-        let value = self.temporary(place.kind);
-        self.load(place, value);
-        let is_right = self.space(1, 1);
-        let size = layout(place.kind).size;
-        let flag = flag_of(place.kind);
+        let value = self.reserve_for_type(place.type_id);
+        self.write_load(place, value);
+        let is_right = self.reserve_in_frame(1, 1);
+        let size = layout_of(place.type_id).size;
+        let flag = flag_of(place.type_id);
         if tree(node.first).kind != Node::Nothing {
-            let at = self.new_value(node.first);
-            self.emit(Op::LessEqual, size, flag, is_right, at, value);
+            let frame_place = self.new_value(node.first);
+            self.emit_instruction(Op::LessEqual, size, flag, is_right, frame_place, value);
             self.jump_if_zero(is_right, other);
         }
         let last = child(pattern, RANGE_LAST);
         if tree(last).kind != Node::Nothing {
-            let at = self.new_value(last);
+            let frame_place = self.new_value(last);
             let comparison = if node.value == TWO_DOTS {
                 Op::Less
             } else {
                 Op::LessEqual
             };
-            self.emit(comparison, size, flag, is_right, value, at);
+            self.emit_instruction(comparison, size, flag, is_right, value, frame_place);
             self.jump_if_zero(is_right, other);
         }
     }
@@ -510,27 +521,27 @@ impl Builder {
     unsafe fn bind_all(&mut self, first: u32, place: &Slot) {
         let mut current = first;
         while current != 0 {
-            self.pattern_code(current, place, 0);
+            self.write_pattern(current, place, 0);
             current = tree(current).next;
         }
     }
 
-    unsafe fn test_equal(&mut self, slot: &Slot, at: u32, other: u32) {
-        let is_right = self.space(1, 1);
-        if is_simple_number(slot.kind) {
-            let value = self.temporary(slot.kind);
-            self.load(slot, value);
-            self.emit(
+    unsafe fn test_equal(&mut self, slot: &Slot, frame_place: u32, other: u32) {
+        let is_right = self.reserve_in_frame(1, 1);
+        if is_simple_number(slot.type_id) {
+            let value = self.reserve_for_type(slot.type_id);
+            self.write_load(slot, value);
+            self.emit_instruction(
                 Op::Equal,
-                layout(slot.kind).size,
-                flag_of(slot.kind),
+                layout_of(slot.type_id).size,
+                flag_of(slot.type_id),
                 is_right,
                 value,
-                at,
+                frame_place,
             );
         } else {
-            let second = new_place(false, at, slot.kind);
-            self.compare(op(b'=', b'=', 0), slot, &second, is_right);
+            let second = new_place(false, frame_place, slot.type_id);
+            self.write_compare(operator_made_of(b'=', b'=', 0), slot, &second, is_right);
         }
         if other != 0 {
             self.jump_if_zero(is_right, other);
@@ -546,7 +557,7 @@ impl Builder {
         first: u32,
         other: u32,
     ) {
-        let total = shape_of(place.kind, variant).count;
+        let total = shape_of(place.type_id, variant).count;
         let count = patterns_count(first);
         let mut index: u32 = 0;
         let mut current = first;
@@ -555,7 +566,7 @@ impl Builder {
                 index = total - (count - index);
             } else {
                 let inside = self.field_place(place, variant, index);
-                self.pattern_code(current, &inside, other);
+                self.write_pattern(current, &inside, other);
                 index += 1;
             }
             current = tree(current).next;
@@ -565,16 +576,16 @@ impl Builder {
     // Go to other if the slice has the wrong length for count items
     unsafe fn check_slice_length(&mut self, length: u32, count: u64, has_rest: bool, other: u32) {
         let expected = self.new_number(count);
-        let is_right = self.space(1, 1);
+        let is_right = self.reserve_in_frame(1, 1);
         let comparison = if has_rest { Op::LessEqual } else { Op::Equal };
-        self.emit(comparison, 8, 0, is_right, expected, length);
+        self.emit_instruction(comparison, 8, 0, is_right, expected, length);
         self.jump_if_zero(is_right, other);
     }
 
     // The place of the item length - distance
     unsafe fn slot_from_end(&mut self, place: &Slot, one: u32, length: u32, distance: u64) -> Slot {
         let index = self.new_number(distance);
-        self.emit(Op::Sub, 8, 0, index, length, index);
+        self.emit_instruction(Op::Sub, 8, 0, index, length, index);
         let start = slot_at(place, 0, one);
         return self.element(&start, one, index);
     }
@@ -584,18 +595,18 @@ impl Builder {
         let first = tree(pattern).first;
         let count = patterns_count(first) as u64;
         if self.is_binding {
-            if type_(place.kind).is == Is::Array {
+            if type_(place.type_id).kind == TypeKind::Array {
                 self.bind_array(first, place, count as u32);
             }
             return;
         }
-        let one = part(place.kind, INSIDE_TYPE);
-        let size = layout(one).size as u32;
-        let is_slice = type_(place.kind).is == Is::Slice;
+        let one = type_part(place.type_id, INSIDE_TYPE);
+        let size = layout_of(one).size as u32;
+        let is_slice = type_(place.type_id).kind == TypeKind::Slice;
         let length = if is_slice {
             place.extra
         } else {
-            self.new_number(constant_number(part(place.kind, ARRAY_COUNT)))
+            self.new_number(constant_number(type_part(place.type_id, ARRAY_COUNT)))
         };
         let checks_length = is_slice && other != 0;
         if checks_length {
@@ -617,7 +628,7 @@ impl Builder {
                 } else {
                     slot_at(place, number * size, one)
                 };
-                self.pattern_code(current, &inside, other);
+                self.write_pattern(current, &inside, other);
                 number += 1;
             }
             current = tree(current).next;
@@ -636,13 +647,13 @@ impl Builder {
             self.move_matched(&one);
             index += 1;
         }
-        let kind = self.concrete_type(type_of_variable(pattern));
-        let own = new_place(false, *self.variables.add(pattern as usize) - 1, kind);
-        self.own(pattern, &own, Role::Variable);
+        let type_id = self.concrete_type(type_of_variable(pattern));
+        let own = new_place(false, *self.variables.add(pattern as usize) - 1, type_id);
+        self.drop_with_scope(pattern, &own, Role::Variable);
     }
 
     unsafe fn bind_array(&mut self, first: u32, place: &Slot, count: u32) {
-        let total = constant_number(part(place.kind, ARRAY_COUNT)) as u32;
+        let total = constant_number(type_part(place.type_id, ARRAY_COUNT)) as u32;
         let mut index: u32 = 0;
         let mut current = first;
         while current != 0 {
@@ -652,7 +663,7 @@ impl Builder {
                 index = end;
             } else {
                 let one = self.array_part(place, index);
-                self.pattern_code(current, &one, 0);
+                self.write_pattern(current, &one, 0);
                 index += 1;
             }
             current = tree(current).next;
@@ -662,22 +673,22 @@ impl Builder {
     // name @ .. in a slice or an array
     unsafe fn pattern_rest(&mut self, elements: u32, place: &Slot, offset: u32, count: u64) {
         let variable_type = type_of_variable(tree(elements).other);
-        let kind = self.concrete_type(variable_type);
-        let mut inside = slot_at(place, offset, kind);
+        let type_id = self.concrete_type(variable_type);
+        let mut inside = slot_at(place, offset, type_id);
         if borrow_type_of(elements) != 0 {
-            inside.kind = part(kind, INSIDE_TYPE);
+            inside.type_id = type_part(type_id, INSIDE_TYPE);
         }
-        if type_(place.kind).is == Is::Slice {
+        if type_(place.type_id).kind == TypeKind::Slice {
             let length = self.new_number(count);
-            self.emit(Op::Sub, 8, 0, length, place.extra, length);
+            self.emit_instruction(Op::Sub, 8, 0, length, place.extra, length);
             inside.extra = length;
         }
-        let at = self.temporary(kind);
-        self.set_variable_place(tree(elements).other, at);
+        let frame_place = self.reserve_for_type(type_id);
+        self.set_variable_place(tree(elements).other, frame_place);
         if borrow_type_of(elements) != 0 {
-            self.address(&inside, at);
+            self.write_address(&inside, frame_place);
         } else {
-            self.load(&inside, at);
+            self.write_load(&inside, frame_place);
         }
     }
 }

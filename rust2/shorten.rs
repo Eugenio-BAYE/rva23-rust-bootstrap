@@ -76,13 +76,13 @@ static mut COPY_SIZES: [u32; 32] = [0; 32];
 static mut COPIES_COUNT: usize = 0;
 
 unsafe fn init_shorten() {
-    BLOCKS = reserve() as *mut u32;
-    BLOCK_AT = reserve() as *mut u32;
-    READ_LATER = reserve() as *mut u64;
-    SHARED = reserve() as *mut u64;
-    WANTED = reserve() as *mut u64;
-    IS_REMOVED = reserve();
-    NEW_UNITS = reserve() as *mut u32;
+    BLOCKS = reserve_memory() as *mut u32;
+    BLOCK_AT = reserve_memory() as *mut u32;
+    READ_LATER = reserve_memory() as *mut u64;
+    SHARED = reserve_memory() as *mut u64;
+    WANTED = reserve_memory() as *mut u64;
+    IS_REMOVED = reserve_memory();
+    NEW_UNITS = reserve_memory() as *mut u32;
 }
 
 fn bytes_at(start: u32, size: u32) -> Bytes {

@@ -43,7 +43,7 @@ unsafe fn instruction_with_number<'a>(number: usize) -> &'a mut Code {
 unsafe fn init_inline() {
     INLINED = reserve_large() as *mut Code;
     ORIGINAL = reserve_large() as *mut Code;
-    NEW_PLACES = reserve() as *mut u32;
+    NEW_PLACES = reserve_memory() as *mut u32;
 }
 
 unsafe fn has_small_source(number: u32) -> bool {
@@ -258,7 +258,7 @@ unsafe fn add_function(code: *mut Code, count: u32, base: u32, frame: u32, depth
 unsafe fn inline_small_functions(number: u32) {
     let i = instance_with_number(number);
     if PASSED_COUNT > MOVED_PASSED {
-        stop(b"too many arguments in the program");
+        stop_with_message(b"too many arguments in the program");
     }
     let count = i.code_count;
     let mut place: usize = 0;

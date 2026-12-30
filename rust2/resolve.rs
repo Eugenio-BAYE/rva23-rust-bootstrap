@@ -263,7 +263,7 @@ impl Resolver {
     }
 
     // A path in the space TYPES or VALUES. False if it means nothing
-    unsafe fn find(&self, path: u32, space: u32) -> bool {
+    unsafe fn find_meaning(&self, path: u32, space: u32) -> bool {
         let first = tree(path).first;
         let name = tree(first).value;
         let is_alone = tree(first).next == 0;
@@ -329,12 +329,12 @@ impl Resolver {
     }
 
     // A Path or a QualifiedPath, with the types that are inside
-    unsafe fn path(&mut self, path_tree: u32, space: u32) {
+    unsafe fn resolve_path(&mut self, path_tree: u32, space: u32) {
         if tree(path_tree).kind == Node::QualifiedPath {
-            self.walk(tree(path_tree).first);
+            self.resolve_tree(tree(path_tree).first);
             let segment = tree(path_tree).last;
             let count = tree(path_tree).value;
-            self.arguments(segment);
+            self.resolve_arguments(segment);
             if count == 0 {
                 set_meaning(segment, MEANS_NOTHING, 0, 1);
                 return;
@@ -348,7 +348,7 @@ impl Resolver {
             }
             let after = tree(last).next;
             tree(last).next = 0;
-            if !self.find(segment, TYPES) {
+            if !self.find_meaning(segment, TYPES) {
                 self.fail_path(segment);
             }
             tree(last).next = after;
@@ -370,60 +370,60 @@ impl Resolver {
             tree(segment).start = tree(path_tree).start;
             return;
         }
-        self.arguments(path_tree);
-        if !self.find(path_tree, space) {
+        self.resolve_arguments(path_tree);
+        if !self.find_meaning(path_tree, space) {
             self.fail_path(path_tree);
         }
     }
 
-    unsafe fn arguments(&mut self, path: u32) {
+    unsafe fn resolve_arguments(&mut self, path: u32) {
         let mut segment = tree(path).first;
         while segment != 0 {
-            self.walk_children(segment);
+            self.resolve_children(segment);
             segment = tree(segment).next;
         }
     }
 
-    unsafe fn walk_children(&mut self, tree_id: u32) {
+    unsafe fn resolve_children(&mut self, tree_id: u32) {
         let mut current = tree(tree_id).first;
         while current != 0 {
-            self.walk(current);
+            self.resolve_tree(current);
             current = tree(current).next;
         }
     }
 
     // The variables of a pattern. first is the first rib of the whole pattern: in
     // A(x) | B(x), there is one variable
-    unsafe fn pattern(&mut self, pattern_tree: u32, first: usize) {
+    unsafe fn resolve_pattern(&mut self, pattern_tree: u32, first: usize) {
         match tree(pattern_tree).kind {
-            Node::PatternName => self.pattern_name(pattern_tree, first),
+            Node::PatternName => self.resolve_pattern_name(pattern_tree, first),
             Node::PatternPath => {
                 tree(pattern_tree).other = self.module;
-                self.path(tree(pattern_tree).first, VALUES);
+                self.resolve_path(tree(pattern_tree).first, VALUES);
             }
             Node::PatternTupleStruct => {
-                self.path(tree(pattern_tree).first, VALUES);
+                self.resolve_path(tree(pattern_tree).first, VALUES);
                 let fields = tree(tree(pattern_tree).first).next;
-                self.patterns(fields, first);
+                self.resolve_patterns(fields, first);
             }
             Node::PatternStruct => {
-                self.path(tree(pattern_tree).first, TYPES);
-                self.patterns(tree(tree(pattern_tree).first).next, first);
+                self.resolve_path(tree(pattern_tree).first, TYPES);
+                self.resolve_patterns(tree(tree(pattern_tree).first).next, first);
             }
-            Node::PatternValue | Node::PatternRange => self.walk_children(pattern_tree),
-            _ => self.patterns(tree(pattern_tree).first, first),
+            Node::PatternValue | Node::PatternRange => self.resolve_children(pattern_tree),
+            _ => self.resolve_patterns(tree(pattern_tree).first, first),
         }
     }
 
-    unsafe fn patterns(&mut self, one: u32, first: usize) {
+    unsafe fn resolve_patterns(&mut self, one: u32, first: usize) {
         let mut current = one;
         while current != 0 {
-            self.pattern(current, first);
+            self.resolve_pattern(current, first);
             current = tree(current).next;
         }
     }
 
-    unsafe fn pattern_name(&mut self, pattern: u32, first: usize) {
+    unsafe fn resolve_pattern_name(&mut self, pattern: u32, first: usize) {
         let node = tree(pattern);
         let inside = node.first;
         let name = node.value;
@@ -454,14 +454,14 @@ impl Resolver {
                 && rib_info.kind == RibKind::Variable;
             if is_same_variable {
                 node.other = rib_info.tree;
-                self.pattern(inside, first);
+                self.resolve_pattern(inside, first);
                 return;
             }
             i += 1;
         }
         node.other = pattern;
         add_rib(RibKind::Variable, name, node.token, pattern);
-        self.pattern(inside, first);
+        self.resolve_pattern(inside, first);
     }
 
     // In a pattern, a name can be a constant, or a struct or variant without fields
@@ -493,7 +493,7 @@ impl Resolver {
         return if has_no_function { meaning } else { 0 };
     }
 
-    unsafe fn generics(&mut self, list: u32) {
+    unsafe fn resolve_generics(&mut self, list: u32) {
         let mut current = tree(list).first;
         while current != 0 {
             let kind = tree(current).kind;
@@ -515,10 +515,10 @@ impl Resolver {
             }
             current = tree(current).next;
         }
-        self.walk_children(list);
+        self.resolve_children(list);
     }
 
-    unsafe fn block(&mut self, block_tree: u32) {
+    unsafe fn resolve_block(&mut self, block_tree: u32) {
         tree(block_tree).rest = self.module;
         let ribs = RIBS_COUNT;
         let module = self.module;
@@ -526,26 +526,26 @@ impl Resolver {
             self.module = tree(block_tree).other;
             add_rib(RibKind::Block, 0, 0, self.module);
         }
-        self.walk_children(block_tree);
+        self.resolve_children(block_tree);
         self.module = module;
         RIBS_COUNT = ribs;
     }
 
-    unsafe fn item(&mut self, i: u32) {
+    unsafe fn resolve_item(&mut self, i: u32) {
         let ribs = RIBS_COUNT;
         let outside = self.self_tree;
         add_rib(RibKind::Item, 0, 0, 0);
         match tree(i).kind {
             Node::Struct | Node::Union | Node::Enum => {
                 self.self_tree = i;
-                self.item_children(i);
+                self.resolve_item_children(i);
             }
             Node::Impl | Node::Trait => {
                 self.self_tree = i;
-                self.generics(child(i, ITEM_GENERICS));
+                self.resolve_generics(child(i, ITEM_GENERICS));
                 let mut current = child(i, AFTER_GENERICS);
                 while current != 0 {
-                    self.member(current);
+                    self.resolve_member(current);
                     current = tree(current).next;
                 }
             }
@@ -560,7 +560,7 @@ impl Resolver {
             Node::Use | Node::ExternCrate | Node::MacroRules | Node::Macro => {}
             _ => {
                 self.self_tree = 0;
-                self.item_children(i);
+                self.resolve_item_children(i);
             }
         }
         self.self_tree = outside;
@@ -568,24 +568,24 @@ impl Resolver {
     }
 
     // An item of an impl, a trait or an extern block
-    unsafe fn member(&mut self, item: u32) {
+    unsafe fn resolve_member(&mut self, item: u32) {
         let kind = tree(item).kind;
         if kind == Node::Items {
             let mut current = tree(item).first;
             while current != 0 {
-                self.member(current);
+                self.resolve_member(current);
                 current = tree(current).next;
             }
         } else if is_item(kind) {
             let ribs = RIBS_COUNT;
-            self.item_children(item);
+            self.resolve_item_children(item);
             RIBS_COUNT = ribs;
         } else {
-            self.walk(item);
+            self.resolve_tree(item);
         }
     }
 
-    unsafe fn item_children(&mut self, i: u32) {
+    unsafe fn resolve_item_children(&mut self, i: u32) {
         let is_constant_item = tree(i).kind == Node::Constant || tree(i).kind == Node::Static;
         if is_constant_item {
             tree(i).other = self.module;
@@ -594,10 +594,10 @@ impl Resolver {
         while current != 0 {
             let kind = tree(current).kind;
             if kind == Node::Generics {
-                self.generics(current);
+                self.resolve_generics(current);
             } else {
                 if kind != Node::Visibility {
-                    self.member(current);
+                    self.resolve_member(current);
                 }
             }
             current = tree(current).next;
@@ -606,10 +606,10 @@ impl Resolver {
 
     // Find the meaning of the paths in a tree. The names that a block adds are lost at its
     // end
-    unsafe fn walk(&mut self, tree_id: u32) {
+    unsafe fn resolve_tree(&mut self, tree_id: u32) {
         let kind = tree(tree_id).kind;
         if is_item(kind) {
-            self.item(tree_id);
+            self.resolve_item(tree_id);
             return;
         }
         let ribs = RIBS_COUNT;
@@ -617,118 +617,118 @@ impl Resolver {
         match kind {
             Node::ValuePath => {
                 tree(tree_id).other = self.module;
-                self.path(first, VALUES);
+                self.resolve_path(first, VALUES);
             }
             Node::Field | Node::MethodCall => {
                 tree(tree_id).other = self.module;
-                self.walk_children(tree_id);
+                self.resolve_children(tree_id);
             }
-            Node::TypePath => self.type_path(tree_id),
+            Node::TypePath => self.resolve_type_path(tree_id),
             Node::StructValue => {
-                self.path(first, TYPES);
+                self.resolve_path(first, TYPES);
                 let mut current = tree(first).next;
                 while current != 0 {
-                    self.walk(current);
+                    self.resolve_tree(current);
                     current = tree(current).next;
                 }
             }
-            Node::TraitName => self.path(first, TYPES),
+            Node::TraitName => self.resolve_path(first, TYPES),
             Node::Visibility | Node::Nothing | Node::Lifetime | Node::UseBound => {}
             Node::TraitBound => {
-                self.generics(first);
-                self.path(tree(first).next, TYPES);
+                self.resolve_generics(first);
+                self.resolve_path(tree(first).next, TYPES);
                 RIBS_COUNT = ribs;
             }
-            Node::Generics => self.generics(tree_id),
+            Node::Generics => self.resolve_generics(tree_id),
             Node::Predicate
             | Node::TypeFunction
             | Node::TypeBinder
             | Node::While
             | Node::Match
             | Node::Closure => {
-                self.walk_children(tree_id);
+                self.resolve_children(tree_id);
                 RIBS_COUNT = ribs;
             }
-            Node::Block => self.block(tree_id),
+            Node::Block => self.resolve_block(tree_id),
             Node::Let => {
                 // The value does not see the new variables
-                self.walk(child(tree_id, LET_TYPE));
-                self.walk(child(tree_id, LET_VALUE));
-                self.walk(child(tree_id, LET_ELSE));
-                self.pattern(first, RIBS_COUNT);
+                self.resolve_tree(child(tree_id, LET_TYPE));
+                self.resolve_tree(child(tree_id, LET_VALUE));
+                self.resolve_tree(child(tree_id, LET_ELSE));
+                self.resolve_pattern(first, RIBS_COUNT);
             }
             Node::LetCondition => {
-                self.walk(child(tree_id, LET_CONDITION_VALUE));
-                self.pattern(first, RIBS_COUNT);
+                self.resolve_tree(child(tree_id, LET_CONDITION_VALUE));
+                self.resolve_pattern(first, RIBS_COUNT);
             }
             Node::If => {
-                self.walk(first);
-                self.walk(child(tree_id, IF_BLOCK));
+                self.resolve_tree(first);
+                self.resolve_tree(child(tree_id, IF_BLOCK));
                 RIBS_COUNT = ribs;
-                self.walk(child(tree_id, IF_ELSE));
+                self.resolve_tree(child(tree_id, IF_ELSE));
             }
             Node::For => {
-                self.walk(child(tree_id, FOR_VALUE));
-                self.pattern(first, RIBS_COUNT);
-                self.walk(child(tree_id, FOR_BLOCK));
+                self.resolve_tree(child(tree_id, FOR_VALUE));
+                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_tree(child(tree_id, FOR_BLOCK));
                 RIBS_COUNT = ribs;
             }
             Node::Arm => {
-                self.pattern(first, RIBS_COUNT);
-                self.walk(child(tree_id, ARM_CONDITION));
-                self.walk(child(tree_id, ARM_VALUE));
+                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_tree(child(tree_id, ARM_CONDITION));
+                self.resolve_tree(child(tree_id, ARM_VALUE));
                 RIBS_COUNT = ribs;
             }
-            Node::Parameters => self.parameters(tree_id),
+            Node::Parameters => self.resolve_parameters(tree_id),
             Node::SelfParameter => {
-                self.walk_children(tree_id);
+                self.resolve_children(tree_id);
                 add_rib(RibKind::Variable, K_SELF, self_token(tree_id), tree_id);
             }
             Node::TypePattern => {
-                self.walk(first);
-                self.pattern(child(tree_id, TYPE_PATTERN), RIBS_COUNT);
+                self.resolve_tree(first);
+                self.resolve_pattern(child(tree_id, TYPE_PATTERN), RIBS_COUNT);
                 RIBS_COUNT = ribs;
             }
-            Node::FormatArguments => self.format(tree_id),
-            _ => self.walk_children(tree_id),
+            Node::FormatArguments => self.resolve_format(tree_id),
+            _ => self.resolve_children(tree_id),
         }
     }
 
-    unsafe fn parameters(&mut self, tree_id: u32) {
+    unsafe fn resolve_parameters(&mut self, tree_id: u32) {
         let first = RIBS_COUNT;
         let mut parameter = tree(tree_id).first;
         while parameter != 0 {
             if tree(parameter).kind == Node::Parameter {
-                self.walk(child(parameter, PARAMETER_TYPE));
-                self.pattern(tree(parameter).first, first);
+                self.resolve_tree(child(parameter, PARAMETER_TYPE));
+                self.resolve_pattern(tree(parameter).first, first);
             } else {
                 // SelfParameter, or a type for Fn(A, B)
-                self.walk(parameter);
+                self.resolve_tree(parameter);
             }
             parameter = tree(parameter).next;
         }
     }
 
-    unsafe fn type_path(&mut self, tree_id: u32) {
+    unsafe fn resolve_type_path(&mut self, tree_id: u32) {
         let path = tree(tree_id).first;
         if tree(path).kind != Node::Path {
-            self.path(path, TYPES);
+            self.resolve_path(path, TYPES);
             return;
         }
-        self.arguments(path);
-        if self.find(path, TYPES) {
+        self.resolve_arguments(path);
+        if self.find_meaning(path, TYPES) {
             return;
         }
         // In A<N>, N can be a constant
-        if !self.find(path, VALUES) {
+        if !self.find_meaning(path, VALUES) {
             self.fail_path(path);
         }
         tree(tree_id).kind = Node::ValuePath;
     }
 
     // format_args!("{x}") uses the variable x
-    unsafe fn format(&mut self, tree_id: u32) {
-        self.walk_children(tree_id);
+    unsafe fn resolve_format(&mut self, tree_id: u32) {
+        self.resolve_children(tree_id);
         let mut literal = tree(tree_id).first;
         while tree(literal).kind == Node::Paren {
             literal = tree(literal).first;
@@ -758,7 +758,7 @@ impl Resolver {
                 }
                 let is_name = i > start && !is_digit(text[start]) && (is_first || text[i] == b'$');
                 if is_name {
-                    self.capture(tree_id, name_number(&text[start..i]), place);
+                    self.resolve_capture(tree_id, name_number(&text[start..i]), place);
                 }
                 is_first = false;
                 if text[i] == b':' {
@@ -773,7 +773,7 @@ impl Resolver {
         }
     }
 
-    unsafe fn capture(&mut self, tree_id: u32, name: u32, place: u32) {
+    unsafe fn resolve_capture(&mut self, tree_id: u32, name: u32, place: u32) {
         let mut argument = tree(tree_id).first;
         while argument != 0 {
             let is_captured =
@@ -795,13 +795,13 @@ impl Resolver {
         add_child(value_tree, path);
         add_child(field, value_tree);
         add_child(tree_id, field);
-        self.path(path, VALUES);
+        self.resolve_path(path, VALUES);
     }
 }
 
 unsafe fn self_token(tree_id: u32) -> u32 {
     let mut number = tree(tree_id).token;
-    while token(number as usize).kind != Kind::Name || token(number as usize).value != K_SELF {
+    while token(number as usize).kind != TokenKind::Name || token(number as usize).value != K_SELF {
         number += 1;
     }
     return number;
@@ -818,7 +818,7 @@ unsafe fn resolve_items(first: u32, module: u32) {
                 module,
                 self_tree: 0,
             };
-            resolver.walk(i);
+            resolver.resolve_tree(i);
         }
         i = tree(i).next;
     }

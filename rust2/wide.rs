@@ -199,7 +199,7 @@ fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
 // Divide the numbers without their signs, then give the sign to the result
 unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> Wide {
     if right.low | right.high == 0 {
-        stop(b"division by 0");
+        stop_with_message(b"division by 0");
     }
     let mut rest = Wide { low: 0, high: 0 };
     let dividend = if is_signed {

@@ -7,14 +7,15 @@
 // is not known is a variable (see traits.rs). Here 1 is a number of any size, and the
 // second let makes it a u8. A number that never needs another type is an i32, or an f64.
 //
-// value(value_tree, want) reads the value and gives its type. want is the type that the code
-// around hopes for, or 0. It is only a help: the type of the result can be another one.
-// value_as(value_tree, type_id) is for a value that must get this type. Rust can
+// infer_value(value_tree, wanted_type) reads the value and gives its type. wanted_type is the type
+// that the code around hopes for, or 0. It is only a help: the type of the result can be
+// another one.
+// infer_value_as(value_tree, type_id) is for a value that must get this type. Rust can
 // change some values without a cast, like &[u8; 4] to &[u8], or &Box<T> to &T: can_become says if
 // it is possible.
 //
 // Some questions have no answer yet, like T: Add when T is a variable. They wait in WAITS,
-// and work() asks them again until nothing changes.
+// and answer_waiting_questions() asks them again until nothing changes.
 //
 // The results for lower.rs are in tables by tree, like TREE_TYPES (type of each value)
 // and DEREFS (count of * that the source does not write)
@@ -244,10 +245,10 @@ unsafe fn set_derefs_count_of(tree_id: u32, value: u8) {
 }
 
 // The value has the type from, and to where it is used
-unsafe fn aim(value_tree: u32, from: u32, to: u32) {
+unsafe fn note_wanted_type(value_tree: u32, from_type: u32, to_type: u32) {
     *AIMS.add(AIMS_COUNT) = Wait {
-        left: from,
-        right: to,
+        left: from_type,
+        right: to_type,
         tree: value_tree,
         is_done: false,
     };
@@ -295,21 +296,23 @@ unsafe fn cast_with_number<'a>(number: usize) -> &'a mut Wait {
 
 // Say how a value of the type from becomes to. false if it can not
 unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
-    let from_type = simplest(from);
-    let to_type = simplest(to);
+    let from_type = simplest_type(from);
+    let to_type = simplest_type(to);
     // The last arguments of a C function can have any type
     let is_same_or_any = from_type == to_type
         || from_type == NEVER
         || to_type == UNKNOWN
-        || type_(to_type).is == Is::Variable;
+        || type_(to_type).kind == TypeKind::Variable;
     if is_same_or_any {
         return true;
     }
     let type_info = type_(from_type);
     let other_info = type_(to_type);
-    let is_reference = other_info.is == Is::Reference || other_info.is == Is::Pointer;
-    let changes_reference =
-        type_info.is != Is::Reference || !is_reference || type_info.subject < other_info.subject;
+    let is_reference =
+        other_info.kind == TypeKind::Reference || other_info.kind == TypeKind::Pointer;
+    let changes_reference = type_info.kind != TypeKind::Reference
+        || !is_reference
+        || type_info.subject < other_info.subject;
     if changes_reference {
         if !can_become(from_type, to_type) {
             return false;
@@ -317,18 +320,18 @@ unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
         keep_type(CHANGE.add(value_tree as usize), to_type);
         return true;
     }
-    let mut type_id = part(from_type, INSIDE_TYPE);
+    let mut type_id = type_part(from_type, INSIDE_TYPE);
     let mut steps: u8 = 1;
     while type_id != 0 && steps < 14 {
         let before = TRAIL_COUNT;
-        let is_same = unify(type_id, part(to_type, INSIDE_TYPE));
+        let is_same = make_types_equal(type_id, type_part(to_type, INSIDE_TYPE));
         if !is_same {
             go_back(before);
         }
-        let is_reached = is_same || can_lose_size(type_id, part(to_type, INSIDE_TYPE));
+        let is_reached = is_same || can_lose_size(type_id, type_part(to_type, INSIDE_TYPE));
         if is_reached {
             set_derefs_count_of(value_tree, steps);
-            let borrowed = type_of(other_info.is, other_info.subject, type_id);
+            let borrowed = type_of(other_info.kind, other_info.subject, type_id);
             keep_type(BORROW.add(value_tree as usize), borrowed);
             if !is_same {
                 keep_type(CHANGE.add(value_tree as usize), to_type);
@@ -336,7 +339,7 @@ unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
             return true;
         }
         go_back(before);
-        type_id = deref(type_id);
+        type_id = type_after_deref(type_id);
         steps += 1;
     }
     return false;
@@ -368,16 +371,16 @@ unsafe fn end_aims() {
 unsafe fn end_casts() {
     let mut i: usize = 0;
     while i < CASTS_COUNT {
-        let from = known(cast_with_number(i).left);
-        let to = known(cast_with_number(i).right);
+        let from = resolve_variable(cast_with_number(i).left);
+        let to = resolve_variable(cast_with_number(i).right);
         let before = TRAIL_COUNT;
         let has_failed_try = type_(to).has & HAS_VARIABLE != 0 && !can_become(from, to);
         if has_failed_try {
             go_back(before);
             // *const T as *const _
-            let can_give_type = type_(to).is == Is::Pointer && type_(from).count == 1;
+            let can_give_type = type_(to).kind == TypeKind::Pointer && type_(from).count == 1;
             if can_give_type {
-                unify(part(from, INSIDE_TYPE), part(to, INSIDE_TYPE));
+                make_types_equal(type_part(from, INSIDE_TYPE), type_part(to, INSIDE_TYPE));
             }
         }
         i += 1;
@@ -392,11 +395,11 @@ static mut WRONG_TREE: u32 = 0;
 static mut WRONG_TYPE: u32 = 0;
 static mut WRONG_WANT: u32 = 0;
 
-unsafe fn wrong_type(tree_id: u32, is: u32, want: u32) {
+unsafe fn wrong_type(tree_id: u32, type_kind: u32, wanted_type: u32) {
     if ERRORS == 0 {
         WRONG_TREE = tree_id;
-        WRONG_TYPE = is;
-        WRONG_WANT = want;
+        WRONG_TYPE = type_kind;
+        WRONG_WANT = wanted_type;
     }
     ERRORS += 1;
 }
@@ -408,10 +411,10 @@ unsafe fn check_types(item: u32) {
     }
     flush();
     put(b"type ");
-    put_type(known_all(WRONG_TYPE));
+    put_type(resolve_all_variables(WRONG_TYPE));
     if WRONG_WANT != 0 {
         put(b" and not ");
-        put_type(known_all(WRONG_WANT));
+        put_type(resolve_all_variables(WRONG_WANT));
     }
     put(b"\n");
     let at = tree(if WRONG_TREE == 0 { item } else { WRONG_TREE });
@@ -427,7 +430,7 @@ static mut ITEM_LISTS: *mut List = 0 as *mut List;
 // Without a change if the types are different
 unsafe fn try_unify(first: u32, second: u32) -> bool {
     let before = TRAIL_COUNT;
-    if unify(first, second) {
+    if make_types_equal(first, second) {
         return true;
     }
     go_back(before);
@@ -448,12 +451,12 @@ unsafe fn add_waits_of_item(item: u32, arguments: u32) {
     let mut i: u32 = 0;
     while i < count {
         let condition = condition_with_number(first + i);
-        let left = replace(condition.left, arguments);
+        let left = replace_parameters(condition.left, arguments);
         if condition.right == 0 {
-            wait(settle(left), 0);
+            wait(without_trait_names(left), 0);
         } else {
-            let right = replace(condition.right, arguments);
-            unify(settle(left), settle(right));
+            let right = replace_parameters(condition.right, arguments);
+            make_types_equal(without_trait_names(left), without_trait_names(right));
         }
         i += 1;
     }
@@ -475,23 +478,23 @@ struct Body {
 }
 
 unsafe fn init_infer() {
-    MEMBERS = reserve() as *mut Member;
-    MEMBER_FIRST = reserve() as *mut u32;
-    TREE_TYPES = reserve() as *mut u32;
-    VARIABLE_TYPES = reserve() as *mut u32;
-    CALLS = reserve() as *mut u32;
+    MEMBERS = reserve_memory() as *mut Member;
+    MEMBER_FIRST = reserve_memory() as *mut u32;
+    TREE_TYPES = reserve_memory() as *mut u32;
+    VARIABLE_TYPES = reserve_memory() as *mut u32;
+    CALLS = reserve_memory() as *mut u32;
     init_captures();
-    VARIABLE_CLOSURE = reserve() as *mut u32;
-    CLOSURE_OUTSIDE = reserve() as *mut u32;
-    LOOPS = reserve() as *mut AnyLoop;
-    DEREFS = reserve();
-    BORROW = reserve() as *mut u32;
-    CHANGE = reserve() as *mut u32;
-    AIMS = reserve() as *mut Wait;
-    CASTS = reserve() as *mut Wait;
-    WAITS = reserve() as *mut Wait;
-    KEPT_TYPES = reserve() as *mut u64;
-    ITEM_LISTS = reserve() as *mut List;
+    VARIABLE_CLOSURE = reserve_memory() as *mut u32;
+    CLOSURE_OUTSIDE = reserve_memory() as *mut u32;
+    LOOPS = reserve_memory() as *mut AnyLoop;
+    DEREFS = reserve_memory();
+    BORROW = reserve_memory() as *mut u32;
+    CHANGE = reserve_memory() as *mut u32;
+    AIMS = reserve_memory() as *mut Wait;
+    CASTS = reserve_memory() as *mut Wait;
+    WAITS = reserve_memory() as *mut Wait;
+    KEPT_TYPES = reserve_memory() as *mut u64;
+    ITEM_LISTS = reserve_memory() as *mut List;
 }
 
 unsafe fn wait(left: u32, right: u32) {
@@ -505,7 +508,7 @@ unsafe fn wait(left: u32, right: u32) {
 }
 
 // _ in a type is a new variable
-unsafe fn fresh(type_id: u32) -> u32 {
+unsafe fn with_new_variables(type_id: u32) -> u32 {
     if type_id == UNKNOWN {
         return new_variable(ANY);
     }
@@ -516,11 +519,11 @@ unsafe fn fresh(type_id: u32) -> u32 {
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < count {
-        push(fresh(part(type_id, i)));
+        push_type(with_new_variables(type_part(type_id, i)));
         i += 1;
     }
     return new_type(
-        type_(type_id).is,
+        type_(type_id).kind,
         type_(type_id).subject,
         type_(type_id).detail,
         start,
@@ -528,32 +531,32 @@ unsafe fn fresh(type_id: u32) -> u32 {
 }
 
 // Without names of traits: if one depends on variables, it is a new variable
-unsafe fn settle(type_id: u32) -> u32 {
-    let known_type = known_all(type_id);
+unsafe fn without_trait_names(type_id: u32) -> u32 {
+    let known_type = resolve_all_variables(type_id);
     if type_(known_type).has & HAS_PROJECTION == 0 {
         return known_type;
     }
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < type_(known_type).count {
-        push(settle(part(known_type, i)));
+        push_type(without_trait_names(type_part(known_type, i)));
         i += 1;
     }
     let inside = new_type(
-        type_(known_type).is,
+        type_(known_type).kind,
         type_(known_type).subject,
         type_(known_type).detail,
         start,
     );
-    if type_(inside).is != Is::Projection {
+    if type_(inside).kind != TypeKind::Projection {
         return inside;
     }
-    let simpler = known_all(normal(inside));
-    if type_(simpler).is != Is::Projection {
+    let simpler = resolve_all_variables(without_projections(inside));
+    if type_(simpler).kind != TypeKind::Projection {
         if type_(inside).has & HAS_VARIABLE != 0 {
             wait(projection_use(inside), 0);
         }
-        return settle(simpler);
+        return without_trait_names(simpler);
     }
     if type_(simpler).has & HAS_VARIABLE == 0 {
         return simpler;
@@ -569,18 +572,18 @@ unsafe fn settle(type_id: u32) -> u32 {
 // X::Name<_> for a parameter X: Trait. No impl gives its value, so it stays a name, and
 // &X::Name<_> can be compared with &&X::Name<u8>
 unsafe fn is_only_a_name(projection: u32) -> bool {
-    let of = projection_use(projection);
-    let can_change_later = type_(of).has & HAS_VARIABLE != 0;
+    let trait_use_id = projection_use(projection);
+    let can_change_later = type_(trait_use_id).has & HAS_VARIABLE != 0;
     if can_change_later {
         return false;
     }
-    return solve(of) == YES && FOUND_IMPL == 0;
+    return solve(trait_use_id) == YES && FOUND_IMPL == 0;
 }
 
 const TURNS_MAX: u32 = 50;
 
 // Use what is known now, until nothing changes
-unsafe fn work() {
+unsafe fn answer_waiting_questions() {
     let mut turns: u32 = 0;
     loop {
         let mut has_changed = false;
@@ -612,20 +615,20 @@ unsafe fn work() {
 
 // Ask again if T: Trait is true. False if it must still wait
 unsafe fn try_trait(wanted: u32) -> bool {
-    let of = known_all(wanted);
-    let answer = solve(of);
-    return answer != MAYBE || type_(of).has & HAS_VARIABLE == 0;
+    let trait_use_id = resolve_all_variables(wanted);
+    let answer = solve(trait_use_id);
+    return answer != MAYBE || type_(trait_use_id).has & HAS_VARIABLE == 0;
 }
 
 // <T as Trait>::Name = right. False if it must still wait
 unsafe fn try_equal(projection: u32, right: u32) -> bool {
-    let left = simplest(projection);
+    let left = simplest_type(projection);
     let is_projection_known =
-        type_(left).is != Is::Projection || type_(left).has & HAS_VARIABLE == 0;
+        type_(left).kind != TypeKind::Projection || type_(left).has & HAS_VARIABLE == 0;
     if is_projection_known {
-        let value = settle(left);
+        let value = without_trait_names(left);
         // right can be a name too, like A::Item for an A that is not known yet
-        if !unify(value, settle(right)) {
+        if !make_types_equal(value, without_trait_names(right)) {
             wrong_type(0, right, value);
         }
     }
@@ -633,75 +636,75 @@ unsafe fn try_equal(projection: u32, right: u32) -> bool {
 }
 
 // The type, after some work if it is a variable
-unsafe fn solid(type_id: u32) -> u32 {
-    let known_type = known(type_id);
+unsafe fn known_after_work(type_id: u32) -> u32 {
+    let known_type = resolve_variable(type_id);
     let is_solid = !is_unknown(known_type);
     if is_solid {
         return known_type;
     }
-    work();
-    return known(type_id);
+    answer_waiting_questions();
+    return resolve_variable(type_id);
 }
 
-unsafe fn named(meaning: u32, left: u32) -> u32 {
+unsafe fn named_type(meaning: u32, left: u32) -> u32 {
     let start = STACK_COUNT;
     if left != 0 {
-        push(left);
+        push_type(left);
     }
-    return new_type(Is::Named, meaning, 0, start);
+    return new_type(TypeKind::Named, meaning, 0, start);
 }
 
 unsafe fn use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
     let start = STACK_COUNT;
-    push(type_id);
+    push_type(type_id);
     if other != 0 {
-        push(other);
+        push_type(other);
     }
-    return new_type(Is::TraitUse, meaning, 0, start);
+    return new_type(TypeKind::TraitUse, meaning, 0, start);
 }
 
 // Type of <type_id as Trait<other>>::Name
 unsafe fn name_type(core: usize, name: &[u8], type_id: u32, other: u32) -> u32 {
-    let of = use_of(CORE[core], type_id, other);
+    let trait_use_id = use_of(CORE[core], type_id, other);
     let wanted_name = trait_name(CORE[core], name_number(name));
-    return settle(name_of_use(of, wanted_name));
+    return without_trait_names(name_of_use(trait_use_id, wanted_name));
 }
 
-unsafe fn is_true(of: u32) -> bool {
+unsafe fn is_true(trait_use_id: u32) -> bool {
     let before = TRAIL_COUNT;
-    if solve(of) == YES {
+    if solve(trait_use_id) == YES {
         return true;
     }
     go_back(before);
     return false;
 }
 
-fn is_number_kind(is: Is) -> bool {
-    return is == Is::Primitive || is == Is::Variable;
+fn is_number_kind(type_kind: TypeKind) -> bool {
+    return type_kind == TypeKind::Primitive || type_kind == TypeKind::Variable;
 }
 
 unsafe fn is_numeric(type_id: u32) -> bool {
     let type_info = type_(type_id);
-    if type_info.is == Is::Variable {
+    if type_info.kind == TypeKind::Variable {
         return type_info.detail != ANY;
     }
-    return type_info.is == Is::Primitive
+    return type_info.kind == TypeKind::Primitive
         && (is_integer_name(type_info.subject) || is_float_name(type_info.subject));
 }
 
 unsafe fn is_primitive(type_id: u32, name: u32) -> bool {
-    return type_(type_id).is == Is::Primitive && type_(type_id).subject == name;
+    return type_(type_id).kind == TypeKind::Primitive && type_(type_id).subject == name;
 }
 
 unsafe fn has_size(type_id: u32) -> bool {
-    return type_(type_id).is != Is::Slice
-        && type_(type_id).is != Is::Dyn
+    return type_(type_id).kind != TypeKind::Slice
+        && type_(type_id).kind != TypeKind::Dyn
         && !is_primitive(type_id, K_STR);
 }
 
 // Type of the last field, inside the structs
 unsafe fn last_part(type_id: u32) -> u32 {
-    let known_type = known(type_id);
+    let known_type = resolve_variable(type_id);
     if !is_named(type_(known_type), Def::Struct) {
         return known_type;
     }
@@ -714,18 +717,18 @@ unsafe fn last_part(type_id: u32) -> u32 {
 }
 
 // The type that * gives, or 0
-unsafe fn deref(type_id: u32) -> u32 {
-    let known_type = solid(type_id);
+unsafe fn type_after_deref(type_id: u32) -> u32 {
+    let known_type = known_after_work(type_id);
     let type_info = type_(known_type);
-    if type_info.is == Is::Reference {
-        return solid(part(known_type, INSIDE_TYPE));
+    if type_info.kind == TypeKind::Reference {
+        return known_after_work(type_part(known_type, INSIDE_TYPE));
     }
-    let has_no_deref = type_info.is == Is::Variable
-        || type_info.is == Is::Primitive
-        || type_info.is == Is::Slice
-        || type_info.is == Is::Array
-        || type_info.is == Is::Tuple
-        || type_info.is == Is::Pointer;
+    let has_no_deref = type_info.kind == TypeKind::Variable
+        || type_info.kind == TypeKind::Primitive
+        || type_info.kind == TypeKind::Slice
+        || type_info.kind == TypeKind::Array
+        || type_info.kind == TypeKind::Tuple
+        || type_info.kind == TypeKind::Pointer;
     if has_no_deref {
         return 0;
     }
@@ -738,7 +741,7 @@ unsafe fn deref(type_id: u32) -> u32 {
     if answer == NO {
         return 0;
     }
-    return solid(name_type(C_DEREF, b"Target", known_type, 0));
+    return known_after_work(name_type(C_DEREF, b"Target", known_type, 0));
 }
 
 // &T to &U or *const U, or *const T to *const U
@@ -746,29 +749,29 @@ unsafe fn can_pointer_become(from_type: u32, to_type: u32) -> bool {
     let from_info = type_(from_type);
     let to_info = type_(to_type);
     let before = TRAIL_COUNT;
-    let inside = known(part(to_type, INSIDE_TYPE));
-    if unify(part(from_type, INSIDE_TYPE), inside) {
+    let inside = resolve_variable(type_part(to_type, INSIDE_TYPE));
+    if make_types_equal(type_part(from_type, INSIDE_TYPE), inside) {
         return true;
     }
     go_back(before);
-    if can_lose_size(part(from_type, INSIDE_TYPE), inside) {
+    if can_lose_size(type_part(from_type, INSIDE_TYPE), inside) {
         return true;
     }
     go_back(before);
-    if from_info.is == Is::Pointer {
+    if from_info.kind == TypeKind::Pointer {
         return false;
     }
-    let mut type_id = deref(part(from_type, INSIDE_TYPE));
+    let mut type_id = type_after_deref(type_part(from_type, INSIDE_TYPE));
     let mut steps: u32 = 0;
     while type_id != 0 && steps < 12 {
         let here = TRAIL_COUNT;
-        let fits_inside =
-            unify(type_id, inside) || to_info.is == Is::Reference && can_lose_size(type_id, inside);
+        let fits_inside = make_types_equal(type_id, inside)
+            || to_info.kind == TypeKind::Reference && can_lose_size(type_id, inside);
         if fits_inside {
             return true;
         }
         go_back(here);
-        type_id = deref(type_id);
+        type_id = type_after_deref(type_id);
         steps += 1;
     }
     return false;
@@ -779,55 +782,60 @@ unsafe fn can_first_part_become(from_type: u32, to_type: u32) -> bool {
     let count = type_(from_type).count;
     let mut i: u32 = 1;
     while i < count {
-        if !unify(part(from_type, i), part(to_type, i)) {
+        if !make_types_equal(type_part(from_type, i), type_part(to_type, i)) {
             return false;
         }
         i += 1;
     }
-    return can_lose_size(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE))
-        || can_become(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE));
+    return can_lose_size(
+        type_part(from_type, INSIDE_TYPE),
+        type_part(to_type, INSIDE_TYPE),
+    ) || can_become(
+        type_part(from_type, INSIDE_TYPE),
+        type_part(to_type, INSIDE_TYPE),
+    );
 }
 
 // If a type can become another one without a word in the source: &mut T to &T, &[T; 3]
 // to &[T]...
 unsafe fn can_become(from: u32, to: u32) -> bool {
-    let from_type = known(from);
-    let to_type = known(to);
+    let from_type = resolve_variable(from);
+    let to_type = resolve_variable(to);
     let is_already_right = from_type == to_type || from_type == NEVER;
     if is_already_right {
         return true;
     }
     let from_info = type_(from_type);
     let to_info = type_(to_type);
-    let has_variable = from_info.is == Is::Variable || to_info.is == Is::Variable;
+    let has_variable = from_info.kind == TypeKind::Variable || to_info.kind == TypeKind::Variable;
     if has_variable {
-        return unify(from_type, to_type);
+        return make_types_equal(from_type, to_type);
     }
     let before = TRAIL_COUNT;
-    let can_be_pointer = (from_info.is == Is::Reference
-        || from_info.is == Is::Pointer && to_info.is == Is::Pointer)
-        && (to_info.is == Is::Reference || to_info.is == Is::Pointer)
+    let can_be_pointer = (from_info.kind == TypeKind::Reference
+        || from_info.kind == TypeKind::Pointer && to_info.kind == TypeKind::Pointer)
+        && (to_info.kind == TypeKind::Reference || to_info.kind == TypeKind::Pointer)
         && (from_info.subject != 0 || to_info.subject == 0);
     if can_be_pointer {
         return can_pointer_become(from_type, to_type);
     }
-    let is_function_to_pointer = to_info.is == Is::FunctionPointer
-        && (from_info.is == Is::FunctionItem || from_info.is == Is::Closure);
+    let is_function_to_pointer = to_info.kind == TypeKind::FunctionPointer
+        && (from_info.kind == TypeKind::FunctionItem || from_info.kind == TypeKind::Closure);
     if is_function_to_pointer {
-        let first = settle(function_signature(from_type));
-        return unify(first, function_signature(to_type));
+        let first = without_trait_names(function_signature(from_type));
+        return make_types_equal(first, function_signature(to_type));
     }
     let are_function_pointers =
-        from_info.is == Is::FunctionPointer && to_info.is == Is::FunctionPointer;
+        from_info.kind == TypeKind::FunctionPointer && to_info.kind == TypeKind::FunctionPointer;
     if are_function_pointers {
-        return unify(function_signature(from_type), function_signature(to_type));
+        return make_types_equal(function_signature(from_type), function_signature(to_type));
     }
-    if unify(from_type, to_type) {
+    if make_types_equal(from_type, to_type) {
         return true;
     }
     go_back(before);
-    let is_same_struct = from_info.is == Is::Named
-        && to_info.is == Is::Named
+    let is_same_struct = from_info.kind == TypeKind::Named
+        && to_info.kind == TypeKind::Named
         && from_info.subject == to_info.subject
         && from_info.count > 0;
     if is_same_struct {
@@ -838,41 +846,44 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
 
 // [T; 3] to [T], T to dyn Trait, S<[T; 3]> to S<[T]>
 unsafe fn can_lose_size(from: u32, to: u32) -> bool {
-    let from_type = known(from);
-    let to_type = known(to);
+    let from_type = resolve_variable(from);
+    let to_type = resolve_variable(to);
     let from_info = type_(from_type);
     let to_info = type_(to_type);
-    let is_array_to_slice = to_info.is == Is::Slice && from_info.is == Is::Array;
+    let is_array_to_slice = to_info.kind == TypeKind::Slice && from_info.kind == TypeKind::Array;
     if is_array_to_slice {
-        return unify(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE));
+        return make_types_equal(
+            type_part(from_type, INSIDE_TYPE),
+            type_part(to_type, INSIDE_TYPE),
+        );
     }
-    let is_to_dyn = to_info.is == Is::Dyn && !is_unknown(from_type);
+    let is_to_dyn = to_info.kind == TypeKind::Dyn && !is_unknown(from_type);
     if is_to_dyn {
         // The closure can learn its types from the trait
-        let mut of: u32 = 0;
+        let mut trait_use_id: u32 = 0;
         let mut i: u32 = 0;
-        while i < to_info.count && from_info.is != Is::Dyn {
-            let last_part = part(to_type, i);
+        while i < to_info.count && from_info.kind != TypeKind::Dyn {
+            let last_part = type_part(to_type, i);
             let start = STACK_COUNT;
-            if type_(last_part).is == Is::TraitUse {
-                push(from_type);
+            if type_(last_part).kind == TypeKind::TraitUse {
+                push_type(from_type);
                 push_parts(last_part);
-                of = new_type(Is::TraitUse, type_(last_part).subject, 0, start);
-                wait(of, 0);
+                trait_use_id = new_type(TypeKind::TraitUse, type_(last_part).subject, 0, start);
+                wait(trait_use_id, 0);
             }
             // Name = A in dyn Trait<Name = A>
-            let is_name = type_(last_part).is == Is::Equal && of != 0;
+            let is_name = type_(last_part).kind == TypeKind::Equal && trait_use_id != 0;
             if is_name {
                 let name = type_(last_part).subject;
-                let value = part(last_part, EQUAL_TYPE);
-                wait(name_of_use(of, name), value);
+                let value = type_part(last_part, EQUAL_TYPE);
+                wait(name_of_use(trait_use_id, name), value);
             }
             i += 1;
         }
         return true;
     }
-    let is_same_struct = to_info.is == Is::Named
-        && from_info.is == Is::Named
+    let is_same_struct = to_info.kind == TypeKind::Named
+        && from_info.kind == TypeKind::Named
         && from_info.subject == to_info.subject
         && from_info.count > 0
         && from_info.subject != 0
@@ -894,22 +905,26 @@ unsafe fn can_last_field_lose_size(from_type: u32, to_type: u32) -> bool {
     let mut i: u32 = 0;
     while i < type_(from_type).count {
         let can_change = uses_parameter(written, i);
-        let is_accepted = can_change || unify(part(from_type, i), part(to_type, i));
+        let is_accepted =
+            can_change || make_types_equal(type_part(from_type, i), type_part(to_type, i));
         if !is_accepted {
             return false;
         }
         i += 1;
     }
-    return can_lose_size(replace(written, from_type), replace(written, to_type));
+    return can_lose_size(
+        replace_parameters(written, from_type),
+        replace_parameters(written, to_type),
+    );
 }
 
 // Before a change of type, find the variables inside
 unsafe fn prepare(type_id: u32) {
-    let known_type = type_(known_all(type_id));
+    let known_type = type_(resolve_all_variables(type_id));
     let has_unknown_part = known_type.has & HAS_VARIABLE != 0
-        && (known_type.is != Is::Variable || known_type.detail == ANY);
+        && (known_type.kind != TypeKind::Variable || known_type.detail == ANY);
     if has_unknown_part {
-        work();
+        answer_waiting_questions();
     }
 }
 
@@ -925,9 +940,9 @@ impl Branches {
     // Add the type of one branch of an if or a match. The type of the whole is the one
     // that all the branches can become
     unsafe fn add(&mut self, value_tree: u32, type_id: u32) {
-        aim(value_tree, type_id, self.cell);
+        note_wanted_type(value_tree, type_id, self.cell);
         prepare(type_id);
-        let known_type = known(type_id);
+        let known_type = resolve_variable(type_id);
         if known_type == NEVER {
             return;
         }
@@ -941,7 +956,7 @@ impl Branches {
         }
         go_back(before);
         // Two functions become pointers
-        let old = known(self.result);
+        let old = resolve_variable(self.result);
         let are_two_functions = is_one_function(old) && is_one_function(known_type);
         if are_two_functions {
             self.result = function_pointer(old);
@@ -958,9 +973,9 @@ impl Branches {
 
     unsafe fn end(&self) -> u32 {
         let type_id = if self.result == 0 { NEVER } else { self.result };
-        let is_cell_free = type_(known(self.cell)).is == Is::Variable;
+        let is_cell_free = type_(resolve_variable(self.cell)).kind == TypeKind::Variable;
         if is_cell_free {
-            set_variable(known(self.cell), type_id);
+            set_variable(resolve_variable(self.cell), type_id);
         }
         return type_id;
     }
@@ -968,15 +983,16 @@ impl Branches {
 
 // The type of a function or of a closure, that no other one has
 unsafe fn is_one_function(type_id: u32) -> bool {
-    return type_(type_id).is == Is::FunctionItem || type_(type_id).is == Is::Closure;
+    return type_(type_id).kind == TypeKind::FunctionItem
+        || type_(type_id).kind == TypeKind::Closure;
 }
 
 unsafe fn function_pointer(type_id: u32) -> u32 {
-    let signature = settle(function_signature(type_id));
+    let signature = without_trait_names(function_signature(type_id));
     let start = STACK_COUNT;
-    push_parts(part(signature, SIGNATURE_PARAMETERS));
-    push(part(signature, SIGNATURE_RESULT));
-    return new_type(Is::FunctionPointer, 0, 0, start);
+    push_parts(type_part(signature, SIGNATURE_PARAMETERS));
+    push_type(type_part(signature, SIGNATURE_RESULT));
+    return new_type(TypeKind::FunctionPointer, 0, 0, start);
 }
 
 // Type of a parameter in a signature, or 0 if the signature does not say it
@@ -984,9 +1000,13 @@ unsafe fn parameter_hope(signature: u32, index: u32) -> u32 {
     if signature == 0 {
         return 0;
     }
-    let parameters = known(part(signature, SIGNATURE_PARAMETERS));
-    let is_known = type_(parameters).is == Is::Tuple && index < type_(parameters).count;
-    return if is_known { part(parameters, index) } else { 0 };
+    let parameters = resolve_variable(type_part(signature, SIGNATURE_PARAMETERS));
+    let is_known = type_(parameters).kind == TypeKind::Tuple && index < type_(parameters).count;
+    return if is_known {
+        type_part(parameters, index)
+    } else {
+        0
+    };
 }
 
 // What the use of a closure says about it. parameters is a tuple, or 0
@@ -996,20 +1016,20 @@ struct WantedSignature {
 }
 
 // dyn Fn(parameters) -> result
-unsafe fn dyn_signature(want: u32) -> WantedSignature {
+unsafe fn dyn_signature(wanted_type: u32) -> WantedSignature {
     let mut found = WantedSignature {
         parameters: 0,
         result: UNKNOWN,
     };
     let mut i: u32 = 0;
-    while i < type_(want).count {
-        let bound = part(want, i);
-        let has_parameters = type_(bound).is == Is::TraitUse && type_(bound).count == 1;
+    while i < type_(wanted_type).count {
+        let bound = type_part(wanted_type, i);
+        let has_parameters = type_(bound).kind == TypeKind::TraitUse && type_(bound).count == 1;
         if has_parameters {
-            found.parameters = part(bound, FIRST_ARGUMENT);
+            found.parameters = type_part(bound, FIRST_ARGUMENT);
         }
-        if type_(bound).is == Is::Equal {
-            found.result = part(bound, EQUAL_TYPE);
+        if type_(bound).kind == TypeKind::Equal {
+            found.result = type_part(bound, EQUAL_TYPE);
         }
         i += 1;
     }
@@ -1017,7 +1037,7 @@ unsafe fn dyn_signature(want: u32) -> WantedSignature {
 }
 
 // A variable that must have Fn(parameters) -> result, from the list of what waits
-unsafe fn variable_signature(want: u32) -> WantedSignature {
+unsafe fn variable_signature(wanted_type: u32) -> WantedSignature {
     let mut found = WantedSignature {
         parameters: 0,
         result: UNKNOWN,
@@ -1026,8 +1046,8 @@ unsafe fn variable_signature(want: u32) -> WantedSignature {
     while i < WAITS_COUNT {
         let wait_info = &*WAITS.add(i);
         i += 1;
-        let own = known(part(wait_info.left, USE_SELF));
-        if own != want {
+        let own = resolve_variable(type_part(wait_info.left, USE_SELF));
+        if own != wanted_type {
             continue;
         }
         // T: Fn(parameters), or <T as FnOnce>::Output = result
@@ -1045,21 +1065,21 @@ unsafe fn variable_signature(want: u32) -> WantedSignature {
             found.result = wait_info.right;
         }
         if found.parameters == 0 {
-            found.parameters = known(part(wait_info.left, USE_ARGUMENT));
+            found.parameters = resolve_variable(type_part(wait_info.left, USE_ARGUMENT));
         }
     }
     return found;
 }
 
 // impl Fn(parameters) -> result
-unsafe fn opaque_signature(want: u32) -> WantedSignature {
+unsafe fn opaque_signature(wanted_type: u32) -> WantedSignature {
     let mut found = WantedSignature {
         parameters: 0,
         result: UNKNOWN,
     };
-    let impl_tree = type_(want).subject;
+    let impl_tree = type_(wanted_type).subject;
     let first = CONDITIONS_COUNT;
-    add_bounds(want, tree(impl_tree).first, opaque_item(impl_tree));
+    add_bounds(wanted_type, tree(impl_tree).first, opaque_item(impl_tree));
     let mut i = first;
     while i < CONDITIONS_COUNT {
         let condition = condition_with_number(i);
@@ -1067,10 +1087,10 @@ unsafe fn opaque_signature(want: u32) -> WantedSignature {
         let used = type_(condition.left).subject;
         if condition.right == 0 {
             if is_function_trait(used) {
-                found.parameters = settle(part(condition.left, USE_ARGUMENT));
+                found.parameters = without_trait_names(type_part(condition.left, USE_ARGUMENT));
             }
         } else if is_function_trait(definition(used).parent) {
-            found.result = settle(condition.right);
+            found.result = without_trait_names(condition.right);
         }
     }
     return found;
@@ -1084,33 +1104,33 @@ impl Body {
 
     unsafe fn type_in(&self, tree_id: u32) -> u32 {
         let written = type_from(tree_id, self.item);
-        return settle(fresh(written));
+        return without_trait_names(with_new_variables(written));
     }
 
     // The value must have this type, or can become it
-    unsafe fn value_as(&mut self, value_tree: u32, want: u32) {
-        prepare(want);
-        let type_id = self.value(value_tree, want);
-        self.become_type(value_tree, type_id, want);
+    unsafe fn infer_value_as(&mut self, value_tree: u32, wanted_type: u32) {
+        prepare(wanted_type);
+        let type_id = self.infer_value(value_tree, wanted_type);
+        self.become_type(value_tree, type_id, wanted_type);
     }
 
-    unsafe fn become_type(&self, value_tree: u32, type_id: u32, want: u32) {
-        aim(value_tree, type_id, want);
-        if known(type_id) == NEVER {
-            mark_lost(want);
+    unsafe fn become_type(&self, value_tree: u32, type_id: u32, wanted_type: u32) {
+        note_wanted_type(value_tree, type_id, wanted_type);
+        if resolve_variable(type_id) == NEVER {
+            mark_lost(wanted_type);
         }
         prepare(type_id);
         let before = TRAIL_COUNT;
-        if can_become(type_id, want) {
+        if can_become(type_id, wanted_type) {
             return;
         }
         go_back(before);
-        work();
-        if can_become(type_id, want) {
+        answer_waiting_questions();
+        if can_become(type_id, wanted_type) {
             return;
         }
         go_back(before);
-        wrong_type(value_tree, type_id, want);
+        wrong_type(value_tree, type_id, wanted_type);
     }
 }
 
@@ -1119,9 +1139,9 @@ const LOST: u8 = 3;
 
 // The value for this type never exists, like the result of || loop {}. If nothing else gives
 // the type, end_variable does
-unsafe fn mark_lost(want: u32) {
-    let type_id = known(want);
-    let is_open = type_(type_id).is == Is::Variable && type_(type_id).detail == ANY;
+unsafe fn mark_lost(wanted_type: u32) {
+    let type_id = resolve_variable(wanted_type);
+    let is_open = type_(type_id).kind == TypeKind::Variable && type_(type_id).detail == ANY;
     if is_open {
         set_number_kind_of_variable(type_(type_id).subject, LOST);
     }
@@ -1171,37 +1191,38 @@ fn without_equal(operator: u32) -> u32 {
 
 // Place in CORE of the trait for an operator
 fn operator_trait(operator: u32) -> usize {
-    if operator == op(b'+', 0, 0) {
+    if operator == operator_made_of(b'+', 0, 0) {
         return C_ADD;
     }
-    if operator == op(b'-', 0, 0) {
+    if operator == operator_made_of(b'-', 0, 0) {
         return C_SUB;
     }
-    if operator == op(b'*', 0, 0) {
+    if operator == operator_made_of(b'*', 0, 0) {
         return C_MUL;
     }
-    if operator == op(b'/', 0, 0) {
+    if operator == operator_made_of(b'/', 0, 0) {
         return C_DIV;
     }
-    if operator == op(b'%', 0, 0) {
+    if operator == operator_made_of(b'%', 0, 0) {
         return C_REM;
     }
-    if operator == op(b'&', 0, 0) {
+    if operator == operator_made_of(b'&', 0, 0) {
         return C_BIT_AND;
     }
-    if operator == op(b'|', 0, 0) {
+    if operator == operator_made_of(b'|', 0, 0) {
         return C_BIT_OR;
     }
-    if operator == op(b'^', 0, 0) {
+    if operator == operator_made_of(b'^', 0, 0) {
         return C_BIT_XOR;
     }
-    if operator == op(b'<', b'<', 0) {
+    if operator == operator_made_of(b'<', b'<', 0) {
         return C_SHL;
     }
-    if operator == op(b'>', b'>', 0) {
+    if operator == operator_made_of(b'>', b'>', 0) {
         return C_SHR;
     }
-    let is_equality = operator == op(b'=', b'=', 0) || operator == op(b'!', b'=', 0);
+    let is_equality =
+        operator == operator_made_of(b'=', b'=', 0) || operator == operator_made_of(b'!', b'=', 0);
     if is_equality {
         return C_PARTIAL_EQ;
     }
@@ -1237,10 +1258,10 @@ unsafe fn has_rigid(type_id: u32) -> bool {
     if is_rigid(type_id) {
         return true;
     }
-    let known_type = known(type_id);
+    let known_type = resolve_variable(type_id);
     let mut i: u32 = 0;
     while i < type_(known_type).count {
-        if has_rigid(part(known_type, i)) {
+        if has_rigid(type_part(known_type, i)) {
             return true;
         }
         i += 1;
@@ -1250,8 +1271,11 @@ unsafe fn has_rigid(type_id: u32) -> bool {
 
 // A type that only has the traits of its conditions
 unsafe fn is_rigid(type_id: u32) -> bool {
-    let is = type_(known(type_id)).is;
-    return is == Is::Parameter || is == Is::Projection || is == Is::Opaque || is == Is::Dyn;
+    let type_kind = type_(resolve_variable(type_id)).kind;
+    return type_kind == TypeKind::Parameter
+        || type_kind == TypeKind::Projection
+        || type_kind == TypeKind::Opaque
+        || type_kind == TypeKind::Dyn;
 }
 
 unsafe fn type_tree(type_id: u32) -> u32 {
@@ -1287,15 +1311,15 @@ unsafe fn named_field(fields: u32, name: u32, place: u32) -> u32 {
 // module is where the field is used, 0 to see the private ones
 unsafe fn field_type(type_id: u32, name: u32, place: u32, module: u32) -> u32 {
     let type_info = type_(type_id);
-    if type_info.is == Is::Tuple {
+    if type_info.kind == TypeKind::Tuple {
         let is_tuple_field = name == 0 && place < type_info.count;
         return if is_tuple_field {
-            part(type_id, place)
+            type_part(type_id, place)
         } else {
             0
         };
     }
-    if type_info.is != Is::Named {
+    if type_info.kind != TypeKind::Named {
         return 0;
     }
     let meaning = definition(type_info.subject);
@@ -1310,7 +1334,7 @@ unsafe fn field_type(type_id: u32, name: u32, place: u32, module: u32) -> u32 {
         return 0;
     }
     let written = type_from(child(field, FIELD_TYPE), meaning.tree);
-    return replace(written, type_id);
+    return replace_parameters(written, type_id);
 }
 
 // Types of all the values of a function, a constant or a static
@@ -1342,7 +1366,7 @@ unsafe fn infer_item(function: u32) {
             try_output: 0,
         };
         let written = written_type(function);
-        body.value_as(constant, body.type_in(written));
+        body.infer_value_as(constant, body.type_in(written));
     }
     end_variables(crate_of(module).edition);
     find_captures(if constant == 0 {
@@ -1356,7 +1380,7 @@ unsafe fn infer_item(function: u32) {
 }
 
 unsafe fn infer_function(function: u32, module: u32) {
-    let result = normal(written_result(function));
+    let result = without_projections(written_result(function));
     let mut body = Body {
         item: function,
         module,
@@ -1365,11 +1389,11 @@ unsafe fn infer_function(function: u32, module: u32) {
     };
     let mut parameter = first_parameter(function);
     while parameter != 0 {
-        let type_id = normal(parameter_type(parameter, function));
+        let type_id = without_projections(parameter_type(parameter, function));
         if tree(parameter).kind == Node::SelfParameter {
             keep_type(VARIABLE_TYPES.add(parameter as usize), type_id);
         } else {
-            body.pattern(tree(parameter).first, type_id, BY_VALUE);
+            body.infer_pattern(tree(parameter).first, type_id, BY_VALUE);
         }
         parameter = tree(parameter).next;
     }
@@ -1383,7 +1407,7 @@ unsafe fn infer_function(function: u32, module: u32) {
         }
         i += 1;
     }
-    body.block_as(child(function, FUNCTION_BODY), result);
+    body.infer_block_as(child(function, FUNCTION_BODY), result);
 }
 
 // The value that a function gives for impl Trait must have this trait
@@ -1391,7 +1415,7 @@ unsafe fn add_hidden_waits(type_id: u32) {
     if !is_defining(type_id) {
         let mut i: u32 = 0;
         while i < type_(type_id).count {
-            add_hidden_waits(part(type_id, i));
+            add_hidden_waits(type_part(type_id, i));
             i += 1;
         }
         return;
@@ -1425,11 +1449,11 @@ unsafe fn with_type(type_id: u32, old: u32, new_one: u32) -> u32 {
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < type_(type_id).count {
-        push(with_type(part(type_id, i), old, new_one));
+        push_type(with_type(type_part(type_id, i), old, new_one));
         i += 1;
     }
     return new_type(
-        type_(type_id).is,
+        type_(type_id).kind,
         type_(type_id).subject,
         type_(type_id).detail,
         start,
@@ -1472,18 +1496,18 @@ unsafe fn infer_length(value_tree: u32, item: u32) {
         result: 0,
         try_output: 0,
     };
-    let want = *VALUE_WANTS.add(value_tree as usize);
+    let wanted_type = *VALUE_WANTS.add(value_tree as usize);
     let type_id = if tree(value_tree).kind == Node::Block {
-        body.block(value_tree, want)
+        body.infer_block(value_tree, wanted_type)
     } else {
-        body.value(value_tree, want)
+        body.infer_value(value_tree, wanted_type)
     };
-    if want != 0 {
-        body.become_type(value_tree, type_id, want);
+    if wanted_type != 0 {
+        body.become_type(value_tree, type_id, wanted_type);
     }
-    let is_any_integer = type_(known(type_id)).is == Is::Variable;
+    let is_any_integer = type_(resolve_variable(type_id)).kind == TypeKind::Variable;
     if is_any_integer {
-        unify(type_id, primitive(K_USIZE));
+        make_types_equal(type_id, primitive_type(K_USIZE));
     }
     end_variables(crate_of(module).edition);
     find_captures(value_tree);
@@ -1493,26 +1517,26 @@ unsafe fn infer_length(value_tree: u32, item: u32) {
 
 // A lost variable can be the same as another one, which then has the same end
 unsafe fn end_lost_variable(variable: u32, edition: u32) {
-    let type_id = known(simple_type(Is::Variable, variable, ANY));
-    let is_open = type_(type_id).is == Is::Variable && type_(type_id).detail == ANY;
+    let type_id = resolve_variable(simple_type(TypeKind::Variable, variable, ANY));
+    let is_open = type_(type_id).kind == TypeKind::Variable && type_(type_id).detail == ANY;
     if is_open {
         set_variable(type_id, if edition < 2024 { UNIT } else { NEVER });
     }
 }
 
 unsafe fn end_variable(variable: u32, kind: u32) {
-    let type_id = simple_type(Is::Variable, variable, kind);
+    let type_id = simple_type(TypeKind::Variable, variable, kind);
     if number_kind_of_variable(variable) as u32 == kind {
         set_variable(
             type_id,
-            primitive(if kind == INTEGER { K_I32 } else { K_F64 }),
+            primitive_type(if kind == INTEGER { K_I32 } else { K_F64 }),
         );
     }
 }
 
 // Give a type to the variables that nothing decided
 unsafe fn end_variables(edition: u32) {
-    work();
+    answer_waiting_questions();
     // Numbers without a type are i32 or f64
     let mut turn: u32 = 0;
     while turn < 2 {
@@ -1530,7 +1554,7 @@ unsafe fn end_variables(edition: u32) {
         turn += 1;
     }
     end_casts();
-    work();
+    answer_waiting_questions();
     end_aims();
 }
 
@@ -1569,7 +1593,7 @@ unsafe fn forget_variables() {
     let mut i: usize = 0;
     while i < KEPT_TYPES_COUNT {
         let place = *KEPT_TYPES.add(i) as *mut u32;
-        *place = without_variables(known_all(*place));
+        *place = without_variables(resolve_all_variables(*place));
         i += 1;
     }
     VARIABLES_COUNT = COUNT_BEFORE;
@@ -1583,17 +1607,17 @@ unsafe fn without_variables(type_id: u32) -> u32 {
     if type_(type_id).has & HAS_VARIABLE == 0 {
         return type_id;
     }
-    if type_(type_id).is == Is::Variable {
+    if type_(type_id).kind == TypeKind::Variable {
         return UNKNOWN;
     }
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < type_(type_id).count {
-        push(without_variables(part(type_id, i)));
+        push_type(without_variables(type_part(type_id, i)));
         i += 1;
     }
     return new_type(
-        type_(type_id).is,
+        type_(type_id).kind,
         type_(type_id).subject,
         type_(type_id).detail,
         start,
@@ -1602,5 +1626,5 @@ unsafe fn without_variables(type_id: u32) -> u32 {
 
 // Type of a value or of a pattern, if it is known now
 unsafe fn known_type_of(value_tree: u32) -> u32 {
-    return known(type_of_tree(value_tree));
+    return resolve_variable(type_of_tree(value_tree));
 }

@@ -118,27 +118,27 @@ const VFIRST: u32 = 0x4208a057;
 static mut TEXT: *mut u8 = 0 as *mut u8;
 static mut TEXT_SIZE: usize = 0;
 
-unsafe fn word(bits: u32) {
+unsafe fn put_instruction(bits: u32) {
     *(TEXT.add(TEXT_SIZE) as *mut u32) = bits;
     TEXT_SIZE += 4;
 }
 
-unsafe fn text_word(at: usize) -> *mut u32 {
-    return TEXT.add(at) as *mut u32;
+unsafe fn text_word(text_place: usize) -> *mut u32 {
+    return TEXT.add(text_place) as *mut u32;
 }
 
-unsafe fn put_r(code: u32, to: u32, left: u32, second: u32) {
-    word(code | to << 7 | left << 15 | second << 20);
+unsafe fn put_register_instruction(code: u32, to_register: u32, left: u32, second: u32) {
+    put_instruction(code | to_register << 7 | left << 15 | second << 20);
 }
 
 // n has 12 bits with a sign
-unsafe fn put_i(code: u32, to: u32, left: u32, number: i64) {
-    word(code | to << 7 | left << 15 | (number as u32) << 20);
+unsafe fn put_number_instruction(code: u32, to_register: u32, left: u32, number: i64) {
+    put_instruction(code | to_register << 7 | left << 15 | (number as u32) << 20);
 }
 
-unsafe fn put_s(code: u32, from: u32, base: u32, number: i64) {
+unsafe fn put_s(code: u32, from_register: u32, base: u32, number: i64) {
     let bits = number as u32;
-    word(code | (bits & 31) << 7 | base << 15 | from << 20 | (bits >> 5) << 25);
+    put_instruction(code | (bits & 31) << 7 | base << 15 | from_register << 20 | (bits >> 5) << 25);
 }
 
 fn branch_bits(number: i64) -> u32 {
@@ -159,59 +159,59 @@ fn jump_bits(number: i64) -> u32 {
 
 // Branch to another place of the text. 0 if it is not known: see end_branch
 unsafe fn branch(code: u32, left: u32, right: u32, to: usize) -> usize {
-    let at = TEXT_SIZE;
-    word(
+    let text_place = TEXT_SIZE;
+    put_instruction(
         code | left << 15
             | right << 20
             | if to == 0 {
                 0
             } else {
-                branch_bits(to as i64 - at as i64)
+                branch_bits(to as i64 - text_place as i64)
             },
     );
-    return at;
+    return text_place;
 }
 
-unsafe fn end_branch(at: usize) {
-    *text_word(at) |= branch_bits(TEXT_SIZE as i64 - at as i64);
+unsafe fn end_branch(text_place: usize) {
+    *text_word(text_place) |= branch_bits(TEXT_SIZE as i64 - text_place as i64);
 }
 
 unsafe fn jump_to(to: usize) -> usize {
-    let at = TEXT_SIZE;
-    word(
+    let text_place = TEXT_SIZE;
+    put_instruction(
         JAL | if to == 0 {
             0
         } else {
-            jump_bits(to as i64 - at as i64)
+            jump_bits(to as i64 - text_place as i64)
         },
     );
-    return at;
+    return text_place;
 }
 
-unsafe fn end_jump(at: usize) {
-    *text_word(at) |= jump_bits(TEXT_SIZE as i64 - at as i64);
+unsafe fn end_jump(text_place: usize) {
+    *text_word(text_place) |= jump_bits(TEXT_SIZE as i64 - text_place as i64);
 }
 
-unsafe fn move_register(to: u32, from: u32) {
-    put_i(ADDI, to, from, 0);
+unsafe fn move_register(to_register: u32, from_register: u32) {
+    put_number_instruction(ADDI, to_register, from_register, 0);
 }
 
 fn is_near(number: i64) -> bool {
     return number >= -2048 && number < 2048;
 }
 
-unsafe fn load_number(to: u32, number: u64) {
+unsafe fn load_number(to_register: u32, number: u64) {
     let signed = number as i64;
     if is_near(signed) {
-        put_i(ADDI, to, ZERO, signed);
+        put_number_instruction(ADDI, to_register, ZERO, signed);
         return;
     }
     let low = (signed << 52) >> 52;
     if signed == signed as i32 as i64 {
-        word(LUI | to << 7 | (signed - low) as u32 & HIGH_20);
+        put_instruction(LUI | to_register << 7 | (signed - low) as u32 & HIGH_20);
         // On 32 bits, for the numbers near the largest one
         if low != 0 {
-            put_i(ADDIW, to, to, low);
+            put_number_instruction(ADDIW, to_register, to_register, low);
         }
         return;
     }
@@ -221,9 +221,9 @@ unsafe fn load_number(to: u32, number: u64) {
         high = high >> 1;
         shift += 1;
     }
-    load_number(to, high as u64);
-    put_i(SLLI, to, to, shift);
+    load_number(to_register, high as u64);
+    put_number_instruction(SLLI, to_register, to_register, shift);
     if low != 0 {
-        put_i(ADDI, to, to, low);
+        put_number_instruction(ADDI, to_register, to_register, low);
     }
 }

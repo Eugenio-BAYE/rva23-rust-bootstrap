@@ -49,7 +49,7 @@ unsafe fn integer_value(text: &[u8]) -> Integer {
             let first = (integer.low & 0xFFFFFFFF) * base + meaning;
             let second = (integer.low >> 32) * base + (first >> 32);
             if integer.high > (!0 - (second >> 32)) / base {
-                stop(b"number too large");
+                stop_with_message(b"number too large");
             }
             integer.low = second << 32 | first & 0xFFFFFFFF;
             integer.high = integer.high * base + (second >> 32);
@@ -135,7 +135,7 @@ unsafe fn character_value(text: &[u8], at: usize) -> Escape {
         }
         b'\\' | b'\'' | b'"' => text[at + 1] as u32,
         _ => {
-            stop(b"unknown character after \\");
+            stop_with_message(b"unknown character after \\");
             0
         }
     };
@@ -153,7 +153,7 @@ fn quote_place(text: &[u8]) -> usize {
 
 unsafe fn add_text(character: u8) {
     if TEXTS_SIZE as u64 == TABLE_SIZE {
-        stop(b"too much text");
+        stop_with_message(b"too much text");
     }
     *TEXTS.add(TEXTS_SIZE) = character;
     TEXTS_SIZE += 1;
@@ -181,7 +181,7 @@ unsafe fn add_character(code_point: u32) {
 
 // The bytes of a text, with its escapes replaced, and with 0 at the end for c"".
 // They are put in TEXTS
-unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
+unsafe fn text_value<'a>(kind: TokenKind, text: &[u8]) -> &'a [u8] {
     let start = TEXTS_SIZE;
     let first = quote_place(text);
     let is_raw = first > 0 && text[first - 1] != b'b' && text[first - 1] != b'c';
@@ -216,7 +216,7 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
             i = escape.end;
         }
     }
-    if kind == Kind::CText {
+    if kind == TokenKind::CText {
         add_text(0);
     }
     return bytes(TEXTS.add(start), TEXTS_SIZE - start);
@@ -224,5 +224,5 @@ unsafe fn text_value<'a>(kind: Kind, text: &[u8]) -> &'a [u8] {
 
 // Value of the token "text"
 unsafe fn text_in_token<'a>(place: usize) -> &'a [u8] {
-    return text_value(Kind::Text, token_text(token(place)));
+    return text_value(TokenKind::Text, token_text(token(place)));
 }

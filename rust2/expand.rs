@@ -149,7 +149,7 @@ unsafe fn macro_parser(meaning: u32, first: usize, call: u32) -> Parser {
 }
 
 unsafe fn check_end(parser: &Parser) {
-    if parser.token(0).kind != Kind::End {
+    if parser.token_ahead(0).kind != TokenKind::End {
         parser.fail(b"end of the macro expected");
     }
 }
@@ -321,7 +321,7 @@ unsafe fn read_module(item: u32, meaning: u32, module: u32) {
     let owner = definition(meaning).owner;
     let first = read_tokens(path, crate_(owner).edition);
     let mut parser = new_parser(first, crate_(owner).edition);
-    let file_number = parser.file();
+    let file_number = parser.read_file();
     // For #[path], the modules inside are in the same folder
     if given.len() > 0 {
         let mut size = length(path);
@@ -805,7 +805,7 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
     }
     let first = expand_call(meaning, tree(item).other as usize, tree(path).token, module);
     let mut parser = macro_parser(meaning, first, tree(path).token);
-    let file = parser.file();
+    let file = parser.read_file();
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
     tree(item).last = tree(file).last;
@@ -840,7 +840,7 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
         return true;
     }
     let mut parser = macro_parser(meaning, first, tree(path).token);
-    let file = parser.file();
+    let file = parser.read_file();
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
     tree(item).last = tree(file).last;
@@ -900,18 +900,19 @@ unsafe fn read_format(tree_id: u32, open: usize, module: u32, call: u32) {
     tree(tree_id).last = 0;
     let edition = file_edition(token(open).file);
     let mut parser = new_parser(open + 1, edition);
-    while parser.token(0).kind != Kind::Close {
-        let has_name = parser.operator_at(1) == op(b'=', 0, 0)
-            && (parser.token(0).kind == Kind::Name || parser.token(0).kind == Kind::RawName);
+    while parser.token_ahead(0).kind != TokenKind::Close {
+        let has_name = parser.operator_at(1) == operator_made_of(b'=', 0, 0)
+            && (parser.token_ahead(0).kind == TokenKind::Name
+                || parser.token_ahead(0).kind == TokenKind::RawName);
         if has_name {
-            let field = parser.open(Node::StructField);
-            tree(field).value = parser.token(0).value;
-            parser.next();
-            parser.next();
-            add_child(field, parser.value());
-            add_child(tree_id, parser.close(field));
+            let field = parser.start_tree(Node::StructField);
+            tree(field).value = parser.token_ahead(0).value;
+            parser.go_to_next_token();
+            parser.go_to_next_token();
+            add_child(field, parser.read_value());
+            add_child(tree_id, parser.finish_tree(field));
         } else {
-            add_child(tree_id, parser.value());
+            add_child(tree_id, parser.read_value());
         }
         if !parser.accept(b',') {
             break;
@@ -927,17 +928,17 @@ unsafe fn read_assembly(tree_id: u32, open: usize, module: u32) {
     tree(tree_id).last = 0;
     let edition = file_edition(token(open).file);
     let mut parser = new_parser(open + 1, edition);
-    while parser.token(0).kind != Kind::Close {
+    while parser.token_ahead(0).kind != TokenKind::Close {
         // cfg can be on an operand
-        let attributes = parser.attributes(false);
-        let operand = parser.assembly_operand();
+        let attributes = parser.read_attributes(false);
+        let operand = parser.read_assembly_operand();
         set_attributes(operand, attributes);
         add_child(tree_id, operand);
         if !parser.accept(b',') {
             break;
         }
     }
-    if parser.token(0).kind != Kind::Close {
+    if parser.token_ahead(0).kind != TokenKind::Close {
         parser.fail(b", expected");
     }
     expand_children(tree_id, module);
@@ -945,43 +946,44 @@ unsafe fn read_assembly(tree_id: u32, open: usize, module: u32) {
 
 impl Parser {
     // in(reg) a, const N, options(...) or a text, in asm!()
-    unsafe fn assembly_operand(&mut self) -> u32 {
-        let operator = self.open(Node::AssemblyOperand);
-        let has_name = self.operator_at(1) == op(b'=', 0, 0) && self.token(0).kind != Kind::Text;
+    unsafe fn read_assembly_operand(&mut self) -> u32 {
+        let operator = self.start_tree(Node::AssemblyOperand);
+        let has_name = self.operator_at(1) == operator_made_of(b'=', 0, 0)
+            && self.token_ahead(0).kind != TokenKind::Text;
         if has_name {
-            tree(operator).rest = self.token(0).value;
-            self.next();
-            self.next();
+            tree(operator).rest = self.token_ahead(0).value;
+            self.go_to_next_token();
+            self.go_to_next_token();
         }
-        let word = if self.token(0).kind == Kind::Name {
-            self.token(0).value
+        let word = if self.token_ahead(0).kind == TokenKind::Name {
+            self.token_ahead(0).value
         } else {
             0
         };
         match word {
             K_IN | K_OUT | K_LATEOUT | K_INOUT | K_INLATEOUT => {
                 tree(operator).value = word;
-                self.next();
+                self.go_to_next_token();
                 tree(operator).other = self.skip_group();
-                add_child(operator, self.value());
-                if self.accept_operator(op(b'=', b'>', 0)) {
-                    add_child(operator, self.value());
+                add_child(operator, self.read_value());
+                if self.accept_operator(operator_made_of(b'=', b'>', 0)) {
+                    add_child(operator, self.read_value());
                 }
             }
             K_CONST | K_SYM | K_LABEL => {
                 tree(operator).value = word;
-                self.next();
-                add_child(operator, self.value());
+                self.go_to_next_token();
+                add_child(operator, self.read_value());
             }
             K_OPTIONS | K_CLOBBER_ABI => {
                 tree(operator).value = word;
-                self.next();
+                self.go_to_next_token();
                 tree(operator).other = self.skip_group();
             }
             // Text
-            _ => add_child(operator, self.value()),
+            _ => add_child(operator, self.read_value()),
         }
-        return self.close(operator);
+        return self.finish_tree(operator);
     }
 }
 
@@ -1009,11 +1011,11 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
     let kind = tree(tree_id).kind;
     let mut other: u32 = 0;
     if kind == Node::TypeMacro {
-        other = parser.type_();
+        other = parser.read_type();
     } else if kind == Node::PatternMacro {
-        other = parser.pattern();
+        other = parser.read_pattern();
     } else {
-        other = parser.value();
+        other = parser.read_value();
         parser.accept(b';');
     }
     check_end(&parser);
@@ -1044,9 +1046,9 @@ unsafe fn expand_type_macro(tree_id: u32, module: u32) {
     let mut parser = new_parser(open + 1, edition);
     tree(tree_id).kind = Node::TypePattern;
     tree(tree_id).first = 0;
-    add_child(tree_id, parser.type_());
-    parser.next();
-    add_child(tree_id, parser.pattern());
+    add_child(tree_id, parser.read_type());
+    parser.go_to_next_token();
+    add_child(tree_id, parser.read_pattern());
     expand_children(tree_id, module);
 }
 
@@ -1180,9 +1182,9 @@ unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32
         return;
     }
     let mut parser = macro_parser(meaning, first, tree(path).token);
-    let list = parser.open(Node::Block);
-    while parser.token(0).kind != Kind::End {
-        add_child(list, parser.statement());
+    let list = parser.start_tree(Node::Block);
+    while parser.token_ahead(0).kind != TokenKind::End {
+        add_child(list, parser.read_statement());
     }
     // The last one that has no false cfg
     let mut last: u32 = 0;
@@ -1317,7 +1319,7 @@ unsafe fn load_crate(crate_number: u32) {
     crate_info.trees = TREES_COUNT;
     let first = read_tokens(crate_info.path, crate_info.edition);
     let mut parser = new_parser(first, crate_info.edition);
-    let file = parser.file();
+    let file = parser.read_file();
     let root = define(Def::Module, crate_info.name, 0, file);
     definition(root).owner = crate_number;
     let mut size = length(crate_info.path);
@@ -1365,45 +1367,45 @@ unsafe fn load_crate(crate_number: u32) {
 }
 
 unsafe fn init_expand() {
-    CRATES = reserve() as *mut Crate;
-    SEEN_CRATES = reserve();
-    SETTINGS = reserve() as *mut Setting;
-    LAST_SETTING = reserve() as *mut u32;
-    COUNTED = reserve() as *mut Counted;
-    DEFINITIONS = reserve() as *mut Definition;
-    BINDINGS = reserve() as *mut Binding;
-    BINDING_FIRST = reserve() as *mut u32;
-    INSIDE = reserve() as *mut u32;
-    STEPS = reserve() as *mut Step;
-    SCOPES = reserve() as *mut Scope;
-    IMPORTS = reserve() as *mut Import;
-    MACROS_ = reserve() as *mut Macro;
-    RULES = reserve() as *mut Rule;
-    LOCATIONS = reserve() as *mut Location;
-    EVENTS = reserve() as *mut Event;
-    THREADS = reserve() as *mut Thread;
-    THREADS_NEXT = reserve() as *mut Thread;
-    FOUNDS = reserve() as *mut Found;
-    CONTEXTS = reserve() as *mut Context;
-    LATER = reserve() as *mut Later;
-    BODIES = reserve() as *mut Later;
+    CRATES = reserve_memory() as *mut Crate;
+    SEEN_CRATES = reserve_memory();
+    SETTINGS = reserve_memory() as *mut Setting;
+    LAST_SETTING = reserve_memory() as *mut u32;
+    COUNTED = reserve_memory() as *mut Counted;
+    DEFINITIONS = reserve_memory() as *mut Definition;
+    BINDINGS = reserve_memory() as *mut Binding;
+    BINDING_FIRST = reserve_memory() as *mut u32;
+    INSIDE = reserve_memory() as *mut u32;
+    STEPS = reserve_memory() as *mut Step;
+    SCOPES = reserve_memory() as *mut Scope;
+    IMPORTS = reserve_memory() as *mut Import;
+    MACROS_ = reserve_memory() as *mut Macro;
+    RULES = reserve_memory() as *mut Rule;
+    LOCATIONS = reserve_memory() as *mut Location;
+    EVENTS = reserve_memory() as *mut Event;
+    THREADS = reserve_memory() as *mut Thread;
+    THREADS_NEXT = reserve_memory() as *mut Thread;
+    FOUNDS = reserve_memory() as *mut Found;
+    CONTEXTS = reserve_memory() as *mut Context;
+    LATER = reserve_memory() as *mut Later;
+    BODIES = reserve_memory() as *mut Later;
     init_outside();
     init_types();
     init_traits();
     init_infer();
-    UNNAMED = reserve() as *mut u32;
-    DERIVED = reserve() as *mut Later;
-    RIBS = reserve() as *mut Rib;
+    UNNAMED = reserve_memory() as *mut u32;
+    DERIVED = reserve_memory() as *mut Later;
+    RIBS = reserve_memory() as *mut Rib;
     *FILES = File {
         path: b"code made by rust2\0".as_ptr() as *mut u8,
-        text: reserve(),
+        text: reserve_memory(),
         size: 0,
         edition: 2021,
     };
     FILES_COUNT = 1;
     // Token 0 is not used
     add_token(Token {
-        kind: Kind::End,
+        kind: TokenKind::End,
         symbol: 0,
         file: 0,
         context: 0,

@@ -16,7 +16,7 @@ unsafe fn write_source(text: &[u8]) -> u32 {
     return start as u32;
 }
 
-unsafe fn add_source_token(kind: Kind, start: u32, value: u32) {
+unsafe fn add_source_token(kind: TokenKind, start: u32, value: u32) {
     add_token(Token {
         kind,
         symbol: 0,
@@ -58,7 +58,7 @@ unsafe fn emit(text: &[u8]) {
 
 unsafe fn crate_token(owner: u32) -> Token {
     return Token {
-        kind: Kind::Name,
+        kind: TokenKind::Name,
         symbol: 0,
         file: 0,
         context: 0,
@@ -71,10 +71,10 @@ unsafe fn crate_token(owner: u32) -> Token {
 unsafe fn emit_name(name: u32) {
     let start = write_source(name_text(name));
     let kind = if name > LAST_RESERVED {
-        Kind::Name
+        TokenKind::Name
     } else {
         // A field like r#type
-        Kind::RawName
+        TokenKind::RawName
     };
     add_source_token(kind, start, name);
     write_source(b" ");
@@ -97,19 +97,23 @@ unsafe fn add_number_token(number: u64, call: u32) {
         }
     }
     let start = write_source(&digits[at..20]);
-    add_source_token(Kind::Integer, start, 0);
+    add_source_token(TokenKind::Integer, start, 0);
     write_source(b" ");
 }
 
 // "text" or b"text"
-unsafe fn add_text_token(kind: Kind, text: &[u8]) {
-    let start = write_source(if kind == Kind::Text { b"\"" } else { b"b\"" });
+unsafe fn add_text_token(kind: TokenKind, text: &[u8]) {
+    let start = write_source(if kind == TokenKind::Text {
+        b"\""
+    } else {
+        b"b\""
+    });
     let digits = b"0123456789ABCDEF";
     let mut i: usize = 0;
     while i < text.len() {
         let character = text[i];
         let needs_backslash = character == b'"' || character == b'\\';
-        let is_not_ascii_byte = kind == Kind::ByteText && character >= 0x80;
+        let is_not_ascii_byte = kind == TokenKind::ByteText && character >= 0x80;
         let needs_code = character == b'\r' || is_not_ascii_byte;
         if needs_backslash {
             write_source(b"\\");
@@ -144,37 +148,37 @@ unsafe fn copy_tokens(from: usize, to: usize) {
 
 impl Parser {
     // all(unix, not(feature = "a"))
-    unsafe fn condition(&mut self, owner: u32) -> bool {
-        let name = self.token(0).value;
-        let kind = self.token(0).kind;
-        let is_not_a_name = kind != Kind::Name && kind != Kind::RawName;
+    unsafe fn read_cfg_condition(&mut self, owner: u32) -> bool {
+        let name = self.token_ahead(0).value;
+        let kind = self.token_ahead(0).kind;
+        let is_not_a_name = kind != TokenKind::Name && kind != TokenKind::RawName;
         if is_not_a_name {
             self.fail(b"wrong cfg");
         }
-        self.next();
-        if !self.is(b'(') {
+        self.go_to_next_token();
+        if !self.next_is(b'(') {
             let is_written_boolean = name == K_TRUE || name == K_FALSE;
             if is_written_boolean {
                 return name == K_TRUE;
             }
-            if !self.accept_operator(op(b'=', 0, 0)) {
+            if !self.accept_operator(operator_made_of(b'=', 0, 0)) {
                 return has_option(owner, name, 0);
             }
             let start = TEXTS_SIZE;
-            let text = text_value(Kind::Text, token_text(self.token(0)));
+            let text = text_value(TokenKind::Text, token_text(self.token_ahead(0)));
             let value = name_number(text);
-            self.next();
+            self.go_to_next_token();
             return has_option(owner, name, value);
         }
         if name == K_VERSION {
             self.skip_group();
             return true;
         }
-        self.next();
+        self.go_to_next_token();
         let mut all = true;
         let mut any = false;
-        while !self.is(b')') {
-            if self.condition(owner) {
+        while !self.next_is(b')') {
+            if self.read_cfg_condition(owner) {
                 any = true;
             } else {
                 all = false;
@@ -196,33 +200,33 @@ impl Parser {
     }
 
     // The inside of an attribute: path, path = value or path( )
-    unsafe fn meta(&mut self) -> u32 {
-        let attribute = self.open(Node::Attribute);
+    unsafe fn read_meta(&mut self) -> u32 {
+        let attribute = self.start_tree(Node::Attribute);
         let is_group = self.is_word(K_UNSAFE);
         if is_group {
-            self.next();
+            self.go_to_next_token();
             self.expect(b'(');
         }
         tree(attribute).other = self.at as u32;
-        self.path(Style::Plain);
-        if self.token(0).kind == Kind::Open {
+        self.read_path(Style::Plain);
+        if self.token_ahead(0).kind == TokenKind::Open {
             self.skip_group();
-        } else if self.accept_operator(op(b'=', 0, 0)) {
-            self.value();
+        } else if self.accept_operator(operator_made_of(b'=', 0, 0)) {
+            self.read_value();
         }
         if is_group {
             self.expect(b')');
         }
-        return self.close(attribute);
+        return self.finish_tree(attribute);
     }
 }
 
 // unsafe(no_mangle) is no_mangle
 unsafe fn meta_place(left: u32) -> usize {
     let token_id = tree(left).other as usize;
-    let is_unsafe_list = token(token_id).kind == Kind::Name
+    let is_unsafe_list = token(token_id).kind == TokenKind::Name
         && token(token_id).value == K_UNSAFE
-        && token(token_id + 1).kind == Kind::Open;
+        && token(token_id + 1).kind == TokenKind::Open;
     return if is_unsafe_list {
         token_id + 2
     } else {
@@ -256,11 +260,11 @@ unsafe fn find_attribute(tree_id: u32, name: u32) -> usize {
 // the condition is false
 unsafe fn attributes_of_cfg_attr(open: usize, owner: u32, after: u32) -> u32 {
     let mut parser = new_parser(open + 1, 2021);
-    let is_true = parser.condition(owner);
+    let is_true = parser.read_cfg_condition(owner);
     let mut first: u32 = 0;
     let mut last: u32 = 0;
-    while is_true && parser.accept(b',') && !parser.is(b')') {
-        let meta = parser.meta();
+    while is_true && parser.accept(b',') && !parser.next_is(b')') {
+        let meta = parser.read_meta();
         if first == 0 {
             first = meta;
         } else {
@@ -289,7 +293,7 @@ unsafe fn is_enabled(tree_id: u32, owner: u32) -> bool {
         let has_condition = name == K_CFG && is_open(open, b'(');
         if has_condition {
             let mut parser = new_parser(open + 1, 2021);
-            if !parser.condition(owner) {
+            if !parser.read_cfg_condition(owner) {
                 return false;
             }
         }
@@ -318,12 +322,12 @@ unsafe fn is_enabled(tree_id: u32, owner: u32) -> bool {
 
 // Like rustc: a . b is a.b
 fn needs_space(left: &Token, right: &Token) -> bool {
-    let is_before_name = left.symbol == b'.' && right.kind != Kind::Symbol;
+    let is_before_name = left.symbol == b'.' && right.kind != TokenKind::Symbol;
     if is_before_name {
         return false;
     }
     let is_after_sign = (right.symbol == b',' || right.symbol == b';' || right.symbol == b'.')
-        && left.kind != Kind::Symbol;
+        && left.kind != TokenKind::Symbol;
     if is_after_sign {
         return false;
     }
@@ -341,7 +345,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     while token_id < to {
         let token_info = token(token_id);
         let is_part = token_info.symbol == 0
-            && (token_info.kind == Kind::Open || token_info.kind == Kind::Close);
+            && (token_info.kind == TokenKind::Open || token_info.kind == TokenKind::Close);
         if !is_part {
             let was_separated = before != 0
                 && (token(before).file != token_info.file || token(before).end != token_info.start)
@@ -349,7 +353,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
             if was_separated {
                 add_text(b' ');
             }
-            add_all_text(if token_info.kind == Kind::Name {
+            add_all_text(if token_info.kind == TokenKind::Name {
                 name_text(token_info.value)
             } else {
                 token_text(token_info)
@@ -434,13 +438,13 @@ unsafe fn add_literal_text(value_tree: u32, call: u32) {
     let token_info = token(tree(value_tree).value as usize);
     let text = token_text(token_info);
     match token_info.kind {
-        Kind::Text => {
-            text_value(Kind::Text, text);
+        TokenKind::Text => {
+            text_value(TokenKind::Text, text);
         }
-        Kind::Character => add_character(character_value(text, 1).value),
-        Kind::Integer => add_integer_text(text, call),
-        Kind::Name => add_all_text(name_text(token_info.value)),
-        Kind::Float => add_float_text(text),
+        TokenKind::Character => add_character(character_value(text, 1).value),
+        TokenKind::Integer => add_integer_text(text, call),
+        TokenKind::Name => add_all_text(name_text(token_info.value)),
+        TokenKind::Float => add_float_text(text),
         _ => call_fail(call, b"concat!() needs literals"),
     }
 }
@@ -448,7 +452,7 @@ unsafe fn add_literal_text(value_tree: u32, call: u32) {
 // The first argument of a macro, that can be another macro like concat!()
 unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
     let mut parser = new_parser(open + 1, call_edition(call));
-    let value_tree = parser.value();
+    let value_tree = parser.read_value();
     expand_tree(value_tree, module);
     let start = TEXTS_SIZE;
     add_literal_text(value_tree, call);
@@ -498,9 +502,9 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
         message += 1;
     }
     emit(b"if !");
-    add_part_bracket(Kind::Open, K_EXPR, true);
+    add_part_bracket(TokenKind::Open, K_EXPR, true);
     copy_tokens(open + 1, end);
-    add_part_bracket(Kind::Close, K_EXPR, true);
+    add_part_bracket(TokenKind::Close, K_EXPR, true);
     emit(b"{");
     if message < close {
         emit_panic(owner, true, call);
@@ -513,7 +517,7 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
         let start = TEXTS_SIZE;
         add_all_text(b"assertion failed: ");
         tokens_text(open + 1, end);
-        add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
         emit(b")");
     }
     emit(b"}");
@@ -522,15 +526,15 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
 // cfg_select! { unix => { } _ => { } }
 unsafe fn emit_select(open: usize, owner: u32, call: u32) {
     let mut parser = new_parser(open + 1, call_edition(call));
-    while parser.token(0).kind != Kind::Close {
+    while parser.token_ahead(0).kind != TokenKind::Close {
         let is_true = if parser.accept_word(K__) {
             true
         } else {
-            parser.condition(owner)
+            parser.read_cfg_condition(owner)
         };
-        parser.expect_operator(op(b'=', b'>', 0));
+        parser.expect_operator(operator_made_of(b'=', b'>', 0));
         let start = parser.at;
-        if parser.is(b'{') {
+        if parser.next_is(b'{') {
             parser.skip_group();
             if is_true {
                 copy_tokens(start + 1, token(start).value as usize);
@@ -542,7 +546,7 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
                 copy_tokens(start, end);
                 return;
             }
-            parser.go(end);
+            parser.go_to_token(end);
         }
         parser.accept(b',');
     }
@@ -561,21 +565,21 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_ASSERT => emit_assert(macro_info.owner, open, call),
         K_CFG => {
             let mut parser = new_parser(open + 1, 2021);
-            let is_condition_true = parser.condition(definition(module).owner);
+            let is_condition_true = parser.read_cfg_condition(definition(module).owner);
             emit(if is_condition_true { b"true" } else { b"false" });
         }
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
-        K_STRINGIFY => add_text_token(Kind::Text, tokens_text(open + 1, close)),
+        K_STRINGIFY => add_text_token(TokenKind::Text, tokens_text(open + 1, close)),
         K_CONCAT => expand_concat(open, call, module),
         K_LINE | K_COLUMN => expand_position(code, call),
         K_FILE => {
             let path = file_with_number(place.file).path;
-            add_text_token(Kind::Text, text_of_path(path));
+            add_text_token(TokenKind::Text, text_of_path(path));
         }
         K_MODULE_PATH => {
             let start = TEXTS_SIZE;
             add_module_path(module);
-            add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+            add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
         }
         K_INCLUDE_STR | K_INCLUDE_BYTES => expand_included_text(code, open, call, module),
         K_ENV | K_OPTION_ENV => expand_env(code, open, call, module),
@@ -594,8 +598,8 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
 unsafe fn expand_concat(open: usize, call: u32, module: u32) {
     let mut parser = new_parser(open + 1, call_edition(call));
     let start = TEXTS_SIZE;
-    while parser.token(0).kind != Kind::Close {
-        let value_tree = parser.value();
+    while parser.token_ahead(0).kind != TokenKind::Close {
+        let value_tree = parser.read_value();
         // The macros inside also use TEXTS
         let before = TEXTS_SIZE;
         expand_tree(value_tree, module);
@@ -613,7 +617,7 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
             break;
         }
     }
-    add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
 }
 
 // The last place of a file where the lines were counted. The next one is often after it
@@ -667,9 +671,9 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
     let given = text_argument(open, module, call);
     let text = read_file(path_near(place.file, given));
     let kind = if macro_info.builtin == K_INCLUDE_STR {
-        Kind::Text
+        TokenKind::Text
     } else {
-        Kind::ByteText
+        TokenKind::ByteText
     };
     add_text_token(kind, text);
 }
@@ -699,7 +703,7 @@ unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
         }
         let setting = setting_with_number(step - 1);
         let setting_value = name_text(setting.value);
-        add_text_token(Kind::Text, setting_value);
+        add_text_token(TokenKind::Text, setting_value);
         if is_option {
             emit(b")");
         }

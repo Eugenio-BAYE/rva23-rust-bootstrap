@@ -69,11 +69,11 @@ unsafe fn shape_with_number<'a>(number: u32) -> &'a mut Shape {
 }
 
 unsafe fn init_layout() {
-    LAYOUTS = reserve() as *mut Layout;
-    LAYOUT_PLACES = reserve() as *mut u32;
-    SHAPES = reserve() as *mut Shape;
-    FIELD_OFFSETS = reserve() as *mut u64;
-    FIELD_TYPES = reserve() as *mut u32;
+    LAYOUTS = reserve_memory() as *mut Layout;
+    LAYOUT_PLACES = reserve_memory() as *mut u32;
+    SHAPES = reserve_memory() as *mut Shape;
+    FIELD_OFFSETS = reserve_memory() as *mut u64;
+    FIELD_TYPES = reserve_memory() as *mut u32;
 }
 
 fn round_up(number: u64, align: u64) -> u64 {
@@ -98,11 +98,11 @@ const TABLE: u32 = 2;
 // What a pointer to this type has more than an address
 unsafe fn extra_of(type_id: u32) -> u32 {
     let type_info = type_(type_id);
-    let has_length = type_info.is == Is::Slice || is_primitive(type_id, K_STR);
+    let has_length = type_info.kind == TypeKind::Slice || is_primitive(type_id, K_STR);
     if has_length {
         return LENGTH;
     }
-    if type_info.is == Is::Dyn {
+    if type_info.kind == TypeKind::Dyn {
         return TABLE;
     }
     if is_named(type_info, Def::Struct) {
@@ -112,16 +112,16 @@ unsafe fn extra_of(type_id: u32) -> u32 {
             return extra_of(concrete(written, type_id));
         }
     }
-    let has_last_part = type_info.is == Is::Tuple && type_info.count > 0;
+    let has_last_part = type_info.kind == TypeKind::Tuple && type_info.count > 0;
     if has_last_part {
-        return extra_of(part(type_id, type_info.count - 1));
+        return extra_of(type_part(type_id, type_info.count - 1));
     }
     return THIN;
 }
 
 // A type of an item with the arguments of a copy, without names of traits
 unsafe fn concrete(type_id: u32, arguments: u32) -> u32 {
-    return finish(replace(type_id, arguments));
+    return finish_type(replace_parameters(type_id, arguments));
 }
 
 // #[repr]
@@ -137,7 +137,7 @@ struct Repr {
 // The words in #[repr(...)]
 unsafe fn read_repr(attribute: u32, found_repr: &mut Repr) {
     let mut i = tree(attribute).other as usize + 2;
-    while token(i).kind == Kind::Name || is_symbol(i, b',') {
+    while token(i).kind == TokenKind::Name || is_symbol(i, b',') {
         let word = token(i).value;
         let has_number = is_open(i + 1, b'(');
         let number_info = if has_number {
@@ -155,7 +155,7 @@ unsafe fn read_repr(attribute: u32, found_repr: &mut Repr) {
         if is_integer_name(word) {
             found_repr.integer = word;
         }
-        let is_word_c = token(i).kind == Kind::Name && same_text(token_text(token(i)), b"C");
+        let is_word_c = token(i).kind == TokenKind::Name && same_text(token_text(token(i)), b"C");
         if is_word_c {
             found_repr.is_c = true;
         }
@@ -186,7 +186,7 @@ unsafe fn push_field_types(fields: u32, type_id: u32) {
     let mut field = tree(fields).first;
     while field != 0 {
         let written = type_from(child(field, FIELD_TYPE), type_tree(type_id));
-        push(concrete(written, type_id));
+        push_type(concrete(written, type_id));
         field = tree(field).next;
     }
 }
@@ -297,13 +297,13 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, rules: &Orde
     let order = STACK_COUNT;
     let mut i: usize = 0;
     while i < count {
-        push(i as u32);
+        push_type(i as u32);
         let mut place = i;
         // Move the fields that must be after this one
         while i < ordered && place > 0 {
             let before = *STACK.add(order + place - 1);
-            let own_layout = layout(*STACK.add(start + i));
-            let layout_before = layout(*STACK.add(start + before as usize));
+            let own_layout = layout_of(*STACK.add(start + i));
+            let layout_before = layout_of(*STACK.add(start + before as usize));
             if !is_before(own_layout, layout_before, rules) {
                 break;
             }
@@ -321,7 +321,7 @@ unsafe fn place_ordered(start: usize, count: usize, ordered: usize, rules: &Orde
     while i < count {
         let field_number = *STACK.add(order + i) as usize;
         let type_id = *STACK.add(start + field_number);
-        let field_layout = layout(type_id);
+        let field_layout = layout_of(type_id);
         let own = if rules.packed != 0 {
             lower_of(field_layout.align, rules.packed)
         } else {
@@ -380,7 +380,7 @@ unsafe fn place_fields(
     // The layouts inside can add fields too
     let mut i: usize = 0;
     while i < count {
-        let field_layout = layout(*STACK.add(start + i));
+        let field_layout = layout_of(*STACK.add(start + i));
         let can_be_first = i < ordered || !keep_last;
         if can_be_first {
             operator.most_align = higher_of(operator.most_align, field_layout.align);
@@ -454,7 +454,7 @@ fn set_valid(own_layout: &mut Layout, size: u64, first: u64, last: u64) {
 // Layout of a type
 
 // Size, alignment and places of the fields of a type. It is computed once
-unsafe fn layout<'a>(type_id: u32) -> &'a mut Layout {
+unsafe fn layout_of<'a>(type_id: u32) -> &'a mut Layout {
     let place = LAYOUT_PLACES.add(type_id as usize);
     if *place == 0 {
         LAYOUTS_COUNT += 1;
@@ -465,7 +465,7 @@ unsafe fn layout<'a>(type_id: u32) -> &'a mut Layout {
         return own_layout;
     }
     if own_layout.state == 1 {
-        stop(b"a type has itself inside");
+        stop_with_message(b"a type has itself inside");
     }
     own_layout.state = 1;
     own_layout.align = 1;
@@ -478,23 +478,23 @@ unsafe fn layout<'a>(type_id: u32) -> &'a mut Layout {
         packed: 0,
         align: 1,
     };
-    match type_info.is {
-        Is::Primitive => primitive_layout(own_layout, type_id),
-        Is::Reference | Is::Pointer => pointer_layout(own_layout, type_id),
-        Is::FunctionPointer => {
+    match type_info.kind {
+        TypeKind::Primitive => primitive_layout(own_layout, type_id),
+        TypeKind::Reference | TypeKind::Pointer => pointer_layout(own_layout, type_id),
+        TypeKind::FunctionPointer => {
             own_layout.size = 8;
             own_layout.align = 8;
             set_valid(own_layout, 8, 1, 0xffffffffffffffff);
         }
-        Is::Array => array_layout(own_layout, type_id),
-        Is::Slice => {
-            own_layout.align = layout(part(type_id, INSIDE_TYPE)).align;
+        TypeKind::Array => array_layout(own_layout, type_id),
+        TypeKind::Slice => {
+            own_layout.align = layout_of(type_part(type_id, INSIDE_TYPE)).align;
             own_layout.is_unsized = true;
         }
-        Is::Dyn => own_layout.is_unsized = true,
-        Is::Tuple | Is::Closure => tuple_layout(own_layout, type_id),
-        Is::Pattern => {
-            let inside = layout(part(type_id, INSIDE_TYPE));
+        TypeKind::Dyn => own_layout.is_unsized = true,
+        TypeKind::Tuple | TypeKind::Closure => tuple_layout(own_layout, type_id),
+        TypeKind::Pattern => {
+            let inside = layout_of(type_part(type_id, INSIDE_TYPE));
             own_layout.size = inside.size;
             own_layout.align = inside.align;
             set_pattern(
@@ -503,9 +503,9 @@ unsafe fn layout<'a>(type_id: u32) -> &'a mut Layout {
                 inside.size,
             );
         }
-        Is::Named => named_layout(own_layout, type_id),
-        Is::Never => own_layout.is_void = true,
-        Is::FunctionItem => {}
+        TypeKind::Named => named_layout(own_layout, type_id),
+        TypeKind::Never => own_layout.is_void = true,
+        TypeKind::FunctionItem => {}
         _ => fail_type(b"this type has no size: ", type_id),
     }
     own_layout.state = 2;
@@ -529,17 +529,18 @@ unsafe fn primitive_layout(own_layout: &mut Layout, type_id: u32) {
 
 unsafe fn pointer_layout(own_layout: &mut Layout, type_id: u32) {
     let type_info = type_(type_id);
-    own_layout.size = if extra_of(part(type_id, INSIDE_TYPE)) == THIN {
+    own_layout.size = if extra_of(type_part(type_id, INSIDE_TYPE)) == THIN {
         8
     } else {
         16
     };
     own_layout.align = 8;
-    if type_info.is == Is::Reference {
+    if type_info.kind == TypeKind::Reference {
         set_valid(own_layout, 8, 1, 0xffffffffffffffff);
     }
     // The address of a table of methods is never 0
-    let has_table = type_info.is == Is::Pointer && extra_of(part(type_id, INSIDE_TYPE)) == TABLE;
+    let has_table =
+        type_info.kind == TypeKind::Pointer && extra_of(type_part(type_id, INSIDE_TYPE)) == TABLE;
     if has_table {
         set_valid(own_layout, 8, 1, 0xffffffffffffffff);
         own_layout.free_offset = 8;
@@ -547,8 +548,8 @@ unsafe fn pointer_layout(own_layout: &mut Layout, type_id: u32) {
 }
 
 unsafe fn array_layout(own_layout: &mut Layout, type_id: u32) {
-    let one = layout(part(type_id, INSIDE_TYPE));
-    own_layout.size = one.size * constant_number(part(type_id, ARRAY_COUNT));
+    let one = layout_of(type_part(type_id, INSIDE_TYPE));
+    own_layout.size = one.size * constant_number(type_part(type_id, ARRAY_COUNT));
     own_layout.align = one.align;
     own_layout.has_cell = one.has_cell;
     if own_layout.size != 0 {
@@ -568,13 +569,19 @@ unsafe fn tuple_layout(own_layout: &mut Layout, type_id: u32) {
         packed: 0,
         align: 1,
     };
-    if type_info.is == Is::Closure {
+    if type_info.kind == TypeKind::Closure {
         push_captures(type_id);
     } else {
         push_parts(type_id);
     }
     one_shape(own_layout, start);
-    place_fields(own_layout, start, 0, &plain, type_info.is == Is::Tuple);
+    place_fields(
+        own_layout,
+        start,
+        0,
+        &plain,
+        type_info.kind == TypeKind::Tuple,
+    );
     use_placed(own_layout);
 }
 
@@ -582,7 +589,7 @@ unsafe fn tuple_layout(own_layout: &mut Layout, type_id: u32) {
 unsafe fn push_captures(type_id: u32) {
     let start = STACK_COUNT;
     push_after(type_id, 2);
-    let arguments = new_type(Is::Tuple, 0, 0, start);
+    let arguments = new_type(TypeKind::Tuple, 0, 0, start);
     let mut capture_number = first_capture_of(type_(type_id).subject);
     while capture_number != 0 {
         let capture = capture_with_number(capture_number);
@@ -594,10 +601,10 @@ unsafe fn push_captures(type_id: u32) {
             ),
             arguments,
         );
-        push(if capture.mode == BY_COPY {
+        push_type(if capture.mode == BY_COPY {
             one
         } else {
-            type_of(Is::Reference, (capture.mode == BY_MUT) as u32, one)
+            type_of(TypeKind::Reference, (capture.mode == BY_MUT) as u32, one)
         });
         capture_number = capture.next;
     }
@@ -608,7 +615,7 @@ unsafe fn push_captures(type_id: u32) {
 unsafe fn one_shape(own_layout: &mut Layout, start: usize) {
     let mut i = start;
     while i < STACK_COUNT {
-        layout(*STACK.add(i));
+        layout_of(*STACK.add(i));
         i += 1;
     }
     add_shape(0);
@@ -618,8 +625,8 @@ unsafe fn one_shape(own_layout: &mut Layout, start: usize) {
 
 // Size of an array, or value of a parameter
 unsafe fn constant_number(type_id: u32) -> u64 {
-    let constant = finish(type_id);
-    if type_(constant).is != Is::Number {
+    let constant = finish_type(type_id);
+    if type_(constant).kind != TypeKind::Number {
         fail_type(b"this constant is not computed: ", constant);
     }
     return number_value(constant);
@@ -667,7 +674,7 @@ unsafe fn pattern_number(value_tree: u32) -> u64 {
         return 0 - pattern_number(node.first);
     }
     let is_character =
-        node.kind == Node::Literal && token(node.value as usize).kind == Kind::Character;
+        node.kind == Node::Literal && token(node.value as usize).kind == TokenKind::Character;
     if is_character {
         let text = token_text(token(node.value as usize));
         return character_value(text, 1).value as u64;
@@ -682,11 +689,11 @@ unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
 // The types of the fields are on STACK from start. All the fields begin at 0
 unsafe fn union_layout(own_layout: &mut Layout, start: usize, packed: u64) {
     let count = STACK_COUNT - start;
-    let types = new_type(Is::Tuple, 0, 0, start);
+    let types = new_type(TypeKind::Tuple, 0, 0, start);
     shape_with_number(SHAPES_COUNT).count = count as u32;
     let mut i: usize = 0;
     while i < count {
-        let field_layout = layout(part(types, i as u32));
+        let field_layout = layout_of(type_part(types, i as u32));
         let is_align_reduced = packed != 0 && field_layout.align > packed;
         let own = if is_align_reduced {
             packed
@@ -700,7 +707,7 @@ unsafe fn union_layout(own_layout: &mut Layout, start: usize, packed: u64) {
             own_layout.size = field_layout.size;
         }
         *FIELD_OFFSETS.add(FIELDS_COUNT as usize) = 0;
-        *FIELD_TYPES.add(FIELDS_COUNT as usize) = part(types, i as u32);
+        *FIELD_TYPES.add(FIELDS_COUNT as usize) = type_part(types, i as u32);
         FIELDS_COUNT += 1;
         i += 1;
     }
@@ -773,8 +780,8 @@ unsafe fn has_unsized_parameter(item: u32) -> bool {
         return false;
     }
     let last_type = type_from(child(last, FIELD_TYPE), item);
-    let is = type_(last_type).is;
-    let is_unsized_type = is == Is::Slice || is == Is::Dyn;
+    let type_kind = type_(last_type).kind;
+    let is_unsized_type = type_kind == TypeKind::Slice || type_kind == TypeKind::Dyn;
     if is_unsized_type {
         return true;
     }
@@ -884,7 +891,7 @@ unsafe fn variant_align(variant_tree: u32, type_id: u32) -> u64 {
     let mut align: u64 = 1;
     let mut i = start;
     while i < STACK_COUNT {
-        let part_align = layout(*STACK.add(i)).align;
+        let part_align = layout_of(*STACK.add(i)).align;
         align = higher_of(align, part_align);
         i += 1;
     }
@@ -1012,7 +1019,7 @@ unsafe fn is_void_variant(variant_tree: u32, type_id: u32) -> bool {
     let mut answer = false;
     let mut i = start;
     while i < STACK_COUNT {
-        let is_part_void = layout(*STACK.add(i)).is_void;
+        let is_part_void = layout_of(*STACK.add(i)).is_void;
         if is_part_void {
             answer = true;
         }
@@ -1032,7 +1039,7 @@ unsafe fn is_absent(variant_tree: u32, type_id: u32) -> bool {
     let mut answer = true;
     let mut i = start;
     while i < STACK_COUNT {
-        let has_part_size = layout(*STACK.add(i)).size != 0;
+        let has_part_size = layout_of(*STACK.add(i)).size != 0;
         if has_part_size {
             answer = false;
         }
@@ -1201,7 +1208,7 @@ unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
     } else {
         repr.integer
     };
-    let value = constant_number(constant_from(written, item, primitive(name)));
+    let value = constant_number(constant_from(written, item, primitive_type(name)));
     return if is_unsigned_repr(&repr) {
         value
     } else {
@@ -1210,13 +1217,13 @@ unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
 }
 
 unsafe fn shape_of<'a>(type_id: u32, variant: u32) -> &'a Shape {
-    return shape_with_number(layout(type_id).shapes + variant);
+    return shape_with_number(layout_of(type_id).shapes + variant);
 }
 
 unsafe fn field_offset(type_id: u32, variant: u32, number: u32) -> u64 {
     return *FIELD_OFFSETS.add((shape_of(type_id, variant).fields + number) as usize);
 }
 
-unsafe fn field_kind(type_id: u32, variant: u32, number: u32) -> u32 {
+unsafe fn type_of_variant_field(type_id: u32, variant: u32, number: u32) -> u32 {
     return *FIELD_TYPES.add((shape_of(type_id, variant).fields + number) as usize);
 }

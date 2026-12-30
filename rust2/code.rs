@@ -238,7 +238,7 @@ unsafe fn init_program_memory(is_second: bool) {
         0,
     ) as u64;
     if address != wanted {
-        stop(b"the memory of the program is not free");
+        stop_with_message(b"the memory of the program is not free");
     }
     MEMORY = address as *mut u8;
     FRAMES = (PROGRAM_START + FRAMES_PLACE) as *mut u8;
@@ -275,15 +275,15 @@ unsafe fn call_with_number<'a>(number: usize) -> &'a mut Running {
 }
 
 unsafe fn init_code() {
-    PASSED = reserve() as *mut Passed;
-    FILE_NAMES = reserve() as *mut u64;
-    CALL_PLACES = reserve() as *mut u64;
-    TRACKED = reserve();
-    INSTANCES = reserve() as *mut Instance;
-    INSTANCE_FIRST = reserve() as *mut u32;
-    FUNCTION_STUBS = reserve() as *mut u32;
-    STUBS = reserve() as *mut u32;
-    RUNNING = reserve() as *mut Running;
+    PASSED = reserve_memory() as *mut Passed;
+    FILE_NAMES = reserve_memory() as *mut u64;
+    CALL_PLACES = reserve_memory() as *mut u64;
+    TRACKED = reserve_memory();
+    INSTANCES = reserve_memory() as *mut Instance;
+    INSTANCE_FIRST = reserve_memory() as *mut u32;
+    FUNCTION_STUBS = reserve_memory() as *mut u32;
+    STUBS = reserve_memory() as *mut u32;
+    RUNNING = reserve_memory() as *mut Running;
 }
 
 unsafe fn copy_bytes(to: *mut u8, from: *mut u8, size: u64) {
@@ -443,7 +443,7 @@ unsafe fn has_overflow(op: Op, left: u64, right: u64, size: u64, is_signed: bool
 
 unsafe fn divide(op: Op, left: u64, right: u64, is_signed: bool) -> u64 {
     if right == 0 {
-        stop(b"division by 0");
+        stop_with_message(b"division by 0");
     }
     if !is_signed {
         return if op == Op::Div {
@@ -697,7 +697,7 @@ unsafe fn step(running: &mut Running) {
             Op::CompareMemory => compare_memory_step(instruction, frame),
             Op::IsConstant => *left = (IN_CONSTANT != 0) as u8,
             Op::LinuxCall => linux_step(instruction, frame),
-            Op::NewThread => stop(b"no threads in the interpreter"),
+            Op::NewThread => stop_with_message(b"no threads in the interpreter"),
             Op::ThreadPointer => write_number(left, 0, 8),
             Op::Return => {
                 RUNNING_COUNT -= 1;
@@ -707,7 +707,7 @@ unsafe fn step(running: &mut Running) {
             Op::Stop => {
                 flush();
                 put_calls();
-                stop(bytes(
+                stop_with_message(bytes(
                     (instruction.source as u64 | (instruction.other as u64) << 32) as *mut u8,
                     instruction.target as usize,
                 ));
@@ -949,7 +949,7 @@ unsafe fn function_at(address: u64) -> u32 {
     let slot = (address - PROGRAM_START) / 16;
     let is_wrong = address < PROGRAM_START || slot >= STUBS_COUNT as u64 || address & 15 != 0;
     if is_wrong {
-        stop(b"call of an address that is not a function");
+        stop_with_message(b"call of an address that is not a function");
     }
     return instance_of_stub(slot as u32);
 }

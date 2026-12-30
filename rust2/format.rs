@@ -388,28 +388,28 @@ unsafe fn core_method(name: &[u8]) -> u32 {
         }
         member_number = member.next;
     }
-    stop(b"function of core not found");
+    stop_with_message(b"function of core not found");
     return 0;
 }
 
 impl Builder {
     // format_args!("{} {:>4}", a, b): make the arguments (address and function of each
     // value) and the template, the form in which core reads the text
-    unsafe fn format_code(&mut self, value_tree: u32, to: u32) {
+    unsafe fn write_format(&mut self, value_tree: u32, target_place: u32) {
         let values = tree(tree(value_tree).first).next;
-        let addresses = self.space(patterns_count(values) as u64 * 8, 8);
+        let addresses = self.reserve_in_frame(patterns_count(values) as u64 * 8, 8);
         let mut index: u32 = 0;
         let mut current = values;
         while current != 0 {
             let slot = self.changed_place(format_value(current), false);
-            let at = self.space(16, 8);
-            self.address(&slot, at);
-            self.copy(addresses + index * 8, at, 8);
+            let frame_place = self.reserve_in_frame(16, 8);
+            self.write_address(&slot, frame_place);
+            self.write_copy(addresses + index * 8, frame_place, 8);
             index += 1;
             current = tree(current).next;
         }
-        let kind = simple_type(Is::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
-        let size = layout(kind).size;
+        let type_id = simple_type(TypeKind::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
+        let size = layout_of(type_id).size;
         let mut format = new_format(value_tree);
         let mut placeholders: u64 = 0;
         let mut i: usize = 0;
@@ -420,7 +420,7 @@ impl Builder {
             i += 1;
         }
         // The value, the width and the precision
-        let list = self.space(size * placeholders * 3, 8);
+        let list = self.reserve_in_frame(size * placeholders * 3, 8);
         let text = new_memory(format.text.len() as u64 * 20 + 64, 1);
         let mut template = Template {
             text,
@@ -429,7 +429,7 @@ impl Builder {
             addresses,
             list,
             count: 0,
-            kind,
+            kind: type_id,
             size: size as u32,
         };
         while format.at < format.text.len() {
@@ -438,22 +438,22 @@ impl Builder {
                 template.put(letter, 1);
             } else {
                 format.placeholder();
-                self.placeholder_code(&format, &mut template);
+                self.write_placeholder(&format, &mut template);
             }
         }
         // format_args_nl
         if tree(value_tree).flags & FLAG_STAR != 0 {
             template.put(b'\n' as u32, 1);
         }
-        let result = self.kind(value_tree);
-        let args = to + field_offset(result, 0, 1) as u32;
+        let result = self.type_before_changes(value_tree);
+        let args = target_place + field_offset(result, 0, 1) as u32;
         if template.count == 0 {
             // Only a text, with its size
-            self.number(args, (template.length as u64) << 1 | 1, 8);
+            self.write_number_at(args, (template.length as u64) << 1 | 1, 8);
         } else {
             template.end_piece();
             template.put(0, 1);
-            self.emit(
+            self.emit_instruction(
                 Op::Address,
                 8,
                 0,
@@ -462,12 +462,15 @@ impl Builder {
                 (size * placeholders * 3) as u32,
             );
         }
-        self.memory_address(to + field_offset(result, 0, 0) as u32, text as u64);
+        self.memory_address(
+            target_place + field_offset(result, 0, 0) as u32,
+            text as u64,
+        );
     }
 
     // Write one { } in the template: a byte that says what follows, then the flags, the
     // width, the precision and the number of the argument
-    unsafe fn placeholder_code(&mut self, format: &Format, template: &mut Template) {
+    unsafe fn write_placeholder(&mut self, format: &Format, template: &mut Template) {
         template.end_piece();
         let has_flags = format.flags != NO_ALIGN || format.fill != b' ' as u32;
         let has_width = format.width != NO_COUNT;
@@ -516,17 +519,17 @@ impl Builder {
         function: &[u8],
     ) -> u32 {
         let value = child(tree_id, number + 1);
-        let kind = self.final_kind(format_value(value));
+        let type_id = self.type_after_changes(format_value(value));
         let start = begin_arguments();
         push_argument(
             template.addresses + number * 8,
-            type_of(Is::Reference, 0, kind),
+            type_of(TypeKind::Reference, 0, type_id),
         );
         let first = STACK_COUNT;
         if !same_text(function, b"from_usize") {
-            push(kind);
+            push_type(type_id);
         }
-        let method = new_type(Is::FunctionItem, core_method(function), 0, first);
+        let method = new_type(TypeKind::FunctionItem, core_method(function), 0, first);
         self.call_function(
             method,
             start,

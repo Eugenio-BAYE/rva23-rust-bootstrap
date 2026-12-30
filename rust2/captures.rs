@@ -84,15 +84,15 @@ unsafe fn capture_with_number<'a>(number: u32) -> &'a mut Capture {
 }
 
 unsafe fn init_captures() {
-    CAPTURES = reserve() as *mut Capture;
-    CAPTURE_FIRST = reserve() as *mut u32;
-    IS_ONCE = reserve();
-    GIVES_FUNCTION = reserve();
-    STEPS_TO = reserve() as *mut u32;
+    CAPTURES = reserve_memory() as *mut Capture;
+    CAPTURE_FIRST = reserve_memory() as *mut u32;
+    IS_ONCE = reserve_memory();
+    GIVES_FUNCTION = reserve_memory();
+    STEPS_TO = reserve_memory() as *mut u32;
 }
 
 unsafe fn is_copy(type_id: u32) -> bool {
-    let known_type = simplest(type_id);
+    let known_type = simplest_type(type_id);
     if known_type == NEVER {
         return true;
     }
@@ -236,7 +236,7 @@ unsafe fn without_shared_parts(variable: u32, steps: u32, count: u32) -> u32 {
         i -= 1;
         if capture_step(steps + i) == STEP_DEREF {
             let base = place_type(type_of_variable(variable), steps, i);
-            let is_shared = type_(base).is == Is::Reference && type_(base).subject == 0;
+            let is_shared = type_(base).kind == TypeKind::Reference && type_(base).subject == 0;
             return if is_shared { i + 1 } else { count };
         }
     }
@@ -267,14 +267,14 @@ unsafe fn has_only_fields(type_id: u32) -> bool {
 }
 
 unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
-    let mut type_id = simplest(variable);
+    let mut type_id = simplest_type(variable);
     let mut i: u32 = 0;
     while i < count {
         let one = capture_step(steps + i);
         if one == STEP_DEREF {
-            type_id = part(type_id, INSIDE_TYPE);
-        } else if type_(type_id).is == Is::Tuple {
-            type_id = part(type_id, one);
+            type_id = type_part(type_id, INSIDE_TYPE);
+        } else if type_(type_id).kind == TypeKind::Tuple {
+            type_id = type_part(type_id, one);
         } else {
             let mut field = tree(only_fields(type_id)).first;
             let mut index = one;
@@ -284,7 +284,7 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
             }
             type_id = type_of_field(field, type_id);
         }
-        type_id = simplest(type_id);
+        type_id = simplest_type(type_id);
         i += 1;
     }
     return type_id;
@@ -326,10 +326,14 @@ unsafe fn note_variables(tree_id: u32, closure: u32) {
 unsafe fn name_mode(pattern: u32) -> u32 {
     let borrow = borrow_type_of(pattern);
     if borrow == 0 {
-        let kind = type_of_tree(pattern);
-        return if is_copy(kind) { BY_REFERENCE } else { BY_COPY };
+        let type_id = type_of_tree(pattern);
+        return if is_copy(type_id) {
+            BY_REFERENCE
+        } else {
+            BY_COPY
+        };
     }
-    let is_borrowed_mut = type_(known(borrow)).subject != 0;
+    let is_borrowed_mut = type_(resolve_variable(borrow)).subject != 0;
     return if is_borrowed_mut {
         BY_MUT
     } else {
@@ -373,7 +377,7 @@ unsafe fn use_other(value_tree: u32, count: u32, mode: u32) {
 
 unsafe fn push_step(step: u32) {
     if OUTER_COUNT == STEPS_MAX {
-        stop(b"too many fields inside each other");
+        stop_with_message(b"too many fields inside each other");
     }
     OUTER_STEPS[OUTER_COUNT] = step;
     OUTER_COUNT += 1;
@@ -381,10 +385,10 @@ unsafe fn push_step(step: u32) {
 
 // Type of the value after count of its derefs
 unsafe fn type_after(value_tree: u32, count: u32) -> u32 {
-    let mut type_id = simplest(type_of_tree(value_tree));
+    let mut type_id = simplest_type(type_of_tree(value_tree));
     let mut steps_left = count;
     while steps_left > 0 {
-        type_id = simplest(deref(type_id));
+        type_id = simplest_type(type_after_deref(type_id));
         steps_left -= 1;
     }
     return type_id;
@@ -393,7 +397,7 @@ unsafe fn type_after(value_tree: u32, count: u32) -> u32 {
 // Number of a field in the source, or STEP_END if the closure cannot take it alone
 unsafe fn field_step(type_id: u32, value_tree: u32) -> u32 {
     let type_info = type_(type_id);
-    if type_info.is == Is::Tuple {
+    if type_info.kind == TypeKind::Tuple {
         return tuple_field_number(value_tree);
     }
     let cannot_be_split =
@@ -464,7 +468,7 @@ unsafe fn use_place(value_tree: u32, mode: u32) {
 unsafe fn use_new(value_tree: u32, mode: u32) {
     if borrow_type_of(value_tree) != 0 {
         let borrow = borrow_type_of(value_tree);
-        let is_borrowed_mut = type_(known(borrow)).subject != 0;
+        let is_borrowed_mut = type_(resolve_variable(borrow)).subject != 0;
         let borrow_mode = if is_borrowed_mut {
             BY_MUT
         } else {
@@ -479,7 +483,7 @@ unsafe fn use_new(value_tree: u32, mode: u32) {
 // mode is what is done with *value, after count derefs that give type_id
 unsafe fn use_deref(value_tree: u32, type_id: u32, count: u32, mode: u32) {
     let type_info = type_(type_id);
-    let is_pointer = type_info.is == Is::Reference || type_info.is == Is::Pointer;
+    let is_pointer = type_info.kind == TypeKind::Reference || type_info.kind == TypeKind::Pointer;
     let is_function_call = !is_pointer && !(is_box(type_info));
     if is_function_call {
         // A function gives the reference
@@ -491,12 +495,12 @@ unsafe fn use_deref(value_tree: u32, type_id: u32, count: u32, mode: u32) {
         return;
     }
     let mut own = mode;
-    let only_reads_reference =
-        is_pointer && (type_info.subject == 0 || mode == BY_COPY || type_info.is == Is::Pointer);
+    let only_reads_reference = is_pointer
+        && (type_info.subject == 0 || mode == BY_COPY || type_info.kind == TypeKind::Pointer);
     if only_reads_reference {
         own = BY_REFERENCE;
     }
-    push_step(if type_info.is == Is::Pointer {
+    push_step(if type_info.kind == TypeKind::Pointer {
         STEP_END
     } else {
         STEP_DEREF
@@ -535,7 +539,7 @@ unsafe fn use_adjusted(value_tree: u32, mode: u32) {
 // The field of the value with this number is given to a pattern
 unsafe fn use_field(value_tree: u32, number: u32, pattern: u32) {
     if INNER_COUNT == STEPS_MAX {
-        stop(b"too many fields inside each other");
+        stop_with_message(b"too many fields inside each other");
     }
     INNER_STEPS[INNER_COUNT] = number;
     INNER_COUNT += 1;
@@ -684,7 +688,7 @@ unsafe fn mode_of_use(value_tree: u32) -> u32 {
 // than the variable r
 unsafe fn use_value_of_place(value_tree: u32) {
     let type_info = type_(type_after(value_tree, 0));
-    if type_info.is != Is::Reference {
+    if type_info.kind != TypeKind::Reference {
         use_other(value_tree, 0, mode_of_use(value_tree));
         return;
     }
@@ -788,8 +792,9 @@ unsafe fn use_call(value_tree: u32) {
     let node = tree(value_tree);
     // The trait of the call is not known here: a closure can change its variables
     let type_id = known_type_of(node.first);
-    let is = type_(type_id).is;
-    let is_plain_function = is == Is::FunctionItem || is == Is::FunctionPointer;
+    let type_kind = type_(type_id).kind;
+    let is_plain_function =
+        type_kind == TypeKind::FunctionItem || type_kind == TypeKind::FunctionPointer;
     if is_plain_function {
         use_value(node.first);
     } else {
@@ -806,7 +811,7 @@ unsafe fn use_call(value_tree: u32) {
 
 unsafe fn use_closure(value_tree: u32) {
     if OPEN_CLOSURES_COUNT == 64 {
-        stop(b"too many closures inside each other");
+        stop_with_message(b"too many closures inside each other");
     }
     OPEN_CLOSURES[OPEN_CLOSURES_COUNT] = value_tree;
     OPEN_CLOSURES_COUNT += 1;
@@ -819,23 +824,23 @@ unsafe fn unknown_arguments(first_argument: u32) -> u32 {
     let start = STACK_COUNT;
     let mut argument = first_argument;
     while argument != 0 {
-        push(new_variable(ANY));
+        push_type(new_variable(ANY));
         argument = tree(argument).next;
     }
-    return new_type(Is::Tuple, 0, 0, start);
+    return new_type(TypeKind::Tuple, 0, 0, start);
 }
 
 // How f is used in f(x)
 unsafe fn call_mode(type_id: u32, first_argument: u32) -> u32 {
-    let mut known_type = known(type_id);
-    if type_(known_type).is == Is::Reference {
+    let mut known_type = resolve_variable(type_id);
+    if type_(known_type).kind == TypeKind::Reference {
         return if type_(known_type).subject != 0 {
             BY_MUT
         } else {
             BY_REFERENCE
         };
     }
-    if type_(known_type).is == Is::Closure {
+    if type_(known_type).kind == TypeKind::Closure {
         if runs_only_once(type_(known_type).subject) {
             return BY_COPY;
         }
@@ -851,7 +856,7 @@ unsafe fn call_mode(type_id: u32, first_argument: u32) -> u32 {
         }
         return mode;
     }
-    known_type = simplest(known_type);
+    known_type = simplest_type(known_type);
     // The impls for Box ask for a tuple, so one unknown type for all the arguments is not enough
     let arguments = unknown_arguments(first_argument);
     let can_call_shared = is_true(use_of(FN_TRAIT, known_type, arguments));

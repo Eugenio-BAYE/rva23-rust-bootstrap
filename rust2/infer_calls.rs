@@ -9,9 +9,9 @@
 
 // If a condition like I: Iterator<Item = u8> can be true for these arguments
 unsafe fn can_be_equal(condition: &Condition, arguments: u32) -> bool {
-    let left = simplest(replace(condition.left, arguments));
-    let right = simplest(replace(condition.right, arguments));
-    return can_be_any_type(left) || can_be_any_type(right) || unify(left, right);
+    let left = simplest_type(replace_parameters(condition.left, arguments));
+    let right = simplest_type(replace_parameters(condition.right, arguments));
+    return can_be_any_type(left) || can_be_any_type(right) || make_types_equal(left, right);
 }
 
 // If a function of an impl without trait can be used in this module
@@ -37,14 +37,14 @@ unsafe fn variant_named(type_id: u32, name: u32) -> u32 {
 // A dyn Trait, or a struct that ends with one like RefCell<dyn Trait>, is only behind a
 // pointer
 unsafe fn can_be_argument(type_id: u32) -> bool {
-    let known_type = known(type_id);
+    let known_type = resolve_variable(type_id);
     let is_struct = is_named(type_(known_type), Def::Struct);
     return has_size(known_type) && (!is_struct || metadata(known_type) == UNIT);
 }
 
 impl Body {
     // The tuple of the types of the parameters. signature is what the call around hopes for, or 0
-    unsafe fn closure_parameters(&mut self, parameters: u32, signature: u32) -> u32 {
+    unsafe fn infer_closure_parameters(&mut self, parameters: u32, signature: u32) -> u32 {
         let start = STACK_COUNT;
         let mut parameter = tree(parameters).first;
         let mut index: u32 = 0;
@@ -59,10 +59,10 @@ impl Body {
                 if type_id == 0 {
                     type_id = hope;
                 } else {
-                    unify(type_id, hope);
+                    make_types_equal(type_id, hope);
                 }
             }
-            push(if type_id == 0 {
+            push_type(if type_id == 0 {
                 new_variable(ANY)
             } else {
                 type_id
@@ -70,45 +70,45 @@ impl Body {
             index += 1;
             parameter = tree(parameter).next;
         }
-        return new_type(Is::Tuple, 0, 0, start);
+        return new_type(TypeKind::Tuple, 0, 0, start);
     }
 
     // The types of the parameters come from the source, or from the type that the call
     // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
-    unsafe fn closure(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_closure(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         NEEDS_CAPTURES = true;
         set_item_of_value(value_tree, self.item);
         let parameters = child(value_tree, CLOSURE_PARAMETERS);
         let written = child(value_tree, CLOSURE_RESULT);
         let body = child(value_tree, CLOSURE_BODY);
-        let signature = if want == 0 {
+        let signature = if wanted_type == 0 {
             0
         } else {
-            self.wanted_signature(known(want))
+            self.wanted_signature(resolve_variable(wanted_type))
         };
-        let types = self.closure_parameters(parameters, signature);
+        let types = self.infer_closure_parameters(parameters, signature);
         let mut result: u32 = 0;
         if tree(written).kind != Node::Nothing {
             result = self.type_in(written);
         }
         let gives_result =
-            result == 0 && signature != 0 && part(signature, SIGNATURE_RESULT) != UNKNOWN;
+            result == 0 && signature != 0 && type_part(signature, SIGNATURE_RESULT) != UNKNOWN;
         if gives_result {
-            result = part(signature, SIGNATURE_RESULT);
+            result = type_part(signature, SIGNATURE_RESULT);
         }
         if result == 0 {
             result = new_variable(ANY);
         }
         let start = STACK_COUNT;
-        push(types);
-        push(result);
+        push_type(types);
+        push_type(result);
         push_own_parameters(self.item);
-        let type_id = new_type(Is::Closure, value_tree, 0, start);
+        let type_id = new_type(TypeKind::Closure, value_tree, 0, start);
         // The trait can now say more, but only after the body for the result
         let mut parameter = tree(parameters).first;
         let mut index: u32 = 0;
         while parameter != 0 {
-            self.pattern(tree(parameter).first, part(types, index), BY_VALUE);
+            self.infer_pattern(tree(parameter).first, type_part(types, index), BY_VALUE);
             index += 1;
             parameter = tree(parameter).next;
         }
@@ -119,7 +119,7 @@ impl Body {
         self.try_output = 0;
         if tree(value_tree).flags & (FLAG_ASYNC | FLAG_GEN) == 0 {
             self.result = result;
-            self.value_as(body, result);
+            self.infer_value_as(body, result);
         }
         self.result = outside;
         self.try_output = try_output;
@@ -129,67 +129,73 @@ impl Body {
     }
 
     // What a closure must be: (tuple of parameters, result), 0 if nothing says it
-    unsafe fn wanted_signature(&self, want: u32) -> u32 {
-        let found = match type_(want).is {
-            Is::FunctionPointer => return function_signature(want),
-            Is::Dyn => dyn_signature(want),
-            Is::Variable => variable_signature(want),
-            Is::Opaque => opaque_signature(want),
+    unsafe fn wanted_signature(&self, wanted_type: u32) -> u32 {
+        let found = match type_(wanted_type).kind {
+            TypeKind::FunctionPointer => return function_signature(wanted_type),
+            TypeKind::Dyn => dyn_signature(wanted_type),
+            TypeKind::Variable => variable_signature(wanted_type),
+            TypeKind::Opaque => opaque_signature(wanted_type),
             _ => return 0,
         };
         if found.parameters == 0 {
             return 0;
         }
         let start = STACK_COUNT;
-        push(settle(found.parameters));
-        push(if found.result == UNKNOWN {
+        push_type(without_trait_names(found.parameters));
+        push_type(if found.result == UNKNOWN {
             UNKNOWN
         } else {
-            settle(found.result)
+            without_trait_names(found.result)
         });
-        return new_type(Is::Tuple, 0, 0, start);
+        return new_type(TypeKind::Tuple, 0, 0, start);
     }
 
     // Calls
 
-    unsafe fn call(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_call(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let callee_tree = tree(value_tree).first;
-        let mut type_id = solid(self.value(callee_tree, 0));
+        let mut type_id = known_after_work(self.infer_value(callee_tree, 0));
         let arguments = tree(callee_tree).next;
         let mut steps: u32 = 0;
         while type_id != 0 && steps < 12 {
-            let is = type_(type_id).is;
-            let can_be_called =
-                is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure;
+            let type_kind = type_(type_id).kind;
+            let can_be_called = type_kind == TypeKind::FunctionItem
+                || type_kind == TypeKind::FunctionPointer
+                || type_kind == TypeKind::Closure;
             if can_be_called {
                 set_derefs_count_of(callee_tree, steps as u8);
-                let signature = settle(function_signature(type_id));
-                return self.arguments(arguments, signature, 0, want);
+                let signature = without_trait_names(function_signature(type_id));
+                return self.infer_arguments(arguments, signature, 0, wanted_type);
             }
-            if is != Is::Reference {
+            if type_kind != TypeKind::Reference {
                 let start = STACK_COUNT;
                 let mut argument = arguments;
                 while argument != 0 {
-                    push(new_variable(ANY));
+                    push_type(new_variable(ANY));
                     argument = tree(argument).next;
                 }
-                let types = new_type(Is::Tuple, 0, 0, start);
+                let types = new_type(TypeKind::Tuple, 0, 0, start);
                 let can_be_called = is_true(use_of(CORE[C_FN_ONCE], type_id, types));
                 if can_be_called {
                     NEEDS_CAPTURES = true;
                     set_derefs_count_of(callee_tree, steps as u8);
-                    push(types);
-                    push(name_type(C_FN_ONCE, b"Output", type_id, types));
-                    return self.arguments(arguments, new_type(Is::Tuple, 0, 0, start), 0, want);
+                    push_type(types);
+                    push_type(name_type(C_FN_ONCE, b"Output", type_id, types));
+                    return self.infer_arguments(
+                        arguments,
+                        new_type(TypeKind::Tuple, 0, 0, start),
+                        0,
+                        wanted_type,
+                    );
                 }
             }
-            type_id = deref(type_id);
+            type_id = type_after_deref(type_id);
             steps += 1;
         }
         wrong_type(callee_tree, type_id, 0);
         let mut argument = arguments;
         while argument != 0 {
-            self.value(argument, 0);
+            self.infer_value(argument, 0);
             argument = tree(argument).next;
         }
         return new_variable(ANY);
@@ -197,7 +203,7 @@ impl Body {
 
     // An argument whose parameter has the type type_id. hoped is this type, if the
     // result is what we want
-    unsafe fn argument(&mut self, value_tree: u32, type_id: u32, hoped: u32) {
+    unsafe fn infer_argument(&mut self, value_tree: u32, type_id: u32, hoped: u32) {
         // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
         // fn f<W: Write>(to: &W, text: &W::Text)
         prepare(type_id);
@@ -210,29 +216,36 @@ impl Body {
         if is_hope_unsized {
             hope = 0;
         }
-        let own = self.value(value_tree, if hope == 0 { wanted } else { hope });
+        let own = self.infer_value(value_tree, if hope == 0 { wanted } else { hope });
         prepare(own);
         let before = TRAIL_COUNT;
-        let does_not_fit = hope == 0 || !can_become(own, hope) || !unify(hope, type_id);
+        let does_not_fit = hope == 0 || !can_become(own, hope) || !make_types_equal(hope, type_id);
         if does_not_fit {
             go_back(before);
             self.become_type(value_tree, own, type_id);
         } else {
-            aim(value_tree, own, hope);
+            note_wanted_type(value_tree, own, hope);
         }
     }
 
     // The arguments must have the types of the signature, after the ones to skip
-    unsafe fn arguments(&mut self, first: u32, signature: u32, skip: u32, want: u32) -> u32 {
-        let types = known(part(signature, SIGNATURE_PARAMETERS));
-        let result = part(signature, SIGNATURE_RESULT);
+    unsafe fn infer_arguments(
+        &mut self,
+        first: u32,
+        signature: u32,
+        skip: u32,
+        wanted_type: u32,
+    ) -> u32 {
+        let types = resolve_variable(type_part(signature, SIGNATURE_PARAMETERS));
+        let result = type_part(signature, SIGNATURE_RESULT);
         // If the result is what we want, what are the arguments?
         let mut hopes = types;
-        let wants_known_type = want != 0 && type_(known(want)).is != Is::Variable;
+        let wants_known_type =
+            wanted_type != 0 && type_(resolve_variable(wanted_type)).kind != TypeKind::Variable;
         if wants_known_type {
             let before = TRAIL_COUNT;
-            if unify(result, want) {
-                hopes = known_all(types);
+            if make_types_equal(result, wanted_type) {
+                hopes = resolve_all_variables(types);
             }
             go_back(before);
         }
@@ -246,14 +259,18 @@ impl Body {
                 let is_turn = is_closure == (pass == 1);
                 let starts_closure = is_turn && is_closure;
                 if starts_closure {
-                    work();
+                    answer_waiting_questions();
                 }
                 let has_parameter = number < type_(types).count;
                 let has_known_type = is_turn && has_parameter;
                 if has_known_type {
-                    self.argument(argument, part(types, number), part(hopes, number));
+                    self.infer_argument(
+                        argument,
+                        type_part(types, number),
+                        type_part(hopes, number),
+                    );
                 } else if is_turn {
-                    self.value(argument, 0);
+                    self.infer_value(argument, 0);
                 }
                 number += 1;
                 argument = tree(argument).next;
@@ -287,10 +304,10 @@ impl Body {
         IN_VALUE = false;
         // impl Trait in the parameters
         while ((STACK_COUNT - start) as u32) < parameters_count(function) {
-            push(UNKNOWN);
+            push_type(UNKNOWN);
         }
-        let function_type = new_type(Is::FunctionItem, function, 0, start);
-        let type_id = settle(fresh(function_type));
+        let function_type = new_type(TypeKind::FunctionItem, function, 0, start);
+        let type_id = without_trait_names(with_new_variables(function_type));
         self.add_waits(function, type_id);
         return type_id;
     }
@@ -298,18 +315,18 @@ impl Body {
     // Type of a path, and note in the tree user what it is
     unsafe fn path_use(&mut self, value_tree: u32, user: u32) -> u32 {
         PATH_USE = 0;
-        let type_id = self.path_value(value_tree);
+        let type_id = self.infer_path(value_tree);
         keep_type(CALLS.add(user as usize), PATH_USE);
         return type_id;
     }
 
     // The type of a name or of a path that is used as a value
-    unsafe fn path_value(&mut self, value_tree: u32) -> u32 {
+    unsafe fn infer_path(&mut self, value_tree: u32) -> u32 {
         let path = tree(value_tree).first;
         let node = tree(path);
         let segment = node.last;
         if node.kind == Node::QualifiedPath {
-            return self.qualified_value(value_tree);
+            return self.infer_qualified_path(value_tree);
         }
         if node.value == MEANS_VARIABLE {
             return type_of_variable(node.other);
@@ -322,7 +339,7 @@ impl Body {
         if is_self_constructor {
             // Self is the function that makes a struct
             let type_id = self.settled_path(path);
-            if type_(type_id).is != Is::Named {
+            if type_(type_id).kind != TypeKind::Named {
                 return new_variable(ANY);
             }
             let constructor = self.constructor_of(type_(type_id).subject);
@@ -341,12 +358,15 @@ impl Body {
                 }
             }
             Def::Constant => {
-                PATH_USE = simple_type(Is::FunctionItem, meaning.tree, 0);
+                PATH_USE = simple_type(TypeKind::FunctionItem, meaning.tree, 0);
                 let written = type_from(child(meaning.tree, CONSTANT_TYPE), meaning.tree);
-                return settle(written);
+                return without_trait_names(written);
             }
             Def::Static => {
-                return settle(type_from(child(meaning.tree, STATIC_TYPE), meaning.tree))
+                return without_trait_names(type_from(
+                    child(meaning.tree, STATIC_TYPE),
+                    meaning.tree,
+                ))
             }
             Def::Constructor => return self.constructor_path(value_tree),
             Def::TraitFunction | Def::TraitConstant => return self.trait_member_path(value_tree),
@@ -355,7 +375,7 @@ impl Body {
     }
 
     // <T>::name or <T as Trait>::name
-    unsafe fn qualified_value(&mut self, value_tree: u32) -> u32 {
+    unsafe fn infer_qualified_path(&mut self, value_tree: u32) -> u32 {
         let trait_path = tree(value_tree).first;
         let node = tree(trait_path);
         let path = tree(node.last);
@@ -393,7 +413,7 @@ impl Body {
         }
         let meaning = definition(path.other);
         let start = STACK_COUNT;
-        push(base);
+        push_type(base);
         push_arguments(
             definition(meaning.parent).tree,
             step,
@@ -401,8 +421,8 @@ impl Body {
             false,
             self.item,
         );
-        let arguments_type = new_type(Is::Tuple, 0, 0, start);
-        let outside = settle(fresh(arguments_type));
+        let arguments_type = new_type(TypeKind::Tuple, 0, 0, start);
+        let outside = without_trait_names(with_new_variables(arguments_type));
         return self.member_type(meaning.tree, outside, name);
     }
 
@@ -459,8 +479,8 @@ impl Body {
             // The name can be an alias of the struct
             push_arguments(parent.tree, segment, start, false, self.item);
             IN_VALUE = false;
-            let named = new_type(Is::Named, meaning.parent, 0, start);
-            type_id = settle(fresh(named));
+            let named = new_type(TypeKind::Named, meaning.parent, 0, start);
+            type_id = without_trait_names(with_new_variables(named));
         }
         return self.constructor_value(node.other, type_id);
     }
@@ -472,15 +492,15 @@ impl Body {
         let segment = node.last;
         let meaning = definition(node.other);
         let start = STACK_COUNT;
-        let arguments_type = new_type(Is::Tuple, 0, 0, start);
-        let outside = settle(fresh(arguments_type));
+        let arguments_type = new_type(TypeKind::Tuple, 0, 0, start);
+        let outside = without_trait_names(with_new_variables(arguments_type));
         // Trait::function: the type is not known
         let mut step = node.first;
         while tree(step).next != segment {
             step = tree(step).next;
         }
         let start = STACK_COUNT;
-        push(UNKNOWN);
+        push_type(UNKNOWN);
         IN_VALUE = true;
         push_arguments(
             definition(meaning.parent).tree,
@@ -490,13 +510,14 @@ impl Body {
             self.item,
         );
         IN_VALUE = false;
-        let outside = settle(fresh(new_type(Is::Tuple, 0, 0, start)));
+        let outside =
+            without_trait_names(with_new_variables(new_type(TypeKind::Tuple, 0, 0, start)));
         return self.member_type(meaning.tree, outside, segment);
     }
 
     unsafe fn settled_path(&self, path: u32) -> u32 {
         let written = path_type(path, self.item);
-        return settle(fresh(written));
+        return without_trait_names(with_new_variables(written));
     }
 
     unsafe fn constructor_of(&self, meaning: u32) -> u32 {
@@ -519,7 +540,7 @@ impl Body {
         self.add_waits(constructor_item(meaning), type_id);
         let start = STACK_COUNT;
         push_parts(type_id);
-        PATH_USE = new_type(Is::FunctionItem, meaning, 1, start);
+        PATH_USE = new_type(TypeKind::FunctionItem, meaning, 1, start);
         let has_no_fields = tree(fields_of(meaning)).flags & FLAG_PAREN == 0;
         return if has_no_fields { type_id } else { PATH_USE };
     }
@@ -532,14 +553,14 @@ impl Body {
         self.add_waits(member, outside);
         let start = STACK_COUNT;
         push_parts(outside);
-        PATH_USE = new_type(Is::FunctionItem, member, 0, start);
+        PATH_USE = new_type(TypeKind::FunctionItem, member, 0, start);
         let written = type_from(child(member, CONSTANT_TYPE), member);
-        return settle(replace(written, outside));
+        return without_trait_names(replace_parameters(written, outside));
     }
 
     // Type::name
     unsafe fn member_value(&mut self, type_id: u32, segment: u32, module: u32) -> u32 {
-        let known_type = solid(type_id);
+        let known_type = known_after_work(type_id);
         let variant = variant_named(known_type, tree(segment).value);
         if variant != 0 {
             return self.constructor_value(variant, known_type);
@@ -673,20 +694,23 @@ impl Body {
         }
         let arguments = new_arguments(parameters_count(owner));
         MEMBER_ARGUMENTS = arguments;
-        MEMBER_SELF = settle(replace(own, arguments));
+        MEMBER_SELF = without_trait_names(replace_parameters(own, arguments));
         if !is_method {
-            return unify(MEMBER_SELF, type_id);
+            return make_types_equal(MEMBER_SELF, type_id);
         }
         // The type of self can have parameters of the function
         let all = parameters_count(member);
         let start = STACK_COUNT;
         push_parts(arguments);
         while ((STACK_COUNT - start) as u32) < all {
-            push(new_variable(ANY));
+            push_type(new_variable(ANY));
         }
-        let with_own = new_type(Is::Tuple, 0, 0, start);
+        let with_own = new_type(TypeKind::Tuple, 0, 0, start);
         METHOD_ARGUMENTS = with_own;
-        return unify(settle(replace(written, with_own)), type_id);
+        return make_types_equal(
+            without_trait_names(replace_parameters(written, with_own)),
+            type_id,
+        );
     }
 
     // If a member is for this type: YES, NO, or MAYBE
@@ -699,14 +723,14 @@ impl Body {
         let method_arguments = METHOD_ARGUMENTS;
         let own = MEMBER_SELF;
         if tree(owner).kind == Node::Trait {
-            let is_self_unknown = is_unknown(known(own));
+            let is_self_unknown = is_unknown(resolve_variable(own));
             if is_self_unknown {
                 return NO;
             }
             let start = STACK_COUNT;
             push_parts(arguments);
-            let of = new_type(Is::TraitUse, tree(owner).other, 0, start);
-            return solve(of);
+            let trait_use_id = new_type(TypeKind::TraitUse, tree(owner).other, 0, start);
+            return solve(trait_use_id);
         }
         let list = &mut *ITEM_LISTS.add(owner as usize);
         if !list.is_ready {
@@ -721,7 +745,7 @@ impl Body {
         while i < count {
             let condition = condition_with_number(first + i);
             let is_condition_false = if condition.right == 0 {
-                solve(replace(condition.left, arguments)) == NO
+                solve(replace_parameters(condition.left, arguments)) == NO
             } else {
                 !can_be_equal(condition, arguments)
             };
@@ -739,7 +763,7 @@ impl Body {
     // does the same, and then tries the methods of the type behind
     unsafe fn can_have_result(&self, method: u32, arguments: u32) -> bool {
         let result = result_from(child(method, FUNCTION_RESULT), method);
-        return can_have_meaning(replace(result, arguments));
+        return can_have_meaning(replace_parameters(result, arguments));
     }
 
     // If the module can use the methods of a trait: the trait has a name there, in a block
@@ -754,12 +778,12 @@ impl Body {
             if is_own_trait {
                 return true;
             }
-            let of = if tree(owner).kind == Node::Impl {
+            let trait_use_id = if tree(owner).kind == Node::Impl {
                 impl_trait(owner)
             } else {
                 0
             };
-            let is_trait_of_impl = of != 0 && type_(of).subject == meaning;
+            let is_trait_of_impl = trait_use_id != 0 && type_(trait_use_id).subject == meaning;
             if is_trait_of_impl {
                 return true;
             }
@@ -807,18 +831,19 @@ impl Body {
                 return found;
             }
             last = type_id;
-            type_id = deref(type_id);
+            type_id = type_after_deref(type_id);
             steps += 1;
         }
         // [T; 3] has the methods of [T]
-        if type_(last).is == Is::Array {
-            let slice_type = type_of(Is::Slice, 0, part(last, INSIDE_TYPE));
+        if type_(last).kind == TypeKind::Array {
+            let slice_type = type_of(TypeKind::Slice, 0, type_part(last, INSIDE_TYPE));
             let found = self.find_method(slice_type, name, module);
             if found != 0 {
                 set_derefs_count_of(first, (steps - 1) as u8);
                 if METHOD_BORROW != 0 {
                     METHOD_CHANGE = METHOD_BORROW;
-                    METHOD_BORROW = type_of(Is::Reference, type_(METHOD_BORROW).subject, last);
+                    METHOD_BORROW =
+                        type_of(TypeKind::Reference, type_(METHOD_BORROW).subject, last);
                 }
                 return found;
             }
@@ -826,26 +851,26 @@ impl Body {
         return 0;
     }
 
-    unsafe fn method_call(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_method_call(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let first = tree(value_tree).first;
         let segment = tree(first).next;
         let name = tree(segment).value;
         let module = tree(value_tree).other;
-        let own = self.value(first, 0);
+        let own = self.infer_value(first, 0);
         prepare(own);
-        let mut found = self.search_method(first, known(own), name, module);
+        let mut found = self.search_method(first, resolve_variable(own), name, module);
         if found == 0 {
             ALLOWS_UNSTABLE = true;
-            found = self.search_method(first, known(own), name, module);
+            found = self.search_method(first, resolve_variable(own), name, module);
             ALLOWS_UNSTABLE = false;
         }
         if found != 0 {
-            return self.use_method(value_tree, found, segment, want);
+            return self.use_method(value_tree, found, segment, wanted_type);
         }
         wrong_type(segment, own, 0);
         let mut argument = tree(segment).next;
         while argument != 0 {
-            self.value(argument, 0);
+            self.infer_value(argument, 0);
             argument = tree(argument).next;
         }
         return new_variable(ANY);
@@ -869,20 +894,21 @@ impl Body {
         if found != 0 {
             return found;
         }
-        METHOD_BORROW = type_of(Is::Reference, 0, type_id);
+        METHOD_BORROW = type_of(TypeKind::Reference, 0, type_id);
         found = self.find_method_of(METHOD_BORROW, name, module);
         if found != 0 {
             return found;
         }
-        METHOD_BORROW = type_of(Is::Reference, FLAG_MUT, type_id);
+        METHOD_BORROW = type_of(TypeKind::Reference, FLAG_MUT, type_id);
         found = self.find_method_of(METHOD_BORROW, name, module);
         if found != 0 {
             return found;
         }
         METHOD_BORROW = 0;
-        let is_mut_pointer = type_(type_id).is == Is::Pointer && type_(type_id).subject != 0;
+        let is_mut_pointer =
+            type_(type_id).kind == TypeKind::Pointer && type_(type_id).subject != 0;
         if is_mut_pointer {
-            METHOD_CHANGE = type_of(Is::Pointer, 0, part(type_id, INSIDE_TYPE));
+            METHOD_CHANGE = type_of(TypeKind::Pointer, 0, type_part(type_id, INSIDE_TYPE));
             found = self.find_method_of(METHOD_CHANGE, name, module);
         }
         return found;
@@ -893,27 +919,27 @@ impl Body {
         value_tree: u32,
         function: u32,
         segment: u32,
-        want: u32,
+        wanted_type: u32,
     ) -> u32 {
         keep_type(BORROW.add(tree(value_tree).first as usize), METHOD_BORROW);
         keep_type(CHANGE.add(tree(value_tree).first as usize), METHOD_CHANGE);
         let type_id = self.function_type(function, MEMBER_ARGUMENTS, segment);
         keep_type(CALLS.add(value_tree as usize), type_id);
-        let signature = settle(function_signature(type_id));
+        let signature = without_trait_names(function_signature(type_id));
         // self: Box<Self, A> gives A
         let before = TRAIL_COUNT;
-        let own_parameter = part(part(signature, SIGNATURE_PARAMETERS), FIRST_ARGUMENT);
-        if !unify(own_parameter, METHOD_SELF) {
+        let own_parameter = type_part(type_part(signature, SIGNATURE_PARAMETERS), FIRST_ARGUMENT);
+        if !make_types_equal(own_parameter, METHOD_SELF) {
             go_back(before);
         }
-        return self.arguments(tree(segment).next, signature, 1, want);
+        return self.infer_arguments(tree(segment).next, signature, 1, wanted_type);
     }
 }
 
 // If a name is in #![feature(...)]
 unsafe fn has_feature(attribute: u32, name: &[u8]) -> bool {
     let mut i = tree(attribute).other as usize + 2;
-    while token(i).kind == Kind::Name || is_symbol(i, b',') {
+    while token(i).kind == TokenKind::Name || is_symbol(i, b',') {
         let text = token_text(token(i));
         if same_text(text, name) {
             return true;

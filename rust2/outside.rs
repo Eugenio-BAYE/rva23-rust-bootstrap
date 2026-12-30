@@ -89,12 +89,12 @@ static mut MACRO_FUNCTIONS: *mut u32 = 0 as *mut u32;
 static mut MACRO_FUNCTIONS_COUNT: usize = 0;
 
 unsafe fn init_outside() {
-    MESSAGE = reserve();
-    ANSWER = reserve();
-    ATTRIBUTE_MACROS = reserve() as *mut u32;
-    HELPERS = reserve() as *mut Helper;
-    MADE_TEXTS = reserve() as *mut MadeText;
-    MACRO_FUNCTIONS = reserve() as *mut u32;
+    MESSAGE = reserve_memory();
+    ANSWER = reserve_memory();
+    ATTRIBUTE_MACROS = reserve_memory() as *mut u32;
+    HELPERS = reserve_memory() as *mut Helper;
+    MADE_TEXTS = reserve_memory() as *mut MadeText;
+    MACRO_FUNCTIONS = reserve_memory() as *mut u32;
 }
 
 // Start a program
@@ -108,11 +108,11 @@ unsafe fn start_program(path: *mut u8) -> u64 {
     let mut link = Link { here: 0, there: 0 };
     let ends = &mut link as *mut Link as u64;
     if linux(LINUX_SOCKETPAIR, SOCKET_LOCAL, SOCKET_BYTES, 0, ends) < 0 {
-        stop(b"cannot make a link for a macro program");
+        stop_with_message(b"cannot make a link for a macro program");
     }
     let child = linux(LINUX_CLONE, SIGNAL_CHILD, 0, 0, 0);
     if child < 0 {
-        stop(b"cannot start a process for a macro program");
+        stop_with_message(b"cannot start a process for a macro program");
     }
     if child == 0 {
         become_program(path, link.there as u64);
@@ -147,7 +147,7 @@ unsafe fn send_number(number: u32) {
 unsafe fn send_text(text: &[u8]) {
     send_number(text.len() as u32);
     if MESSAGE_SIZE + text.len() + 64 > SMALL_TABLE_SIZE as usize {
-        stop(b"too many tokens for a macro program");
+        stop_with_message(b"too many tokens for a macro program");
     }
     copy_memory(
         MESSAGE.add(MESSAGE_SIZE),
@@ -186,7 +186,7 @@ unsafe fn finish_message(link: u64) {
 // False if the program has stopped
 unsafe fn read_bytes(link: u64, size: usize) -> bool {
     if size > SMALL_TABLE_SIZE as usize {
-        stop(b"wrong message from a macro program");
+        stop_with_message(b"wrong message from a macro program");
     }
     let mut done: usize = 0;
     while done < size {
@@ -211,7 +211,7 @@ unsafe fn read_message(link: u64) -> bool {
 
 unsafe fn answer_number() -> u32 {
     if ANSWER_AT + 4 > ANSWER_SIZE {
-        stop(b"message of a macro program too short");
+        stop_with_message(b"message of a macro program too short");
     }
     let at = ANSWER.add(ANSWER_AT);
     ANSWER_AT += 4;
@@ -224,7 +224,7 @@ unsafe fn answer_number() -> u32 {
 unsafe fn answer_text<'a>() -> &'a [u8] {
     let size = answer_number() as usize;
     if ANSWER_AT + size > ANSWER_SIZE {
-        stop(b"message of a macro program too short");
+        stop_with_message(b"message of a macro program too short");
     }
     let text = bytes(ANSWER.add(ANSWER_AT), size);
     ANSWER_AT += size;
@@ -242,7 +242,8 @@ unsafe fn answer_name() -> u32 {
 
 // A symbol that touches the next one, like the first one of ->
 unsafe fn is_joined_symbol(token_id: usize) -> bool {
-    return token(token_id).kind == Kind::Symbol && is_joined(token(token_id), token(token_id + 1));
+    return token(token_id).kind == TokenKind::Symbol
+        && is_joined(token(token_id), token(token_id + 1));
 }
 
 unsafe fn sent_kind(token_id: usize) -> u32 {
@@ -250,12 +251,12 @@ unsafe fn sent_kind(token_id: usize) -> u32 {
         return SENT_JOINED_SYMBOL;
     }
     return match token(token_id).kind {
-        Kind::Name => SENT_NAME,
-        Kind::RawName => SENT_RAW_NAME,
-        Kind::Lifetime => SENT_LIFETIME,
-        Kind::Symbol => SENT_SYMBOL,
-        Kind::Open => SENT_OPEN,
-        Kind::Close => SENT_CLOSE,
+        TokenKind::Name => SENT_NAME,
+        TokenKind::RawName => SENT_RAW_NAME,
+        TokenKind::Lifetime => SENT_LIFETIME,
+        TokenKind::Symbol => SENT_SYMBOL,
+        TokenKind::Open => SENT_OPEN,
+        TokenKind::Close => SENT_CLOSE,
         _ => SENT_LITERAL,
     };
 }
@@ -264,10 +265,10 @@ unsafe fn send_token(token_id: usize, place: u32) {
     let token_info = token(token_id);
     send_number(sent_kind(token_id));
     send_number(place);
-    let is_name = token_info.kind == Kind::Name || token_info.kind == Kind::RawName;
+    let is_name = token_info.kind == TokenKind::Name || token_info.kind == TokenKind::RawName;
     // The brackets around what $a:expr found have no text
-    let is_without_text =
-        is_hidden_bracket(token_id, Kind::Open) || is_hidden_bracket(token_id, Kind::Close);
+    let is_without_text = is_hidden_bracket(token_id, TokenKind::Open)
+        || is_hidden_bracket(token_id, TokenKind::Close);
     if is_name {
         send_text(name_text(token_info.value));
     } else if is_without_text {
@@ -278,14 +279,14 @@ unsafe fn send_token(token_id: usize, place: u32) {
 }
 
 // What $a:vis found is between brackets without text
-unsafe fn is_hidden_bracket(token_id: usize, kind: Kind) -> bool {
+unsafe fn is_hidden_bracket(token_id: usize, kind: TokenKind) -> bool {
     return token(token_id).kind == kind && token(token_id).symbol == 0;
 }
 
 // An item can start or end inside hidden brackets, then only one of the two is in its tokens
 unsafe fn is_hidden_bracket_without_other(token_id: usize, from: usize, to: usize) -> bool {
-    let is_hidden =
-        is_hidden_bracket(token_id, Kind::Open) || is_hidden_bracket(token_id, Kind::Close);
+    let is_hidden = is_hidden_bracket(token_id, TokenKind::Open)
+        || is_hidden_bracket(token_id, TokenKind::Close);
     if !is_hidden {
         return false;
     }
@@ -302,7 +303,7 @@ unsafe fn send_part(from: usize, to: usize) -> u32 {
             token_id += 1;
             continue;
         }
-        if token(token_id).kind == Kind::Doc {
+        if token(token_id).kind == TokenKind::Doc {
             count += send_doc(token_id);
         } else {
             send_token(token_id, token_id as u32);
@@ -329,7 +330,7 @@ unsafe fn send_doc(comment: usize) -> u32 {
 
 // //! text is about the file or the module, not about the next item
 unsafe fn is_doc_of_next(token_id: usize) -> bool {
-    if token(token_id).kind != Kind::Doc {
+    if token(token_id).kind != TokenKind::Doc {
         return false;
     }
     return token_text(token(token_id))[2] != b'!';
@@ -387,9 +388,9 @@ unsafe fn send_attributes(tree_id: u32) -> u32 {
 unsafe fn send_attribute(attribute: u32) -> u32 {
     let first = tree(attribute).other as usize;
     let before = token(first - 1);
-    let is_whole = before.kind == Kind::Open && before.symbol == b'[';
+    let is_whole = before.kind == TokenKind::Open && before.symbol == b'[';
     // What $a:meta found is between brackets without text
-    let is_found_by_rule = before.kind == Kind::Open && before.symbol == 0;
+    let is_found_by_rule = before.kind == TokenKind::Open && before.symbol == 0;
     let has_brackets = is_whole || is_found_by_rule;
     // The one of a cfg_attr ends before a comma
     let end = if has_brackets {
@@ -429,13 +430,13 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
 unsafe fn is_opened_before(from: usize, to: usize) -> bool {
     let bracket = from - 1;
     let is_closed_inside = token(bracket).value as usize <= to;
-    return is_hidden_bracket(bracket, Kind::Open) && is_closed_inside;
+    return is_hidden_bracket(bracket, TokenKind::Open) && is_closed_inside;
 }
 
 // The token at to is a hidden bracket, opened at from or after
 unsafe fn is_closed_after(from: usize, to: usize) -> bool {
     let is_opened_inside = token(to).value as usize >= from;
-    return is_hidden_bracket(to, Kind::Close) && is_opened_inside;
+    return is_hidden_bracket(to, TokenKind::Close) && is_opened_inside;
 }
 
 // The first token of an item or a field, with the hidden brackets around its start
@@ -510,9 +511,9 @@ unsafe fn add_answer_token(call: u32, context_inside: u32) {
     let is_hidden_bracket = (kind == SENT_OPEN || kind == SENT_CLOSE) && text.len() == 0;
     if is_hidden_bracket {
         let bracket = if kind == SENT_OPEN {
-            Kind::Open
+            TokenKind::Open
         } else {
-            Kind::Close
+            TokenKind::Close
         };
         add_source_token(bracket, 0, 0);
         token(first).end = 0;
@@ -656,7 +657,7 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
             RESULT => break,
             ASK_TOKENS => answer_tokens(link),
             ASK_PLACE => answer_place(link, call),
-            _ => stop(b"unknown message from a macro program"),
+            _ => stop_with_message(b"unknown message from a macro program"),
         }
     }
     let context_inside = new_context(code, call);
@@ -796,7 +797,7 @@ unsafe fn outside_attribute(item: u32) -> u32 {
 
 unsafe fn attribute_path(attribute: u32) -> u32 {
     let mut parser = new_parser(tree(attribute).other as usize, 2021);
-    return parser.path(Style::Plain);
+    return parser.read_path(Style::Plain);
 }
 
 unsafe fn remove_attribute(item: u32, attribute: u32) {
@@ -825,7 +826,7 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
     }
     start_call(meaning, 2, module);
     let open = tree(path).token_end as usize;
-    if token(open).kind == Kind::Open {
+    if token(open).kind == TokenKind::Open {
         send_list(open + 1, token(open).value as usize);
     } else {
         send_number(0);
@@ -839,7 +840,7 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
     write_number_at(start, count);
     let first = finish_call(meaning, call);
     let mut parser = new_parser(first, call_edition(call));
-    let file = parser.file();
+    let file = parser.read_file();
     tree(item).kind = Node::Items;
     set_attributes(item, 0);
     tree(item).first = tree(file).first;
@@ -874,7 +875,7 @@ unsafe fn load_macros(crate_number: u32) {
     crate_info.link = start_program(crate_info.path);
     if !read_message(crate_info.link) {
         write(2, text_of_path(crate_info.path));
-        stop(b": this macro program does not answer");
+        stop_with_message(b": this macro program does not answer");
     }
     let count = answer_number();
     let mut i: u32 = 0;
@@ -966,7 +967,7 @@ unsafe fn emit_macro(item: u32) {
     emit(b"(");
     add_number_token(kind as u64, 0);
     emit(b",");
-    add_text_token(Kind::Text, name_text(name));
+    add_text_token(TokenKind::Text, name_text(name));
     emit(b", &[");
     if derive != 0 {
         emit_helpers(derive);
@@ -990,8 +991,8 @@ unsafe fn emit_helpers(open: usize) {
         token_id += 1;
     }
     while token_id < end {
-        if token(token_id).kind == Kind::Name {
-            add_text_token(Kind::Text, name_text(token(token_id).value));
+        if token(token_id).kind == TokenKind::Name {
+            add_text_token(TokenKind::Text, name_text(token(token_id).value));
             emit(b",");
         }
         token_id += 1;

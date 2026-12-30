@@ -636,7 +636,7 @@ unsafe fn float_step(instruction: &Code, frame: *mut u8) {
             || instruction.op == Op::Root
             || instruction.op == Op::MulAdd);
     if is_missing {
-        stop(b"this operation of f128 is not done");
+        stop_with_message(b"this operation of f128 is not done");
     }
     match instruction.op {
         Op::Negate => {
@@ -722,7 +722,7 @@ impl Long {
 
     unsafe fn push_word(&mut self, word: u32) {
         if self.count == LONG_WORDS {
-            stop(b"this number is too long");
+            stop_with_message(b"this number is too long");
         }
         *self.words.add(self.count) = word;
         self.count += 1;

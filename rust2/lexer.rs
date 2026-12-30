@@ -5,7 +5,7 @@
 // always one character: for "<<=", the parser looks if the tokens touch.
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+enum TokenKind {
     Name,
     // r#name
     RawName,
@@ -30,7 +30,7 @@ enum Kind {
 }
 
 struct Token {
-    kind: Kind,
+    kind: TokenKind,
     // The character of a symbol or of a bracket, 0 for the others. Brackets with 0
     // are not in the source: a macro puts them around a part like $a:expr. Then
     // start is the kind of the part, like K_EXPR, and end is 1 if the parser must
@@ -83,7 +83,7 @@ unsafe fn token_text<'a>(token_info: &Token) -> &'a [u8] {
 
 unsafe fn add_token(token_info: Token) {
     if TOKENS_COUNT as u64 > TABLE_SIZE / 32 {
-        stop(b"too many tokens");
+        stop_with_message(b"too many tokens");
     }
     *TOKENS.add(TOKENS_COUNT) = token_info;
     TOKENS_COUNT += 1;
@@ -93,7 +93,7 @@ unsafe fn add_token(token_info: Token) {
 unsafe fn read_tokens(path: *mut u8, edition: u32) -> usize {
     let text = read_file(path);
     if FILES_COUNT == FILES_MAX {
-        stop(b"too many files");
+        stop_with_message(b"too many files");
     }
     *file_with_number(FILES_COUNT as u16) = File {
         path,
@@ -330,15 +330,15 @@ impl<'a> Lexer<'a> {
         return third == b'!' || third == second && self.peek(3) != second && !is_empty;
     }
 
-    unsafe fn doc_comment(&mut self) -> Kind {
+    unsafe fn read_doc_comment(&mut self) -> TokenKind {
         if self.peek(1) == b'*' {
             self.skip_comment();
-            return Kind::Doc;
+            return TokenKind::Doc;
         }
         while self.at < self.text.len() && self.peek(0) != b'\n' {
             self.at += 1;
         }
-        return Kind::Doc;
+        return TokenKind::Doc;
     }
 
     unsafe fn skip_spaces(&mut self) {
@@ -466,8 +466,8 @@ impl<'a> Lexer<'a> {
         return is_digit(self.peek(place));
     }
 
-    fn number(&mut self) -> Kind {
-        let mut kind = Kind::Integer;
+    fn read_number(&mut self) -> TokenKind {
+        let mut kind = TokenKind::Integer;
         let base = self.peek(1);
         let has_base = self.peek(0) == b'0' && (base == b'x' || base == b'o' || base == b'b');
         if has_base {
@@ -480,14 +480,14 @@ impl<'a> Lexer<'a> {
         let has_fraction =
             self.peek(0) == b'.' && self.peek(1) != b'.' && !starts_name(self.peek(1));
         if has_fraction {
-            kind = Kind::Float;
+            kind = TokenKind::Float;
             self.at += 1;
             if is_digit(self.peek(0)) {
                 self.skip_digits();
             }
         }
         if self.is_exponent() {
-            kind = Kind::Float;
+            kind = TokenKind::Float;
             self.at += 2;
             self.skip_digits();
         }
@@ -506,12 +506,12 @@ impl<'a> Lexer<'a> {
     }
 
     // 'c' or 'name
-    unsafe fn quote(&mut self) -> Kind {
+    unsafe fn read_quote(&mut self) -> TokenKind {
         let is_character = self.peek(1) == b'\\' || self.peek(1 + self.character_size(1)) == b'\'';
         self.at += 1;
         if is_character {
             self.skip_text(b'\'');
-            return Kind::Character;
+            return TokenKind::Character;
         }
         let is_raw = self.peek(0) == b'r' && self.peek(1) == b'#';
         if is_raw {
@@ -521,37 +521,37 @@ impl<'a> Lexer<'a> {
             self.fail(b"name expected after '");
         }
         self.skip_name();
-        return Kind::Lifetime;
+        return TokenKind::Lifetime;
     }
 
     // A name, or a text with letters before it
-    unsafe fn word(&mut self) -> Kind {
+    unsafe fn read_word(&mut self) -> TokenKind {
         let first = self.peek(0);
         let second = self.peek(1);
         let is_raw_text = first == b'r' && self.is_raw_text(1);
         if is_raw_text {
             self.at += 1;
             self.skip_raw_text();
-            return Kind::Text;
+            return TokenKind::Text;
         }
         let is_raw_name = first == b'r' && second == b'#' && starts_name(self.peek(2));
         if is_raw_name {
             self.at += 2;
             self.skip_name();
-            return Kind::RawName;
+            return TokenKind::RawName;
         }
         let is_byte = first == b'b' && second == b'\'';
         if is_byte {
             self.at += 2;
             self.skip_text(b'\'');
-            return Kind::Byte;
+            return TokenKind::Byte;
         }
         let can_be_text = first == b'b' || first == b'c';
         if can_be_text {
             let kind = if first == b'b' {
-                Kind::ByteText
+                TokenKind::ByteText
             } else {
-                Kind::CText
+                TokenKind::CText
             };
             if second == b'"' {
                 self.at += 2;
@@ -566,21 +566,21 @@ impl<'a> Lexer<'a> {
             }
         }
         self.skip_name();
-        return Kind::Name;
+        return TokenKind::Name;
     }
 
     // Link the brackets two by two. Until its Close, value of an Open is the one
     // before it, + 1
-    unsafe fn bracket(&mut self, character: u8) -> Kind {
+    unsafe fn read_bracket(&mut self, character: u8) -> TokenKind {
         self.at += 1;
         let is_open_bracket = character == b'(' || character == b'[' || character == b'{';
         if is_open_bracket {
-            return Kind::Open;
+            return TokenKind::Open;
         }
         // In a text of rust2, the brackets are linked later
         let is_outside_file = self.file == 0 && FILES_COUNT > 1;
         if is_outside_file {
-            return Kind::Close;
+            return TokenKind::Close;
         }
         if self.open == 0 {
             self.fail(b"bracket without start");
@@ -594,56 +594,56 @@ impl<'a> Lexer<'a> {
         if character != right {
             self.fail(b"wrong bracket");
         }
-        return Kind::Close;
+        return TokenKind::Close;
     }
 
-    unsafe fn token(&mut self) -> Kind {
+    unsafe fn read_token(&mut self) -> TokenKind {
         let character = self.peek(0);
         if is_digit(character) {
-            return self.number();
+            return self.read_number();
         }
         if starts_name(character) {
-            return self.word();
+            return self.read_word();
         }
         if self.is_doc_comment() {
-            return self.doc_comment();
+            return self.read_doc_comment();
         }
         match character {
-            b'\'' => self.quote(),
+            b'\'' => self.read_quote(),
             b'"' => {
                 self.at += 1;
                 self.skip_text(b'"');
-                Kind::Text
+                TokenKind::Text
             }
-            b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.bracket(character),
+            b'(' | b'[' | b'{' | b')' | b']' | b'}' => self.read_bracket(character),
             b';' | b',' | b'.' | b'@' | b'#' | b'~' | b'?' | b':' | b'$' | b'=' | b'!' | b'<'
             | b'>' | b'-' | b'&' | b'|' | b'+' | b'*' | b'/' | b'^' | b'%' => {
                 self.at += 1;
-                Kind::Symbol
+                TokenKind::Symbol
             }
             _ => {
                 self.fail(b"unknown character");
-                Kind::End
+                TokenKind::End
             }
         }
     }
 
-    unsafe fn value(&mut self, kind: Kind, start: usize) -> u32 {
+    unsafe fn value_of_token(&mut self, kind: TokenKind, start: usize) -> u32 {
         match kind {
-            Kind::Name => name_number(&self.text[start..self.at]),
-            Kind::RawName => name_number(&self.text[start + 2..self.at]),
-            Kind::Lifetime => {
+            TokenKind::Name => name_number(&self.text[start..self.at]),
+            TokenKind::RawName => name_number(&self.text[start + 2..self.at]),
+            TokenKind::Lifetime => {
                 let raw = self.text[start + 1] == b'r'
                     && self.at > start + 2
                     && self.text[start + 2] == b'#';
                 name_number(&self.text[start + (if raw { 3 } else { 1 })..self.at])
             }
-            Kind::Open => {
+            TokenKind::Open => {
                 let before = self.open;
                 self.open = TOKENS_COUNT + 1;
                 before as u32
             }
-            Kind::Close => {
+            TokenKind::Close => {
                 if self.open == 0 {
                     return 0;
                 }
@@ -662,7 +662,7 @@ impl<'a> Lexer<'a> {
             self.fail(b"bracket without end");
         }
         add_token(Token {
-            kind: Kind::End,
+            kind: TokenKind::End,
             symbol: 0,
             file: self.file,
             context: 0,
@@ -680,20 +680,22 @@ impl<'a> Lexer<'a> {
             if start >= self.text.len() {
                 return;
             }
-            let kind = self.token();
+            let kind = self.read_token();
             match kind {
                 // A type can follow, like after a number
-                Kind::Character | Kind::Byte | Kind::Text | Kind::ByteText | Kind::CText => {
-                    self.skip_name()
-                }
+                TokenKind::Character
+                | TokenKind::Byte
+                | TokenKind::Text
+                | TokenKind::ByteText
+                | TokenKind::CText => self.skip_name(),
                 _ => {}
             }
             if self.at > self.text.len() {
                 self.fail(b"text without end");
             }
-            let value = self.value(kind, start);
+            let value = self.value_of_token(kind, start);
             let symbol = match kind {
-                Kind::Symbol | Kind::Open | Kind::Close => self.text[start],
+                TokenKind::Symbol | TokenKind::Open | TokenKind::Close => self.text[start],
                 _ => 0,
             };
             add_token(Token {

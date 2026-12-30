@@ -15,22 +15,22 @@
 //   rust2 values program         write the type of each value
 //   rust2 sizes program          write the size of each type
 
-fn kind_letter(kind: Kind) -> u8 {
+fn kind_letter(kind: TokenKind) -> u8 {
     match kind {
-        Kind::Name => b'n',
-        Kind::RawName => b'r',
-        Kind::Lifetime => b'l',
-        Kind::Integer => b'i',
-        Kind::Float => b'f',
-        Kind::Character => b'c',
-        Kind::Byte => b'b',
-        Kind::Text => b't',
-        Kind::ByteText => b'u',
-        Kind::CText => b'v',
-        Kind::Symbol => b's',
-        Kind::Open => b'(',
-        Kind::Close => b')',
-        Kind::Doc | Kind::End => b'e',
+        TokenKind::Name => b'n',
+        TokenKind::RawName => b'r',
+        TokenKind::Lifetime => b'l',
+        TokenKind::Integer => b'i',
+        TokenKind::Float => b'f',
+        TokenKind::Character => b'c',
+        TokenKind::Byte => b'b',
+        TokenKind::Text => b't',
+        TokenKind::ByteText => b'u',
+        TokenKind::CText => b'v',
+        TokenKind::Symbol => b's',
+        TokenKind::Open => b'(',
+        TokenKind::Close => b')',
+        TokenKind::Doc | TokenKind::End => b'e',
     }
 }
 
@@ -44,13 +44,17 @@ unsafe fn token_value<'a>(token_info: &Token) -> &'a [u8] {
     let text = token_text(token_info);
     let start = TEXTS_SIZE;
     match token_info.kind {
-        Kind::Name | Kind::RawName | Kind::Lifetime => return name_text(token_info.value),
-        Kind::Text | Kind::ByteText | Kind::CText => return text_value(token_info.kind, text),
-        Kind::Character | Kind::Byte => {
+        TokenKind::Name | TokenKind::RawName | TokenKind::Lifetime => {
+            return name_text(token_info.value)
+        }
+        TokenKind::Text | TokenKind::ByteText | TokenKind::CText => {
+            return text_value(token_info.kind, text)
+        }
+        TokenKind::Character | TokenKind::Byte => {
             let slot = character_value(text, quote_place(text) + 1).value;
             add_number(slot as u64, 4);
         }
-        Kind::Integer => {
+        TokenKind::Integer => {
             let number_info = integer_value(text);
             add_number(number_info.low, 8);
             add_number(number_info.high, 8);
@@ -79,7 +83,7 @@ unsafe fn put_tokens(with_hash: bool) {
     // Without End
     while i + 1 < TOKENS_COUNT {
         let token_info = token(i);
-        if token_info.kind == Kind::Doc {
+        if token_info.kind == TokenKind::Doc {
             i += 1;
             continue;
         }
@@ -135,15 +139,15 @@ unsafe fn load_program(path: *mut u8, with_names: bool) {
 
 unsafe fn init_tables() {
     TEXTS = reserve_large();
-    NAMES = reserve() as *mut Name;
-    NAME_FIRST = reserve() as *mut u32;
+    NAMES = reserve_memory() as *mut Name;
+    NAME_FIRST = reserve_memory() as *mut u32;
     TOKENS = reserve_large() as *mut Token;
-    ATTRIBUTES = reserve() as *mut u32;
+    ATTRIBUTES = reserve_memory() as *mut u32;
     TREES = reserve_large() as *mut Tree;
-    FILES = reserve() as *mut File;
-    FILE_LINES = reserve() as *mut *mut u32;
-    FILE_LINES_COUNT = reserve() as *mut u32;
-    LINE_STARTS = reserve() as *mut u32;
+    FILES = reserve_memory() as *mut File;
+    FILE_LINES = reserve_memory() as *mut *mut u32;
+    FILE_LINES_COUNT = reserve_memory() as *mut u32;
+    LINE_STARTS = reserve_memory() as *mut u32;
     init_names();
 }
 
@@ -155,7 +159,7 @@ unsafe fn argument<'a>(argv: *mut *mut u8, i: usize) -> &'a [u8] {
 // 2021 for b"2021"
 unsafe fn edition_number(text: &[u8]) -> u32 {
     if text.len() != 4 {
-        stop(b"wrong edition");
+        stop_with_message(b"wrong edition");
     }
     return 2000 + (text[2] - b'0') as u32 * 10 + (text[3] - b'0') as u32;
 }
@@ -173,7 +177,7 @@ unsafe fn put_file_tree(path: *mut u8, edition: u32, with_shape: bool) {
     TREES_COUNT = 0;
     read_tokens(path, edition);
     let mut parser = new_parser(0, edition);
-    let file = parser.file();
+    let file = parser.read_file();
     if with_shape {
         put_shape(file, 0);
     } else {
@@ -224,7 +228,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     let program = *argv.add(2);
     if same_text(command, b"build") {
         if argc < 4 {
-            stop(b"usage: rust2 build program.txt output");
+            stop_with_message(b"usage: rust2 build program.txt output");
         }
         load_program(program, true);
         build(*argv.add(3));
@@ -257,7 +261,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     let with_hash = same_text(command, b"hash");
     let is_unknown = !with_hash && !same_text(command, b"tokens");
     if is_unknown {
-        stop(b"unknown command");
+        stop_with_message(b"unknown command");
     }
     let mut i: usize = 2;
     while i < argc as usize {

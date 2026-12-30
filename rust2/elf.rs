@@ -49,7 +49,7 @@ unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
             0,
         );
         if written <= 0 {
-            stop(b"cannot write the program");
+            stop_with_message(b"cannot write the program");
         }
         done += written as u64;
     }
@@ -63,7 +63,7 @@ unsafe fn write_program(path: *mut u8) {
     release_large(TREES as *mut u8);
     release_large(TOKENS as *mut u8);
     // The sizes in the file are whole pages, and the memory is 0 after the last byte
-    let first = reserve();
+    let first = reserve_memory();
     let functions = first.add(PAGE as usize);
     let mut i: u32 = 0;
     while i < STUBS_COUNT {
@@ -125,7 +125,7 @@ unsafe fn write_program(path: *mut u8) {
     );
     let file = open_file(path, WRITE_NEW);
     if file < 0 {
-        stop(b"cannot write the program");
+        stop_with_message(b"cannot write the program");
     }
     write_all(file as u64, first, PAGE + functions_size);
     write_all(file as u64, TEXT, text_size);
@@ -141,7 +141,7 @@ unsafe fn build(path: *mut u8) {
     init_machine();
     let binding = find_binding(crate_(CRATES_COUNT).root, VALUES, name_number(b"entry"));
     if binding == 0 {
-        stop(b"the program has no function entry");
+        stop_with_message(b"the program has no function entry");
     }
     let start_function = definition(bound_definition(binding)).tree;
     make_program(instance(PLAIN, start_function, UNIT));

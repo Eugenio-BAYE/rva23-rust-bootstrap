@@ -47,10 +47,11 @@ The files of `rust2/` follow the path of a program:
 `rust2` has its own style, because `rust1` only accepts a small part of Rust:
 
 - There are no generics, traits, or `Option`. The number 0 often means "nothing".
-- Trees, types, and names are numbers. `tree(t)` gives the tree with the number `t`, and `type_(t)` gives the type with the number `t`.
+- Trees, types, and names are numbers. `tree(tree_id)` gives the tree with this number, and `type_(type_id)` gives the type with this number. In the same way, `capture_with_number(3)` gives the capture number 3.
 - Tables are global. Each one has its own area of memory, and most of them only grow.
-- `t` is a type or a tree, `v` is a value of the source, and `i` is a counter. All the other names are words.
-- A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
+- `type_id`, `tree_id` and `token_id` are the numbers of a type, a tree and a token. `value_tree` is the tree of a value, for example `a + 1`. `i` is a counter.
+- The first word of a function says which step it belongs to. For an `if`, `read_if_value` reads the source and makes the tree, `resolve_tree` finds what the names in it mean, `infer_if_value` finds its type, and `write_if` writes its instructions.
+- A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `type_part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
 
 These words are frequent in the source:
 

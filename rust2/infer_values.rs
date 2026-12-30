@@ -3,8 +3,8 @@
 // Types of the values that are not calls: operators, literals, blocks, if, loops, fields
 
 unsafe fn without_reference(type_id: u32) -> u32 {
-    return if type_(type_id).is == Is::Reference {
-        solid(part(type_id, INSIDE_TYPE))
+    return if type_(type_id).kind == TypeKind::Reference {
+        known_after_work(type_part(type_id, INSIDE_TYPE))
     } else {
         type_id
     };
@@ -20,9 +20,10 @@ unsafe fn wanted_right_type(operator_trait: u32, left: u32, is_compare: bool) ->
     if has_no_operator {
         go_back(before);
     }
-    let wanted = known_all(variable);
-    let is_reference = type_(wanted).is == Is::Reference;
-    let is_known_name = type_(wanted).is == Is::Named && type_(wanted).has & HAS_VARIABLE == 0;
+    let wanted = resolve_all_variables(variable);
+    let is_reference = type_(wanted).kind == TypeKind::Reference;
+    let is_known_name =
+        type_(wanted).kind == TypeKind::Named && type_(wanted).has & HAS_VARIABLE == 0;
     let is_known_reference = is_reference && type_(wanted).has & HAS_VARIABLE == 0;
     let is_useful = if is_compare {
         is_known_name || is_known_reference
@@ -33,29 +34,29 @@ unsafe fn wanted_right_type(operator_trait: u32, left: u32, is_compare: bool) ->
 }
 
 impl Body {
-    // want is only what we hope, or 0
-    unsafe fn value(&mut self, value_tree: u32, want: u32) -> u32 {
-        let type_id = self.value_type(value_tree, want);
-        if known(type_id) == NEVER {
+    // wanted_type is only what we hope, or 0
+    unsafe fn infer_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
+        let type_id = self.value_type(value_tree, wanted_type);
+        if resolve_variable(type_id) == NEVER {
             IS_LOST = true;
         }
         return self.save(value_tree, type_id);
     }
 
     // Choose the function for each kind of value
-    unsafe fn value_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn value_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let start = STACK_COUNT;
         match node.kind {
-            Node::Paren => return self.value(node.first, want),
-            Node::Literal => return self.literal_type(node.value, want),
+            Node::Paren => return self.infer_value(node.first, wanted_type),
+            Node::Literal => return self.literal_type(node.value, wanted_type),
             Node::ValuePath => return self.path_use(value_tree, value_tree),
-            Node::Binary => return self.binary(value_tree, want),
+            Node::Binary => return self.infer_binary(value_tree, wanted_type),
             Node::Assign => return self.assign_type(value_tree),
             Node::AnyPlace => return new_variable(ANY),
             Node::AssignOperator => {
-                let left = self.value(node.first, 0);
-                self.operator(
+                let left = self.infer_value(node.first, 0);
+                self.infer_operator(
                     value_tree,
                     left,
                     child(value_tree, RIGHT_VALUE),
@@ -63,50 +64,50 @@ impl Body {
                 );
                 return UNIT;
             }
-            Node::Unary => return self.unary(value_tree, want),
-            Node::Reference => return self.reference_type(value_tree, want),
+            Node::Unary => return self.infer_unary(value_tree, wanted_type),
+            Node::Reference => return self.reference_type(value_tree, wanted_type),
             Node::Cast => return self.cast_type(value_tree),
-            Node::Range => return self.range(value_tree, want),
-            Node::Call => return self.call(value_tree, want),
-            Node::MethodCall => return self.method_call(value_tree, want),
+            Node::Range => return self.infer_range(value_tree, wanted_type),
+            Node::Call => return self.infer_call(value_tree, wanted_type),
+            Node::MethodCall => return self.infer_method_call(value_tree, wanted_type),
             Node::FieldValue => {
-                let type_id = self.value(node.first, 0);
-                return self.field(node.first, type_id, node.value, 0);
+                let type_id = self.infer_value(node.first, 0);
+                return self.infer_field(node.first, type_id, node.value, 0);
             }
-            Node::TupleField => return self.tuple_field(value_tree),
-            Node::Index => return self.index(value_tree),
+            Node::TupleField => return self.infer_tuple_field(value_tree),
+            Node::Index => return self.infer_index(value_tree),
             Node::Try => return self.try_type(value_tree),
             Node::Await => {
-                let type_id = self.value(node.first, 0);
+                let type_id = self.infer_value(node.first, 0);
                 return name_type(C_INTO_FUTURE, b"Output", type_id, 0);
             }
-            Node::Tuple => return self.tuple_type(value_tree, want),
-            Node::Array => return self.array_type(value_tree, want),
-            Node::Repeat => return self.repeat_type(value_tree, want),
-            Node::StructValue => return self.struct_value(value_tree, want),
-            Node::BlockValue => return self.block_type(value_tree, want),
-            Node::ConstBlock => return self.block(node.first, want),
-            Node::TryBlock => return self.try_block_type(value_tree, want),
-            Node::If => return self.if_value(value_tree, want),
+            Node::Tuple => return self.tuple_type(value_tree, wanted_type),
+            Node::Array => return self.array_type(value_tree, wanted_type),
+            Node::Repeat => return self.repeat_type(value_tree, wanted_type),
+            Node::StructValue => return self.infer_struct_value(value_tree, wanted_type),
+            Node::BlockValue => return self.block_type(value_tree, wanted_type),
+            Node::ConstBlock => return self.infer_block(node.first, wanted_type),
+            Node::TryBlock => return self.try_block_type(value_tree, wanted_type),
+            Node::If => return self.infer_if_value(value_tree, wanted_type),
             Node::LetCondition => {
-                let type_id = self.value(child(value_tree, LET_CONDITION_VALUE), 0);
-                self.pattern(node.first, type_id, BY_VALUE);
-                return primitive(K_BOOL);
+                let type_id = self.infer_value(child(value_tree, LET_CONDITION_VALUE), 0);
+                self.infer_pattern(node.first, type_id, BY_VALUE);
+                return primitive_type(K_BOOL);
             }
             Node::While => return self.while_type(value_tree),
             Node::For => return self.for_type(value_tree),
-            Node::Loop => return self.loop_type(value_tree, want),
-            Node::Match => return self.match_value(value_tree, want),
-            Node::Closure => return self.closure(value_tree, want),
+            Node::Loop => return self.loop_type(value_tree, wanted_type),
+            Node::Match => return self.infer_match_value(value_tree, wanted_type),
+            Node::Closure => return self.infer_closure(value_tree, wanted_type),
             Node::Return => return self.return_type(value_tree),
             Node::Yeet => return self.yeet_type(value_tree),
             Node::Break => return self.break_type(value_tree),
             Node::Continue => return NEVER,
             Node::Become => {
-                self.value_as(node.first, self.result);
+                self.infer_value_as(node.first, self.result);
                 return NEVER;
             }
-            Node::FormatArguments => return self.format_type(value_tree, want),
+            Node::FormatArguments => return self.format_type(value_tree, wanted_type),
             Node::Assembly => return self.assembly_type(value_tree),
             Node::BuiltinValue => return self.builtin_type(value_tree),
             _ => return new_variable(ANY),
@@ -116,16 +117,16 @@ impl Body {
     unsafe fn assign_type(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
         if tree(node.first).kind == Node::AnyPlace {
-            self.value(child(value_tree, RIGHT_VALUE), 0);
+            self.infer_value(child(value_tree, RIGHT_VALUE), 0);
             return UNIT;
         }
         if self.has_rest_place(node.first) {
-            let whole = self.value(child(value_tree, RIGHT_VALUE), 0);
+            let whole = self.infer_value(child(value_tree, RIGHT_VALUE), 0);
             self.places_type(node.first, whole);
             return UNIT;
         }
-        let type_id = self.value(node.first, 0);
-        self.value_as(child(value_tree, RIGHT_VALUE), type_id);
+        let type_id = self.infer_value(node.first, 0);
+        self.infer_value_as(child(value_tree, RIGHT_VALUE), type_id);
         return UNIT;
     }
 
@@ -157,37 +158,37 @@ impl Body {
             Node::AnyPlace => {}
             Node::Paren => self.places_type(node.first, type_id),
             Node::Tuple => {
-                let whole = solid(type_id);
-                if type_(whole).is != Is::Tuple {
+                let whole = known_after_work(type_id);
+                if type_(whole).kind != TypeKind::Tuple {
                     wrong_type(value_tree, type_id, 0);
                     return;
                 }
                 self.parts_type(node.first, whole, 0, type_(whole).count);
             }
             Node::Array => {
-                let whole = solid(type_id);
-                if type_(whole).is != Is::Array {
+                let whole = known_after_work(type_id);
+                if type_(whole).kind != TypeKind::Array {
                     wrong_type(value_tree, type_id, 0);
                     return;
                 }
-                self.items_type(node.first, part(whole, INSIDE_TYPE));
+                self.items_type(node.first, type_part(whole, INSIDE_TYPE));
             }
             Node::Call => {
-                let constructor = self.value(node.first, 0);
-                let is_constructor =
-                    type_(constructor).is == Is::FunctionItem && type_(constructor).detail == 1;
+                let constructor = self.infer_value(node.first, 0);
+                let is_constructor = type_(constructor).kind == TypeKind::FunctionItem
+                    && type_(constructor).detail == 1;
                 if !is_constructor {
                     wrong_type(value_tree, type_id, 0);
                     return;
                 }
                 let fields = fields_of(type_(constructor).subject);
                 let own = constructor_type(type_(constructor).subject, constructor);
-                unify(own, type_id);
+                make_types_equal(own, type_id);
                 self.parts_type(tree(node.first).next, own, fields, fields_count(fields));
             }
             _ => {
-                let own = self.value(value_tree, 0);
-                unify(own, type_id);
+                let own = self.infer_value(value_tree, 0);
+                make_types_equal(own, type_id);
             }
         }
     }
@@ -212,9 +213,9 @@ impl Body {
                 index = total - (count - index);
             } else {
                 let type_id = if fields == 0 {
-                    part(whole, index)
+                    type_part(whole, index)
                 } else {
-                    settle(type_of_field(named_field(fields, 0, index), whole))
+                    without_trait_names(type_of_field(named_field(fields, 0, index), whole))
                 };
                 self.places_type(current, type_id);
                 index += 1;
@@ -223,40 +224,45 @@ impl Body {
         }
     }
 
-    unsafe fn reference_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn reference_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
-        let wanted = if want == 0 { 0 } else { known(want) };
+        let wanted = if wanted_type == 0 {
+            0
+        } else {
+            resolve_variable(wanted_type)
+        };
         let mut inside: u32 = 0;
-        let wants_address =
-            wanted != 0 && (type_(wanted).is == Is::Reference || type_(wanted).is == Is::Pointer);
+        let wants_address = wanted != 0
+            && (type_(wanted).kind == TypeKind::Reference
+                || type_(wanted).kind == TypeKind::Pointer);
         if wants_address {
-            inside = known(part(wanted, INSIDE_TYPE));
+            inside = resolve_variable(type_part(wanted, INSIDE_TYPE));
             // &[1, 2] can become a slice
             let is_block = tree(node.first).kind == Node::If
                 || tree(node.first).kind == Node::Match
                 || tree(node.first).kind == Node::Block;
-            let will_change_later = type_(inside).is == Is::Slice && is_block
-                || type_(inside).is == Is::Dyn && tree(node.first).kind != Node::Closure
-                || type_(inside).is == Is::Named && !has_size(last_part(inside))
+            let will_change_later = type_(inside).kind == TypeKind::Slice && is_block
+                || type_(inside).kind == TypeKind::Dyn && tree(node.first).kind != Node::Closure
+                || type_(inside).kind == TypeKind::Named && !has_size(last_part(inside))
                 || is_primitive(inside, K_STR);
             if will_change_later {
                 inside = 0;
             }
         }
-        let type_id = self.value(node.first, inside);
-        let is = if node.flags & FLAG_RAW != 0 {
-            Is::Pointer
+        let type_id = self.infer_value(node.first, inside);
+        let type_kind = if node.flags & FLAG_RAW != 0 {
+            TypeKind::Pointer
         } else {
-            Is::Reference
+            TypeKind::Reference
         };
-        return type_of(is, node.flags & FLAG_MUT, type_id);
+        return type_of(type_kind, node.flags & FLAG_MUT, type_id);
     }
 
     unsafe fn cast_type(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
         let type_id = self.type_in(child(value_tree, CAST_TYPE));
-        let known_type = known(type_id);
-        let from = self.value(node.first, if is_soft(node.first) { type_id } else { 0 });
+        let known_type = resolve_variable(type_id);
+        let from = self.infer_value(node.first, if is_soft(node.first) { type_id } else { 0 });
         *cast_with_number(CASTS_COUNT) = Wait {
             left: from,
             right: type_id,
@@ -269,11 +275,11 @@ impl Body {
 
     unsafe fn try_type(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
-        let type_id = solid(self.value(node.first, 0));
+        let type_id = known_after_work(self.infer_value(node.first, 0));
         let residual = name_type(C_TRY, b"Residual", type_id, 0);
         if self.try_output != 0 {
             let block_type = name_type(C_RESIDUAL, b"TryType", residual, self.try_output);
-            unify(self.result, block_type);
+            make_types_equal(self.result, block_type);
         }
         if self.result != 0 {
             wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
@@ -281,37 +287,45 @@ impl Body {
         return name_type(C_TRY, b"Output", type_id, 0);
     }
 
-    unsafe fn tuple_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn tuple_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let start = STACK_COUNT;
-        let wanted = if want == 0 { 0 } else { known(want) };
+        let wanted = if wanted_type == 0 {
+            0
+        } else {
+            resolve_variable(wanted_type)
+        };
         let mut index: u32 = 0;
         let mut current = node.first;
         while current != 0 {
             let has_want =
-                wanted != 0 && type_(wanted).is == Is::Tuple && index < type_(wanted).count;
-            let one = if has_want { part(wanted, index) } else { 0 };
-            let mut type_id = self.value(current, one);
+                wanted != 0 && type_(wanted).kind == TypeKind::Tuple && index < type_(wanted).count;
+            let one = if has_want {
+                type_part(wanted, index)
+            } else {
+                0
+            };
+            let mut type_id = self.infer_value(current, one);
             if has_want {
                 let before = TRAIL_COUNT;
                 if can_become(type_id, one) {
-                    aim(current, type_id, one);
+                    note_wanted_type(current, type_id, one);
                     type_id = one;
                 } else {
                     go_back(before);
                 }
             }
-            push(type_id);
+            push_type(type_id);
             index += 1;
             current = tree(current).next;
         }
-        return new_type(Is::Tuple, 0, 0, start);
+        return new_type(TypeKind::Tuple, 0, 0, start);
     }
 
-    unsafe fn array_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn array_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let start = STACK_COUNT;
-        let one = self.element_wanted(want);
+        let one = self.element_wanted(wanted_type);
         let mut branches = Branches {
             result: one,
             cell: new_variable(ANY),
@@ -320,7 +334,7 @@ impl Body {
         let mut current = node.first;
         while current != 0 {
             let hope = branches.result;
-            let type_id = self.value(current, hope);
+            let type_id = self.infer_value(current, hope);
             branches.add(current, type_id);
             index += 1;
             current = tree(current).next;
@@ -328,38 +342,38 @@ impl Body {
         if branches.result == 0 {
             branches.result = new_variable(ANY);
         }
-        push(branches.end());
-        push(number(index));
-        return new_type(Is::Array, 0, 0, start);
+        push_type(branches.end());
+        push_type(number_type(index));
+        return new_type(TypeKind::Array, 0, 0, start);
     }
 
-    unsafe fn repeat_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn repeat_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let start = STACK_COUNT;
-        let one = self.element_wanted(want);
-        let mut type_id = self.value(node.first, one);
+        let one = self.element_wanted(wanted_type);
+        let mut type_id = self.infer_value(node.first, one);
         let has_wanted_type = one != 0 && can_become(type_id, one);
         if has_wanted_type {
-            aim(node.first, type_id, one);
+            note_wanted_type(node.first, type_id, one);
             type_id = one;
         }
-        push(type_id);
+        push_type(type_id);
         let count = constant_from(
             child(value_tree, REPEAT_COUNT),
             self.item,
-            primitive(K_USIZE),
+            primitive_type(K_USIZE),
         );
-        push(fresh(count));
-        return new_type(Is::Array, 0, 0, start);
+        push_type(with_new_variables(count));
+        return new_type(TypeKind::Array, 0, 0, start);
     }
 
-    unsafe fn block_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn block_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         if node.value == 0 {
-            return self.block(node.first, want);
+            return self.infer_block(node.first, wanted_type);
         }
-        self.open_loop(value_tree, want);
-        let type_id = self.block(node.first, want);
+        self.open_loop(value_tree, wanted_type);
+        let type_id = self.infer_block(node.first, wanted_type);
         let own_loop = self.close_loop();
         if !own_loop.has_break {
             return type_id;
@@ -374,7 +388,7 @@ impl Body {
 
     // Without a written type, each a? says it: in try { a?; 1 }, if a is an Option<u8>, the
     // block is an Option<i32>
-    unsafe fn try_block_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn try_block_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let written = tree(node.first).next;
         let has_type = tree(written).kind != Node::Nothing;
@@ -382,18 +396,18 @@ impl Body {
         let try_output = self.try_output;
         self.result = if has_type {
             self.type_in(written)
-        } else if want == 0 {
+        } else if wanted_type == 0 {
             new_variable(ANY)
         } else {
-            want
+            wanted_type
         };
         self.try_output = if has_type { 0 } else { new_variable(ANY) };
         let output = self.try_output;
-        let type_id = self.block(node.first, 0);
+        let type_id = self.infer_block(node.first, 0);
         if output != 0 {
-            unify(output, type_id);
+            make_types_equal(output, type_id);
         }
-        unify(name_type(C_TRY, b"Output", self.result, 0), type_id);
+        make_types_equal(name_type(C_TRY, b"Output", self.result, 0), type_id);
         let answer = self.result;
         self.result = result;
         self.try_output = try_output;
@@ -402,10 +416,10 @@ impl Body {
 
     unsafe fn while_type(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
-        self.value_as(node.first, primitive(K_BOOL));
+        self.infer_value_as(node.first, primitive_type(K_BOOL));
         self.open_loop(value_tree, 0);
         let was_lost = IS_LOST;
-        self.block_as(child(value_tree, WHILE_BLOCK), UNIT);
+        self.infer_block_as(child(value_tree, WHILE_BLOCK), UNIT);
         IS_LOST = was_lost;
         self.close_loop();
         return UNIT;
@@ -413,22 +427,22 @@ impl Body {
 
     unsafe fn for_type(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
-        let type_id = self.value(child(value_tree, FOR_VALUE), 0);
+        let type_id = self.infer_value(child(value_tree, FOR_VALUE), 0);
         let iterator = name_type(C_INTO_ITERATOR, b"IntoIter", type_id, 0);
         let item = name_type(C_ITERATOR, b"Item", iterator, 0);
-        self.pattern(node.first, item, BY_VALUE);
+        self.infer_pattern(node.first, item, BY_VALUE);
         self.open_loop(value_tree, 0);
         let was_lost = IS_LOST;
-        self.block_as(child(value_tree, FOR_BLOCK), UNIT);
+        self.infer_block_as(child(value_tree, FOR_BLOCK), UNIT);
         IS_LOST = was_lost;
         self.close_loop();
         return UNIT;
     }
 
-    unsafe fn loop_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn loop_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
-        self.open_loop(value_tree, want);
-        self.block_as(node.first, UNIT);
+        self.open_loop(value_tree, wanted_type);
+        self.infer_block_as(node.first, UNIT);
         let own_loop = self.close_loop();
         IS_LOST = !own_loop.has_break;
         if !own_loop.has_break {
@@ -451,9 +465,9 @@ impl Body {
         let type_id = if tree(inside).kind == Node::Nothing {
             UNIT
         } else {
-            self.value(inside, 0)
+            self.infer_value(inside, 0)
         };
-        let residual = type_of(Is::Named, CORE[C_YEET], type_id);
+        let residual = type_of(TypeKind::Named, CORE[C_YEET], type_id);
         wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
         return NEVER;
     }
@@ -462,10 +476,10 @@ impl Body {
         let node = tree(value_tree);
         if tree(node.first).kind == Node::Nothing {
             if self.result != 0 {
-                unify(self.result, UNIT);
+                make_types_equal(self.result, UNIT);
             }
         } else {
-            self.value_as(node.first, self.result);
+            self.infer_value_as(node.first, self.result);
         }
         return NEVER;
     }
@@ -476,7 +490,7 @@ impl Body {
         let has_value = tree(node.first).kind != Node::Nothing;
         let hope = loop_with_number(own_loop).result;
         let type_id = if has_value {
-            self.value(node.first, hope)
+            self.infer_value(node.first, hope)
         } else {
             UNIT
         };
@@ -490,26 +504,26 @@ impl Body {
         return NEVER;
     }
 
-    unsafe fn format_type(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn format_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let node = tree(value_tree);
         let mut format = new_format(value_tree);
         let mut index: u32 = 0;
         let mut current = tree(node.first).next;
         while current != 0 {
             // A width or a precision
-            let want = if format.is_count(index) {
-                primitive(K_USIZE)
+            let wanted_type = if format.is_count(index) {
+                primitive_type(K_USIZE)
             } else {
                 0
             };
-            let type_id = self.value(format_value(current), want);
-            if want != 0 {
-                unify(type_id, want);
+            let type_id = self.infer_value(format_value(current), wanted_type);
+            if wanted_type != 0 {
+                make_types_equal(type_id, wanted_type);
             }
             index += 1;
             current = tree(current).next;
         }
-        return named(CORE[C_ARGUMENTS], 0);
+        return named_type(CORE[C_ARGUMENTS], 0);
     }
 
     unsafe fn assembly_type(&mut self, value_tree: u32) -> u32 {
@@ -519,7 +533,7 @@ impl Body {
             let mut current = tree(operator).first;
             while current != 0 {
                 if tree(operator).value != 0 {
-                    self.value(current, 0);
+                    self.infer_value(current, 0);
                 }
                 current = tree(current).next;
             }
@@ -532,120 +546,132 @@ impl Body {
         let node = tree(value_tree);
         if node.value == K_TYPE_ASCRIBE {
             let type_id = self.type_in(child(value_tree, ASCRIBED_TYPE));
-            self.value_as(node.first, type_id);
+            self.infer_value_as(node.first, type_id);
             return type_id;
         }
         return if node.value == K_OFFSET_OF {
-            primitive(K_USIZE)
+            primitive_type(K_USIZE)
         } else {
             new_variable(ANY)
         };
     }
 
-    unsafe fn element_wanted(&self, want: u32) -> u32 {
-        if want == 0 {
+    unsafe fn element_wanted(&self, wanted_type: u32) -> u32 {
+        if wanted_type == 0 {
             return 0;
         }
-        let wanted = known(want);
-        let has_no_element = type_(wanted).is != Is::Array && type_(wanted).is != Is::Slice;
+        let wanted = resolve_variable(wanted_type);
+        let has_no_element =
+            type_(wanted).kind != TypeKind::Array && type_(wanted).kind != TypeKind::Slice;
         if has_no_element {
             return 0;
         }
-        let one = known(part(wanted, INSIDE_TYPE));
+        let one = resolve_variable(type_part(wanted, INSIDE_TYPE));
         return if is_unknown(one) { 0 } else { one };
     }
 
-    unsafe fn literal_type(&self, place: u32, want: u32) -> u32 {
+    unsafe fn literal_type(&self, place: u32, wanted_type: u32) -> u32 {
         let token_info = token(place as usize);
         let text = token_text(token_info);
-        let wanted = if want == 0 { 0 } else { known(want) };
+        let wanted = if wanted_type == 0 {
+            0
+        } else {
+            resolve_variable(wanted_type)
+        };
         match token_info.kind {
-            Kind::Integer => {
+            TokenKind::Integer => {
                 let suffix = integer_value(text).suffix;
                 if suffix < text.len() {
-                    return primitive(name_number(&text[suffix..]));
+                    return primitive_type(name_number(&text[suffix..]));
                 }
                 let wants_other_number = wanted != 0
                     && is_numeric(wanted)
-                    && !(type_(wanted).is == Is::Primitive && is_float_name(type_(wanted).subject))
+                    && !(type_(wanted).kind == TypeKind::Primitive
+                        && is_float_name(type_(wanted).subject))
                     && type_(wanted).detail != FLOAT;
                 if wants_other_number {
                     return wanted;
                 }
                 // 0 as *const T, 65 as char
-                let is_address = wanted != 0 && type_(wanted).is == Is::Pointer;
+                let is_address = wanted != 0 && type_(wanted).kind == TypeKind::Pointer;
                 if is_address {
-                    return primitive(K_USIZE);
+                    return primitive_type(K_USIZE);
                 }
                 let is_character = wanted != 0 && is_primitive(wanted, K_CHAR);
                 if is_character {
-                    return primitive(K_U8);
+                    return primitive_type(K_U8);
                 }
                 return new_variable(INTEGER);
             }
-            Kind::Float => {
+            TokenKind::Float => {
                 let suffix = float_suffix(text);
                 if suffix != 0 {
-                    return primitive(suffix);
+                    return primitive_type(suffix);
                 }
                 let wants_float = wanted != 0
-                    && type_(wanted).is == Is::Primitive
+                    && type_(wanted).kind == TypeKind::Primitive
                     && is_float_name(type_(wanted).subject);
                 if wants_float {
                     return wanted;
                 }
                 return new_variable(FLOAT);
             }
-            Kind::Character => return primitive(K_CHAR),
-            Kind::Byte => return primitive(K_U8),
-            Kind::Text => return type_of(Is::Reference, 0, primitive(K_STR)),
-            Kind::ByteText => {
+            TokenKind::Character => return primitive_type(K_CHAR),
+            TokenKind::Byte => return primitive_type(K_U8),
+            TokenKind::Text => return type_of(TypeKind::Reference, 0, primitive_type(K_STR)),
+            TokenKind::ByteText => {
                 let size = TEXTS_SIZE;
                 let count = text_value(token_info.kind, text).len();
                 TEXTS_SIZE = size;
                 let start = STACK_COUNT;
-                push(primitive(K_U8));
-                push(number(count as u64));
-                return type_of(Is::Reference, 0, new_type(Is::Array, 0, 0, start));
+                push_type(primitive_type(K_U8));
+                push_type(number_type(count as u64));
+                return type_of(
+                    TypeKind::Reference,
+                    0,
+                    new_type(TypeKind::Array, 0, 0, start),
+                );
             }
-            Kind::CText => return type_of(Is::Reference, 0, named(CORE[C_CSTR], 0)),
-            _ => return primitive(K_BOOL),
+            TokenKind::CText => {
+                return type_of(TypeKind::Reference, 0, named_type(CORE[C_CSTR], 0))
+            }
+            _ => return primitive_type(K_BOOL),
         }
     }
 
     // Blocks
 
     // The value at the end of a block
-    unsafe fn last_value(&mut self, value_tree: u32, want: u32) -> u32 {
-        let mut result = self.value(value_tree, want);
-        let hope = self.solid_want(want);
+    unsafe fn last_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
+        let mut result = self.infer_value(value_tree, wanted_type);
+        let hope = self.solid_want(wanted_type);
         let before = TRAIL_COUNT;
         if hope != 0 {
             if can_become(result, hope) {
-                aim(value_tree, result, hope);
+                note_wanted_type(value_tree, result, hope);
                 result = hope;
             } else {
                 go_back(before);
             }
         }
-        if known(result) == NEVER {
+        if resolve_variable(result) == NEVER {
             result = self.lost_type();
         }
         return result;
     }
 
-    unsafe fn statement(&mut self, statement: u32) {
+    unsafe fn infer_statement(&mut self, statement: u32) {
         match tree(statement).kind {
-            Node::Let => self.let_statement(statement),
+            Node::Let => self.infer_let(statement),
             Node::StatementSemicolon => {
-                self.value(tree(statement).first, 0);
+                self.infer_value(tree(statement).first, 0);
             }
-            Node::StatementValue => self.value_as(tree(statement).first, UNIT),
+            Node::StatementValue => self.infer_value_as(tree(statement).first, UNIT),
             _ => {}
         }
     }
 
-    unsafe fn block(&mut self, block_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_block(&mut self, block_tree: u32, wanted_type: u32) -> u32 {
         let module = self.module;
         if tree(block_tree).other != 0 {
             self.module = tree(block_tree).other;
@@ -659,9 +685,9 @@ impl Body {
             result = UNIT;
             has_value = tree(statement).kind == Node::StatementValue && self.is_last(statement);
             if has_value {
-                result = self.last_value(tree(statement).first, want);
+                result = self.last_value(tree(statement).first, wanted_type);
             } else {
-                self.statement(statement);
+                self.infer_statement(statement);
             }
             statement = tree(statement).next;
         }
@@ -696,12 +722,12 @@ impl Body {
         return true;
     }
 
-    unsafe fn block_as(&mut self, block: u32, want: u32) {
-        let type_id = self.block(block, want);
-        self.become_type(block, type_id, want);
+    unsafe fn infer_block_as(&mut self, block: u32, wanted_type: u32) {
+        let type_id = self.infer_block(block, wanted_type);
+        self.become_type(block, type_id, wanted_type);
     }
 
-    unsafe fn let_statement(&mut self, statement: u32) {
+    unsafe fn infer_let(&mut self, statement: u32) {
         let written = child(statement, LET_TYPE);
         let value_tree = child(statement, LET_VALUE);
         let other = child(statement, LET_ELSE);
@@ -709,21 +735,21 @@ impl Body {
         if tree(written).kind != Node::Nothing {
             type_id = self.type_in(written);
             if tree(value_tree).kind != Node::Nothing {
-                self.value_as(value_tree, type_id);
+                self.infer_value_as(value_tree, type_id);
             }
         } else if tree(value_tree).kind != Node::Nothing {
-            type_id = self.value(value_tree, 0);
+            type_id = self.infer_value(value_tree, 0);
         } else {
             type_id = new_variable(ANY);
         }
         let was_lost = IS_LOST;
         if tree(other).kind != Node::Nothing {
-            self.block(other, NEVER);
+            self.infer_block(other, NEVER);
         }
         IS_LOST = was_lost;
-        self.pattern(
+        self.infer_pattern(
             tree(statement).first,
-            if known(type_id) == NEVER {
+            if resolve_variable(type_id) == NEVER {
                 NEVER
             } else {
                 type_id
@@ -732,65 +758,72 @@ impl Body {
         );
     }
 
-    unsafe fn if_value(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_if_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let other = child(value_tree, IF_ELSE);
-        self.value_as(tree(value_tree).first, primitive(K_BOOL));
+        self.infer_value_as(tree(value_tree).first, primitive_type(K_BOOL));
         let before = IS_LOST;
         let mut branches = Branches {
-            result: self.solid_want(want),
+            result: self.solid_want(wanted_type),
             cell: new_variable(ANY),
         };
         IS_LOST = false;
         if tree(other).kind == Node::Nothing {
-            let type_id = self.block(child(value_tree, IF_BLOCK), UNIT);
+            let type_id = self.infer_block(child(value_tree, IF_BLOCK), UNIT);
             self.become_type(child(value_tree, IF_BLOCK), type_id, UNIT);
             IS_LOST = before;
             return UNIT;
         }
-        let one = self.block(child(value_tree, IF_BLOCK), want);
+        let one = self.infer_block(child(value_tree, IF_BLOCK), wanted_type);
         branches.add(child(value_tree, IF_BLOCK), one);
         let first = IS_LOST;
         IS_LOST = false;
-        let two = self.value(other, want);
+        let two = self.infer_value(other, wanted_type);
         branches.add(other, two);
         IS_LOST = before || IS_LOST && first;
         return branches.end();
     }
 
-    unsafe fn solid_want(&self, want: u32) -> u32 {
-        if want == 0 {
+    unsafe fn solid_want(&self, wanted_type: u32) -> u32 {
+        if wanted_type == 0 {
             return 0;
         }
-        let wanted = known(want);
+        let wanted = resolve_variable(wanted_type);
         let has_no_wish = is_unknown(wanted) || wanted == NEVER;
         return if has_no_wish { 0 } else { wanted };
     }
 
-    unsafe fn match_value(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_match_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let first = tree(value_tree).first;
-        let type_id = self.value(first, 0);
+        let type_id = self.infer_value(first, 0);
         let before = IS_LOST;
         let mut branches = Branches {
-            result: self.solid_want(want),
+            result: self.solid_want(wanted_type),
             cell: new_variable(ANY),
         };
         let mut all_lost = true;
         let mut arm = tree(first).next;
         // The patterns can give the type
         while arm != 0 {
-            self.pattern(tree(arm).first, type_id, BY_VALUE);
+            self.infer_pattern(tree(arm).first, type_id, BY_VALUE);
             arm = tree(arm).next;
         }
         arm = tree(first).next;
         while arm != 0 {
             let condition = child(arm, ARM_CONDITION);
             if tree(condition).kind != Node::Nothing {
-                self.value_as(condition, primitive(K_BOOL));
+                self.infer_value_as(condition, primitive_type(K_BOOL));
             }
             let body = child(arm, ARM_VALUE);
             if tree(body).kind != Node::Nothing {
                 IS_LOST = false;
-                let one = self.value(body, if want == 0 { branches.result } else { want });
+                let one = self.infer_value(
+                    body,
+                    if wanted_type == 0 {
+                        branches.result
+                    } else {
+                        wanted_type
+                    },
+                );
                 branches.add(body, one);
                 if !IS_LOST {
                     all_lost = false;
@@ -804,11 +837,11 @@ impl Body {
 
     // Loops
 
-    unsafe fn open_loop(&self, value_tree: u32, want: u32) {
+    unsafe fn open_loop(&self, value_tree: u32, wanted_type: u32) {
         *loop_with_number(LOOPS_COUNT) = AnyLoop {
             tree: value_tree,
             label: tree(value_tree).value,
-            result: self.solid_want(want),
+            result: self.solid_want(wanted_type),
             cell: new_variable(ANY),
             has_break: false,
         };
@@ -843,31 +876,40 @@ impl Body {
 
     // Operators
 
-    unsafe fn binary(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_binary(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let operator = tree(value_tree).value;
-        let boolean = primitive(K_BOOL);
-        let is_and_or_or = operator == op(b'&', b'&', 0) || operator == op(b'|', b'|', 0);
+        let boolean = primitive_type(K_BOOL);
+        let is_and_or_or = operator == operator_made_of(b'&', b'&', 0)
+            || operator == operator_made_of(b'|', b'|', 0);
         if is_and_or_or {
-            self.value_as(tree(value_tree).first, boolean);
+            self.infer_value_as(tree(value_tree).first, boolean);
             let was_lost = IS_LOST;
-            self.value_as(child(value_tree, RIGHT_VALUE), boolean);
+            self.infer_value_as(child(value_tree, RIGHT_VALUE), boolean);
             IS_LOST = was_lost;
             return boolean;
         }
-        let left = self.value(tree(value_tree).first, 0);
-        return self.operator(value_tree, left, child(value_tree, RIGHT_VALUE), C_ADD);
+        let left = self.infer_value(tree(value_tree).first, 0);
+        return self.infer_operator(value_tree, left, child(value_tree, RIGHT_VALUE), C_ADD);
     }
 
     // a == b or a < b, when they are not two simple values
-    unsafe fn compare(&mut self, right: u32, left: u32, right_type: u32, trait_number: usize) {
+    unsafe fn infer_comparison(
+        &mut self,
+        right: u32,
+        left: u32,
+        right_type: u32,
+        trait_number: usize,
+    ) {
         // A pointer is only compared with the same type, that &value can become
-        let has_two_addresses = type_(left).is == Is::Pointer
-            && (type_(right_type).is == Is::Pointer || type_(right_type).is == Is::Reference);
+        let has_two_addresses = type_(left).kind == TypeKind::Pointer
+            && (type_(right_type).kind == TypeKind::Pointer
+                || type_(right_type).kind == TypeKind::Reference);
         if has_two_addresses {
             self.become_type(right, right_type, left);
             return;
         }
-        let is_same_type = type_(left).is == Is::Variable && unify(left, right_type);
+        let is_same_type =
+            type_(left).kind == TypeKind::Variable && make_types_equal(left, right_type);
         if is_same_type {
             return;
         }
@@ -875,14 +917,14 @@ impl Body {
     }
 
     // first is C_ADD or C_ADD_ASSIGN
-    unsafe fn operator(
+    unsafe fn infer_operator(
         &mut self,
         value_tree: u32,
         left_type: u32,
         right: u32,
         first: usize,
     ) -> u32 {
-        let left = solid(left_type);
+        let left = known_after_work(left_type);
         let symbol = tree(value_tree).value;
         let is_assign = first != C_ADD;
         let trait_number = operator_trait(if is_assign {
@@ -895,29 +937,34 @@ impl Body {
         let is_simple =
             is_numeric(left) || is_primitive(left, K_BOOL) || is_primitive(left, K_CHAR);
         let mut wanted = 0;
-        let is_right_free = !is_simple && type_(left).is != Is::Variable;
+        let is_right_free = !is_simple && type_(left).kind != TypeKind::Variable;
         if is_right_free {
             wanted = wanted_right_type(CORE[trait_number + first], left, is_compare);
         }
-        let mut right_type =
-            solid(self.value(right, if is_simple && !is_shift { left } else { wanted }));
+        let mut right_type = known_after_work(
+            self.infer_value(right, if is_simple && !is_shift { left } else { wanted }),
+        );
         if wanted != 0 {
             self.become_type(right, right_type, wanted);
-            right_type = known(wanted);
+            right_type = resolve_variable(wanted);
         }
-        let answer = if is_compare { primitive(K_BOOL) } else { left };
+        let answer = if is_compare {
+            primitive_type(K_BOOL)
+        } else {
+            left
+        };
         let is_plain_operation = is_simple
             && (is_numeric(right_type)
                 || is_primitive(right_type, K_BOOL)
                 || is_primitive(right_type, K_CHAR));
         if is_plain_operation {
-            let is_right_accepted = is_shift || unify(left, right_type);
+            let is_right_accepted = is_shift || make_types_equal(left, right_type);
             if is_right_accepted {
                 return answer;
             }
         }
         if is_compare {
-            self.compare(right, left, right_type, trait_number);
+            self.infer_comparison(right, left, right_type, trait_number);
             return answer;
         }
         // 1 << &x and &x + 1 have the type of the number: core has these operators for one &
@@ -925,32 +972,33 @@ impl Body {
         let right_number = without_reference(right_type);
         let is_with_numbers = is_numeric(left_number) && is_numeric(right_number);
         if is_with_numbers {
-            let is_right_accepted = is_shift || unify(left_number, right_number);
+            let is_right_accepted = is_shift || make_types_equal(left_number, right_number);
             let has_result = is_right_accepted && !is_assign;
             if has_result {
                 return left_number;
             }
         }
         // Also 1 + x.into(): the impls say later what x becomes
-        let of = use_of(CORE[trait_number + first], left, right_type);
+        let trait_use_id = use_of(CORE[trait_number + first], left, right_type);
         if is_assign {
-            wait(of, 0);
+            wait(trait_use_id, 0);
             return UNIT;
         }
         return name_type(trait_number, b"Output", left, right_type);
     }
 
-    unsafe fn unary(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_unary(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let character = tree(value_tree).value as u8;
         if character == b'*' {
-            let type_id = solid(self.value(tree(value_tree).first, 0));
-            let has_target = type_(type_id).is == Is::Pointer || type_(type_id).is == Is::Reference;
+            let type_id = known_after_work(self.infer_value(tree(value_tree).first, 0));
+            let has_target = type_(type_id).kind == TypeKind::Pointer
+                || type_(type_id).kind == TypeKind::Reference;
             if has_target {
-                return part(type_id, INSIDE_TYPE);
+                return type_part(type_id, INSIDE_TYPE);
             }
             return name_type(C_DEREF, b"Target", type_id, 0);
         }
-        let type_id = solid(self.value(tree(value_tree).first, want));
+        let type_id = known_after_work(self.infer_value(tree(value_tree).first, wanted_type));
         let is_own_result =
             is_numeric(type_id) || is_primitive(type_id, K_BOOL) || type_id == NEVER;
         if is_own_result {
@@ -960,32 +1008,36 @@ impl Body {
         return name_type(trait_name, b"Output", type_id, 0);
     }
 
-    unsafe fn range(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_range(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let first = tree(value_tree).first;
         let last = child(value_tree, RANGE_LAST);
         let has_first = tree(first).kind != Node::Nothing;
         let has_last = tree(last).kind != Node::Nothing;
         let is_inclusive = tree(value_tree).value != TWO_DOTS;
-        let wanted = if want == 0 { 0 } else { known(want) };
+        let wanted = if wanted_type == 0 {
+            0
+        } else {
+            resolve_variable(wanted_type)
+        };
         let has_wanted_range =
-            wanted != 0 && type_(wanted).is == Is::Named && type_(wanted).count == 1;
+            wanted != 0 && type_(wanted).kind == TypeKind::Named && type_(wanted).count == 1;
         let mut type_id = if has_wanted_range {
-            part(wanted, FIRST_ARGUMENT)
+            type_part(wanted, FIRST_ARGUMENT)
         } else {
             0
         };
         if has_first {
-            let one = self.value(first, type_id);
+            let one = self.infer_value(first, type_id);
             type_id = one;
         }
         if has_last {
-            let two = self.value(last, type_id);
+            let two = self.infer_value(last, type_id);
             if has_first {
                 let mut branches = Branches {
                     result: type_id,
                     cell: new_variable(ANY),
                 };
-                aim(first, type_id, branches.cell);
+                note_wanted_type(first, type_id, branches.cell);
                 branches.add(last, two);
                 type_id = branches.end();
             } else {
@@ -1009,7 +1061,7 @@ impl Body {
         } else {
             C_RANGE_TO
         };
-        return named(
+        return named_type(
             CORE[range_kind],
             if has_first || has_last { type_id } else { 0 },
         );
@@ -1018,47 +1070,48 @@ impl Body {
     // In map[&key], key can be a reference too: &&K becomes the &K that the only impl of Index
     // for the type wants. Type of the index after this change, or 0
     unsafe fn index_by_reference(&mut self, value_tree: u32, type_id: u32, i: u32) -> u32 {
-        let is_reference = type_(i).is == Is::Reference;
+        let is_reference = type_(i).kind == TypeKind::Reference;
         if !is_reference {
             return 0;
         }
         let before = TRAIL_COUNT;
         let wanted = new_variable(ANY);
         let answer = solve(use_of(CORE[C_INDEX], type_id, wanted));
-        let can_change = answer != NO && !is_unknown(known(wanted)) && can_become(i, wanted);
+        let can_change =
+            answer != NO && !is_unknown(resolve_variable(wanted)) && can_become(i, wanted);
         go_back(before);
         if !can_change {
             return 0;
         }
         solve(use_of(CORE[C_INDEX], type_id, wanted));
         self.become_type(child(value_tree, INDEX_NUMBER), i, wanted);
-        return known_all(wanted);
+        return resolve_all_variables(wanted);
     }
 
     // a[i]. An array or a slice with a number is done here, the other ones use the trait
     // Index. If a has no such impl, try *a
-    unsafe fn index(&mut self, value_tree: u32) -> u32 {
-        let base = self.value(tree(value_tree).first, 0);
-        let index_type = self.value(child(value_tree, INDEX_NUMBER), 0);
-        let i = solid(index_type);
-        let mut type_id = solid(base);
+    unsafe fn infer_index(&mut self, value_tree: u32) -> u32 {
+        let base = self.infer_value(tree(value_tree).first, 0);
+        let index_type = self.infer_value(child(value_tree, INDEX_NUMBER), 0);
+        let i = known_after_work(index_type);
+        let mut type_id = known_after_work(base);
         let mut steps: u32 = 0;
         while type_id != 0 && steps < 12 {
             let type_info = type_(type_id);
-            let is_list = type_info.is == Is::Array || type_info.is == Is::Slice;
-            let is_position = is_list && (is_numeric(i) || type_(i).is == Is::Variable);
-            let is_item = is_position && try_unify(i, primitive(K_USIZE));
+            let is_list = type_info.kind == TypeKind::Array || type_info.kind == TypeKind::Slice;
+            let is_position = is_list && (is_numeric(i) || type_(i).kind == TypeKind::Variable);
+            let is_item = is_position && try_unify(i, primitive_type(K_USIZE));
             if is_item {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
-                return part(type_id, INSIDE_TYPE);
+                return type_part(type_id, INSIDE_TYPE);
             }
             let before = TRAIL_COUNT;
-            let of = use_of(CORE[C_INDEX], type_id, i);
-            let answer = solve(of);
+            let trait_use_id = use_of(CORE[C_INDEX], type_id, i);
+            let answer = solve(trait_use_id);
             if answer == NO {
                 go_back(before);
             }
-            let is_found = answer != NO && type_(type_id).is != Is::Reference;
+            let is_found = answer != NO && type_(type_id).kind != TypeKind::Reference;
             if is_found {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return name_type(C_INDEX, b"Output", type_id, i);
@@ -1069,7 +1122,7 @@ impl Body {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return name_type(C_INDEX, b"Output", type_id, changed_index);
             }
-            type_id = deref(type_id);
+            type_id = type_after_deref(type_id);
             steps += 1;
         }
         wrong_type(value_tree, type_id, 0);
@@ -1078,28 +1131,28 @@ impl Body {
 
     // Fields
 
-    unsafe fn field(&self, value_tree: u32, base: u32, name: u32, place: u32) -> u32 {
-        let mut type_id = solid(base);
+    unsafe fn infer_field(&self, value_tree: u32, base: u32, name: u32, place: u32) -> u32 {
+        let mut type_id = known_after_work(base);
         let mut steps: u32 = 0;
         while type_id != 0 && steps < 20 {
             let found = field_type(type_id, name, place, self.module);
             if found != 0 {
                 set_derefs_count_of(value_tree, steps as u8);
-                return settle(found);
+                return without_trait_names(found);
             }
-            type_id = deref(type_id);
+            type_id = type_after_deref(type_id);
             steps += 1;
         }
         // A macro can use private fields
-        let found = field_type(known(base), name, place, 0);
+        let found = field_type(resolve_variable(base), name, place, 0);
         if found != 0 {
-            return settle(found);
+            return without_trait_names(found);
         }
         wrong_type(value_tree, base, 0);
         return new_variable(ANY);
     }
 
-    unsafe fn tuple_field(&mut self, value_tree: u32) -> u32 {
+    unsafe fn infer_tuple_field(&mut self, value_tree: u32) -> u32 {
         let node = tree(value_tree);
         let text = token_text(token(node.value as usize));
         let mut start: usize = 0;
@@ -1120,8 +1173,8 @@ impl Body {
             index = index * 10 + (text[start] - b'0') as u32;
             start += 1;
         }
-        let base = self.value(node.first, 0);
-        return self.field(node.first, base, 0, index);
+        let base = self.infer_value(node.first, 0);
+        return self.infer_field(node.first, base, 0, index);
     }
 
     // Structs
@@ -1148,7 +1201,7 @@ impl Body {
             tree(step).next = 0;
             tree(path).rest = 0;
             let written = path_type(path, self.item);
-            let type_id = settle(fresh(written));
+            let type_id = without_trait_names(with_new_variables(written));
             tree(step).next = next;
             tree(path).rest = before;
             if is_named(type_(type_id), Def::Enum) {
@@ -1160,10 +1213,10 @@ impl Body {
                 }
             }
         }
-        let type_id = settle(fresh(path_type(path, self.item)));
+        let type_id = without_trait_names(with_new_variables(path_type(path, self.item)));
         IN_VALUE = false;
         STRUCT_TYPE = type_id;
-        if type_(type_id).is != Is::Named {
+        if type_(type_id).kind != TypeKind::Named {
             return 0;
         }
         return fields_of(type_(type_id).subject);
@@ -1189,22 +1242,22 @@ impl Body {
         IN_VALUE = true;
         push_arguments(definition(meaning).tree, segment, start, false, self.item);
         IN_VALUE = false;
-        let named = new_type(Is::Named, meaning, 0, start);
-        return settle(fresh(named));
+        let named = new_type(TypeKind::Named, meaning, 0, start);
+        return without_trait_names(with_new_variables(named));
     }
 
     // Name { a: 1, ..other }
-    unsafe fn struct_value(&mut self, value_tree: u32, want: u32) -> u32 {
+    unsafe fn infer_struct_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
         let path = tree(value_tree).first;
         let fields = self.struct_path(path);
         set_used_by_tree(value_tree, fields);
         let type_id = STRUCT_TYPE;
-        if type_(type_id).is == Is::Named {
+        if type_(type_id).kind == TypeKind::Named {
             self.add_waits(definition(type_(type_id).subject).tree, type_id);
         }
-        if want != 0 {
+        if wanted_type != 0 {
             let before = TRAIL_COUNT;
-            if !unify(type_id, want) {
+            if !make_types_equal(type_id, wanted_type) {
                 go_back(before);
             }
         }
@@ -1218,13 +1271,13 @@ impl Body {
                 };
                 if one == 0 {
                     wrong_type(field, type_id, 0);
-                    self.value(tree(field).first, 0);
+                    self.infer_value(tree(field).first, 0);
                 } else {
-                    let field_type = settle(type_of_field(one, type_id));
-                    self.value_as(tree(field).first, field_type);
+                    let field_type = without_trait_names(type_of_field(one, type_id));
+                    self.infer_value_as(tree(field).first, field_type);
                 }
             } else if tree(field).kind != Node::Nothing {
-                self.value_as(field, type_id);
+                self.infer_value_as(field, type_id);
             }
             field = tree(field).next;
         }
