@@ -6,6 +6,9 @@
 # Usage: tests/trees.sh rust2 directory...
 # Files that rustc refuses are not compared.
 
+# Without a directory, find would read everything here
+[ $# -ge 2 ] || { echo "Usage: tests/trees.sh rust2 directory..." >&2; exit 1; }
+
 rust2=$(realpath "$1")
 shift
 root=$(cd "$(dirname "$0")/.." && pwd)
