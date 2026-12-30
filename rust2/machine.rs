@@ -143,6 +143,25 @@ unsafe fn copy_near(to: u32, to_at: i64, from: u32, from_at: i64, size: u64) {
     }
 }
 
+// The new value a7, from the old one a6 and the argument a2
+unsafe fn atomic_change(change: u8) {
+    match change {
+        FETCH_ADD => put_r(ADD, A7, A6, A2),
+        FETCH_AND => put_r(AND, A7, A6, A2),
+        FETCH_OR => put_r(OR, A7, A6, A2),
+        FETCH_XOR => put_r(XOR, A7, A6, A2),
+        FETCH_NAND => {
+            put_r(AND, A7, A6, A2);
+            put_i(XORI, A7, A7, -1);
+        }
+        FETCH_MAX => put_r(MAX, A7, A6, A2),
+        FETCH_MIN => put_r(MIN, A7, A6, A2),
+        FETCH_UMAX => put_r(MAXU, A7, A6, A2),
+        FETCH_UMIN => put_r(MINU, A7, A6, A2),
+        _ => move_register(A7, A2),
+    }
+}
+
 impl Machine {
     // Distance of a place from sp
     fn at(&self, place: u32) -> i64 {
@@ -1249,16 +1268,9 @@ impl Machine {
         if is_exchange {
             self.read(A1, instruction.other, size, is_signed);
         }
-        self.read(
-            A2,
-            if is_exchange {
-                instruction.other + size as u32
-            } else {
-                instruction.other
-            },
-            size,
-            is_signed,
-        );
+        // For an exchange, the wanted value is before the new one
+        let new_offset = if is_exchange { size as u32 } else { 0 };
+        self.read(A2, instruction.other + new_offset, size, is_signed);
         if is_small {
             // The 4 bytes around, and where the value starts in them
             put_i(ANDI, A4, A0, 3);
@@ -1279,21 +1291,7 @@ impl Machine {
             stop = branch(BNE, A6, A1, 0);
             move_register(A7, A2);
         } else {
-            match instruction.flag {
-                FETCH_ADD => put_r(ADD, A7, A6, A2),
-                FETCH_AND => put_r(AND, A7, A6, A2),
-                FETCH_OR => put_r(OR, A7, A6, A2),
-                FETCH_XOR => put_r(XOR, A7, A6, A2),
-                FETCH_NAND => {
-                    put_r(AND, A7, A6, A2);
-                    put_i(XORI, A7, A7, -1);
-                }
-                FETCH_MAX => put_r(MAX, A7, A6, A2),
-                FETCH_MIN => put_r(MIN, A7, A6, A2),
-                FETCH_UMAX => put_r(MAXU, A7, A6, A2),
-                FETCH_UMIN => put_r(MINU, A7, A6, A2),
-                _ => move_register(A7, A2),
-            }
+            atomic_change(instruction.flag);
         }
         if is_small {
             // Only change the bits of the value

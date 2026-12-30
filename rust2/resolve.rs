@@ -616,11 +616,7 @@ impl Resolver {
                 tree(t).other = self.module;
                 self.path(first, VALUES);
             }
-            Node::Field => {
-                tree(t).other = self.module;
-                self.walk_children(t);
-            }
-            Node::MethodCall => {
+            Node::Field | Node::MethodCall => {
                 tree(t).other = self.module;
                 self.walk_children(t);
             }
@@ -634,18 +630,22 @@ impl Resolver {
                 }
             }
             Node::TraitName => self.path(first, TYPES),
-            Node::Visibility | Node::Nothing | Node::Lifetime => {}
+            Node::Visibility | Node::Nothing | Node::Lifetime | Node::UseBound => {}
             Node::TraitBound => {
                 self.generics(first);
                 self.path(tree(first).next, TYPES);
                 RIBS_COUNT = ribs;
             }
             Node::Generics => self.generics(t),
-            Node::Predicate | Node::TypeFunction | Node::TypeBinder => {
+            Node::Predicate
+            | Node::TypeFunction
+            | Node::TypeBinder
+            | Node::While
+            | Node::Match
+            | Node::Closure => {
                 self.walk_children(t);
                 RIBS_COUNT = ribs;
             }
-            Node::UseBound => {}
             Node::Block => self.block(t),
             Node::Let => {
                 // The value does not see the new variables
@@ -664,10 +664,6 @@ impl Resolver {
                 RIBS_COUNT = ribs;
                 self.walk(child(t, IF_ELSE));
             }
-            Node::While | Node::Match => {
-                self.walk_children(t);
-                RIBS_COUNT = ribs;
-            }
             Node::For => {
                 self.walk(child(t, FOR_VALUE));
                 self.pattern(first, RIBS_COUNT);
@@ -678,10 +674,6 @@ impl Resolver {
                 self.pattern(first, RIBS_COUNT);
                 self.walk(child(t, ARM_CONDITION));
                 self.walk(child(t, ARM_VALUE));
-                RIBS_COUNT = ribs;
-            }
-            Node::Closure => {
-                self.walk_children(t);
                 RIBS_COUNT = ribs;
             }
             Node::Parameters => self.parameters(t),
