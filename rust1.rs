@@ -2,6 +2,18 @@
 
 // rust1 for RISC-V Linux. Usage: rust1 input output
 // Compiles a part of Rust to an executable. Written in the language of rust0.
+//
+// Words used in this file:
+// - compile_...: a function that reads a piece of the source and writes the instructions that
+//   compute it. It returns the type of the value, not the value.
+// - emit_...: a function that only writes instructions.
+// - a0, a1, sp, s0...: registers of the processor, when the compiled program runs.
+// - type_id, and all the names with type: each type has a number, like 1 for u8.
+// - expected type: the type that the code around needs. In "let x: u8 = 42", it is u8 for 42.
+// - frame: the memory of a function for its variables. s0 has the address of its end, and a
+//   frame offset is the distance from s0.
+// - token: a word, a number, a text or a symbol of the source.
+//
 // The source is read several times: names, fields, functions and statics, the
 // types of the numbers, the sizes, then the real code.
 // A function cannot be longer than 1 MiB.
@@ -38,6 +50,7 @@ static mut LINUX_MMAP: u64 = 222;
 static mut MEMORY_SIZE: u64 = 0x8000000;
 static mut FREE_MEMORY: *mut u8 = 0 as *mut u8;
 
+// The address of new memory. It contains only zeros, and it is never given back
 unsafe fn alloc(size: usize) -> *mut u8 {
     let start: *mut u8 = FREE_MEMORY;
     FREE_MEMORY = FREE_MEMORY.add((size + 7) >> 3 << 3);
@@ -65,6 +78,7 @@ static mut SOURCE_MAX: usize = 0xFFFFF0;
 static mut SOURCE: *mut u8 = 0 as *mut u8;
 static mut SOURCE_POSITION: usize = 0;
 
+// For a text in memory that ends with a 0, the number of characters before this 0
 unsafe fn length_before_zero(text: *mut u8) -> usize {
     let mut size: usize = 0;
     while *text.add(size) != 0 {
@@ -73,6 +87,7 @@ unsafe fn length_before_zero(text: *mut u8) -> usize {
     return size;
 }
 
+// Shows a text that ends with a 0. It goes to the standard error, like all the messages
 unsafe fn print(text: *mut u8) {
     syscall(
         LINUX_WRITE,
@@ -122,6 +137,8 @@ unsafe fn exit(code: u64) {
 
 static mut TOKEN_START: usize = 0;
 
+// Stops the program with a message: "line 42: name expected". The line is the one of the
+// current token
 unsafe fn fail(message: *mut u8) {
     let mut line: u64 = 1;
     let mut i: usize = 0;
@@ -157,6 +174,11 @@ unsafe fn same_text(left: *mut u8, right: *mut u8, size: usize) -> bool {
     return true;
 }
 
+// Each different word of the source gets its own number: 1 for the first one, 2 for the second
+// one... The same word always gives the same number, so two names are compared as two numbers.
+//
+// NAME_OF_HASH finds a known word without a comparison with all the others: the characters give
+// a place in the table, and if another word is there, the next place is tried
 unsafe fn name_number(text: *mut u8, text_size: usize) -> u64 {
     let mut hash: u64 = 0;
     let mut i: usize = 0;
@@ -183,6 +205,7 @@ unsafe fn name_number(text: *mut u8, text_size: usize) -> u64 {
     return NAMES_COUNT;
 }
 
+// name_number, for a word that is written in this file
 unsafe fn number_of_word(text: *mut u8) -> u64 {
     return name_number(text, length_before_zero(text));
 }
@@ -274,7 +297,7 @@ unsafe fn init_names() {
 // Tokens. TOKEN_VALUE is the number of a word, the value of a number or a character,
 // or the code of a symbol: first character + second * 256 + third * 65536.
 // TOKEN_NUMBER_TYPE is the type written after a number, UNTYPED_NUMBER if there is none.
-// For a string, the text is between TOKEN_START + 2 and POSITION - 1
+// For a string, the text is between TOKEN_START + 2 and SOURCE_POSITION - 1
 
 // Levels of the operators. A higher one is computed first
 static mut ANY_LEVEL: u64 = 0;
@@ -317,7 +340,7 @@ unsafe fn following_character() -> u8 {
     return *SOURCE.add(SOURCE_POSITION + 1);
 }
 
-// Comments with /* can be inside each other
+// Comments that start with /* can be inside each other
 unsafe fn skip_comment() {
     let mut nesting: u64 = 0;
     while true {
@@ -359,6 +382,7 @@ unsafe fn skip_spaces() {
     }
 }
 
+// The value of a digit: 7 for 7, 10 for a or A
 unsafe fn hex_value(character: u8) -> u64 {
     if is_digit(character) {
         return (character - b'0') as u64;
@@ -375,7 +399,7 @@ unsafe fn hex_value(character: u8) -> u64 {
     return 0;
 }
 
-// The type after a number, like u8 in 1u8
+// Reads the type written after a number, like u8 in 1u8
 unsafe fn read_suffix() {
     let start: usize = SOURCE_POSITION;
     while is_word_character(current_character()) {
@@ -389,6 +413,7 @@ unsafe fn read_suffix() {
     TOKEN_NUMBER_TYPE = suffix_word - FIRST_TYPE + 1;
 }
 
+// Adds one digit at the end of TOKEN_VALUE: 4, then 2, give 42
 unsafe fn add_digit(is_hexadecimal: bool) {
     let digit: u64 = hex_value(current_character());
     let value_before: u64 = TOKEN_VALUE;
@@ -429,7 +454,7 @@ unsafe fn read_number() {
     }
 }
 
-// Read a character of a string or of b'c'
+// Reads one character of b"text" or of b'c'. \n is one character here, not two
 unsafe fn read_character() -> u8 {
     let character: u8 = current_character();
     if character == 0 {
@@ -461,16 +486,17 @@ unsafe fn read_character() -> u8 {
     return 0;
 }
 
+// The code of a symbol of two characters, like == or ->. See TOKEN_VALUE
 unsafe fn symbol_of_two(first: u8, second: u8) -> u64 {
     return first as u64 | (second as u64) << 8;
 }
 
-// The same symbol with a third character: =
+// The code of the same symbol with = after it: << gives <<=
 unsafe fn symbol_with_equal(symbol: u64) -> u64 {
     return symbol | (b'=' as u64) << 16;
 }
 
-// If two characters make one symbol, like => or +=
+// Says if two characters make one symbol, like => or +=
 unsafe fn is_symbol_pair(first: u8, second: u8) -> bool {
     let is_arrow_of_match: bool = first == b'=' && second == b'>';
     if is_arrow_of_match {
@@ -501,7 +527,7 @@ unsafe fn is_symbol_pair(first: u8, second: u8) -> bool {
     return first == second && (first == b'&' || first == b'|' || first == b'<' || first == b'>');
 }
 
-// b'c'
+// Reads b'c'
 unsafe fn read_character_token() {
     SOURCE_POSITION = SOURCE_POSITION + 2;
     TOKEN_KIND = TOKEN_CHARACTER;
@@ -512,7 +538,7 @@ unsafe fn read_character_token() {
     SOURCE_POSITION = SOURCE_POSITION + 1;
 }
 
-// b"text"
+// Reads b"text", only to find its end. compile_text reads it again
 unsafe fn read_string() {
     SOURCE_POSITION = SOURCE_POSITION + 2;
     TOKEN_KIND = TOKEN_STRING;
@@ -531,7 +557,7 @@ unsafe fn read_word() {
     TOKEN_VALUE = name_number(SOURCE.add(TOKEN_START), SOURCE_POSITION - TOKEN_START);
 }
 
-// One, two or three characters
+// Reads a symbol of one, two or three characters
 unsafe fn read_symbol() {
     let character: u8 = current_character();
     TOKEN_KIND = TOKEN_SYMBOL;
@@ -552,8 +578,7 @@ unsafe fn read_symbol() {
     }
 }
 
-// Read the next token of the source: TOKEN_KIND, TOKEN_VALUE and TOKEN_NUMBER_TYPE describe it. A symbol of two
-// or three characters has the first one in the low byte of TOKEN_VALUE
+// Reads the next token of the source. TOKEN_KIND, TOKEN_VALUE and TOKEN_NUMBER_TYPE describe it
 unsafe fn read_next_token() {
     skip_spaces();
     TOKEN_START = SOURCE_POSITION;
@@ -574,7 +599,8 @@ unsafe fn read_next_token() {
     }
 }
 
-// Go back to a token that starts at this position
+// Continues from another place of the source, before or after the current one. The token there
+// becomes the current token
 unsafe fn read_token_at(position: usize) {
     SOURCE_POSITION = position;
     read_next_token();
@@ -600,6 +626,7 @@ unsafe fn is_keyword(word: u64) -> bool {
     return TOKEN_KIND == TOKEN_WORD && TOKEN_VALUE == word;
 }
 
+// If the current token is this symbol, goes to the next token and returns true
 unsafe fn accept_symbol(character: u8) -> bool {
     if !is_symbol(character) {
         return false;
@@ -608,6 +635,7 @@ unsafe fn accept_symbol(character: u8) -> bool {
     return true;
 }
 
+// If the current token is this keyword, goes to the next token and returns true
 unsafe fn accept_word(word: u64) -> bool {
     if !is_keyword(word) {
         return false;
@@ -616,7 +644,7 @@ unsafe fn accept_word(word: u64) -> bool {
     return true;
 }
 
-// The first & of &x or of &&x
+// Goes over one &. In &&x the two & are one token, so the second one is read again alone
 unsafe fn accept_and() -> bool {
     let is_double_and: bool = is_symbol_of_two(b'&', b'&');
     if is_double_and {
@@ -626,6 +654,7 @@ unsafe fn accept_and() -> bool {
     return accept_symbol(b'&');
 }
 
+// Goes over this symbol, or stops with an error like ") expected"
 unsafe fn expect_symbol(character: u8) {
     if accept_symbol(character) {
         return;
@@ -640,7 +669,7 @@ unsafe fn expect_symbol(character: u8) {
     fail(text);
 }
 
-// Read a name that is not a keyword
+// Reads a name that is not a keyword, and returns its number
 unsafe fn read_name() -> u64 {
     let is_not_name: bool = TOKEN_KIND != TOKEN_WORD || TOKEN_VALUE <= LAST_KEYWORD;
     if is_not_name {
@@ -714,6 +743,8 @@ static mut TYPE_POINTER_KIND: *mut u64 = 0 as *mut u64;
 // For a slice, the type of its items + 1. The value is an address and a count
 static mut TYPE_SLICE_ITEM_PLUS_1: *mut u64 = 0 as *mut u64;
 
+// The number of the type "pointer to this type". It is made if it does not exist yet, so the
+// same type always has the same number
 unsafe fn pointer_type(pointer_kind: u64, pointed_type_id: u64) -> u64 {
     let mut i: u64 = 0;
     while i < TYPES_COUNT {
@@ -730,10 +761,12 @@ unsafe fn pointer_type(pointer_kind: u64, pointed_type_id: u64) -> u64 {
     return i;
 }
 
+// The type *mut T
 unsafe fn pointer_to(pointed_type_id: u64) -> u64 {
     return pointer_type(RAW_MUT, pointed_type_id);
 }
 
+// The type &[T] or &mut [T]. As for pointer_type, it is made only one time
 unsafe fn slice_type(pointer_kind: u64, item_type_id: u64) -> u64 {
     let mut i: u64 = 0;
     while i < TYPES_COUNT {
@@ -758,6 +791,7 @@ unsafe fn is_reference(type_id: u64) -> bool {
     return is_pointer(type_id) && *TYPE_POINTER_KIND.add(type_id as usize) >= REF_MUT;
 }
 
+// The type [T; count]. As for pointer_type, it is made only one time
 unsafe fn array_of(item_type_id: u64, count: u64) -> u64 {
     let mut i: u64 = 0;
     while i < TYPES_COUNT {
@@ -786,6 +820,7 @@ unsafe fn is_enum(type_id: u64) -> bool {
     return *TYPE_FIRST_VARIANT.add(type_id as usize) != 0;
 }
 
+// Says if a value of this type is too large for a register: a0 then has its address
 unsafe fn is_large(type_id: u64) -> bool {
     if *TYPE_HAS_DATA.add(type_id as usize) == 1 {
         return true;
@@ -793,8 +828,8 @@ unsafe fn is_large(type_id: u64) -> bool {
     return is_array(type_id) || is_struct(type_id) || is_slice(type_id);
 }
 
-// The items of an array and the target of a pointer can be without a type until
-// the last time
+// Says if the type contains no UNTYPED_NUMBER. An array of numbers can be waiting for the type
+// of its items until the last time
 unsafe fn is_known(type_id: u64) -> bool {
     let is_list: bool = is_array(type_id) || is_slice(type_id);
     if is_list {
@@ -806,6 +841,7 @@ unsafe fn is_known(type_id: u64) -> bool {
     return type_id != UNTYPED_NUMBER;
 }
 
+// For [T; 3] or &[T], the type T
 unsafe fn item_type(type_id: u64) -> u64 {
     if is_slice(type_id) {
         return *TYPE_SLICE_ITEM_PLUS_1.add(type_id as usize) - 1;
@@ -820,6 +856,7 @@ unsafe fn is_pointer(type_id: u64) -> bool {
     return *TYPE_POINTED_PLUS_1.add(type_id as usize) != 0;
 }
 
+// For &T or *mut T, the type T
 unsafe fn pointed_type(type_id: u64) -> u64 {
     if !is_pointer(type_id) {
         fail(b"pointer expected\0".as_ptr() as *mut u8);
@@ -835,7 +872,7 @@ unsafe fn is_signed(type_id: u64) -> bool {
     return type_id == UNTYPED_NUMBER || type_id >= I8 && type_id <= ISIZE;
 }
 
-// The size of a type is 1 << size_shift bytes
+// The size of a number or of an address is 1 << size_shift bytes: 0 for u8, 3 for u64
 unsafe fn size_shift(type_id: u64) -> u64 {
     if type_id == BOOL {
         return 0;
@@ -855,7 +892,7 @@ unsafe fn bits_of_type(type_id: u64) -> u64 {
     return 8 << size_shift(type_id);
 }
 
-// Make sure that a number is not too big for its type
+// Stops if a number is too large for its type, like 300 for u8
 unsafe fn check_number(number: u64, type_id: u64) {
     let mut largest_number: u64 = !0 >> 64 - bits_of_type(type_id);
     if is_signed(type_id) {
@@ -867,7 +904,8 @@ unsafe fn check_number(number: u64, type_id: u64) {
     }
 }
 
-// Make sure that both types are the same, and return it
+// Stops if the two types are different, and returns the type. A number without a type takes the
+// type of the other one: for "x + 1", if x is a u8, 1 becomes a u8 too
 unsafe fn same_type(first: u64, second: u64) -> u64 {
     let is_accepted: bool = first == second || second == NEVER;
     if is_accepted {
@@ -1001,7 +1039,7 @@ unsafe fn add_global(name: u64, kind: u64, type_id: u64, value: u64) -> usize {
     return symbol;
 }
 
-// A function of an impl, 0 if there is none
+// Finds a function in impl blocks: for Point::new, "new" for the type Point. 0 if there is none
 unsafe fn find_method(owner: u64, name: u64) -> usize {
     let mut i: usize = GLOBALS_COUNT;
     while i > 1 {
@@ -1033,6 +1071,7 @@ unsafe fn add_parameter(type_id: u64) {
     PARAMETERS_COUNT = PARAMETERS_COUNT + 1;
 }
 
+// Finds a variable of the current function, or something that the whole program can use
 unsafe fn find_symbol(name: u64) -> usize {
     let mut i: usize = SYMBOLS_COUNT;
     while i > GLOBALS_COUNT {
@@ -1048,6 +1087,8 @@ unsafe fn find_symbol(name: u64) -> usize {
     return symbol as usize;
 }
 
+// Remembers the type of a let that had none. The code before it used the wrong type, so the
+// whole program is compiled again, see entry
 unsafe fn set_let_type(let_number: u64, type_id: u64) {
     *LET_TYPE.add(let_number as usize) = type_id;
     HAS_NEW_LET_TYPE = 1;
@@ -1055,7 +1096,8 @@ unsafe fn set_let_type(let_number: u64, type_id: u64) {
 
 // Sizes, and types in the source
 
-// rust0 has no operator for it
+// left * right. rust0 has no multiplication: add left one time for each bit of right that is 1,
+// at the place of this bit
 unsafe fn multiply(left: u64, right: u64) -> u64 {
     let mut result: u64 = 0;
     let mut i: u64 = 0;
@@ -1094,7 +1136,8 @@ unsafe fn measure_array(type_id: u64) {
     );
 }
 
-// An enum with data has the size of its largest variant
+// An enum with data has 8 bytes for the number of its variant, then the fields of the variant.
+// Its size is the one of the largest variant
 unsafe fn measure_enum(type_id: u64) {
     let mut largest_size: u64 = 0;
     let mut i: u64 = *TYPE_FIRST_VARIANT.add(type_id as usize);
@@ -1110,12 +1153,13 @@ unsafe fn measure_enum(type_id: u64) {
     set_size_and_alignment(type_id, largest_size, 8);
 }
 
-// The next place that is a multiple of align, a power of 2
+// The next position that is a multiple of alignment, a power of 2: 13 and 8 give 16
 unsafe fn round_up(position: u64, align: u64) -> u64 {
     return (position + align - 1) & 0 - align;
 }
 
-// Each field is at the first place that its alignment allows
+// Finds the place of each field. An address must be a multiple of the alignment of its type, so
+// some bytes can be lost between two fields
 unsafe fn measure_struct(type_id: u64) {
     let mut size: u64 = 0;
     let mut align: u64 = 1;
@@ -1145,7 +1189,7 @@ unsafe fn measure_struct(type_id: u64) {
     set_size_and_alignment(type_id, size, align);
 }
 
-// Compute the size and the alignment of a type that is not a number or an address
+// Computes the size and the alignment of a type, one time only
 unsafe fn measure_type(type_id: u64) {
     let is_already_measured: bool = *TYPE_ALIGN.add(type_id as usize) != 0;
     if is_already_measured {
@@ -1184,7 +1228,7 @@ unsafe fn align_of(type_id: u64) -> u64 {
     return *TYPE_ALIGN.add(type_id as usize);
 }
 
-// The length of an array is a number, or a constant that is only a number
+// Reads the length of an array type: a number, or the name of a constant that is only a number
 unsafe fn read_array_length() -> u64 {
     if TOKEN_KIND == TOKEN_WORD {
         let symbol: usize = find_symbol(read_name());
@@ -1208,7 +1252,7 @@ unsafe fn read_array_length() -> u64 {
     return length;
 }
 
-// The part of an array type after the type of the items
+// Reads the end of an array type, after the type of its items: "; 3]"
 unsafe fn read_array_type_end(item_type_id: u64) -> u64 {
     expect_symbol(b';');
     let count: u64 = read_array_length();
@@ -1216,13 +1260,14 @@ unsafe fn read_array_type_end(item_type_id: u64) -> u64 {
     return array_of(item_type_id, count);
 }
 
-// Lifetimes change nothing here
+// Goes over 'a. Lifetimes change nothing here
 unsafe fn accept_lifetime() {
     if accept_symbol(b'\'') {
         read_next_token();
     }
 }
 
+// Goes over <'a, 'b>
 unsafe fn accept_lifetimes() {
     if !accept_symbol(b'<') {
         return;
@@ -1236,7 +1281,7 @@ unsafe fn accept_lifetimes() {
     expect_symbol(b'>');
 }
 
-// After *: const T or mut T
+// Reads the type after *: const T or mut T
 unsafe fn read_raw_pointer_type() -> u64 {
     if accept_word(WORD_CONST) {
         return pointer_type(RAW_CONST, read_type());
@@ -1247,7 +1292,7 @@ unsafe fn read_raw_pointer_type() -> u64 {
     return pointer_to(read_type());
 }
 
-// After &: T, mut T, [T] or [T; 3]
+// Reads the type after &: T, mut T, [T] or [T; 3]
 unsafe fn read_reference_type() -> u64 {
     accept_lifetime();
     let mut pointer_kind: u64 = REF;
@@ -1264,7 +1309,8 @@ unsafe fn read_reference_type() -> u64 {
     return pointer_type(pointer_kind, read_array_type_end(item_type_id));
 }
 
-// u8, *mut T, &T, &[T], [T; 3], Self or the name of a struct or of an enum
+// Reads a type: u8, *mut T, &T, &[T], [T; 3], Self or the name of a struct or of an enum.
+// The first types have their numbers in the order of init_names
 unsafe fn read_type() -> u64 {
     if accept_symbol(b'[') {
         return read_array_type_end(read_type());
@@ -1345,17 +1391,18 @@ unsafe fn fits_in_12_bits(number: i64) -> bool {
     return number >= 0 - 2048 && number < 2048;
 }
 
-// A number is cut in two: the low 12 bits, signed, for the second instruction
-// and the rest for the first one
+// An instruction has no space for a number of 32 bits, so the number is cut in two. The second
+// instruction adds the low 12 bits. They have a sign, from -2048 to 2047
 unsafe fn low_12_bits(number: u64) -> u64 {
     return (number & 0xFFF) << 20;
 }
 
+// The first instruction gives the rest of the number. 0x800 corrects the sign of the low part
 unsafe fn high_20_bits(number: u64) -> u64 {
     return (number + 0x800) >> 12 << 12;
 }
 
-// Put a number in a0
+// Writes the instructions that put a number in a0. A small number needs a shorter instruction
 unsafe fn emit_number(number: u64) {
     let signed_number: i64 = number as i64;
     let fits_in_6_bits: bool = signed_number >= 0 - 32 && signed_number < 32;
@@ -1376,21 +1423,22 @@ unsafe fn emit_number(number: u64) {
 // Count of the values saved on the stack
 static mut STACK_DEPTH: u64 = 0;
 
+// Saves a0 on the stack
 unsafe fn emit_push() {
     STACK_DEPTH = STACK_DEPTH + 1;
     emit_2_bytes(0x1161); // c.addi sp,-8
     emit_2_bytes(0xE02A); // c.sdsp a0,0(sp)
 }
 
-// Take the last saved value, in the argument register n
+// Takes back the last value saved on the stack. It goes in the register a0 + argument_register
 unsafe fn emit_pop(argument_register: u64) {
     STACK_DEPTH = STACK_DEPTH - 1;
     emit_2_bytes(0x6502 + (argument_register << 7)); // c.ldsp a[register],0(sp)
     emit_2_bytes(0x121); // c.addi sp,8
 }
 
-// An instruction with a place in the frame. near: with s0 and an offset of 0,
-// far: the same with t0
+// Writes an instruction that uses a place of the frame. The caller gives the instruction in two
+// forms: the near one uses s0, and the far one uses t0, for a place at more than 2048 bytes
 unsafe fn emit_with_frame_offset(near_instruction: u64, far_instruction: u64, frame_offset: u64) {
     if fits_in_12_bits(frame_offset as i64) {
         emit_4_bytes(low_12_bits(frame_offset) | near_instruction);
@@ -1404,7 +1452,8 @@ unsafe fn emit_with_frame_offset(near_instruction: u64, far_instruction: u64, fr
 // The addresses are only right when the code is made for the last time
 static mut IS_LAST_TIME: u64 = 0;
 
-// A jump inside a function. It cannot go further than 1 MiB
+// Jumps inside a function, 1 MiB at most. The distance is cut in 4 pieces, in the order that
+// the instruction jal needs. The register keeps the address after the jump, 0 for none
 unsafe fn emit_jump(register: u64, target_position: u64) {
     let distance: u64 = target_position - CODE_SIZE as u64;
     let is_too_far: bool = IS_LAST_TIME == 1 && distance + 0x100000 >= 0x200000;
@@ -1418,20 +1467,21 @@ unsafe fn emit_jump(register: u64, target_position: u64) {
     emit_4_bytes(distance_bits | register << 7 | 0x6F); // jal
 }
 
-// A function can be anywhere in the file
+// Calls a function. It can be anywhere in the file
 unsafe fn emit_call(target_position: u64) {
     let distance: u64 = target_position - CODE_SIZE as u64;
     emit_4_bytes(high_20_bits(distance) | 0x97); // auipc ra
     emit_4_bytes(low_12_bits(distance) | 0x80E7); // jalr ra,ra
 }
 
-// Put an address of the file in a0
+// Puts in a0 the address of something in the file
 unsafe fn emit_address(target_position: u64) {
     let distance: u64 = target_position - CODE_SIZE as u64;
     emit_4_bytes(high_20_bits(distance) | 0x517); // auipc a0
     emit_4_bytes(low_12_bits(distance) | 0x50513); // addi a0,a0
 }
 
+// A label is a place in the code where a jump can go. It is made before its position is known
 unsafe fn new_label() -> usize {
     LABELS_COUNT = LABELS_COUNT + 1;
     if LABELS_COUNT >= LABELS_MAX {
@@ -1440,6 +1490,7 @@ unsafe fn new_label() -> usize {
     return LABELS_COUNT;
 }
 
+// The label is here
 unsafe fn set_label(label: usize) {
     *LABEL_POSITION_THIS_TIME.add(label) = CODE_SIZE as u64;
 }
@@ -1458,10 +1509,12 @@ unsafe fn emit_goto_if_true(label: usize) {
     emit_goto(label);
 }
 
-// Expressions. want is the type that a number must have, UNTYPED_NUMBER if it is not
-// known. After unary(), VALUE_LOCATION says where the value is
+// Expressions
 
-// In a0
+// Where the last compiled value is, when the program runs. A variable stays in the frame until
+// its value is needed: for &x or x = 1, only its place is needed
+
+// The value is in a0
 static mut IN_REGISTER_A0: u64 = 0;
 // In memory, and a0 is its address
 static mut AT_ADDRESS: u64 = 1;
@@ -1476,7 +1529,7 @@ static mut UNKNOWN_LET: u64 = 0;
 static mut OPERATORS_COUNT: u64 = 0;
 static mut CONSTANT_DEPTH: u64 = 0;
 
-// Place of the type in the code of a load or a store
+// The bits that say the size and the sign, in the instructions that read memory
 unsafe fn load_instruction_bits(type_id: u64) -> u64 {
     let mut load_kind: u64 = size_shift(type_id);
     let needs_unsigned_load: bool = load_kind < 3 && !is_signed(type_id);
@@ -1486,6 +1539,8 @@ unsafe fn load_instruction_bits(type_id: u64) -> u64 {
     return load_kind << 12;
 }
 
+// The last value can be in memory, see VALUE_LOCATION. Puts it in a0. For a large type, a0 gets
+// the address of the value
 unsafe fn emit_load(type_id: u64) {
     if is_large(type_id) {
         if VALUE_LOCATION == IN_FRAME {
@@ -1507,6 +1562,7 @@ unsafe fn emit_load(type_id: u64) {
     VALUE_LOCATION = IN_REGISTER_A0;
 }
 
+// Puts in a0 the address of the last value, which must be in memory: 1 = 2 is an error
 unsafe fn emit_load_address() {
     if VALUE_LOCATION == IN_REGISTER_A0 {
         fail(b"place expected\0".as_ptr() as *mut u8);
@@ -1517,7 +1573,7 @@ unsafe fn emit_load_address() {
     VALUE_LOCATION = AT_ADDRESS;
 }
 
-// Copy bytes from a1 to a0. unit is the shift of the size of each step
+// Copies bytes from the address a1 to the address a0. Each step copies 1 << step_shift bytes
 unsafe fn emit_copy(size: u64, step_shift: u64) {
     if size == 0 {
         return;
@@ -1532,6 +1588,7 @@ unsafe fn emit_copy(size: u64, step_shift: u64) {
     emit_4_bytes(0xFEC768E3); // bltu a4,a2,-16
 }
 
+// The alignment of a type is 1 << align_shift bytes
 unsafe fn align_shift(type_id: u64) -> u64 {
     let mut shift: u64 = 0;
     while 1 << shift < align_of(type_id) {
@@ -1540,7 +1597,7 @@ unsafe fn align_shift(type_id: u64) -> u64 {
     return shift;
 }
 
-// Write the value in a1, or at a1, to the address in a0
+// Writes a value to the address a0. The value is in a1, or at the address a1 for a large type
 unsafe fn emit_store(type_id: u64) {
     if is_large(type_id) {
         emit_copy(size_of(type_id), align_shift(type_id));
@@ -1553,6 +1610,7 @@ unsafe fn emit_frame_address(frame_offset: u64) {
     emit_with_frame_offset(0x40513, 0x28513, frame_offset); // addi a0
 }
 
+// Writes a0 in the frame
 unsafe fn emit_store_frame(type_id: u64, frame_offset: u64) {
     emit_2_bytes(0x85AA); // c.mv a1,a0
     emit_frame_address(frame_offset);
@@ -1563,6 +1621,8 @@ unsafe fn emit_store_frame(type_id: u64, frame_offset: u64) {
 static mut FRAME_OFFSET: u64 = 0;
 static mut FRAME_SIZE: u64 = 0;
 
+// Keeps some bytes in the frame of the function. Returns their place, a distance from s0. It is
+// negative because the frame is under s0
 unsafe fn reserve_in_frame(size: u64) -> u64 {
     FRAME_OFFSET = FRAME_OFFSET - ((size + 7) >> 3 << 3);
     if 0 - FRAME_OFFSET > FRAME_SIZE {
@@ -1574,7 +1634,8 @@ unsafe fn reserve_in_frame(size: u64) -> u64 {
     return FRAME_OFFSET;
 }
 
-// A struct or an array in a0 is an address, and the value there can change
+// A large value in a0 is only an address, and the bytes there can change later. Copies them to
+// a new place, and puts this place in a0. Does nothing for a small value
 unsafe fn emit_copy_to_frame(type_id: u64) {
     if !is_large(type_id) {
         return;
@@ -1584,7 +1645,7 @@ unsafe fn emit_copy_to_frame(type_id: u64) {
     emit_frame_address(frame_offset);
 }
 
-// Store a slice in the frame: the address is in a1 and the count in a2. Then a0
+// Makes a slice in the frame: the address of the items is in a1, and their count in a2. Then a0
 // is the address of the slice
 unsafe fn emit_slice() {
     emit_frame_address(reserve_in_frame(16));
@@ -1592,7 +1653,8 @@ unsafe fn emit_slice() {
     emit_2_bytes(0xE510); // c.sd a2,8(a0)
 }
 
-// The value in a0 is a slice, or a reference to an array
+// Makes a slice from the reference to an array that is in a0. If a0 is already a slice, only
+// the types are compared
 unsafe fn emit_slice_of_array(slice_type_id: u64, given_type: u64) -> u64 {
     if is_slice(given_type) {
         let item_type_id: u64 = same_type(item_type(slice_type_id), item_type(given_type));
@@ -1610,9 +1672,11 @@ unsafe fn emit_slice_of_array(slice_type_id: u64, given_type: u64) -> u64 {
     return slice_type_id;
 }
 
-// Make sure that the value in a0 can be used as another type, and return this
-// type. A reference can become one that allows less, or a pointer. A reference
-// to an array can become a slice
+// Makes sure that the value in a0 can be used where another type is needed, and returns the
+// type that it has then. Like Rust, it accepts:
+// - &mut T for &T, and a reference for a pointer
+// - &&T for &T: the instructions go through the first reference
+// - &[T; 3] for &[T]: the instructions make a slice
 unsafe fn convert_value(needed_type: u64, given_type: u64) -> u64 {
     let mut current_type: u64 = given_type;
     // Go through references to references
@@ -1659,7 +1723,8 @@ unsafe fn convert_value(needed_type: u64, given_type: u64) -> u64 {
     return pointer_type(needed_pointer_kind, new_pointed_type);
 }
 
-// n arguments are already on the stack
+// Compiles a call, from "(". The arguments are saved on the stack one after the other, then they
+// go in a0, a1, a2... For a.f(b), a is already on the stack: arguments_on_stack is 1
 unsafe fn compile_call(symbol: usize, arguments_on_stack: u64) -> u64 {
     let first_parameter: u64 = *SYMBOL_FIRST_PARAMETER.add(symbol);
     let parameters_count: u64 = *SYMBOL_PARAMETERS_COUNT.add(symbol);
@@ -1696,7 +1761,8 @@ unsafe fn compile_call(symbol: usize, arguments_on_stack: u64) -> u64 {
     return *SYMBOL_TYPE.add(symbol);
 }
 
-// The text is in the code, a jump puts its address in a0 and goes over it
+// Compiles b"text". The bytes of the text are inside the code. The jump goes over them, and it
+// gives their address: it is the address after the jump
 unsafe fn compile_text() -> u64 {
     let text_end: usize = SOURCE_POSITION - 1;
     let label_after_text: usize = new_label();
@@ -1715,6 +1781,8 @@ unsafe fn compile_text() -> u64 {
     return pointer_type(REF, array_of(U8, text_size as u64));
 }
 
+// The type of a number: the one written after it, then the expected one if it is for numbers.
+// UNTYPED_NUMBER if nothing gives a type
 unsafe fn type_of_number(number: u64, written_type: u64, expected_type: u64) -> u64 {
     let mut type_id: u64 = UNTYPED_NUMBER;
     if is_integer(expected_type) {
@@ -1727,7 +1795,7 @@ unsafe fn type_of_number(number: u64, written_type: u64, expected_type: u64) -> 
     return type_id;
 }
 
-// The value of a constant is compiled each time that it is used
+// Compiles the name of a constant. Its value is read and compiled again each time
 unsafe fn compile_constant(symbol: usize) -> u64 {
     let constant_type: u64 = *SYMBOL_TYPE.add(symbol);
     let source_end: usize = TOKEN_START;
@@ -1742,6 +1810,8 @@ unsafe fn compile_constant(symbol: usize) -> u64 {
     return constant_type;
 }
 
+// Compiles the name of a variable. If its let has no type yet, the expected type becomes the
+// type of the let
 unsafe fn compile_variable(symbol: usize, expected_type: u64) -> u64 {
     let variable_type: u64 = *SYMBOL_TYPE.add(symbol);
     VALUE_LOCATION = IN_FRAME;
@@ -1758,7 +1828,7 @@ unsafe fn compile_variable(symbol: usize, expected_type: u64) -> u64 {
     return expected_type;
 }
 
-// Type::name(values)
+// Compiles what follows Type:: a variant, or a call of a function of its impl
 unsafe fn compile_path(owner_type: u64) -> u64 {
     let name: u64 = read_name();
     let variant: usize = find_variant(owner_type, name);
@@ -1772,11 +1842,12 @@ unsafe fn compile_path(owner_type: u64) -> u64 {
     return compile_call(symbol, 0);
 }
 
+// The symbol :: is here
 unsafe fn is_path_separator() -> bool {
     return is_symbol_of_two(b':', b':');
 }
 
-// Name { field: value }, the fields can be in any order
+// Compiles Name { field: value }, after the name. The fields can be in any order
 unsafe fn compile_struct(struct_type: u64) -> u64 {
     let frame_offset: u64 = reserve_in_frame(size_of(struct_type));
     compile_struct_fields(struct_type, frame_offset);
@@ -1785,7 +1856,7 @@ unsafe fn compile_struct(struct_type: u64) -> u64 {
     return struct_type;
 }
 
-// { a: 1, b: 2 } for the struct t, written at a place of the frame
+// Compiles { a: 1, b: 2 } and writes each field at its place, from frame_offset
 unsafe fn compile_struct_fields(struct_type: u64, frame_offset: u64) {
     let first_field: u64 = *TYPE_FIRST_FIELD.add(struct_type as usize);
     let fields_count: u64 = *TYPE_PARTS_COUNT.add(struct_type as usize);
@@ -1817,7 +1888,7 @@ unsafe fn compile_struct_fields(struct_type: u64, frame_offset: u64) {
     expect_symbol(b'}');
 }
 
-// Fields without a name: (value, value)
+// Compiles (value, value) for a variant, and writes each field at its place
 unsafe fn compile_tuple_fields(struct_type: u64, frame_offset: u64) {
     let mut field: u64 = *TYPE_FIRST_FIELD.add(struct_type as usize);
     let end_of_fields: u64 = field + *TYPE_PARTS_COUNT.add(struct_type as usize);
@@ -1845,7 +1916,7 @@ unsafe fn has_fields_without_names(type_id: u64) -> bool {
         && *FIELD_NAME.add(*TYPE_FIRST_FIELD.add(type_id as usize) as usize) == 0;
 }
 
-// 0 if there is none
+// Finds a variant of an enum from its name. 0 if there is none
 unsafe fn find_variant(enum_type: u64, name: u64) -> usize {
     if !is_enum(enum_type) {
         return 0;
@@ -1861,6 +1932,7 @@ unsafe fn find_variant(enum_type: u64, name: u64) -> usize {
     return 0;
 }
 
+// Compiles a variant, after its name. Without data, it is only the number of the variant
 unsafe fn compile_variant(enum_type: u64, variant: usize) -> u64 {
     let fields_type: u64 = *VARIANT_FIELDS_TYPE.add(variant);
     emit_number(*VARIANT_NUMBER.add(variant));
@@ -1882,6 +1954,7 @@ unsafe fn compile_variant(enum_type: u64, variant: usize) -> u64 {
     return enum_type;
 }
 
+// Finds a field of a struct from its name
 unsafe fn find_field(struct_type: u64, name: u64) -> u64 {
     if !is_struct(struct_type) {
         fail(b"struct expected\0".as_ptr() as *mut u8);
@@ -1898,8 +1971,7 @@ unsafe fn find_field(struct_type: u64, name: u64) -> u64 {
     return 0;
 }
 
-// The type of the items is the one of the first item. Without other
-// information it is i32 for a number
+// Compiles the first item of an array. If nothing gives a type to its number, it is an i32
 unsafe fn compile_first_item(expected_type: u64) -> u64 {
     let source_start: usize = TOKEN_START;
     let code_size_before: usize = CODE_SIZE;
@@ -1919,7 +1991,7 @@ unsafe fn compile_first_item(expected_type: u64) -> u64 {
     return compile_expression(ANY_LEVEL, I32);
 }
 
-// The count and ] after [value; and the value is in a0
+// Compiles the end of [value; count]. The value is in a0
 unsafe fn compile_repeated_items(item_type_id: u64) -> u64 {
     let items_count: u64 = read_array_length();
     expect_symbol(b']');
@@ -1938,7 +2010,7 @@ unsafe fn compile_repeated_items(item_type_id: u64) -> u64 {
     return array_type;
 }
 
-// value, value] when the type and the count of the items are known
+// Compiles the items of [value, value], when their type and their count are known
 unsafe fn compile_listed_items(item_type_id: u64, items_count: u64) -> u64 {
     let array_type: u64 = array_of(item_type_id, items_count);
     let frame_offset: u64 = reserve_in_frame(size_of(array_type));
@@ -1955,7 +2027,8 @@ unsafe fn compile_listed_items(item_type_id: u64, items_count: u64) -> u64 {
     return array_type;
 }
 
-// After [: value; count] or value, value]
+// Compiles an array, after "[". The source is read two times for a list of values: the first
+// time only gives the type and the count of the items
 unsafe fn compile_array(expected_type: u64) -> u64 {
     let mut expected_item_type: u64 = UNTYPED_NUMBER;
     let is_list_wanted: bool = is_array(expected_type) || is_slice(expected_type);
@@ -2000,6 +2073,7 @@ unsafe fn compile_array(expected_type: u64) -> u64 {
     return compile_listed_items(item_type_id, items_count);
 }
 
+// Compiles Name { ... } or Name::something, after the name
 unsafe fn compile_struct_or_path(owner_type: u64) -> u64 {
     if !is_path_separator() {
         if !is_struct(owner_type) {
@@ -2011,8 +2085,8 @@ unsafe fn compile_struct_or_path(owner_type: u64) -> u64 {
     return compile_path(owner_type);
 }
 
-// If the value before the next ) is only a place, like *p or a.b[1]. Then &mut (a.b) is the
-// address of a.b and not of a copy
+// After "(", says if what is before ")" is only a place in memory, like *p or a.b[1]. Then
+// &mut (a.b) is the address of a.b and not of a copy
 unsafe fn is_place_until_end() -> bool {
     let source_start: usize = TOKEN_START;
     let mut nesting: u64 = 0;
@@ -2034,7 +2108,7 @@ unsafe fn is_place_until_end() -> bool {
     return is_place;
 }
 
-// A number, a character, a text, true or false
+// Compiles a number, a character, a text, true or false
 unsafe fn compile_literal(expected_type: u64) -> u64 {
     let token_value: u64 = TOKEN_VALUE;
     let written_type: u64 = TOKEN_NUMBER_TYPE;
@@ -2063,7 +2137,7 @@ unsafe fn compile_literal(expected_type: u64) -> u64 {
     return 0;
 }
 
-// A call, a static, a constant, a struct, an enum or a variable
+// Compiles a name: a call, a static, a constant, a struct, an enum or a variable
 unsafe fn compile_name(expected_type: u64) -> u64 {
     let symbol: usize = find_symbol(read_name());
     let kind: u64 = *SYMBOL_KIND.add(symbol);
@@ -2125,7 +2199,7 @@ unsafe fn compile_one_value(expected_type: u64) -> u64 {
     return compile_name(expected_type);
 }
 
-// Multiply a0 by the size of a type
+// In a list, the item number n is at n * size of an item. Multiplies a0 by this size
 unsafe fn emit_multiply_by_size(type_id: u64) {
     if is_large(type_id) {
         emit_2_bytes(0x85AA); // c.mv a1,a0
@@ -2136,6 +2210,7 @@ unsafe fn emit_multiply_by_size(type_id: u64) {
     }
 }
 
+// Compiles pointer.add(count), from "("
 unsafe fn compile_pointer_add(pointer_type_id: u64) {
     emit_load(pointer_type_id);
     emit_push();
@@ -2147,7 +2222,8 @@ unsafe fn compile_pointer_add(pointer_type_id: u64) {
     emit_2_bytes(0x952E); // c.add a0,a1
 }
 
-// Go through the references, to the place that they point to
+// For a.b when a is a reference, goes to the value that it points to. Also for references to
+// references
 unsafe fn emit_follow_references(type_id: u64) -> u64 {
     let mut final_type: u64 = type_id;
     while is_reference(final_type) {
@@ -2158,7 +2234,8 @@ unsafe fn emit_follow_references(type_id: u64) -> u64 {
     return final_type;
 }
 
-// Put the address of the value in a0. A value without a place gets one
+// Puts in a0 the address of the last value. A value that is only in a register gets a place in
+// the frame first
 unsafe fn emit_address_of_value(type_id: u64) {
     let needs_place: bool = VALUE_LOCATION == IN_REGISTER_A0 && !is_large(type_id);
     if needs_place {
@@ -2171,6 +2248,8 @@ unsafe fn emit_address_of_value(type_id: u64) {
     VALUE_LOCATION = IN_REGISTER_A0;
 }
 
+// Compiles value.name(...). The value is the first argument, or its address if the function has
+// &self
 unsafe fn compile_method_call(self_type: u64, name: u64) -> u64 {
     let symbol: usize = find_method(self_type, name);
     let is_not_method: bool = symbol == 0 || *SYMBOL_HAS_SELF.add(symbol) == 0;
@@ -2187,6 +2266,7 @@ unsafe fn compile_method_call(self_type: u64, name: u64) -> u64 {
     return compile_call(symbol, 1);
 }
 
+// Compiles what follows a point: a field, or a method if there is a "(" after the name
 unsafe fn compile_field(struct_type: u64) -> u64 {
     let name: u64 = read_name();
     if is_symbol(b'(') {
@@ -2209,7 +2289,8 @@ unsafe fn compile_field(struct_type: u64) -> u64 {
     return *FIELD_TYPE.add(field as usize);
 }
 
-// After [ of an array or a slice: value] or start..end], both can be missing
+// Compiles what follows "[" for an array or a slice: "index]" or "start..end]". The program
+// stops if the index is too large
 unsafe fn compile_index(list_type: u64) -> u64 {
     let item_type_id: u64 = item_type(list_type);
     emit_load(list_type);
@@ -2243,10 +2324,13 @@ unsafe fn compile_index(list_type: u64) -> u64 {
     return item_type_id;
 }
 
+// The symbol .. is here
 unsafe fn is_range() -> bool {
     return is_symbol_of_two(b'.', b'.');
 }
 
+// Compiles the end of list[start..end], from "..". The start and the end can be missing. The
+// address of the items, their count and the start are on the stack
 unsafe fn compile_range(item_type_id: u64) -> u64 {
     read_next_token();
     emit_push();
@@ -2274,7 +2358,7 @@ unsafe fn compile_range(item_type_id: u64) -> u64 {
     return slice_type(NO_POINTER_KIND, item_type_id);
 }
 
-// Methods of arrays and slices
+// Compiles .len(), .as_ptr() and .as_mut_ptr() for an array or a slice
 unsafe fn compile_array_method(list_type: u64) -> u64 {
     let mut result_type: u64 = USIZE;
     emit_load(list_type);
@@ -2301,6 +2385,7 @@ unsafe fn compile_array_method(list_type: u64) -> u64 {
     return result_type;
 }
 
+// Compiles a value and all that follows it directly, as in list[1].field.method()
 unsafe fn compile_value_with_suffixes(expected_type: u64) -> u64 {
     let mut value_type: u64 = compile_one_value(expected_type);
     while true {
@@ -2326,7 +2411,7 @@ unsafe fn compile_value_with_suffixes(expected_type: u64) -> u64 {
     return value_type;
 }
 
-// After &: raw mut, raw const, mut or nothing
+// Reads what follows &: raw mut, raw const, mut or nothing
 unsafe fn read_address_kind() -> u64 {
     if accept_word(WORD_MUT) {
         return REF_MUT;
@@ -2346,7 +2431,7 @@ unsafe fn read_address_kind() -> u64 {
     return REF;
 }
 
-// After &: raw mut place, raw const place, mut value or value
+// Compiles what follows &: raw mut place, raw const place, mut value or value
 unsafe fn compile_reference(expected_type: u64) -> u64 {
     let mut expected_pointed_type: u64 = UNTYPED_NUMBER;
     if is_pointer(expected_type) {
@@ -2391,7 +2476,7 @@ unsafe fn compile_reference(expected_type: u64) -> u64 {
     return pointer_type(pointer_kind, value_type);
 }
 
-// The number after -
+// Compiles the number after -
 unsafe fn compile_negative_number(expected_type: u64) -> u64 {
     // The lowest number is one further than the highest: -128 and 127 for i8
     let mut number_to_check: u64 = TOKEN_VALUE;
@@ -2408,7 +2493,8 @@ unsafe fn compile_negative_number(expected_type: u64) -> u64 {
     return value_type;
 }
 
-// * & ! and - before a value
+// Compiles a value and what is before it: *p, &x, !x or -x. The value can stay in memory:
+// VALUE_LOCATION says where it is
 unsafe fn compile_value_with_prefixes(expected_type: u64) -> u64 {
     if accept_symbol(b'*') {
         let pointer_type_id: u64 = compile_value_with_prefixes(UNTYPED_NUMBER);
@@ -2449,8 +2535,8 @@ unsafe fn compile_value_with_prefixes(expected_type: u64) -> u64 {
     return compile_value_with_suffixes(expected_type);
 }
 
-// Level of the operator that is the current token, or ANY_LEVEL if it is not one. A
-// higher level is done first: * before +
+// How strong an operator is. In 1 + 2 * 3, * is stronger than +, so it is computed first.
+// ANY_LEVEL if the current token is not an operator
 unsafe fn operator_level() -> u64 {
     if TOKEN_KIND != TOKEN_SYMBOL {
         return ANY_LEVEL;
@@ -2501,7 +2587,8 @@ unsafe fn operator_level() -> u64 {
     return ANY_LEVEL;
 }
 
-// Cut a0 to the size of its type
+// a0 has 64 bits, but the type can be smaller. Removes the bits that do not fit: 255 + 1 is 0
+// for a u8
 unsafe fn emit_cut_to_type_size(type_id: u64) {
     let type_bits: u64 = bits_of_type(type_id);
     let has_right_size: bool = type_id == BOOL || type_bits == 64;
@@ -2522,7 +2609,7 @@ unsafe fn emit_cut_to_type_size(type_id: u64) {
     }
 }
 
-// Compare a1 with a0
+// Compares a1 with a0. The result in a0 is 1 for true, 0 for false
 unsafe fn emit_compare(operator: u64, type_id: u64) {
     let is_equality: bool =
         operator == symbol_of_two(b'=', b'=') || operator == symbol_of_two(b'!', b'=');
@@ -2551,7 +2638,7 @@ unsafe fn emit_compare(operator: u64, type_id: u64) {
     }
 }
 
-// Code of a0 = a1 op a0
+// Computes a0 = a1 operator a0
 unsafe fn emit_operator(operator: u64, type_id: u64) {
     let is_logic: bool =
         operator == b'&' as u64 || operator == b'|' as u64 || operator == b'^' as u64;
@@ -2604,9 +2691,11 @@ unsafe fn emit_operator(operator: u64, type_id: u64) {
     emit_cut_to_type_size(type_id);
 }
 
-// Compile a value without operator. If it is made of numbers only, its type is
-// the type after "as" or want, and it is compiled again with it. The type of a
-// variable does not come from "as", and numbers with an operator are i32
+// Compiles one value of an expression, with its prefixes and suffixes: "-a.b" in "-a.b + 1".
+//
+// When it is made of numbers only, its type can come from the code after it: in "1 as u8", 1 is
+// a u8. The value is then compiled a second time with this type. There are two exceptions: a
+// variable does not take its type from "as", and numbers with an operator are i32
 unsafe fn compile_operand(expected_type: u64) -> u64 {
     let source_start: usize = TOKEN_START;
     let code_size_before: usize = CODE_SIZE;
@@ -2652,7 +2741,7 @@ unsafe fn compile_operand(expected_type: u64) -> u64 {
     return value_type;
 }
 
-// Stop if a value of the type from cannot have "as to"
+// Stops if "value as type" is not possible
 unsafe fn check_cast(new_type: u64, old_type: u64) {
     let is_impossible: bool =
         new_type == UNIT || old_type == UNIT || is_large(new_type) || is_large(old_type);
@@ -2689,7 +2778,8 @@ unsafe fn check_cast(new_type: u64, old_type: u64) {
     }
 }
 
-// Go back to a place in the source, and forget what was compiled after it
+// A value is compiled again when its type was wrong the first time. Goes back to its start in
+// the source, and forgets the code written since then
 unsafe fn forget_code_and_go_back(
     source_start: usize,
     code_size_before: usize,
@@ -2702,7 +2792,7 @@ unsafe fn forget_code_and_go_back(
     read_token_at(source_start);
 }
 
-// && and ||: the right side runs only if the left side does not give the result
+// Compiles the end of a && b or a || b. The code of b runs only if a does not give the result
 unsafe fn compile_and_or(level: u64, left_type: u64) {
     let end_label: usize = new_label();
     if level == OR_LEVEL {
@@ -2715,7 +2805,7 @@ unsafe fn compile_and_or(level: u64, left_type: u64) {
     set_label(end_label);
 }
 
-// The other operators: the left value is in a1, the right one in a0
+// Checks the types, then computes a0 = a1 operator a0. Returns the type of the result
 unsafe fn emit_checked_operator(level: u64, operator: u64, left_type: u64, right_type: u64) -> u64 {
     if level == SHIFT_LEVEL {
         if !is_integer(right_type) {
@@ -2741,7 +2831,8 @@ unsafe fn emit_checked_operator(level: u64, operator: u64, left_type: u64, right
     return BOOL;
 }
 
-// Compile a value, only with the operators of a precedence above min
+// Compiles an expression, and stops before an operator that is not stronger than lowest_level.
+// For 1 * 2 + 3, the right side of * is compiled with the level of *, so it stops before +
 unsafe fn compile_expression(lowest_level: u64, expected_type: u64) -> u64 {
     let source_start: usize = TOKEN_START;
     let code_size_before: usize = CODE_SIZE;
@@ -2814,6 +2905,7 @@ static mut LOOP_CAN_STOP: u64 = 0;
 // STACK_DEPTH at the start of the loop
 static mut LOOP_STACK_DEPTH: u64 = 0;
 
+// Writes the end of a function: gives back its frame, then returns to the caller
 unsafe fn emit_return() {
     emit_2_bytes(0x8122); // c.mv sp,s0
     emit_2_bytes(0x6402); // c.ldsp s0,0(sp)
@@ -2822,6 +2914,8 @@ unsafe fn emit_return() {
     emit_2_bytes(0x8082); // c.jr ra
 }
 
+// Each let has a number, found from its position in the source. So a let has the same number
+// each time that the source is read
 unsafe fn number_of_let() -> usize {
     let mut let_number: usize = TOKEN_START & TABLE_MASK as usize;
     while let_number == 0
@@ -2840,8 +2934,8 @@ unsafe fn number_of_let() -> usize {
     return let_number;
 }
 
-// The type of a let without type can come from the code after it. It is kept in LET_TYPE
-// for the next time that the function is read
+// Compiles let name: type = value; after "let". Without a type, the type can come from the code
+// after it: LET_TYPE keeps it for the next time that the source is read
 unsafe fn compile_let() {
     UNKNOWN_LET = 0;
     accept_word(WORD_MUT);
@@ -2885,8 +2979,8 @@ unsafe fn compile_let() {
 
 static mut NO_OPERATOR: u64 = 0;
 
-// The operator of the current token: + for +=, << for <<=. NO_OPERATOR for = and for the
-// tokens that are not an assignment
+// The operator inside an assignment: + for +=, << for <<=. NO_OPERATOR for = and for a token
+// that is not an assignment
 unsafe fn operator_of_assignment() -> u64 {
     if TOKEN_KIND != TOKEN_SYMBOL {
         return NO_OPERATOR;
@@ -2904,8 +2998,9 @@ unsafe fn operator_of_assignment() -> u64 {
     return NO_OPERATOR;
 }
 
-// The place on the left has the type t and is in the source at start. It was read once, the
-// current token is the operator. Rust computes the value first, then the place
+// Compiles place = value, or place += value. The place starts at source_start, it was read once
+// only for its type, and the current token is = or +=. Rust computes the value first, then the
+// place, so the place is read again after the value
 unsafe fn compile_assignment(source_start: usize, place_type: u64, operator: u64) -> u64 {
     let place_location: u64 = VALUE_LOCATION;
     let unknown_let: u64 = UNKNOWN_LET;
@@ -2949,7 +3044,8 @@ unsafe fn compile_assignment(source_start: usize, place_type: u64, operator: u64
     return UNIT;
 }
 
-// place = value, place += value, or value
+// Compiles a statement: an assignment, or a value. The start is the same for both, so a place
+// is read first, then compiled again if there is no = after it
 unsafe fn compile_statement(expected_type: u64) -> u64 {
     if starts_block() {
         return compile_block_or_exit(expected_type);
@@ -2981,6 +3077,7 @@ unsafe fn compile_statement(expected_type: u64) -> u64 {
     return compile_assignment(source_start, value_type, operator);
 }
 
+// Says if a value that starts with a word like if, or with "{", is here
 unsafe fn starts_block() -> bool {
     return is_symbol(b'{')
         || is_keyword(WORD_UNSAFE)
@@ -2990,6 +3087,8 @@ unsafe fn starts_block() -> bool {
         || is_keyword(WORD_LOOP);
 }
 
+// Compiles a value that contains statements (if, match, while, loop, { }), or return, break
+// and continue
 unsafe fn compile_block_or_exit(expected_type: u64) -> u64 {
     if is_keyword(WORD_IF) {
         return compile_if(expected_type);
@@ -3014,6 +3113,7 @@ unsafe fn compile_block_or_exit(expected_type: u64) -> u64 {
     return compile_block(expected_type);
 }
 
+// Compiles return, after the word
 unsafe fn compile_return() -> u64 {
     let mut value_type: u64 = UNIT;
     let has_value: bool =
@@ -3026,6 +3126,7 @@ unsafe fn compile_return() -> u64 {
     return NEVER;
 }
 
+// Compiles break or continue. Values can be waiting on the stack, so they are removed first
 unsafe fn compile_break_or_continue() -> u64 {
     if LOOP_START_LABEL == 0 {
         fail(b"not in a loop\0".as_ptr() as *mut u8);
@@ -3047,8 +3148,8 @@ unsafe fn compile_break_or_continue() -> u64 {
     return NEVER;
 }
 
-// Release the places used in the frame since the start of a block, but not if
-// its value can be there
+// At the end of a block, its places in the frame can be used again. But not if the value of the
+// block can be there
 unsafe fn release_frame(frame_offset_before: u64, type_id: u64) {
     let is_plain_value: bool = !is_large(type_id) && !is_pointer(type_id);
     if is_plain_value {
@@ -3056,8 +3157,8 @@ unsafe fn release_frame(frame_offset_before: u64, type_id: u64) {
     }
 }
 
-// The type of a block is the type of its last value, UNIT without one, and NEVER if the
-// code does not reach the end
+// Compiles { ... }. Its type is the one of its last value, UNIT if there is none, and NEVER if
+// the code always leaves before the end
 unsafe fn compile_block(expected_type: u64) -> u64 {
     let mut block_type: u64 = UNIT;
     let mut never_reaches_end: bool = false;
@@ -3096,7 +3197,8 @@ unsafe fn compile_block(expected_type: u64) -> u64 {
     return block_type;
 }
 
-// Type of a value with several cases
+// The type of an if or of a match, when the types of its first cases and of a new case are
+// known. NEVER at the start
 unsafe fn common_type(type_before: u64, type_id: u64, expected_type: u64) -> u64 {
     let mut new_type: u64 = type_id;
     // After &, the type can be the one of a slice for an array
@@ -3115,7 +3217,8 @@ unsafe fn common_type(type_before: u64, type_id: u64, expected_type: u64) -> u64
     return same_type(type_before, new_type);
 }
 
-// Go to a label if a condition is false, or if a pattern is not the right one
+// Compiles the condition of if and while: a bool, or let pattern = value. The code goes to the
+// label if it is false
 unsafe fn compile_condition(false_label: usize) {
     if !accept_word(WORD_LET) {
         same_type(BOOL, compile_expression(ANY_LEVEL, BOOL));
@@ -3136,7 +3239,7 @@ unsafe fn compile_condition(false_label: usize) {
     read_token_at(source_end);
 }
 
-// want is the type that the code around needs, UNTYPED_NUMBER if it is not known
+// Compiles if, else if and else
 unsafe fn compile_if(expected_type: u64) -> u64 {
     let source_start: usize = TOKEN_START;
     let code_size_before: usize = CODE_SIZE;
@@ -3186,7 +3289,8 @@ unsafe fn compile_if(expected_type: u64) -> u64 {
     return if_type;
 }
 
-// while and loop. The type of a loop without condition and without break is NEVER
+// Compiles while and loop, after the word. A loop without condition and without break never
+// ends: its type is NEVER
 unsafe fn compile_loop(with_condition: bool) -> u64 {
     let old_start: usize = LOOP_START_LABEL;
     let old_end: usize = LOOP_END_LABEL;
@@ -3220,9 +3324,11 @@ unsafe fn compile_loop(with_condition: bool) -> u64 {
     return NEVER;
 }
 
-// match and patterns. The subject is at an address kept in the frame, plus
-// an offset
+// match and patterns. For "match point { Point { x: 0, y } => y, _ => 1 }", the subject is point.
+// A pattern looks at one part of it, at offset_in_subject bytes from its start
 
+// A match looks at the parts of one value, the subject. Keeps its address in the frame, and
+// returns the place of this address: the subject slot
 unsafe fn emit_keep_subject(subject_type: u64) -> u64 {
     if !is_large(subject_type) {
         let value_offset: u64 = reserve_in_frame(8);
@@ -3234,7 +3340,7 @@ unsafe fn emit_keep_subject(subject_type: u64) -> u64 {
     return subject_slot;
 }
 
-// Put the address of the subject in a0
+// Puts in a0 the address of a part of the subject
 unsafe fn emit_subject_address(subject_slot: u64, offset_in_subject: u64) {
     emit_with_frame_offset(0x43503, 0x2B503, subject_slot); // ld a0
     if offset_in_subject > 0 {
@@ -3244,13 +3350,15 @@ unsafe fn emit_subject_address(subject_slot: u64, offset_in_subject: u64) {
     }
 }
 
+// Puts in a0 a part of the subject
 unsafe fn emit_load_subject(subject_slot: u64, offset_in_subject: u64, type_id: u64) {
     emit_subject_address(subject_slot, offset_in_subject);
     VALUE_LOCATION = AT_ADDRESS;
     emit_load(type_id);
 }
 
-// pattern => or pattern if condition =>
+// Compiles the start of an arm of match: "pattern =>" or "pattern if condition =>". The code
+// goes to the next arm if the subject is different
 unsafe fn compile_arm_start(subject_slot: u64, subject_type: u64, next_arm_label: usize) {
     accept_symbol(b'|');
     compile_patterns(
@@ -3271,8 +3379,8 @@ unsafe fn compile_arm_start(subject_slot: u64, subject_type: u64, next_arm_label
     read_next_token();
 }
 
-// Each arm is: test the patterns, go to the next arm if they are wrong, write the value, go
-// to the end
+// Compiles match. The code of each arm is: go to the next arm if the pattern is different,
+// compute the value, go to the end
 unsafe fn compile_match(expected_type: u64) -> u64 {
     let source_start: usize = TOKEN_START;
     let code_size_before: usize = CODE_SIZE;
@@ -3330,7 +3438,8 @@ unsafe fn compile_match(expected_type: u64) -> u64 {
     return match_type;
 }
 
-// pattern | pattern. There can be no variable in them if there are several
+// Compiles pattern | pattern. The code goes to fail_label if the subject is like none of them.
+// If there are several patterns, they cannot contain variables
 unsafe fn compile_patterns(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3381,7 +3490,7 @@ unsafe fn compile_patterns(
     set_label(matched_label);
 }
 
-// Go after a pattern
+// Goes after a pattern, without compiling it
 unsafe fn skip_pattern() {
     let mut nesting: u64 = 0;
     while TOKEN_KIND != TOKEN_END {
@@ -3408,8 +3517,9 @@ unsafe fn skip_pattern() {
     }
 }
 
-// Go to a label if the subject is not like the pattern. kind is the kind of
-// reference that a variable gets, NO_POINTER_KIND for the value itself
+// Compiles one pattern. The code goes to fail_label if the subject is different.
+// reference_kind is for the variables: if the subject is behind a reference, they are references
+// to its parts. NO_POINTER_KIND if they are the values themselves
 unsafe fn compile_pattern(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3492,6 +3602,7 @@ unsafe fn compile_pattern(
     compile_number_pattern(subject_slot, offset_in_subject, subject_type, fail_label);
 }
 
+// In a pattern, a name that nothing else has is a new variable
 unsafe fn is_new_variable() -> bool {
     if is_keyword(WORD_MUT) {
         return true;
@@ -3504,6 +3615,7 @@ unsafe fn is_new_variable() -> bool {
     return symbol == 0 || *SYMBOL_KIND.add(symbol as usize) == SYMBOL_FUNCTION;
 }
 
+// Compiles a name in a pattern: a new variable that gets this part of the subject
 unsafe fn compile_pattern_variable(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3526,7 +3638,7 @@ unsafe fn compile_pattern_variable(
     *SYMBOL_FIRST_PARAMETER.add(SYMBOLS_COUNT - 1) = UNKNOWN_LET;
 }
 
-// number or number..=number
+// Compiles 1 or 1..=9 in a pattern
 unsafe fn compile_number_pattern(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3557,7 +3669,7 @@ unsafe fn compile_number_pattern(
     emit_goto_if_false(fail_label);
 }
 
-// (pattern, pattern, ..) for the fields of a variant
+// Compiles (pattern, pattern, ..) for the fields of a variant
 unsafe fn compile_tuple_pattern(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3595,7 +3707,7 @@ unsafe fn compile_tuple_pattern(
     expect_symbol(b')');
 }
 
-// Type::Variant, with its fields, or Type { fields }
+// Compiles Type::Variant with its fields, or Type { fields }, in a pattern
 unsafe fn compile_type_pattern(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3654,7 +3766,7 @@ unsafe fn compile_type_pattern(
     );
 }
 
-// { name, name: pattern, .. }
+// Compiles { name, name: pattern, .. } in a pattern
 unsafe fn compile_fields_pattern(
     subject_slot: u64,
     offset_in_subject: u64,
@@ -3704,6 +3816,7 @@ unsafe fn compile_fields_pattern(
 
 // Functions and statics
 
+// Goes after the } of the block that starts here
 unsafe fn skip_block() {
     let mut nesting: u64 = 0;
     while true {
@@ -3723,7 +3836,7 @@ unsafe fn skip_block() {
     }
 }
 
-// Go to a symbol that is not inside ( ), [ ] or { }
+// Goes to a symbol that is not inside ( ), [ ] or { }
 unsafe fn skip_to(character: u8) {
     let mut nesting: u64 = 0;
     while nesting > 0 || !is_symbol(character) {
@@ -3740,9 +3853,6 @@ unsafe fn skip_to(character: u8) {
     }
 }
 
-// Steps for the items: names of structs and constants, fields, functions and
-// statics, then the code
-
 // The items are read once for each of these steps
 
 // Names of the structs and of the enums
@@ -3751,9 +3861,10 @@ static mut READ_NAMES: u64 = 0;
 static mut READ_FIELDS: u64 = 1;
 // Types of the functions, values of the statics
 static mut READ_FUNCTIONS: u64 = 2;
-// Code of the functions. This step is done several times, see compile
+// Code of the functions. This step is done several times, see compile_program
 static mut WRITE_CODE: u64 = 3;
 
+// Writes a parameter in the frame, like a variable. The first ones are in a0, a1, a2...
 unsafe fn emit_save_parameter(register: u64) {
     let frame_offset: u64 = reserve_in_frame(8);
     emit_4_bytes(
@@ -3765,8 +3876,8 @@ unsafe fn emit_save_parameter(register: u64) {
     // sd a[register],place(s0)
 }
 
-// The parameters are saved in the frame, like variables. For a struct or an
-// array, it is an address that is saved first, then the value
+// For a struct or an array, the caller gives only an address. Copies the value itself, because
+// the function can change it
 unsafe fn emit_copy_large_parameters() {
     let mut i: usize = GLOBALS_COUNT;
     while i < SYMBOLS_COUNT {
@@ -3780,7 +3891,7 @@ unsafe fn emit_copy_large_parameters() {
     }
 }
 
-// self, &self, &mut self or name: Type. The result is true for the first three
+// Reads a parameter: self, &self, &mut self or name: type. Returns true for the first three
 unsafe fn read_parameter(step: u64, parameter_number: u64) -> bool {
     let mut parameter_name: u64 = WORD_SELF;
     let mut parameter_type: u64 = IMPL_TYPE;
@@ -3817,7 +3928,7 @@ unsafe fn read_parameter(step: u64, parameter_number: u64) -> bool {
     return parameter_name == WORD_SELF;
 }
 
-// The start and the parameters are already done
+// Compiles the body of a function. Its start and its parameters are already done
 unsafe fn compile_function_body(symbol: usize) {
     emit_copy_large_parameters();
     LOOP_START_LABEL = 0;
@@ -3834,7 +3945,8 @@ unsafe fn compile_function_body(symbol: usize) {
     *SYMBOL_FRAME_SIZE.add(symbol) = FRAME_SIZE;
 }
 
-// Keep the return address and the frame of the caller, then make the new frame
+// Writes the start of a function: keeps the return address and the frame of the caller, then
+// makes the new frame
 unsafe fn emit_function_start(symbol: usize) {
     *SYMBOL_VALUE.add(symbol) = CODE_SIZE as u64;
     emit_2_bytes(0x1141); // c.addi sp,-16
@@ -3845,7 +3957,7 @@ unsafe fn emit_function_start(symbol: usize) {
     // addi sp
 }
 
-// (name: type, name: type). The result is true if the first one is self
+// Reads (name: type, name: type). Returns true if the first one is self
 unsafe fn read_parameters(step: u64) -> bool {
     let mut has_self: bool = false;
     let mut parameter_number: u64 = 0;
@@ -3863,7 +3975,7 @@ unsafe fn read_parameters(step: u64) -> bool {
     return has_self;
 }
 
-// The parameters are the ones after first in PARAMETER_TYPE
+// Adds a function to the symbols. Its parameters are the last ones of PARAMETER_TYPE
 unsafe fn add_function(name: u64, first_parameter: u64, has_self: bool) {
     let mut symbol: usize = 0;
     if IMPL_TYPE == 0 {
@@ -3876,7 +3988,7 @@ unsafe fn add_function(name: u64, first_parameter: u64, has_self: bool) {
     *SYMBOL_PARAMETERS_COUNT.add(symbol) = PARAMETERS_COUNT - first_parameter;
 }
 
-// Read a function. A step before READ_FUNCTIONS only goes over it
+// Reads a function, after "fn". Before READ_FUNCTIONS, only goes over it
 unsafe fn read_function(step: u64) {
     let name: u64 = read_name();
     let first_parameter: u64 = PARAMETERS_COUNT;
@@ -3910,6 +4022,7 @@ unsafe fn read_function(step: u64) {
     skip_block();
 }
 
+// Reads impl Type { functions }, after "impl"
 unsafe fn read_impl(step: u64) {
     accept_lifetimes();
     if step < READ_FUNCTIONS {
@@ -3936,6 +4049,7 @@ unsafe fn read_impl(step: u64) {
     IMPL_TYPE = 0;
 }
 
+// Reads a struct, after "struct"
 unsafe fn read_struct(step: u64) {
     let name: u64 = read_name();
     accept_lifetimes();
@@ -3962,7 +4076,7 @@ unsafe fn add_field(first_field: u64, name: u64) {
     FIELDS_COUNT = FIELDS_COUNT + 1;
 }
 
-// (type, type)
+// Reads the types (type, type) of a variant
 unsafe fn read_tuple(fields_type: u64) {
     let first_field: u64 = FIELDS_COUNT;
     expect_symbol(b'(');
@@ -3980,8 +4094,8 @@ unsafe fn read_tuple(fields_type: u64) {
     *TYPE_PARTS_COUNT.add(fields_type as usize) = FIELDS_COUNT - first_field;
 }
 
-// Name, Name = 3, Name(type) or Name { field: type }. next_number is the number of a variant
-// that does not give one. The result is the number of the variant
+// Reads a variant: Name, Name = 3, Name(type) or Name { field: type }. Returns its number, which
+// is next_number if the source does not give one
 unsafe fn read_variant(enum_type: usize, next_number: u64) -> u64 {
     let mut variant_number: u64 = next_number;
     let variant: usize = VARIANTS_COUNT as usize;
@@ -4022,7 +4136,7 @@ unsafe fn read_variant(enum_type: usize, next_number: u64) -> u64 {
     return variant_number;
 }
 
-// A variant without a number has the one before it, plus 1
+// Reads an enum, after "enum". A variant without a number has the one before it, plus 1
 unsafe fn read_enum(step: u64) {
     let name: u64 = read_name();
     accept_lifetimes();
@@ -4049,6 +4163,7 @@ unsafe fn read_enum(step: u64) {
     expect_symbol(b'}');
 }
 
+// Reads { name: type, name: type }
 unsafe fn read_fields(struct_type: u64) {
     let first_field: u64 = FIELDS_COUNT;
     expect_symbol(b'{');
@@ -4075,6 +4190,7 @@ unsafe fn read_fields(struct_type: u64) {
 
 // The value of a static is made of numbers only
 
+// Writes a number in the bytes of the statics, the low byte first
 unsafe fn write_static_bytes(number: u64, size: u64, static_offset: u64) {
     let mut remaining_bytes: u64 = number;
     let mut i: u64 = 0;
@@ -4089,7 +4205,7 @@ unsafe fn write_static_bytes(number: u64, size: u64, static_offset: u64) {
     }
 }
 
-// Write a number, a character or a bool in the bytes of the statics
+// Reads a number, a character or a bool, for a static
 unsafe fn read_static_number(static_type: u64, static_offset: u64) {
     let is_negative: bool = accept_symbol(b'-');
     let mut number: u64 = TOKEN_VALUE;
@@ -4126,7 +4242,8 @@ unsafe fn read_static_number(static_type: u64, static_offset: u64) {
     write_static_bytes(number, size_of(static_type), static_offset);
 }
 
-// [1, 2, 3] or [0; 3]. For the second form, the value is read again for each item
+// Reads [1, 2, 3] or [0; 3], after "[", for a static. For the second form, the value is read
+// again for each item
 unsafe fn read_static_array(array_type: u64, static_offset: u64) {
     let item_type_id: u64 = item_type(array_type);
     let items_count: u64 = *TYPE_PARTS_COUNT.add(array_type as usize);
@@ -4172,6 +4289,7 @@ unsafe fn read_static_array(array_type: u64, static_offset: u64) {
     expect_symbol(b']');
 }
 
+// Reads Type { fields } for a static
 unsafe fn read_static_struct(struct_type: u64, static_offset: u64) {
     if read_type() != struct_type {
         fail(b"wrong type\0".as_ptr() as *mut u8);
@@ -4179,7 +4297,8 @@ unsafe fn read_static_struct(struct_type: u64, static_offset: u64) {
     read_static_fields(struct_type, static_offset);
 }
 
-// The number of the variant is in the first 8 bytes, its fields are at their own places
+// Reads Type::Variant for a static. The number of the variant is in the first 8 bytes, and its
+// fields are at their own places
 unsafe fn read_static_enum(enum_type: u64, static_offset: u64) {
     if read_type() != enum_type {
         fail(b"wrong type\0".as_ptr() as *mut u8);
@@ -4223,6 +4342,7 @@ unsafe fn read_static_enum(enum_type: u64, static_offset: u64) {
     expect_symbol(b')');
 }
 
+// Reads { name: value, name: value } for a static
 unsafe fn read_static_fields(struct_type: u64, static_offset: u64) {
     let first_field: u64 = *TYPE_FIRST_FIELD.add(struct_type as usize);
     let mut seen_fields: u64 = 0;
@@ -4250,6 +4370,7 @@ unsafe fn read_static_fields(struct_type: u64, static_offset: u64) {
     expect_symbol(b'}');
 }
 
+// Reads the value of a static. It is made of numbers only, no code runs for it
 unsafe fn read_static_value(static_type: u64, static_offset: u64) {
     if is_struct(static_type) {
         read_static_struct(static_type, static_offset);
@@ -4263,6 +4384,7 @@ unsafe fn read_static_value(static_type: u64, static_offset: u64) {
     }
 }
 
+// Reads static mut NAME: type = value; after "static"
 unsafe fn read_static(step: u64) {
     if step != READ_FUNCTIONS {
         skip_to(b';');
@@ -4286,6 +4408,7 @@ unsafe fn read_static(step: u64) {
     add_global(name, SYMBOL_STATIC, static_type, static_offset);
 }
 
+// Reads const NAME: type = value; after "const". Only the position of the value is kept
 unsafe fn read_constant(step: u64) {
     let name: u64 = read_name();
     if step == READ_NAMES {
@@ -4313,7 +4436,7 @@ unsafe fn read_constant(step: u64) {
     expect_symbol(b';');
 }
 
-// Read the whole source once for a step
+// Reads the whole source one time, for one step
 unsafe fn read_items(step: u64) {
     read_token_at(0);
     while TOKEN_KIND != TOKEN_END {
@@ -4353,6 +4476,7 @@ unsafe fn measure_types() {
     }
 }
 
+// The program can call syscall(number, 6 values) without declaring it. emit_start has its code
 unsafe fn add_syscall() {
     let mut i: u64 = 0;
     let symbol: usize = add_global(WORD_SYSCALL, SYMBOL_FUNCTION, I64, 0);
@@ -4363,6 +4487,8 @@ unsafe fn add_syscall() {
     }
 }
 
+// Writes the first instructions of the program: call entry(argument count, arguments), then exit
+// with its result. The function syscall follows them
 unsafe fn emit_start() {
     let entry_symbol: u64 = *GLOBAL_OF_NAME.add(WORD_ENTRY as usize);
     if entry_symbol == 0 {
@@ -4385,6 +4511,8 @@ unsafe fn emit_start() {
     emit_2_bytes(0x8082); // c.jr ra
 }
 
+// A segment is a part of the file that Linux loads in memory: from file_offset, to address. If
+// the size in memory is larger, the rest is filled with 0
 unsafe fn emit_segment(
     flags: u64,
     file_offset: u64,
@@ -4402,6 +4530,8 @@ unsafe fn emit_segment(
     emit_8_bytes(PAGE_SIZE); // p_align
 }
 
+// Writes the start of an ELF file, which Linux needs to start a program. There are two segments:
+// the code, then the statics
 unsafe fn emit_header() {
     let statics_file_offset: u64 = STATICS_START as u64;
     emit_4_bytes(0x464C457F); // magic
@@ -4426,6 +4556,8 @@ unsafe fn emit_header() {
     ); // read, write
 }
 
+// Writes the code of the whole program, one time. It uses the positions of the labels that were
+// found the time before
 unsafe fn compile_program() {
     let old_positions: *mut u64 = LABEL_POSITION_LAST_TIME;
     LABEL_POSITION_LAST_TIME = LABEL_POSITION_THIS_TIME;
@@ -4496,7 +4628,7 @@ unsafe fn write_output(path: *mut u8) {
     }
 }
 
-// A number that never needed another type is an i32
+// A let whose type nothing gives is an i32
 unsafe fn set_unknown_types() {
     let mut let_number: usize = 1;
     while let_number < TABLE_SIZE {
@@ -4515,8 +4647,11 @@ unsafe fn emit_statics() {
     }
 }
 
-// The functions are compiled until no type of a let changes. Then the sizes of the frames
-// and the places of the labels are known one time later, so the code is made again
+// The source is compiled several times, because the code depends on things that come later:
+// - until no let gets a new type
+// - one time to find the size of each frame
+// - one time to find the positions of the labels, now that the sizes of the frames are right
+// - one last time, to write the right code
 unsafe fn entry(arguments_count: u64, arguments: *mut *mut u8) -> u64 {
     // Read and write, private, without a file, not counted in advance
     FREE_MEMORY = syscall(LINUX_MMAP, 0, MEMORY_SIZE, 3, 0x4022, (0 - 1) as u64, 0) as *mut u8;
