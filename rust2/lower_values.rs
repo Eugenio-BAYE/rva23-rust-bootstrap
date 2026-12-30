@@ -117,6 +117,52 @@ unsafe fn is_pause(assembly: u32) -> bool {
     return has_pause;
 }
 
+// The instruction for an operator between two numbers. a > b is b < a
+unsafe fn operator_code(operator: u32) -> Op {
+    if operator == op(b'+', 0, 0) {
+        return Op::Add;
+    }
+    if operator == op(b'-', 0, 0) {
+        return Op::Sub;
+    }
+    if operator == op(b'*', 0, 0) {
+        return Op::Mul;
+    }
+    if operator == op(b'/', 0, 0) {
+        return Op::Div;
+    }
+    if operator == op(b'%', 0, 0) {
+        return Op::Rem;
+    }
+    if operator == op(b'&', 0, 0) {
+        return Op::And;
+    }
+    if operator == op(b'|', 0, 0) {
+        return Op::Or;
+    }
+    if operator == op(b'^', 0, 0) {
+        return Op::Xor;
+    }
+    if operator == op(b'<', b'<', 0) {
+        return Op::ShiftLeft;
+    }
+    if operator == op(b'>', b'>', 0) {
+        return Op::ShiftRight;
+    }
+    if operator == op(b'!', b'=', 0) {
+        return Op::NotEqual;
+    }
+    let is_less = operator == op(b'<', 0, 0) || operator == op(b'>', 0, 0);
+    if is_less {
+        return Op::Less;
+    }
+    let is_less_or_equal = operator == op(b'<', b'=', 0) || operator == op(b'>', b'=', 0);
+    if is_less_or_equal {
+        return Op::LessEqual;
+    }
+    return Op::Equal;
+}
+
 impl Builder {
     // Write the value v in the frame, with its last type
     unsafe fn value(&mut self, v: u32, to: u32) {
@@ -705,48 +751,7 @@ impl Builder {
         let flag = flag_of(kind);
         let mut left_place = first;
         let mut right_place = second;
-        let mut code = Op::Equal;
-        if operator == op(b'+', 0, 0) {
-            code = Op::Add;
-        }
-        if operator == op(b'-', 0, 0) {
-            code = Op::Sub;
-        }
-        if operator == op(b'*', 0, 0) {
-            code = Op::Mul;
-        }
-        if operator == op(b'/', 0, 0) {
-            code = Op::Div;
-        }
-        if operator == op(b'%', 0, 0) {
-            code = Op::Rem;
-        }
-        if operator == op(b'&', 0, 0) {
-            code = Op::And;
-        }
-        if operator == op(b'|', 0, 0) {
-            code = Op::Or;
-        }
-        if operator == op(b'^', 0, 0) {
-            code = Op::Xor;
-        }
-        if operator == op(b'<', b'<', 0) {
-            code = Op::ShiftLeft;
-        }
-        if operator == op(b'>', b'>', 0) {
-            code = Op::ShiftRight;
-        }
-        if operator == op(b'!', b'=', 0) {
-            code = Op::NotEqual;
-        }
-        let is_less = operator == op(b'<', 0, 0) || operator == op(b'>', 0, 0);
-        if is_less {
-            code = Op::Less;
-        }
-        let is_less_or_equal = operator == op(b'<', b'=', 0) || operator == op(b'>', b'=', 0);
-        if is_less_or_equal {
-            code = Op::LessEqual;
-        }
+        let code = operator_code(operator);
         let is_swapped = operator == op(b'>', 0, 0) || operator == op(b'>', b'=', 0);
         if is_swapped {
             left_place = second;
@@ -1670,6 +1675,21 @@ impl Builder {
 
     // as
 
+    // The number of the variant, as a number of another type
+    unsafe fn cast_enum(&mut self, from: u32, old_kind: u32, to: u32, new_kind: u32) {
+        let slot = new_place(false, from, old_kind);
+        let at = self.space(8, 8);
+        self.read_discriminant(&slot, at);
+        let repr = repr_of(type_tree(old_kind));
+        let sign = if is_unsigned_repr(&repr) {
+            0
+        } else {
+            WITH_SIGN
+        };
+        let new_size = layout(new_kind).size as u32;
+        self.emit(Op::Convert, 8, sign, to, at, new_size);
+    }
+
     // v as T
     unsafe fn cast(&mut self, from: u32, old_kind: u32, to: u32, new_kind: u32) {
         let type_info = type_(old_kind);
@@ -1689,18 +1709,7 @@ impl Builder {
             return;
         }
         if type_info.is == Is::Named {
-            // Number of the variant
-            let slot = new_place(false, from, old_kind);
-            let at = self.space(8, 8);
-            self.read_discriminant(&slot, at);
-            let repr = repr_of(type_tree(old_kind));
-            let sign = if is_unsigned_repr(&repr) {
-                0
-            } else {
-                WITH_SIGN
-            };
-            let new_size = layout(new_kind).size as u32;
-            self.emit(Op::Convert, 8, sign, to, at, new_size);
+            self.cast_enum(from, old_kind, to, new_kind);
             return;
         }
         let size = layout(old_kind).size;
@@ -1719,22 +1728,24 @@ impl Builder {
             self.copy(to, from, new_size);
             return;
         }
-        let kind = (if flag_of(new_kind) == WITH_SIGN {
+        let sign = if flag_of(new_kind) == WITH_SIGN {
             TO_SIGNED
         } else {
             0
-        }) | if flag_of(new_kind) == WITH_FLOAT {
+        };
+        let float = if flag_of(new_kind) == WITH_FLOAT {
             TO_FLOAT
         } else {
             0
         };
+        let used_size = if is_pointer { 8 } else { size };
         self.emit(
             Op::Convert,
-            if is_pointer { 8 } else { size },
+            used_size,
             flag_of(old_kind),
             to,
             from,
-            new_size as u32 | kind,
+            new_size as u32 | sign | float,
         );
     }
 
@@ -1750,54 +1761,33 @@ impl Builder {
             return;
         }
         if size == 0 {
-            self.number(
-                to,
-                shape_of(
-                    slot.kind,
-                    if own_layout.data_variant == NO_VARIANT {
-                        0
-                    } else {
-                        own_layout.data_variant
-                    },
-                )
-                .discriminant,
-                8,
-            );
+            let has_data = own_layout.data_variant != NO_VARIANT;
+            let variant = if has_data { own_layout.data_variant } else { 0 };
+            self.number(to, shape_of(slot.kind, variant).discriminant, 8);
             return;
         }
-        let tag = Slot {
-            is_address: slot.is_address,
-            at: slot.at,
-            offset: slot.offset + own_layout.tag_offset as u32,
-            extra: NO_PLACE,
-            kind: size_type(size),
-            path: 0,
-            is_virtual: false,
-        };
+        let tag = slot_at(slot, own_layout.tag_offset as u32, size_type(size));
         let at = self.temporary(tag.kind);
         self.load(&tag, at);
         if own_layout.data_variant == NO_VARIANT {
             let repr = repr_of(type_tree(slot.kind));
             let is_unsigned =
                 repr.integer != 0 && name_text(repr.integer)[0] == b'u' || !has_negative(slot.kind);
-            self.emit(
-                Op::Convert,
-                size,
-                if is_unsigned { 0 } else { WITH_SIGN },
-                to,
-                at,
-                8,
-            );
+            let sign = if is_unsigned { 0 } else { WITH_SIGN };
+            self.emit(Op::Convert, size, sign, to, at, 8);
             return;
         }
-        // The free values give the variants without data, in their order
+        self.discriminant_from_free_tag(slot.kind, at, to);
+    }
+
+    // The free values of the tag give the variants without data, in their order. All the other
+    // values mean the variant with data
+    unsafe fn discriminant_from_free_tag(&mut self, kind: u32, at: u32, to: u32) {
+        let own_layout = layout(kind);
+        let size = own_layout.tag_size;
         let mut i: u32 = 0;
         let end = self.new_label();
-        self.number(
-            to,
-            shape_of(slot.kind, own_layout.data_variant).discriminant,
-            8,
-        );
+        self.number(to, shape_of(kind, own_layout.data_variant).discriminant, 8);
         while i < own_layout.count {
             let is_tag_of_other =
                 i != own_layout.data_variant && i - own_layout.tag_variant < own_layout.tag_count;
@@ -1805,10 +1795,10 @@ impl Builder {
                 let next = self.new_label();
                 let expected = self.space(size, size);
                 let is_right = self.space(1, 1);
-                self.number(expected, tag_of(slot.kind, i), size);
+                self.number(expected, tag_of(kind, i), size);
                 self.emit(Op::Equal, size, 0, is_right, at, expected);
                 self.jump_if_zero(is_right, next);
-                self.number(to, shape_of(slot.kind, i).discriminant, 8);
+                self.number(to, shape_of(kind, i).discriminant, 8);
                 self.jump(end);
                 self.label(next);
             }

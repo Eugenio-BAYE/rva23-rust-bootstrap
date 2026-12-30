@@ -227,6 +227,15 @@ unsafe fn is_literal_not_zero(v: u32) -> bool {
     return t.kind == Kind::Integer && integer_value(token_text(t)).low != 0;
 }
 
+// If the operator only computes: no function, no jump, and no division that can stop the program
+unsafe fn is_operator_fixed(v: u32) -> bool {
+    let operator = tree(v).value;
+    let is_division = operator == op(b'/', 0, 0) || operator == op(b'%', 0, 0);
+    let can_stop = is_division && !is_literal_not_zero(child(v, RIGHT_VALUE));
+    let has_jump = operator == op(b'&', b'&', 0) || operator == op(b'|', b'|', 0);
+    return !can_stop && !has_jump && is_plain_type(known_type_of(tree(v).first));
+}
+
 // If a value has only constants
 unsafe fn is_fixed(v: u32) -> bool {
     let node = tree(v);
@@ -234,17 +243,8 @@ unsafe fn is_fixed(v: u32) -> bool {
         Node::Literal => return true,
         Node::ValuePath => {
             let path = tree(node.first);
-            if is_variable_path(path) {
-                return false;
-            }
             let is_parameter = path.kind == Node::Path && path.value == MEANS_PARAMETER;
-            if is_parameter {
-                return true;
-            }
-            if is_path_to(path, Def::Static) {
-                return false;
-            }
-            return true;
+            return !is_variable_path(path) && (is_parameter || !is_path_to(path, Def::Static));
         }
         Node::Reference => {
             let is_mut = node.flags & FLAG_MUT != 0;
@@ -260,14 +260,7 @@ unsafe fn is_fixed(v: u32) -> bool {
             }
         }
         Node::Binary => {
-            let can_stop = node.value == op(b'/', 0, 0) || node.value == op(b'%', 0, 0);
-            let is_stop_possible = can_stop && !is_literal_not_zero(child(v, RIGHT_VALUE));
-            if is_stop_possible {
-                return false;
-            }
-            let has_jump = node.value == op(b'&', b'&', 0) || node.value == op(b'|', b'|', 0);
-            let is_not_plain = has_jump || !is_plain_type(known_type_of(node.first));
-            if is_not_plain {
+            if !is_operator_fixed(v) {
                 return false;
             }
         }
@@ -909,6 +902,13 @@ unsafe fn new_place(is_address: bool, at: u32, kind: u32) -> Slot {
     };
 }
 
+// The part of another place at this offset, with its own type
+unsafe fn slot_at(whole: &Slot, offset: u32, kind: u32) -> Slot {
+    let mut slot = new_place(whole.is_address, whole.at, kind);
+    slot.offset = whole.offset + offset;
+    return slot;
+}
+
 unsafe fn begin_arguments() -> usize {
     return ARGUMENTS_COUNT;
 }
@@ -1227,6 +1227,18 @@ unsafe fn tuple_field_number(v: u32) -> u32 {
     return index;
 }
 
+// If one of the patterns of a list is ..
+unsafe fn has_rest(first: u32) -> bool {
+    let mut current = first;
+    while current != 0 {
+        if is_rest(current) {
+            return true;
+        }
+        current = tree(current).next;
+    }
+    return false;
+}
+
 unsafe fn is_rest(pattern: u32) -> bool {
     return tree(pattern).kind == Node::PatternRest
         || tree(pattern).kind == Node::PatternName
@@ -1326,21 +1338,9 @@ const LABELS_PLACE: usize = 0xc0000000;
 const EXITS_PLACE: usize = 0xe0000000;
 const OWNED_PLACE: usize = 0xf0000000;
 
-// Make the intermediate code of an instance, once
-unsafe fn make_code(number: u32) {
-    let i = &mut *INSTANCES.add(number as usize);
-    if LEVEL == WORKPLACES_MAX {
-        stop(b"too many constants inside each other");
-    }
-    if WORKPLACES[LEVEL] as u64 == 0 {
-        WORKPLACES[LEVEL] = reserve_large();
-    }
-    let work = WORKPLACES[LEVEL];
-    LEVEL += 1;
-    let making = MAKING;
-    let making_tree = MAKING_TREE;
-    MAKING = number;
-    MAKING_TREE = (*INSTANCES.add(number as usize)).item;
+// Everything is empty at the start. work is the memory of the lists
+unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
+    let i = &*INSTANCES.add(number as usize);
     let is_closure = i.kind == CLOSURE || i.kind == CLOSURE_POINTER;
     let mut item = i.item;
     let is_item = i.kind == PLAIN || i.kind == VALUE || is_closure;
@@ -1348,7 +1348,7 @@ unsafe fn make_code(number: u32) {
     if has_shared_value {
         item = *VALUE_ITEMS.add(i.item as usize);
     }
-    let mut builder = Builder {
+    return Builder {
         instance: number,
         item,
         arguments: i.arguments,
@@ -1394,6 +1394,24 @@ unsafe fn make_code(number: u32) {
         site: 0,
         own_site: NO_PLACE,
     };
+}
+
+// Make the intermediate code of an instance, once
+unsafe fn make_code(number: u32) {
+    let i = &mut *INSTANCES.add(number as usize);
+    if LEVEL == WORKPLACES_MAX {
+        stop(b"too many constants inside each other");
+    }
+    if WORKPLACES[LEVEL] as u64 == 0 {
+        WORKPLACES[LEVEL] = reserve_large();
+    }
+    let work = WORKPLACES[LEVEL];
+    LEVEL += 1;
+    let making = MAKING;
+    let making_tree = MAKING_TREE;
+    MAKING = number;
+    MAKING_TREE = (*INSTANCES.add(number as usize)).item;
+    let mut builder = new_builder(number, work);
     builder.instance_code(i.kind, i.item);
     if builder.has_new_flag {
         // Now the parts that are moved are known from the start

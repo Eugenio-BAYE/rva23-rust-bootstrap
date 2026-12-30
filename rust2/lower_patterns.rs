@@ -238,15 +238,11 @@ impl Builder {
             }
             return;
         }
-        let tag = Slot {
-            is_address: slot.is_address,
-            at: slot.at,
-            offset: slot.offset + own_layout.tag_offset as u32,
-            extra: NO_PLACE,
-            kind: size_type(own_layout.tag_size),
-            path: 0,
-            is_virtual: false,
-        };
+        let tag = slot_at(
+            slot,
+            own_layout.tag_offset as u32,
+            size_type(own_layout.tag_size),
+        );
         let size = own_layout.tag_size;
         let at = self.temporary(tag.kind);
         self.load(&tag, at);
@@ -564,18 +560,27 @@ impl Builder {
         }
     }
 
+    // Go to other if the slice has the wrong length for count items
+    unsafe fn check_slice_length(&mut self, length: u32, count: u64, has_rest: bool, other: u32) {
+        let expected = self.new_number(count);
+        let is_right = self.space(1, 1);
+        let comparison = if has_rest { Op::LessEqual } else { Op::Equal };
+        self.emit(comparison, 8, 0, is_right, expected, length);
+        self.jump_if_zero(is_right, other);
+    }
+
+    // The place of the item length - distance
+    unsafe fn slot_from_end(&mut self, place: &Slot, one: u32, length: u32, distance: u64) -> Slot {
+        let index = self.new_number(distance);
+        self.emit(Op::Sub, 8, 0, index, length, index);
+        let start = slot_at(place, 0, one);
+        return self.element(&start, one, index);
+    }
+
     // [a, b, .., c]: the items after .. are counted from the end
     unsafe fn pattern_slice(&mut self, pattern: u32, place: &Slot, other: u32) {
         let first = tree(pattern).first;
         let count = patterns_count(first) as u64;
-        let mut has_rest = false;
-        let mut current = first;
-        while current != 0 {
-            if is_rest(current) {
-                has_rest = true;
-            }
-            current = tree(current).next;
-        }
         if self.is_binding {
             if type_(place.kind).is == Is::Array {
                 self.bind_array(first, place, count as u32);
@@ -592,21 +597,11 @@ impl Builder {
         };
         let checks_length = is_slice && other != 0;
         if checks_length {
-            let expected = self.new_number(count);
-            let is_right = self.space(1, 1);
-            self.emit(
-                if has_rest { Op::LessEqual } else { Op::Equal },
-                8,
-                0,
-                is_right,
-                expected,
-                length,
-            );
-            self.jump_if_zero(is_right, other);
+            self.check_slice_length(length, count, has_rest(first), other);
         }
         let mut number: u32 = 0;
         let mut is_after = false;
-        current = first;
+        let mut current = first;
         while current != 0 {
             if is_rest(current) {
                 // The part between, that has length - count values
@@ -615,29 +610,11 @@ impl Builder {
                     self.pattern_rest(current, place, number * size, count);
                 }
             } else {
-                let mut inside = Slot {
-                    is_address: place.is_address,
-                    at: place.at,
-                    offset: place.offset + number * size,
-                    extra: NO_PLACE,
-                    kind: one,
-                    path: 0,
-                    is_virtual: false,
+                let inside = if is_after {
+                    self.slot_from_end(place, one, length, count - number as u64)
+                } else {
+                    slot_at(place, number * size, one)
                 };
-                if is_after {
-                    let index = self.new_number(count - number as u64);
-                    self.emit(Op::Sub, 8, 0, index, length, index);
-                    let start = Slot {
-                        is_address: place.is_address,
-                        at: place.at,
-                        offset: place.offset,
-                        extra: NO_PLACE,
-                        kind: one,
-                        path: 0,
-                        is_virtual: false,
-                    };
-                    inside = self.element(&start, one, index);
-                }
                 self.pattern_code(current, &inside, other);
                 number += 1;
             }
@@ -685,15 +662,7 @@ impl Builder {
     unsafe fn pattern_rest(&mut self, elements: u32, place: &Slot, offset: u32, count: u64) {
         let variable_type = *VARIABLE_TYPES.add(tree(elements).other as usize);
         let kind = self.concrete_type(variable_type);
-        let mut inside = Slot {
-            is_address: place.is_address,
-            at: place.at,
-            offset: place.offset + offset,
-            extra: NO_PLACE,
-            kind,
-            path: 0,
-            is_virtual: false,
-        };
+        let mut inside = slot_at(place, offset, kind);
         if *BORROW.add(elements as usize) != 0 {
             inside.kind = part(kind, INSIDE_TYPE);
         }

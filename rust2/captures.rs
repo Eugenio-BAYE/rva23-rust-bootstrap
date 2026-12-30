@@ -504,6 +504,17 @@ unsafe fn use_adjusted(v: u32, mode: u32) {
     }
 }
 
+// The field of v with this number is given to a pattern
+unsafe fn use_field(v: u32, number: u32, pattern: u32) {
+    if INNER_COUNT == STEPS_MAX {
+        stop(b"too many fields inside each other");
+    }
+    INNER_STEPS[INNER_COUNT] = number;
+    INNER_COUNT += 1;
+    use_part(v, pattern);
+    INNER_COUNT -= 1;
+}
+
 // The value v is given to a pattern
 unsafe fn use_pattern(v: u32, pattern: u32) {
     let node = tree(pattern);
@@ -548,24 +559,12 @@ unsafe fn use_pattern(v: u32, pattern: u32) {
         if skips_fields {
             index = total - (count - index);
         } else if is_field {
-            if INNER_COUNT == STEPS_MAX {
-                stop(b"too many fields inside each other");
-            }
-            INNER_STEPS[INNER_COUNT] = if is_list {
-                index
+            if is_list {
+                use_field(v, index, current);
             } else {
-                field_place_number(only_fields(t), tree(current).value)
-            };
-            INNER_COUNT += 1;
-            use_part(
-                v,
-                if is_list {
-                    current
-                } else {
-                    tree(current).first
-                },
-            );
-            INNER_COUNT -= 1;
+                let field = field_place_number(only_fields(t), tree(current).value);
+                use_field(v, field, tree(current).first);
+            }
             index += 1;
         }
         current = tree(current).next;
@@ -673,14 +672,8 @@ unsafe fn use_plain_value(v: u32) {
             }
         }
         Node::Reference => {
-            use_new(
-                node.first,
-                if node.flags & FLAG_MUT != 0 {
-                    BY_MUT
-                } else {
-                    BY_REFERENCE
-                },
-            );
+            let is_mut = node.flags & FLAG_MUT != 0;
+            use_new(node.first, if is_mut { BY_MUT } else { BY_REFERENCE });
             return;
         }
         Node::Assign | Node::AssignOperator => {

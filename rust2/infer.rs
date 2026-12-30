@@ -682,6 +682,53 @@ unsafe fn deref(t: u32) -> u32 {
     return solid(name_type(C_DEREF, b"Target", known_type, 0));
 }
 
+// &T to &U or *const U, or *const T to *const U
+unsafe fn can_pointer_become(from_type: u32, to_type: u32) -> bool {
+    let from_info = type_(from_type);
+    let to_info = type_(to_type);
+    let before = TRAIL_COUNT;
+    let inside = known(part(to_type, INSIDE_TYPE));
+    if unify(part(from_type, INSIDE_TYPE), inside) {
+        return true;
+    }
+    go_back(before);
+    if can_lose_size(part(from_type, INSIDE_TYPE), inside) {
+        return true;
+    }
+    go_back(before);
+    if from_info.is == Is::Pointer {
+        return false;
+    }
+    let mut t = deref(part(from_type, INSIDE_TYPE));
+    let mut steps: u32 = 0;
+    while t != 0 && steps < 12 {
+        let here = TRAIL_COUNT;
+        let fits_inside =
+            unify(t, inside) || to_info.is == Is::Reference && can_lose_size(t, inside);
+        if fits_inside {
+            return true;
+        }
+        go_back(here);
+        t = deref(t);
+        steps += 1;
+    }
+    return false;
+}
+
+// Box<T> to Box<dyn Trait>: only the first part can change
+unsafe fn can_first_part_become(from_type: u32, to_type: u32) -> bool {
+    let count = type_(from_type).count;
+    let mut i: u32 = 1;
+    while i < count {
+        if !unify(part(from_type, i), part(to_type, i)) {
+            return false;
+        }
+        i += 1;
+    }
+    return can_lose_size(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE))
+        || can_become(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE));
+}
+
 // If a type can become another one without a word in the source: &mut T to &T, &[T; 3]
 // to &[T]...
 unsafe fn can_become(from: u32, to: u32) -> bool {
@@ -703,32 +750,7 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         && (to_info.is == Is::Reference || to_info.is == Is::Pointer)
         && (from_info.subject != 0 || to_info.subject == 0);
     if can_be_pointer {
-        let inside = known(part(to_type, INSIDE_TYPE));
-        if unify(part(from_type, INSIDE_TYPE), inside) {
-            return true;
-        }
-        go_back(before);
-        if can_lose_size(part(from_type, INSIDE_TYPE), inside) {
-            return true;
-        }
-        go_back(before);
-        if from_info.is == Is::Pointer {
-            return false;
-        }
-        let mut t = deref(part(from_type, INSIDE_TYPE));
-        let mut steps: u32 = 0;
-        while t != 0 && steps < 12 {
-            let here = TRAIL_COUNT;
-            let fits_inside =
-                unify(t, inside) || to_info.is == Is::Reference && can_lose_size(t, inside);
-            if fits_inside {
-                return true;
-            }
-            go_back(here);
-            t = deref(t);
-            steps += 1;
-        }
-        return false;
+        return can_pointer_become(from_type, to_type);
     }
     let is_function_to_pointer = to_info.is == Is::FunctionPointer
         && (from_info.is == Is::FunctionItem || from_info.is == Is::Closure);
@@ -745,21 +767,12 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         return true;
     }
     go_back(before);
-    // Box<T> to Box<dyn Trait>
     let is_same_struct = from_info.is == Is::Named
         && to_info.is == Is::Named
         && from_info.subject == to_info.subject
         && from_info.count > 0;
     if is_same_struct {
-        let mut i: u32 = 1;
-        while i < from_info.count {
-            if !unify(part(from_type, i), part(to_type, i)) {
-                return false;
-            }
-            i += 1;
-        }
-        return can_lose_size(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE))
-            || can_become(part(from_type, INSIDE_TYPE), part(to_type, INSIDE_TYPE));
+        return can_first_part_become(from_type, to_type);
     }
     return false;
 }
