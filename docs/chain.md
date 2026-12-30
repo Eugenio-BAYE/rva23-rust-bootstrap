@@ -208,15 +208,15 @@ cmp rust1_b rust1_c && echo same
 
 There are three files for one source:
 
-- `rust1_a` is `rust1.rs` compiled by rust0. It has 86,418 bytes.
-- `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 94,960 bytes, because rust1 and rust0 do not write the same code.
+- `rust1_a` is `rust1.rs` compiled by rust0. It has 87,864 bytes.
+- `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 97,232 bytes, because rust1 and rust0 do not write the same code.
 - `rust1_c` is `rust1.rs` compiled by `rust1_b`. It is equal to `rust1_b`.
 
 This last comparison is the important one. `rust1_a` and `rust1_b` are the same program in different instructions. If both compile the same source to the same bytes, then the code of rust0 and the code of rust1 do the same thing, at least for the parts that this run uses.
 
 rust1 writes an ELF file directly, so `asm` is not used after this step. From here, qemu runs without the limit on the extensions, because rust1 can write the multiplication of the extension M in the programs that it makes.
 
-`rust1_a` needs about 50 seconds in qemu, and `rust1_b` does the same work in less than one second. The reason is not the instructions. rust0 puts the variables and the code in the same part of the file. qemu translates the code page by page, and it must translate a page again after each write in it. rust1 puts them in two parts, and the problem disappears.
+`rust1_a` needs about 75 seconds in qemu, and `rust1_b` does the same work in less than one second. The reason is not the instructions. rust0 puts the variables and the code in the same part of the file. qemu translates the code page by page, and it must translate a page again after each write in it. rust1 puts them in two parts, and the problem disappears.
 
 rust1 reads only one file, and `rust2` has 44. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
 
