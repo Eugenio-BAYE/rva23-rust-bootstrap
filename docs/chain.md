@@ -217,8 +217,8 @@ cmp rust1_b rust1_c && echo same
 
 There are three files for one source:
 
-- `rust1_a` is `rust1.rs` compiled by rust0. It has 84,602 bytes.
-- `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 92,608 bytes, because rust1 and rust0 do not write the same code.
+- `rust1_a` is `rust1.rs` compiled by rust0. It has 86,094 bytes.
+- `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 94,648 bytes, because rust1 and rust0 do not write the same code.
 - `rust1_c` is `rust1.rs` compiled by `rust1_b`. It is equal to `rust1_b`.
 
 This last comparison is the important one. `rust1_a` and `rust1_b` are the same program in different instructions. If both compile the same source to the same bytes, then the code of rust0 and the code of rust1 do the same thing, at least for the parts that this run uses.
