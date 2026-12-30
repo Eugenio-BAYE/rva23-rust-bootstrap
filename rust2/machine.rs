@@ -443,14 +443,12 @@ impl Machine {
         let mut from = ZERO;
         if number != 0 {
             from = A0;
-            load_number(
-                A0,
-                if size >= 8 {
-                    number
-                } else {
-                    with_sign(number, size)
-                },
-            );
+            let used_number = if size >= 8 {
+                number
+            } else {
+                with_sign(number, size)
+            };
+            load_number(A0, used_number);
         }
         self.write(from, instruction.target, size);
         if size == 16 {
@@ -535,18 +533,14 @@ impl Machine {
                 if size < 8 {
                     put_i(ANDI, A1, A1, size as i64 * 8 - 1);
                 }
-                put_r(
-                    if op == Op::ShiftLeft {
-                        SLL
-                    } else if is_signed {
-                        SRA
-                    } else {
-                        SRL
-                    },
-                    A2,
-                    A0,
-                    A1,
-                );
+                let shift_code = if op == Op::ShiftLeft {
+                    SLL
+                } else if is_signed {
+                    SRA
+                } else {
+                    SRL
+                };
+                put_r(shift_code, A2, A0, A1);
             }
             Op::Equal => {
                 put_r(XOR, A2, A0, A1);

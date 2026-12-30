@@ -221,14 +221,12 @@ impl Parser {
         tree(i).value = self.name();
         self.expect(b':');
         add_child(i, self.type_());
-        add_child(
-            i,
-            if self.accept(b'=') {
-                self.value()
-            } else {
-                self.nothing()
-            },
-        );
+        let given_value = if self.accept(b'=') {
+            self.value()
+        } else {
+            self.nothing()
+        };
+        add_child(i, given_value);
         self.expect(b';');
     }
 
@@ -236,23 +234,19 @@ impl Parser {
         tree(i).kind = Node::TypeAlias;
         tree(i).value = self.name();
         add_child(i, self.generics());
-        add_child(
-            i,
-            if self.accept(b':') {
-                self.bounds()
-            } else {
-                self.nothing()
-            },
-        );
+        let bounds = if self.accept(b':') {
+            self.bounds()
+        } else {
+            self.nothing()
+        };
+        add_child(i, bounds);
         let before = self.where_clause();
-        add_child(
-            i,
-            if self.accept(b'=') {
-                self.type_()
-            } else {
-                self.nothing()
-            },
-        );
+        let given_type = if self.accept(b'=') {
+            self.type_()
+        } else {
+            self.nothing()
+        };
+        add_child(i, given_type);
         add_child(i, before);
         add_child(i, self.where_clause());
         self.expect(b';');
@@ -339,14 +333,12 @@ impl Parser {
         add_child(i, self.generics());
         self.expect(b':');
         add_child(i, self.type_());
-        add_child(
-            i,
-            if self.accept(b'=') {
-                self.value()
-            } else {
-                self.nothing()
-            },
-        );
+        let given_value = if self.accept(b'=') {
+            self.value()
+        } else {
+            self.nothing()
+        };
+        add_child(i, given_value);
         add_child(i, self.where_clause());
         self.expect(b';');
     }
@@ -446,14 +438,12 @@ impl Parser {
         if self.accept(b'&') {
             tree(parameter).flags = FLAG_REF;
         }
-        add_child(
-            parameter,
-            if self.token(0).kind == Kind::Lifetime {
-                self.lifetime()
-            } else {
-                self.nothing()
-            },
-        );
+        let lifetime = if self.token(0).kind == Kind::Lifetime {
+            self.lifetime()
+        } else {
+            self.nothing()
+        };
+        add_child(parameter, lifetime);
         if self.is_word(K_PIN) {
             self.next();
             tree(parameter).other = 1;
@@ -463,14 +453,12 @@ impl Parser {
             tree(parameter).flags |= FLAG_MUT;
         }
         self.expect_word(K_SELF);
-        add_child(
-            parameter,
-            if self.accept(b':') {
-                self.type_()
-            } else {
-                self.nothing()
-            },
-        );
+        let given_type = if self.accept(b':') {
+            self.type_()
+        } else {
+            self.nothing()
+        };
+        add_child(parameter, given_type);
         return self.close(parameter);
     }
 
@@ -541,14 +529,12 @@ impl Parser {
                 self.expect(b':');
             }
             add_child(field, self.type_());
-            add_child(
-                field,
-                if self.accept(b'=') {
-                    self.value()
-                } else {
-                    self.nothing()
-                },
-            );
+            let default_value = if self.accept(b'=') {
+                self.value()
+            } else {
+                self.nothing()
+            };
+            add_child(field, default_value);
             add_child(list, self.close(field));
             if !self.accept(b',') {
                 break;
@@ -565,14 +551,12 @@ impl Parser {
         add_child(v, self.visibility());
         tree(v).value = self.name();
         add_child(v, self.fields());
-        add_child(
-            v,
-            if self.accept(b'=') {
-                self.value()
-            } else {
-                self.nothing()
-            },
-        );
+        let number = if self.accept(b'=') {
+            self.value()
+        } else {
+            self.nothing()
+        };
+        add_child(v, number);
         return self.close(v);
     }
 

@@ -278,7 +278,8 @@ unsafe fn first_value(bytes: Bytes) -> u32 {
     let mut i: usize = 0;
     while i < COPIES_COUNT {
         let target = bytes_at(COPY_TARGETS[i], COPY_SIZES[i]);
-        if bytes.size != 0 && is_in_bytes(bytes, target) {
+        let is_copied = bytes.size != 0 && is_in_bytes(bytes, target);
+        if is_copied {
             return COPY_SOURCES[i] + (bytes.start - target.start);
         }
         i += 1;
@@ -418,7 +419,8 @@ unsafe fn want_after_block(block: usize) {
         add_set(WANTED, READ_LATER.add(target * FRAME_WORDS));
     }
     let continues = last.op == Op::JumpIfZero || !ends_block(last.op);
-    if continues && block + 1 < BLOCKS_COUNT {
+    let has_next_block = continues && block + 1 < BLOCKS_COUNT;
+    if has_next_block {
         add_set(WANTED, READ_LATER.add((block + 1) * FRAME_WORDS));
     }
 }
@@ -536,8 +538,11 @@ unsafe fn has_whole_places(instruction: &Code, bytes: Bytes) -> bool {
         && stays_inside(other_read(instruction), bytes)
         && stays_inside(written(instruction), bytes);
     let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
-    if !has_whole_numbers || !is_call {
-        return has_whole_numbers;
+    if !has_whole_numbers {
+        return false;
+    }
+    if !is_call {
+        return true;
     }
     let mut place = instruction.source as usize + 1;
     while (*PASSED.add(place)).align != 0 {
@@ -568,10 +573,12 @@ unsafe fn first_maker_of(copy: usize, block: usize) -> usize {
         let maker = &*INLINED.add(i);
         let made = written(maker);
         let makes_all = made.start == from.start && made.size == from.size;
-        if makes_all && can_make_at(maker, from, to) {
+        let can_replace = makes_all && can_make_at(maker, from, to);
+        if can_replace {
             return i;
         }
-        if touches(maker, to) || !has_whole_places(maker, from) {
+        let is_in_the_way = touches(maker, to) || !has_whole_places(maker, from);
+        if is_in_the_way {
             return NOT_FOUND;
         }
     }

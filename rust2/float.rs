@@ -82,14 +82,12 @@ fn real_from(wide: &Wide, size: u64) -> Real {
     let written = wide_right(wide, places, false).low & last_exponent(size);
     let mut number = wide_right(&wide_left(wide, 128 - places), 128 - places, false);
     if written == last_exponent(size) {
-        return special(
-            if number.low | number.high == 0 {
-                Class::Infinite
-            } else {
-                Class::NotNumber
-            },
-            is_negative,
-        );
+        let class = if number.low | number.high == 0 {
+            Class::Infinite
+        } else {
+            Class::NotNumber
+        };
+        return special(class, is_negative);
     }
     if written == 0 {
         return new_real(Class::Finite, is_negative, number, lowest_exponent(size));
@@ -190,14 +188,12 @@ fn real_bits(real: &Real, size: u64) -> Wide {
         ),
         &number,
     );
-    return wide_add(
-        &sign,
-        if wide_less(&bits, &infinite, false) {
-            &bits
-        } else {
-            &infinite
-        },
-    );
+    let limited_bits = if wide_less(&bits, &infinite, false) {
+        &bits
+    } else {
+        &infinite
+    };
+    return wide_add(&sign, limited_bits);
 }
 
 unsafe fn write_real(place: *mut u8, real: &Real, size: u64) {
@@ -312,14 +308,12 @@ fn real_multiply(left: &Real, right: &Real) -> Real {
     let has_infinite = left.class == Class::Infinite || right.class == Class::Infinite;
     if has_infinite {
         let is_wrong = left.class == Class::Zero || right.class == Class::Zero;
-        return special(
-            if is_wrong {
-                Class::NotNumber
-            } else {
-                Class::Infinite
-            },
-            is_negative,
-        );
+        let class = if is_wrong {
+            Class::NotNumber
+        } else {
+            Class::Infinite
+        };
+        return special(class, is_negative);
     }
     let has_zero = left.class == Class::Zero || right.class == Class::Zero;
     if has_zero {

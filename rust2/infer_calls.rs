@@ -245,7 +245,8 @@ impl Body {
                     work();
                 }
                 let has_parameter = number < type_(types).count;
-                if is_turn && has_parameter {
+                let has_known_type = is_turn && has_parameter;
+                if has_known_type {
                     self.argument(argument, part(types, number), part(hopes, number));
                 } else if is_turn {
                     self.value(argument, 0);

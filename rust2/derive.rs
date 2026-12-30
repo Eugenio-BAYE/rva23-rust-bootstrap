@@ -530,14 +530,12 @@ unsafe fn copy_name(t: u32) {
 }
 
 unsafe fn variant_fields(v: u32) -> u32 {
-    return child(
-        v,
-        if tree(v).kind == Node::Variant {
-            VARIANT_FIELDS
-        } else {
-            STRUCT_FIELDS
-        },
-    );
+    let number = if tree(v).kind == Node::Variant {
+        VARIANT_FIELDS
+    } else {
+        STRUCT_FIELDS
+    };
+    return child(v, number);
 }
 
 unsafe fn emit_field_name(v: u32, field: u32, number: u32) {

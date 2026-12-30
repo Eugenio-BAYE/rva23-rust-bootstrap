@@ -643,14 +643,13 @@ unsafe fn add_fact(left: u32, right: u32) {
     i = 0;
     while i < count {
         let condition = &*CONDITIONS.add((first + i) as usize);
-        add_fact(
-            replace(condition.left, left),
-            if condition.right == 0 {
-                0
-            } else {
-                replace(condition.right, left)
-            },
-        );
+        let own_left = replace(condition.left, left);
+        let own_right = if condition.right == 0 {
+            0
+        } else {
+            replace(condition.right, left)
+        };
+        add_fact(own_left, own_right);
         i += 1;
     }
 }
@@ -1359,7 +1358,8 @@ unsafe fn solve_own(of: u32, t: u32) -> u32 {
             } else {
                 normal_parts(bounded_type) == t
             };
-            if is_about_type && find_above(own, of, 0) {
+            let is_bound_true = is_about_type && find_above(own, of, 0);
+            if is_bound_true {
                 return YES;
             }
             go_back(before);
@@ -1375,7 +1375,8 @@ unsafe fn solve_dyn(of: u32, t: u32) -> u32 {
     while i < type_(t).count {
         let inside = part(t, i);
         let is_bound = type_(inside).is == Is::TraitUse;
-        if is_bound && find_above(use_of_dyn(t, inside), of, 0) {
+        let is_bound_true = is_bound && find_above(use_of_dyn(t, inside), of, 0);
+        if is_bound_true {
             return YES;
         }
         go_back(before);

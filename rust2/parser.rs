@@ -35,28 +35,22 @@ unsafe fn operator_of(t: *mut Token) -> u32 {
     let is_shift =
         first_character == second_character && (first_character == b'<' || first_character == b'>');
     if is_shift {
-        return op(
-            first_character,
-            second_character,
-            if third_character == b'=' {
-                third_character
-            } else {
-                0
-            },
-        );
+        let equal_sign = if third_character == b'=' {
+            third_character
+        } else {
+            0
+        };
+        return op(first_character, second_character, equal_sign);
     }
     let is_range = first_character == b'.' && second_character == b'.';
     if is_range {
         let has_three_characters = third_character == b'=' || third_character == b'.';
-        return op(
-            first_character,
-            second_character,
-            if has_three_characters {
-                third_character
-            } else {
-                0
-            },
-        );
+        let last_character = if has_three_characters {
+            third_character
+        } else {
+            0
+        };
+        return op(first_character, second_character, last_character);
     }
     let is_double = first_character == second_character
         && (first_character == b'&' || first_character == b'|' || first_character == b':');
@@ -457,14 +451,12 @@ impl Parser {
             return self.close(step);
         }
         self.accept_operator(op(b':', b':', 0));
-        add_child(
-            step,
-            if self.is(b'<') {
-                self.generic_arguments()
-            } else {
-                self.paren_arguments()
-            },
-        );
+        let arguments = if self.is(b'<') {
+            self.generic_arguments()
+        } else {
+            self.paren_arguments()
+        };
+        add_child(step, arguments);
         return self.close(step);
     }
 
@@ -1030,45 +1022,37 @@ impl Parser {
                 tree(parameter).kind = Node::LifetimeParameter;
                 tree(parameter).value = self.token(0).value;
                 self.next();
-                add_child(
-                    parameter,
-                    if self.accept(b':') {
-                        self.bounds()
-                    } else {
-                        self.nothing()
-                    },
-                );
+                let bounds = if self.accept(b':') {
+                    self.bounds()
+                } else {
+                    self.nothing()
+                };
+                add_child(parameter, bounds);
             } else if self.accept_word(K_CONST) {
                 tree(parameter).kind = Node::ConstParameter;
                 tree(parameter).value = self.name();
                 self.expect(b':');
                 add_child(parameter, self.type_());
-                add_child(
-                    parameter,
-                    if self.accept(b'=') {
-                        self.constant_argument()
-                    } else {
-                        self.nothing()
-                    },
-                );
+                let default_value = if self.accept(b'=') {
+                    self.constant_argument()
+                } else {
+                    self.nothing()
+                };
+                add_child(parameter, default_value);
             } else {
                 tree(parameter).value = self.name();
-                add_child(
-                    parameter,
-                    if self.accept(b':') {
-                        self.bounds()
-                    } else {
-                        self.nothing()
-                    },
-                );
-                add_child(
-                    parameter,
-                    if self.accept(b'=') {
-                        self.type_()
-                    } else {
-                        self.nothing()
-                    },
-                );
+                let bounds = if self.accept(b':') {
+                    self.bounds()
+                } else {
+                    self.nothing()
+                };
+                add_child(parameter, bounds);
+                let default_type = if self.accept(b'=') {
+                    self.type_()
+                } else {
+                    self.nothing()
+                };
+                add_child(parameter, default_type);
             }
             add_child(list, self.close(parameter));
             if !self.accept(b',') {

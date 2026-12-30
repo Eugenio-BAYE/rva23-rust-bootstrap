@@ -654,14 +654,12 @@ unsafe fn expand_position(code: u32, call: u32) {
     let place = first_call(call);
     count_lines(place.file, place.start as usize);
     let is_line = macro_info.builtin == K_LINE;
-    add_number_token(
-        if is_line {
-            COUNTED.line
-        } else {
-            COUNTED.column
-        },
-        call,
-    );
+    let number = if is_line {
+        COUNTED.line
+    } else {
+        COUNTED.column
+    };
+    add_number_token(number, call);
 }
 
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
@@ -669,14 +667,12 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
     let place = first_call(call);
     let given = text_argument(open, module, call);
     let text = read_file(path_near(place.file, given));
-    add_text_token(
-        if macro_info.builtin == K_INCLUDE_STR {
-            Kind::Text
-        } else {
-            Kind::ByteText
-        },
-        text,
-    );
+    let kind = if macro_info.builtin == K_INCLUDE_STR {
+        Kind::Text
+    } else {
+        Kind::ByteText
+    };
+    add_text_token(kind, text);
 }
 
 // env!("NAME") and option_env!("NAME"). The values come from the description of the

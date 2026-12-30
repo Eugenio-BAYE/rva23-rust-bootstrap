@@ -240,15 +240,12 @@ impl Body {
             }
         }
         let t = self.value(node.first, inside);
-        return type_of(
-            if node.flags & FLAG_RAW != 0 {
-                Is::Pointer
-            } else {
-                Is::Reference
-            },
-            node.flags & FLAG_MUT,
-            t,
-        );
+        let is = if node.flags & FLAG_RAW != 0 {
+            Is::Pointer
+        } else {
+            Is::Reference
+        };
+        return type_of(is, node.flags & FLAG_MUT, t);
     }
 
     unsafe fn cast_type(&mut self, v: u32) -> u32 {

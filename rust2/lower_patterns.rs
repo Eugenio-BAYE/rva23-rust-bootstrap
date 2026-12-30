@@ -190,7 +190,8 @@ impl Builder {
         while arm != 0 {
             let pattern = tree(arm).first;
             let has_copies = needs_an_arm_for_each_choice(arm);
-            if has_copies && is_new_arm {
+            let starts_copies = has_copies && is_new_arm;
+            if starts_copies {
                 start_choices(pattern, 1);
             }
             let before = self.top;
@@ -488,18 +489,12 @@ impl Builder {
         let last = child(pattern, RANGE_LAST);
         if tree(last).kind != Node::Nothing {
             let at = self.new_value(last);
-            self.emit(
-                if node.value == TWO_DOTS {
-                    Op::Less
-                } else {
-                    Op::LessEqual
-                },
-                size,
-                flag,
-                is_right,
-                value,
-                at,
-            );
+            let comparison = if node.value == TWO_DOTS {
+                Op::Less
+            } else {
+                Op::LessEqual
+            };
+            self.emit(comparison, size, flag, is_right, value, at);
             self.jump_if_zero(is_right, other);
         }
     }

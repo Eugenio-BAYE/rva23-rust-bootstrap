@@ -1007,7 +1007,8 @@ impl Builder {
         while field != 0 {
             let at = to + field_offset(kind, variant, number) as u32;
             let is_missing = !has_field_value(v, fields, field);
-            if is_missing && has_base {
+            let comes_from_base = is_missing && has_base;
+            if comes_from_base {
                 let one = self.field_place(&base_place, variant, number);
                 self.load(&one, at);
                 self.move_out(&one);
@@ -1449,15 +1450,16 @@ impl Builder {
         } else {
             self.result_type()
         };
+        let place = if self.try_label != 0 {
+            self.try_place
+        } else {
+            self.result
+        };
         self.call_method(
             trait_use_of(CORE[C_FROM_RESIDUAL], result, residual),
             b"from_residual",
             arguments,
-            if self.try_label != 0 {
-                self.try_place
-            } else {
-                self.result
-            },
+            place,
             result,
         );
         if self.try_label != 0 {

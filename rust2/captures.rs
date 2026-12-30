@@ -438,15 +438,12 @@ unsafe fn use_new(v: u32, mode: u32) {
     if *BORROW.add(v as usize) != 0 {
         let borrow = *BORROW.add(v as usize);
         let is_borrowed_mut = type_(known(borrow)).subject != 0;
-        use_other(
-            v,
-            *DEREFS.add(v as usize) as u32,
-            if is_borrowed_mut {
-                BY_MUT
-            } else {
-                BY_REFERENCE
-            },
-        );
+        let borrow_mode = if is_borrowed_mut {
+            BY_MUT
+        } else {
+            BY_REFERENCE
+        };
+        use_other(v, *DEREFS.add(v as usize) as u32, borrow_mode);
     } else {
         use_other(v, *DEREFS.add(v as usize) as u32, mode);
     }

@@ -508,15 +508,12 @@ unsafe fn add_answer_token(call: u32, context_inside: u32) {
     let first = TOKENS_COUNT;
     let is_hidden_bracket = (kind == SENT_OPEN || kind == SENT_CLOSE) && text.len() == 0;
     if is_hidden_bracket {
-        add_source_token(
-            if kind == SENT_OPEN {
-                Kind::Open
-            } else {
-                Kind::Close
-            },
-            0,
-            0,
-        );
+        let bracket = if kind == SENT_OPEN {
+            Kind::Open
+        } else {
+            Kind::Close
+        };
+        add_source_token(bracket, 0, 0);
         token(first).end = 0;
     } else if is_same_token(place, kind, text) {
         // Then an error is at its place in the source

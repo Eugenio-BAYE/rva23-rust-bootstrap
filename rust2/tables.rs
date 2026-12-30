@@ -329,14 +329,12 @@ impl Builder {
         while i < type_(types).count {
             let one = part(types, i);
             let is_pointer_self = i == 0 && is_pointer;
-            push_argument(
-                if is_pointer_self {
-                    self.space(8, 8)
-                } else {
-                    self.temporary(one)
-                },
-                one,
-            );
+            let place = if is_pointer_self {
+                self.space(8, 8)
+            } else {
+                self.temporary(one)
+            };
+            push_argument(place, one);
             i += 1;
         }
         self.arguments_end = self.top;

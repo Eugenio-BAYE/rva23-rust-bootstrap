@@ -834,8 +834,9 @@ unsafe fn can_last_field_lose_size(from_type: u32, to_type: u32) -> bool {
     let written = type_from(child(last_field, FIELD_TYPE), item);
     let mut i: u32 = 0;
     while i < type_(from_type).count {
-        let must_be_same = !uses_parameter(written, i);
-        if must_be_same && !unify(part(from_type, i), part(to_type, i)) {
+        let can_change = uses_parameter(written, i);
+        let is_accepted = can_change || unify(part(from_type, i), part(to_type, i));
+        if !is_accepted {
             return false;
         }
         i += 1;

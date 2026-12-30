@@ -436,15 +436,12 @@ impl Builder {
         let start = begin_arguments();
         push_argument(argument, own);
         push_argument(index, index_kind);
-        let of = trait_use_of(
-            if is_mut {
-                core_item(b"ops", b"IndexMut")
-            } else {
-                CORE[C_INDEX]
-            },
-            base.kind,
-            index_kind,
-        );
+        let index_trait = if is_mut {
+            core_item(b"ops", b"IndexMut")
+        } else {
+            CORE[C_INDEX]
+        };
+        let of = trait_use_of(index_trait, base.kind, index_kind);
         IS_INDEX_CALL = true;
         self.call_method(
             of,

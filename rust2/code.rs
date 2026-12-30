@@ -741,20 +741,17 @@ unsafe fn convert_step(instruction: &Code, frame: *mut u8) {
     let to = instruction.other as u64 & RESULT_SIZE as u64;
     write_number(target, number, if to > 8 { 8 } else { to });
     if to == 16 {
-        write_number(
-            target.add(8),
-            if size == 16 {
-                read_number(source.add(8), 8)
+        let high_half = if size == 16 {
+            read_number(source.add(8), 8)
+        } else {
+            let is_below_zero = is_signed && (number as i64) < 0;
+            if is_below_zero {
+                !0
             } else {
-                let is_below_zero = is_signed && (number as i64) < 0;
-                if is_below_zero {
-                    !0
-                } else {
-                    0
-                }
-            },
-            8,
-        );
+                0
+            }
+        };
+        write_number(target.add(8), high_half, 8);
     }
 }
 

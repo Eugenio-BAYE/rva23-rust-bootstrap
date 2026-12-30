@@ -375,7 +375,8 @@ unsafe fn has_generics(kind: Node) -> bool {
 
 // Generics of an item, or 0
 unsafe fn item_generics(item: u32) -> u32 {
-    if item != 0 && tree(item).kind == Node::Field {
+    let is_field = item != 0 && tree(item).kind == Node::Field;
+    if is_field {
         return item_generics(tree(item).rest);
     }
     let can_have_generics = item != 0 && has_generics(tree(item).kind);
