@@ -864,12 +864,12 @@ impl Builder {
         let high = (size - half) as u32;
         self.write_number_at(lowest + high, 1 << half * 8 - 1, half);
         self.write_number_at(minus_one + high, !0, half);
-        let is_same = self.reserve_in_frame(1, 1);
+        let same_answer_place = self.reserve_in_frame(1, 1);
         let end = self.new_label();
-        self.emit_instruction(Op::Equal, size, 0, is_same, left, lowest);
-        self.jump_if_zero(is_same, end);
-        self.emit_instruction(Op::Equal, size, 0, is_same, right, minus_one);
-        self.jump_if_zero(is_same, end);
+        self.emit_instruction(Op::Equal, size, 0, same_answer_place, left, lowest);
+        self.jump_if_zero(same_answer_place, end);
+        self.emit_instruction(Op::Equal, size, 0, same_answer_place, right, minus_one);
+        self.jump_if_zero(same_answer_place, end);
         self.call_panic(if is_division {
             b"panic_const_div_overflow"
         } else {
@@ -880,12 +880,12 @@ impl Builder {
 
     unsafe fn check_division(&mut self, divisor: u32, size: u64, is_division: bool) {
         let zero = self.reserve_in_frame(size, size);
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         let wrong = self.new_label();
         let end = self.new_label();
         self.write_number_at(zero, 0, size);
-        self.emit_instruction(Op::NotEqual, size, 0, is_right, divisor, zero);
-        self.jump_if_zero(is_right, wrong);
+        self.emit_instruction(Op::NotEqual, size, 0, answer_place, divisor, zero);
+        self.jump_if_zero(answer_place, wrong);
         self.write_jump(end);
         self.place_label(wrong);
         self.call_panic(if is_division {
@@ -958,12 +958,12 @@ impl Builder {
         let is_or = node.kind == Node::Binary && node.value == operator_made_of(b'|', b'|', 0);
         if is_or {
             let second = self.new_label();
-            let is_true = self.new_label();
+            let true_label = self.new_label();
             self.write_condition(node.first, second);
-            self.write_jump(is_true);
+            self.write_jump(true_label);
             self.place_label(second);
             self.write_condition_part(child(value_tree, RIGHT_VALUE), other);
-            self.place_label(is_true);
+            self.place_label(true_label);
             return;
         }
         let mark = self.owned_count;
@@ -1938,10 +1938,10 @@ impl Builder {
             if is_tag_of_other {
                 let next = self.new_label();
                 let expected = self.reserve_in_frame(size, size);
-                let is_right = self.reserve_in_frame(1, 1);
+                let answer_place = self.reserve_in_frame(1, 1);
                 self.write_number_at(expected, tag_of(type_id, i), size);
-                self.emit_instruction(Op::Equal, size, 0, is_right, frame_place, expected);
-                self.jump_if_zero(is_right, next);
+                self.emit_instruction(Op::Equal, size, 0, answer_place, frame_place, expected);
+                self.jump_if_zero(answer_place, next);
                 self.write_number_at(target_place, shape_of(type_id, i).discriminant, 8);
                 self.write_jump(end);
                 self.place_label(next);

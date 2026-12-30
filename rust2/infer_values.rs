@@ -1069,22 +1069,28 @@ impl Body {
 
     // In map[&key], key can be a reference too: &&K becomes the &K that the only impl of Index
     // for the type wants. Type of the index after this change, or 0
-    unsafe fn index_by_reference(&mut self, value_tree: u32, type_id: u32, i: u32) -> u32 {
-        let is_reference = type_(i).kind == TypeKind::Reference;
+    unsafe fn index_by_reference(
+        &mut self,
+        value_tree: u32,
+        type_id: u32,
+        known_index_type: u32,
+    ) -> u32 {
+        let is_reference = type_(known_index_type).kind == TypeKind::Reference;
         if !is_reference {
             return 0;
         }
         let before = TRAIL_COUNT;
         let wanted = new_variable(ANY);
         let answer = solve(use_of(CORE[C_INDEX], type_id, wanted));
-        let can_change =
-            answer != NO && !is_unknown(resolve_variable(wanted)) && can_become(i, wanted);
+        let can_change = answer != NO
+            && !is_unknown(resolve_variable(wanted))
+            && can_become(known_index_type, wanted);
         go_back(before);
         if !can_change {
             return 0;
         }
         solve(use_of(CORE[C_INDEX], type_id, wanted));
-        self.become_type(child(value_tree, INDEX_NUMBER), i, wanted);
+        self.become_type(child(value_tree, INDEX_NUMBER), known_index_type, wanted);
         return resolve_all_variables(wanted);
     }
 
@@ -1093,20 +1099,22 @@ impl Body {
     unsafe fn infer_index(&mut self, value_tree: u32) -> u32 {
         let base = self.infer_value(tree(value_tree).first, 0);
         let index_type = self.infer_value(child(value_tree, INDEX_NUMBER), 0);
-        let i = known_after_work(index_type);
+        let known_index_type = known_after_work(index_type);
         let mut type_id = known_after_work(base);
         let mut steps: u32 = 0;
         while type_id != 0 && steps < 12 {
             let type_info = type_(type_id);
             let is_list = type_info.kind == TypeKind::Array || type_info.kind == TypeKind::Slice;
-            let is_position = is_list && (is_numeric(i) || type_(i).kind == TypeKind::Variable);
-            let is_item = is_position && try_unify(i, primitive_type(K_USIZE));
+            let is_position = is_list
+                && (is_numeric(known_index_type)
+                    || type_(known_index_type).kind == TypeKind::Variable);
+            let is_item = is_position && try_unify(known_index_type, primitive_type(K_USIZE));
             if is_item {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return type_part(type_id, INSIDE_TYPE);
             }
             let before = TRAIL_COUNT;
-            let trait_use_id = use_of(CORE[C_INDEX], type_id, i);
+            let trait_use_id = use_of(CORE[C_INDEX], type_id, known_index_type);
             let answer = solve(trait_use_id);
             if answer == NO {
                 go_back(before);
@@ -1114,10 +1122,10 @@ impl Body {
             let is_found = answer != NO && type_(type_id).kind != TypeKind::Reference;
             if is_found {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
-                return name_type(C_INDEX, b"Output", type_id, i);
+                return name_type(C_INDEX, b"Output", type_id, known_index_type);
             }
             go_back(before);
-            let changed_index = self.index_by_reference(value_tree, type_id, i);
+            let changed_index = self.index_by_reference(value_tree, type_id, known_index_type);
             if changed_index != 0 {
                 set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return name_type(C_INDEX, b"Output", type_id, changed_index);

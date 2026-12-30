@@ -531,19 +531,19 @@ impl Resolver {
         RIBS_COUNT = ribs;
     }
 
-    unsafe fn resolve_item(&mut self, i: u32) {
+    unsafe fn resolve_item(&mut self, item_tree: u32) {
         let ribs = RIBS_COUNT;
         let outside = self.self_tree;
         add_rib(RibKind::Item, 0, 0, 0);
-        match tree(i).kind {
+        match tree(item_tree).kind {
             Node::Struct | Node::Union | Node::Enum => {
-                self.self_tree = i;
-                self.resolve_item_children(i);
+                self.self_tree = item_tree;
+                self.resolve_item_children(item_tree);
             }
             Node::Impl | Node::Trait => {
-                self.self_tree = i;
-                self.resolve_generics(child(i, ITEM_GENERICS));
-                let mut current = child(i, AFTER_GENERICS);
+                self.self_tree = item_tree;
+                self.resolve_generics(child(item_tree, ITEM_GENERICS));
+                let mut current = child(item_tree, AFTER_GENERICS);
                 while current != 0 {
                     self.resolve_member(current);
                     current = tree(current).next;
@@ -553,14 +553,14 @@ impl Resolver {
                 // A module in a function does not see the function
                 let start = RIBS_START;
                 RIBS_START = RIBS_COUNT;
-                let binding = find_binding(self.module, TYPES, tree(i).value);
-                resolve_items(tree(i).first, bound_definition(binding));
+                let binding = find_binding(self.module, TYPES, tree(item_tree).value);
+                resolve_items(tree(item_tree).first, bound_definition(binding));
                 RIBS_START = start;
             }
             Node::Use | Node::ExternCrate | Node::MacroRules | Node::Macro => {}
             _ => {
                 self.self_tree = 0;
-                self.resolve_item_children(i);
+                self.resolve_item_children(item_tree);
             }
         }
         self.self_tree = outside;
@@ -585,12 +585,13 @@ impl Resolver {
         }
     }
 
-    unsafe fn resolve_item_children(&mut self, i: u32) {
-        let is_constant_item = tree(i).kind == Node::Constant || tree(i).kind == Node::Static;
+    unsafe fn resolve_item_children(&mut self, item_tree: u32) {
+        let is_constant_item =
+            tree(item_tree).kind == Node::Constant || tree(item_tree).kind == Node::Static;
         if is_constant_item {
-            tree(i).other = self.module;
+            tree(item_tree).other = self.module;
         }
-        let mut current = tree(i).first;
+        let mut current = tree(item_tree).first;
         while current != 0 {
             let kind = tree(current).kind;
             if kind == Node::Generics {

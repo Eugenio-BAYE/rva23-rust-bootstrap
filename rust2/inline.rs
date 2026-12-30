@@ -47,27 +47,27 @@ unsafe fn init_inline() {
 }
 
 unsafe fn has_small_source(number: u32) -> bool {
-    let i = instance_with_number(number);
-    if i.kind == SHIM {
+    let instance_info = instance_with_number(number);
+    if instance_info.kind == SHIM {
         return true;
     }
-    let has_source = i.kind == PLAIN || i.kind == CLOSURE;
+    let has_source = instance_info.kind == PLAIN || instance_info.kind == CLOSURE;
     if !has_source {
         return false;
     }
-    let node = tree(i.item);
+    let node = tree(instance_info.item);
     return node.token_end > node.token && node.token_end - node.token <= SMALL_TOKENS;
 }
 
 // If the function is small. Then its code is made
 unsafe fn is_small(number: u32) -> bool {
-    let i = instance_with_number(number);
-    if i.code as u64 != 0 {
-        return i.code_count <= SMALL_CODE;
+    let instance_info = instance_with_number(number);
+    if instance_info.code as u64 != 0 {
+        return instance_info.code_count <= SMALL_CODE;
     }
-    let was_made_before = i.code_count != 0;
+    let was_made_before = instance_info.code_count != 0;
     let can_be_small = if was_made_before {
-        i.code_count <= SMALL_CODE
+        instance_info.code_count <= SMALL_CODE
     } else {
         has_small_source(number)
     };
@@ -75,7 +75,7 @@ unsafe fn is_small(number: u32) -> bool {
         return false;
     }
     make_code(number);
-    if i.code_count <= SMALL_CODE {
+    if instance_info.code_count <= SMALL_CODE {
         return true;
     }
     forget_code(number);
@@ -189,7 +189,7 @@ unsafe fn add_moved(instruction: &Code, base: u32) {
 // The code of a small function in place of its call. The frame of the caller is from base
 // to end
 unsafe fn add_call(call: &Code, base: u32, end: u32, depth: u32) {
-    let i = instance_with_number(call.target);
+    let instance_info = instance_with_number(call.target);
     // With its own bytes, more of its values are private for shorten.rs, which removes the
     // bytes that are not used. A very large frame uses the same bytes again
     let free = if INLINED_FRAME < SHARED_FRAME {
@@ -210,7 +210,13 @@ unsafe fn add_call(call: &Code, base: u32, end: u32, depth: u32) {
     }
     let result_place = base + result.place;
     let result_size = result.size;
-    add_function(i.code, i.code_count, own_base, i.frame, depth + 1);
+    add_function(
+        instance_info.code,
+        instance_info.code_count,
+        own_base,
+        instance_info.frame,
+        depth + 1,
+    );
     copy_inlined(result_place, own_base, result_size);
 }
 
@@ -256,14 +262,14 @@ unsafe fn add_function(code: *mut Code, count: u32, base: u32, frame: u32, depth
 
 // Write in INLINED the code of a function with its small functions inside
 unsafe fn inline_small_functions(number: u32) {
-    let i = instance_with_number(number);
+    let instance_info = instance_with_number(number);
     if PASSED_COUNT > MOVED_PASSED {
         stop_with_message(b"too many arguments in the program");
     }
-    let count = i.code_count;
+    let count = instance_info.code_count;
     let mut place: usize = 0;
     while place < count as usize {
-        *ORIGINAL.add(place) = *i.code.add(place);
+        *ORIGINAL.add(place) = *instance_info.code.add(place);
         place += 1;
     }
     // The code of the small functions takes its place, and stays
@@ -272,6 +278,6 @@ unsafe fn inline_small_functions(number: u32) {
     INLINED_FRAME = 0;
     MOVED_COUNT = 0;
     INLINED_MAX = count as usize * GROWTH + GROWTH_MIN;
-    add_function(ORIGINAL, count, 0, i.frame, 0);
-    shorten(i.arguments_end);
+    add_function(ORIGINAL, count, 0, instance_info.frame, 0);
+    shorten(instance_info.arguments_end);
 }

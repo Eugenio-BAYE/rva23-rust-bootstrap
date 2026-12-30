@@ -521,9 +521,16 @@ unsafe fn import_with_number<'a>(number: u32) -> &'a mut Import {
 
 // use a::*: take the names of a that this module can see. The result is true if there is a
 // new one
-unsafe fn resolve_star(import: u32, i: &Import) -> bool {
-    let meaning = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-    let has_nothing_new = meaning == 0 || meaning == i.module;
+unsafe fn resolve_star(import: u32, import_info: &Import) -> bool {
+    let meaning = find_path(
+        import_info.first,
+        import_info.end,
+        import_info.module,
+        TYPES,
+        import_info.scope,
+        true,
+    );
+    let has_nothing_new = meaning == 0 || meaning == import_info.module;
     if has_nothing_new {
         return false;
     }
@@ -532,14 +539,14 @@ unsafe fn resolve_star(import: u32, i: &Import) -> bool {
     while binding != 0 {
         let binding_info = binding_with_number(binding);
         let can_be_imported =
-            binding_info.name != K__ && is_visible(binding_info.visibility, i.module);
+            binding_info.name != K__ && is_visible(binding_info.visibility, import_info.module);
         if can_be_imported {
             if bind(
-                i.module,
+                import_info.module,
                 binding_info.space,
                 binding_info.name,
                 binding_info.definition,
-                smallest(i.visibility, binding_info.visibility),
+                smallest(import_info.visibility, binding_info.visibility),
                 import,
                 true,
             ) {
@@ -554,42 +561,56 @@ unsafe fn resolve_star(import: u32, i: &Import) -> bool {
 // Try one import again. The result is true if it gives a new name, then the other imports
 // can change too
 unsafe fn resolve_import(import: u32) -> bool {
-    let i = import_with_number(import);
-    if i.is_star {
-        return resolve_star(import, i);
+    let import_info = import_with_number(import);
+    if import_info.is_star {
+        return resolve_star(import, import_info);
     }
-    if i.name == K__ {
-        if i.definition != 0 {
+    if import_info.name == K__ {
+        if import_info.definition != 0 {
             return false;
         }
-        i.definition = find_path(i.first, i.end, i.module, TYPES, i.scope, true);
-        if i.definition == 0 {
+        import_info.definition = find_path(
+            import_info.first,
+            import_info.end,
+            import_info.module,
+            TYPES,
+            import_info.scope,
+            true,
+        );
+        if import_info.definition == 0 {
             return false;
         }
-        i.after = first_unnamed_import_of(i.module);
-        set_first_unnamed_import_of(i.module, import);
+        import_info.after = first_unnamed_import_of(import_info.module);
+        set_first_unnamed_import_of(import_info.module, import);
         return true;
     }
     let mut changed = false;
     // use a::{self} takes the module a, but not a function or a macro with the same name
-    let is_module_only = step_with_number(i.end - 1).name == K_SELF;
+    let is_module_only = step_with_number(import_info.end - 1).name == K_SELF;
     let spaces_end = if is_module_only { TYPES + 1 } else { 3 };
     let mut space: u32 = if is_module_only { TYPES } else { 0 };
     while space < spaces_end {
-        let meaning = find_path(i.first, i.end, i.module, space, i.scope, true);
+        let meaning = find_path(
+            import_info.first,
+            import_info.end,
+            import_info.module,
+            space,
+            import_info.scope,
+            true,
+        );
         if meaning != 0 {
-            let old = find_binding(i.module, space, i.name);
+            let old = find_binding(import_info.module, space, import_info.name);
             // use a::b in a module that has its own b: the import found itself
             let is_other = old != 0
                 && !binding_with_number(old).is_star
                 && binding_with_number(old).import != import;
             let is_new = !is_other
                 && bind(
-                    i.module,
+                    import_info.module,
                     space,
-                    i.name,
+                    import_info.name,
                     meaning,
-                    i.visibility,
+                    import_info.visibility,
                     import,
                     false,
                 );

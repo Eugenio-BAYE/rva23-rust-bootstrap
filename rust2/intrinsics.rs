@@ -221,10 +221,10 @@ impl Builder {
         let last_size = self.reserve_in_frame(8, 8);
         let last_align = self.reserve_in_frame(8, 8);
         self.value_size(last, extra, last_size, last_align);
-        let is_less = self.reserve_in_frame(1, 1);
+        let less_answer_place = self.reserve_in_frame(1, 1);
         let end = self.new_label();
-        self.emit_instruction(Op::Less, 8, 0, is_less, align, last_align);
-        self.jump_if_zero(is_less, end);
+        self.emit_instruction(Op::Less, 8, 0, less_answer_place, align, last_align);
+        self.jump_if_zero(less_answer_place, end);
         self.write_copy(align, last_align, 8);
         self.place_label(end);
         self.write_number_at(size, self.end_before_last(type_id), 8);
@@ -416,11 +416,11 @@ impl Builder {
         let constant = new_place(false, ARGUMENTS[start + 2], ARGUMENTS[start + 3]);
         let normal_one = new_place(false, ARGUMENTS[start + 4], ARGUMENTS[start + 5]);
         ARGUMENTS_COUNT = start;
-        let is_constant = self.reserve_in_frame(1, 1);
+        let constant_answer_place = self.reserve_in_frame(1, 1);
         let other = self.new_label();
         let end = self.new_label();
-        self.emit_instruction(Op::IsConstant, 1, 0, is_constant, 0, 0);
-        self.jump_if_zero(is_constant, other);
+        self.emit_instruction(Op::IsConstant, 1, 0, constant_answer_place, 0, 0);
+        self.jump_if_zero(constant_answer_place, other);
         self.push_tuple(tuple, tuple_type);
         self.call_place(&constant, start, target_place, result);
         self.write_jump(end);
@@ -852,9 +852,9 @@ impl Builder {
         let size = layout_of(type_id).size;
         let flag = flag_of(type_id);
         let number = target_place + field_offset(result, 0, 0) as u32;
-        let is_over = target_place + field_offset(result, 0, 1) as u32;
+        let overflow_answer_place = target_place + field_offset(result, 0, 1) as u32;
         self.emit_instruction(operation, size, flag, number, first, second);
-        self.emit_instruction(overflow, size, flag, is_over, first, second);
+        self.emit_instruction(overflow, size, flag, overflow_answer_place, first, second);
     }
 
     // saturating_add and saturating_sub: the limit of the type if the result is too large
@@ -868,7 +868,7 @@ impl Builder {
     ) {
         let size = layout_of(type_id).size;
         let flag = flag_of(type_id);
-        let is_over = self.reserve_in_frame(1, 1);
+        let overflow_answer_place = self.reserve_in_frame(1, 1);
         let end = self.new_label();
         let operation = if is_add { Op::Add } else { Op::Sub };
         let overflow = if is_add {
@@ -877,8 +877,8 @@ impl Builder {
             Op::SubOverflow
         };
         self.emit_instruction(operation, size, flag, target_place, first, second);
-        self.emit_instruction(overflow, size, flag, is_over, first, second);
-        self.jump_if_zero(is_over, end);
+        self.emit_instruction(overflow, size, flag, overflow_answer_place, first, second);
+        self.jump_if_zero(overflow_answer_place, end);
         if flag == WITH_SIGN {
             self.limit(target_place, first, size);
         } else {
@@ -977,13 +977,13 @@ impl Builder {
             return true;
         }
         if same_text(name, b"three_way_compare") {
-            let is_less = self.reserve_in_frame(1, 1);
-            let is_more = self.reserve_in_frame(1, 1);
+            let less_answer_place = self.reserve_in_frame(1, 1);
+            let more_answer_place = self.reserve_in_frame(1, 1);
             self.emit_instruction(
                 Op::Less,
                 layout_of(type_id).size,
                 flag_of(type_id),
-                is_less,
+                less_answer_place,
                 first,
                 second,
             );
@@ -991,11 +991,18 @@ impl Builder {
                 Op::Less,
                 layout_of(type_id).size,
                 flag_of(type_id),
-                is_more,
+                more_answer_place,
                 second,
                 first,
             );
-            self.emit_instruction(Op::Sub, 1, 0, target_place, is_more, is_less);
+            self.emit_instruction(
+                Op::Sub,
+                1,
+                0,
+                target_place,
+                more_answer_place,
+                less_answer_place,
+            );
             return true;
         }
         return self.float_intrinsic(name, type_id, first, second, target_place, result);

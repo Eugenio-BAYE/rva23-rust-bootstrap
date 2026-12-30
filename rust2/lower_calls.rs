@@ -4,8 +4,8 @@
 //
 // push_argument notes where each argument is in the frame of the caller.
 // pass(start, target_place, type_id) makes the list for one call: the place of the result, then
-// the arguments. The call copies the arguments into the frame of the called function, after the space for its result. At the
-// end, the result is copied to target_place.
+// the arguments. The call copies the arguments into the frame of the called
+// function, after the space for its result. At the end, the result is copied to target_place.
 
 unsafe fn parameters_of(function: u32) -> u32 {
     let mut count: u32 = 0;
@@ -38,8 +38,8 @@ impl Builder {
         target_place: u32,
         result: u32,
     ) {
-        let i = instance_with_number(instance);
-        let needs_call_place = i.kind == PLAIN && is_tracked(i.item);
+        let instance_info = instance_with_number(instance);
+        let needs_call_place = instance_info.kind == PLAIN && is_tracked(instance_info.item);
         if needs_call_place {
             // The last argument is the address of the place
             let mut frame_place = self.own_site;
@@ -47,7 +47,11 @@ impl Builder {
                 frame_place = self.reserve_in_frame(8, 8);
                 self.memory_address(
                     frame_place,
-                    call_location(if self.site == 0 { i.item } else { self.site }),
+                    call_location(if self.site == 0 {
+                        instance_info.item
+                    } else {
+                        self.site
+                    }),
                 );
             }
             push_argument(frame_place, primitive_type(K_USIZE));

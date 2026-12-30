@@ -1273,9 +1273,16 @@ unsafe fn check_macro(item: u32, module: u32) {
 unsafe fn find_prelude(number: u32) {
     let crate_info = crate_(number);
     if crate_info.prelude >= PRELUDE_IMPORT {
-        let i = import_with_number(crate_info.prelude - PRELUDE_IMPORT);
+        let import_info = import_with_number(crate_info.prelude - PRELUDE_IMPORT);
         crate_info.prelude = 0;
-        crate_info.prelude = find_path(i.first, i.end, i.module, TYPES, 0, true);
+        crate_info.prelude = find_path(
+            import_info.first,
+            import_info.end,
+            import_info.module,
+            TYPES,
+            0,
+            true,
+        );
         return;
     }
     let mut root = extern_crate(number, K_STD);

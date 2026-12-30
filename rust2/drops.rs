@@ -622,10 +622,10 @@ impl Builder {
         let flag = (*self.paths.add(slot.path as usize)).flag;
         let end = self.new_label();
         if flag != 0 {
-            let is_there = self.new_label();
-            self.jump_if_zero(flag, is_there);
+            let there_label = self.new_label();
+            self.jump_if_zero(flag, there_label);
             self.write_jump(end);
-            self.place_label(is_there);
+            self.place_label(there_label);
         }
         if self.has_flags_inside(slot.path) {
             self.drop_parts(slot);
@@ -734,11 +734,11 @@ impl Builder {
         if type_(slot.type_id).kind == TypeKind::Dyn {
             let function = self.reserve_in_frame(8, 8);
             let zero = self.new_number(0);
-            let has_function = self.reserve_in_frame(1, 1);
+            let function_answer_place = self.reserve_in_frame(1, 1);
             let end = self.new_label();
             self.table_word(frame_place + 8, 0, function);
-            self.emit_instruction(Op::NotEqual, 8, 0, has_function, function, zero);
-            self.jump_if_zero(has_function, end);
+            self.emit_instruction(Op::NotEqual, 8, 0, function_answer_place, function, zero);
+            self.jump_if_zero(function_answer_place, end);
             push_argument(frame_place, primitive_type(K_USIZE));
             let passed = pass(start, nothing, UNIT);
             self.emit_instruction(Op::CallPointer, 0, 0, function, passed, 0);
@@ -800,12 +800,12 @@ impl Builder {
                 slot.extra
             };
             let index = self.new_number(0);
-            let is_inside = self.reserve_in_frame(1, 1);
+            let inside_answer_place = self.reserve_in_frame(1, 1);
             let next = self.new_label();
             let end = self.new_label();
             self.place_label(next);
-            self.emit_instruction(Op::Less, 8, 0, is_inside, index, length);
-            self.jump_if_zero(is_inside, end);
+            self.emit_instruction(Op::Less, 8, 0, inside_answer_place, index, length);
+            self.jump_if_zero(inside_answer_place, end);
             let inside = self.element(&slot, one, index);
             self.drop_place(&inside);
             self.with_number(Op::Add, 0, index, index, 1);

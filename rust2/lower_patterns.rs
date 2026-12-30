@@ -261,7 +261,7 @@ impl Builder {
         let size = own_layout.tag_size;
         let frame_place = self.reserve_for_type(tag.type_id);
         self.write_load(&tag, frame_place);
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         let expected = self.reserve_in_frame(size, size);
         let has_other_tag = own_layout.data_variant != NO_VARIANT
             && own_layout.data_variant != variant
@@ -272,15 +272,15 @@ impl Builder {
         }
         if own_layout.data_variant != variant {
             self.write_number_at(expected, tag_of(slot.type_id, variant), size);
-            self.emit_instruction(Op::Equal, size, 0, is_right, frame_place, expected);
+            self.emit_instruction(Op::Equal, size, 0, answer_place, frame_place, expected);
         } else {
             // All the values but the ones of the other variants
             self.write_number_at(expected, own_layout.first_tag, size);
             self.emit_instruction(Op::Sub, size, 0, frame_place, frame_place, expected);
             self.write_number_at(expected, own_layout.tag_count as u64, size);
-            self.emit_instruction(Op::LessEqual, size, 0, is_right, expected, frame_place);
+            self.emit_instruction(Op::LessEqual, size, 0, answer_place, expected, frame_place);
         }
-        self.jump_if_zero(is_right, other);
+        self.jump_if_zero(answer_place, other);
     }
 
     // Test a pattern and give a value to its variables. It always matches if other is 0
@@ -414,16 +414,16 @@ impl Builder {
         let mut current = first;
         while current != 0 {
             let this_side = self.reserve_in_frame(4, 4);
-            let is_matched = self.reserve_in_frame(1, 1);
+            let match_answer_place = self.reserve_in_frame(1, 1);
             let end = self.new_label();
-            self.write_number_at(is_matched, 0, 1);
+            self.write_number_at(match_answer_place, 0, 1);
             if outside != NO_PLACE {
                 self.jump_if_zero(outside, end);
             }
             self.write_number_at(this_side, number, 4);
-            self.emit_instruction(Op::Equal, 4, 0, is_matched, side, this_side);
+            self.emit_instruction(Op::Equal, 4, 0, match_answer_place, side, this_side);
             self.place_label(end);
-            self.matched = is_matched;
+            self.matched = match_answer_place;
             self.write_pattern(current, place, 0);
             number += 1;
             current = tree(current).next;
@@ -496,13 +496,13 @@ impl Builder {
         let node = tree(pattern);
         let value = self.reserve_for_type(place.type_id);
         self.write_load(place, value);
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         let size = layout_of(place.type_id).size;
         let flag = flag_of(place.type_id);
         if tree(node.first).kind != Node::Nothing {
             let frame_place = self.new_value(node.first);
-            self.emit_instruction(Op::LessEqual, size, flag, is_right, frame_place, value);
-            self.jump_if_zero(is_right, other);
+            self.emit_instruction(Op::LessEqual, size, flag, answer_place, frame_place, value);
+            self.jump_if_zero(answer_place, other);
         }
         let last = child(pattern, RANGE_LAST);
         if tree(last).kind != Node::Nothing {
@@ -512,8 +512,8 @@ impl Builder {
             } else {
                 Op::LessEqual
             };
-            self.emit_instruction(comparison, size, flag, is_right, value, frame_place);
-            self.jump_if_zero(is_right, other);
+            self.emit_instruction(comparison, size, flag, answer_place, value, frame_place);
+            self.jump_if_zero(answer_place, other);
         }
     }
 
@@ -527,7 +527,7 @@ impl Builder {
     }
 
     unsafe fn test_equal(&mut self, slot: &Slot, frame_place: u32, other: u32) {
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         if is_simple_number(slot.type_id) {
             let value = self.reserve_for_type(slot.type_id);
             self.write_load(slot, value);
@@ -535,16 +535,16 @@ impl Builder {
                 Op::Equal,
                 layout_of(slot.type_id).size,
                 flag_of(slot.type_id),
-                is_right,
+                answer_place,
                 value,
                 frame_place,
             );
         } else {
             let second = new_place(false, frame_place, slot.type_id);
-            self.write_compare(operator_made_of(b'=', b'=', 0), slot, &second, is_right);
+            self.write_compare(operator_made_of(b'=', b'=', 0), slot, &second, answer_place);
         }
         if other != 0 {
-            self.jump_if_zero(is_right, other);
+            self.jump_if_zero(answer_place, other);
         }
     }
 
@@ -576,10 +576,10 @@ impl Builder {
     // Go to other if the slice has the wrong length for count items
     unsafe fn check_slice_length(&mut self, length: u32, count: u64, has_rest: bool, other: u32) {
         let expected = self.new_number(count);
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         let comparison = if has_rest { Op::LessEqual } else { Op::Equal };
-        self.emit_instruction(comparison, 8, 0, is_right, expected, length);
-        self.jump_if_zero(is_right, other);
+        self.emit_instruction(comparison, 8, 0, answer_place, expected, length);
+        self.jump_if_zero(answer_place, other);
     }
 
     // The place of the item length - distance

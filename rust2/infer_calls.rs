@@ -800,11 +800,11 @@ impl Body {
             }
             let mut unnamed = first_unnamed_import_of(around);
             while unnamed != 0 {
-                let i = import_with_number(unnamed);
-                if i.definition == meaning {
+                let import_info = import_with_number(unnamed);
+                if import_info.definition == meaning {
                     return true;
                 }
-                unnamed = i.after;
+                unnamed = import_info.after;
             }
             if definition(around).kind == Def::Module {
                 break;

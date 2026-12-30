@@ -425,11 +425,11 @@ impl Builder {
     unsafe fn site_index_place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
         let first = tree(value_tree).first;
         let base = self.changed_place(first, is_mut);
-        let i = child(value_tree, INDEX_NUMBER);
-        let index_type = self.type_after_changes(i);
+        let index_tree = child(value_tree, INDEX_NUMBER);
+        let index_type = self.type_after_changes(index_tree);
         let type_kind = type_(base.type_id).kind;
         let index = self.reserve_for_type(index_type);
-        self.write_value(i, index);
+        self.write_value(index_tree, index);
         let is_plain_index = (type_kind == TypeKind::Array || type_kind == TypeKind::Slice)
             && is_primitive(index_type, K_USIZE);
         if is_plain_index {
@@ -482,11 +482,11 @@ impl Builder {
     }
 
     unsafe fn check_index(&mut self, index: u32, length: u32) {
-        let is_right = self.reserve_in_frame(1, 1);
+        let answer_place = self.reserve_in_frame(1, 1);
         let wrong = self.new_label();
         let end = self.new_label();
-        self.emit_instruction(Op::Less, 8, 0, is_right, index, length);
-        self.jump_if_zero(is_right, wrong);
+        self.emit_instruction(Op::Less, 8, 0, answer_place, index, length);
+        self.jump_if_zero(answer_place, wrong);
         self.write_jump(end);
         self.place_label(wrong);
         let start = begin_arguments();

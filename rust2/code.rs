@@ -173,12 +173,14 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
     let list = INSTANCE_FIRST.add((item * 31 + arguments) as usize % INSTANCE_LISTS);
     let mut known_instance = *list;
     while known_instance != 0 {
-        let i = instance_with_number(known_instance);
-        let is_same = i.kind == kind && i.item == item && i.arguments == arguments;
+        let instance_info = instance_with_number(known_instance);
+        let is_same = instance_info.kind == kind
+            && instance_info.item == item
+            && instance_info.arguments == arguments;
         if is_same {
             return known_instance;
         }
-        known_instance = i.next;
+        known_instance = instance_info.next;
     }
     INSTANCES_COUNT += 1;
     *instance_with_number(INSTANCES_COUNT) = Instance {
@@ -507,20 +509,20 @@ fn is_test(op: Op) -> bool {
 const SHOWN_CALLS: usize = 24;
 
 unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
-    let i = instance_with_number(instance);
-    if i.code as u64 == 0 {
+    let instance_info = instance_with_number(instance);
+    if instance_info.code as u64 == 0 {
         make_code(instance);
     }
     let mut own = frame;
     let mut after = frame;
     // References to the temporary values of a constant stay valid
-    if i.kind == VALUE {
-        own = new_memory(i.frame as u64, 16);
+    if instance_info.kind == VALUE {
+        own = new_memory(instance_info.frame as u64, 16);
     } else {
-        after = frame.add(round_up(i.frame as u64, 16) as usize);
+        after = frame.add(round_up(instance_info.frame as u64, 16) as usize);
     }
     *call_with_number(RUNNING_COUNT) = Running {
-        code: i.code,
+        code: instance_info.code,
         frame: own,
         result,
         result_size,
@@ -955,17 +957,17 @@ unsafe fn function_at(address: u64) -> u32 {
 }
 
 unsafe fn instance_name<'a>(instance: u32) -> &'a [u8] {
-    let i = instance_with_number(instance);
-    if i.kind == DROP {
+    let instance_info = instance_with_number(instance);
+    if instance_info.kind == DROP {
         return b"drop";
     }
-    let is_shim = i.kind == SHIM || i.kind == POINTER_SHIM;
+    let is_shim = instance_info.kind == SHIM || instance_info.kind == POINTER_SHIM;
     if is_shim {
         return b"shim";
     }
-    return if i.kind == CLOSURE {
+    return if instance_info.kind == CLOSURE {
         b"closure"
     } else {
-        tree_name(i.item)
+        tree_name(instance_info.item)
     };
 }

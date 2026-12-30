@@ -1465,14 +1465,14 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         make_code(number);
     }
     inline_small_functions(number);
-    let i = instance_with_number(number);
+    let instance_info = instance_with_number(number);
     let count = INLINED_COUNT;
     let out = out_size(INLINED, count);
-    let own = INLINED_FRAME as u64 - (i.arguments_end & 0xfffffff0) as u64;
+    let own = INLINED_FRAME as u64 - (instance_info.arguments_end & 0xfffffff0) as u64;
     let mut machine = Machine {
         frame: round_up(out + own + 8, 16),
         out,
-        arguments_end: i.arguments_end,
+        arguments_end: instance_info.arguments_end,
         places,
         jumps_count: 0,
         has_long_jumps: count >= LARGE_FUNCTION,
@@ -1502,12 +1502,12 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
 // The next function can take the place of the intermediate code. make_code makes it again if
 // a constant needs this function
 unsafe fn forget_code(number: u32) {
-    let i = instance_with_number(number);
-    let start = ALL_CODE_COUNT - i.code_count as usize;
-    let is_the_last_one = ALL_CODE.add(start) as u64 == i.code as u64;
+    let instance_info = instance_with_number(number);
+    let start = ALL_CODE_COUNT - instance_info.code_count as usize;
+    let is_the_last_one = ALL_CODE.add(start) as u64 == instance_info.code as u64;
     if is_the_last_one {
         ALL_CODE_COUNT = start;
-        i.code = 0 as *mut Code;
+        instance_info.code = 0 as *mut Code;
     }
 }
 

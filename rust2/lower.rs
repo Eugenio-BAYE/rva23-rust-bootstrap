@@ -12,8 +12,8 @@
 //
 // write_value(value_tree, target_place) writes the code that computes the value and puts it
 // at this place of the frame. The frame is the part of the stack for one call of the function:
-// a place is a number of bytes from its start. place(value_tree) does not read the value: it says where the value is,
-// in a Slot, for example to write it or to take its address
+// a place is a number of bytes from its start. place(value_tree) does not read the value: it
+// says where the value is, in a Slot, for example to write it or to take its address
 
 const NO_PLACE: u32 = 0xffffffff;
 
@@ -491,17 +491,18 @@ unsafe fn is_constant_item(item: u32) -> bool {
 }
 
 unsafe fn value_type_of(number: u32) -> u32 {
-    let i = instance_with_number(number);
-    if is_constant_item(i.item) {
-        let value_type = type_from(written_type(i.item), i.item);
-        return concrete(value_type, i.arguments);
+    let instance_info = instance_with_number(number);
+    if is_constant_item(instance_info.item) {
+        let value_type = type_from(written_type(instance_info.item), instance_info.item);
+        return concrete(value_type, instance_info.arguments);
     }
-    let needs_its_length = item_of_value(i.item) != 0 && !is_promoted_value(i.item);
+    let needs_its_length =
+        item_of_value(instance_info.item) != 0 && !is_promoted_value(instance_info.item);
     if needs_its_length {
-        need_length(i.item);
+        need_length(instance_info.item);
     }
-    let closure_type = resolve_all_variables(type_of_tree(i.item));
-    return concrete(closure_type, i.arguments);
+    let closure_type = resolve_all_variables(type_of_tree(instance_info.item));
+    return concrete(closure_type, instance_info.arguments);
 }
 
 unsafe fn value_address(number: u32) -> u64 {
@@ -1391,19 +1392,19 @@ const OWNED_PLACE: usize = 0xf0000000;
 
 // Everything is empty at the start. work is the memory of the lists
 unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
-    let i = instance_with_number(number);
-    let is_closure = i.kind == CLOSURE || i.kind == CLOSURE_POINTER;
-    let mut item = i.item;
-    let is_item = i.kind == PLAIN || i.kind == VALUE || is_closure;
+    let instance_info = instance_with_number(number);
+    let is_closure = instance_info.kind == CLOSURE || instance_info.kind == CLOSURE_POINTER;
+    let mut item = instance_info.item;
+    let is_item = instance_info.kind == PLAIN || instance_info.kind == VALUE || is_closure;
     let has_shared_value = is_item && item_of_value(item) != 0;
     if has_shared_value {
-        item = item_of_value(i.item);
+        item = item_of_value(instance_info.item);
     }
     return Builder {
         instance: number,
         item,
-        arguments: i.arguments,
-        closure: if is_closure { i.item } else { 0 },
+        arguments: instance_info.arguments,
+        closure: if is_closure { instance_info.item } else { 0 },
         captured: NO_PLACE,
         result: 0,
         code: work as *mut Code,
@@ -1439,7 +1440,7 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
         is_binding: false,
         has_variables: false,
         matched: NO_PLACE,
-        is_constant: i.kind == VALUE,
+        is_constant: instance_info.kind == VALUE,
         arguments_end: 0,
         condition_mark: 0,
         site: 0,
@@ -1449,7 +1450,7 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
 
 // Make the intermediate code of an instance, once
 unsafe fn make_code(number: u32) {
-    let i = instance_with_number(number);
+    let instance_info = instance_with_number(number);
     if LEVEL == WORKPLACES_MAX {
         stop_with_message(b"too many constants inside each other");
     }
@@ -1463,11 +1464,11 @@ unsafe fn make_code(number: u32) {
     MAKING = number;
     MAKING_TREE = instance_with_number(number).item;
     let mut builder = new_builder(number, work);
-    builder.write_instance(i.kind, i.item);
+    builder.write_instance(instance_info.kind, instance_info.item);
     if builder.has_new_flag {
         // Now the parts that are moved are known from the start
         builder.start_again();
-        builder.write_instance(i.kind, i.item);
+        builder.write_instance(instance_info.kind, instance_info.item);
         if builder.has_new_flag {
             stop_with_message(b"the code of a function changes");
         }
@@ -1480,10 +1481,10 @@ unsafe fn make_code(number: u32) {
     ALL_CODE_COUNT += builder.count;
     builder.forget_variables();
     builder.forget_roots();
-    i.code = code;
-    i.code_count = builder.count as u32;
-    i.frame = builder.highest;
-    i.arguments_end = builder.arguments_end;
+    instance_info.code = code;
+    instance_info.code_count = builder.count as u32;
+    instance_info.frame = builder.highest;
+    instance_info.arguments_end = builder.arguments_end;
     MAKING = making;
     MAKING_TREE = making_tree;
     LEVEL -= 1;
