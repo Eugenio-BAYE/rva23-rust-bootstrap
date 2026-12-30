@@ -2,7 +2,7 @@
 
 This page builds the real `rustc` 1.100.0 with rust2. Then this `rustc` compiles the standard library and a program. No step uses C, LLVM or cargo.
 
-Do the steps of `rust2.md` first. This page needs two files of `/tmp/chain`: `rust2` and `options.txt`. It also needs a disk with 5 GB free, because `/tmp` is often in memory:
+Do the steps of `rust2.md` first. This page needs two files of `/tmp/chain`: `rust2` and `options.txt`. It also needs a disk with 6 GB free, because `/tmp` is often in memory:
 
 ```
 S=$PWD; mkdir -p ~/rustc_build; cd ~/rustc_build
@@ -17,7 +17,7 @@ The memory is important: rust2 needs 5 GB for `rustc`. On a small computer, star
 | --- | --- | --- |
 | Code generator | LLVM, in C++ | Cranelift, in Rust. The sources of `rustc` have the part that connects them, `rustc_codegen_cranelift`. |
 | How it is loaded | `dlopen`, from another file | `rustc/main.rs` contains it. |
-| Text of `asm!` | LLVM | `rustc/assembler.rs`, which knows 12 instructions. The library only needs one, `pause`. |
+| Text of `asm!` | LLVM | `rustc/assembler.rs`, which knows 9 instructions: `nop`, `ret`, `ecall`, `ebreak`, `pause`, `mv`, `addi`, `ld` and `sd`. The library only needs `pause`. |
 | Linker | `lld` or GNU `ld` | `linker/` |
 | C library | glibc | `runtime/` |
 | Procedural macros | `dlopen`, from a shared library | Each crate of macros is a program that `rustc` starts. See below. |
@@ -123,6 +123,8 @@ JOBS=4 "$S/rustc/compile.sh" library
 
 The script uses `make`, only to start the crates in the right order.
 
+To compare two builds byte by byte, use the same path for `BUILD`, and move the first result to another place before the second build. `rustc` runs in this directory and writes its path in the crates, so another path gives other files.
+
 ## A program
 
 ```
@@ -165,7 +167,7 @@ If a macro panics, its program stops. Then `rustc` gives the normal error `proc 
 - After an error in a program, `rustc` writes the normal message, but it ends with the code 134 and not 1. It uses a panic to stop, and rust2 has no recovery after a panic.
 - The three kinds of procedural macros work. `tests/macros/` gives the same output with this `rustc` and with the official one.
 - `rustc` did not compile its own source completely yet.
-- `asm!` with another instruction than the 12 ones stops with an error.
+- `asm!` with another instruction than these 9 stops with an error.
 - Nothing ran on real hardware, only in qemu.
 
 ## How it is tested

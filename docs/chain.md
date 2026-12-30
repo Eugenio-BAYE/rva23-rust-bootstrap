@@ -27,7 +27,7 @@ Three things are hidden in most RISC-V listings. This project shows them:
 Most chains that start from a small binary go to a C compiler first, then to GCC. This project goes directly to Rust. That was a choice of the author, not a technical need.
 
 - `mrustc`, the usual way to build `rustc` without `rustc`, is a C++ program. It needs a C++ compiler, so it is not used here.
-- `rustc` uses LLVM, which is also C++. The plan is to use Cranelift instead, which is written in Rust, and the linker Wild, also in Rust. This part does not exist yet.
+- `rustc` uses LLVM, which is also C++. Here it uses Cranelift instead, which is written in Rust, and the linker of this repository, also in Rust. `rustc.md` explains this part.
 
 The result is one compiler in three sizes: `rust0`, `rust1` and `rust2`. Each one accepts just enough Rust to compile the next one.
 
