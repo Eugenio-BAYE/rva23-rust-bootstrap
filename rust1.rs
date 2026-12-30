@@ -36,6 +36,7 @@ static mut LINUX_MMAP: u64 = 222;
 
 // Memory
 
+static mut HEAP_SIZE: u64 = 0x8000000;
 static mut HEAP: *mut u8 = 0 as *mut u8;
 
 unsafe fn alloc(size: usize) -> *mut u8 {
@@ -1570,6 +1571,24 @@ unsafe fn emit_slice() {
     emit2(0xE510); // c.sd a2,8(a0)
 }
 
+// The value in a0 is a slice, or a reference to an array
+unsafe fn convert_to_slice(to: u64, from: u64) -> u64 {
+    if is_slice(from) {
+        let item: u64 = same_type(item_type(to), item_type(from));
+        return slice_type(*TYPE_POINTER.add(to as usize), item);
+    }
+    let array: u64 = target(from);
+    same_type(item_type(to), item_type(array));
+    if !is_array(array) {
+        fail(b"wrong type\0".as_ptr() as *mut u8);
+    }
+    emit2(0x85AA); // c.mv a1,a0
+    emit_number(*TYPE_COUNT.add(array as usize));
+    emit2(0x862A); // c.mv a2,a0
+    emit_slice();
+    return to;
+}
+
 // Make sure that the value in a0 can be used as another type, and return this
 // type. A reference can become one that allows less, or a pointer. A reference
 // to an array can become a slice
@@ -1606,24 +1625,11 @@ unsafe fn convert(to: u64, reference: u64) -> u64 {
     if !allowed {
         fail(b"wrong type\0".as_ptr() as *mut u8);
     }
-    if !to_slice {
-        let behind: u64 = same_type(target(to), target(from));
-        return pointer_type(to_pointer, behind);
+    if to_slice {
+        return convert_to_slice(to, from);
     }
-    if is_slice(from) {
-        let item: u64 = same_type(item_type(to), item_type(from));
-        return slice_type(to_pointer, item);
-    }
-    let array: u64 = target(from);
-    same_type(item_type(to), item_type(array));
-    if !is_array(array) {
-        fail(b"wrong type\0".as_ptr() as *mut u8);
-    }
-    emit2(0x85AA); // c.mv a1,a0
-    emit_number(*TYPE_COUNT.add(array as usize));
-    emit2(0x862A); // c.mv a2,a0
-    emit_slice();
-    return to;
+    let behind: u64 = same_type(target(to), target(from));
+    return pointer_type(to_pointer, behind);
 }
 
 // n arguments are already on the stack
@@ -2329,6 +2335,23 @@ unsafe fn address_value(want: u64) -> u64 {
     return pointer_type(kind, t);
 }
 
+// The number after -
+unsafe fn negative_number(want: u64) -> u64 {
+    // The lowest number is one further than the highest: -128 and 127 for i8
+    let mut checked: u64 = VALUE;
+    if checked > 0 {
+        checked = checked - 1;
+    }
+    let t: u64 = number_type(checked, SUFFIX, want);
+    if !is_signed(t) {
+        fail(b"wrong type for -\0".as_ptr() as *mut u8);
+    }
+    emit_number(0 - VALUE);
+    next();
+    PLACE = IN_REGISTER;
+    return t;
+}
+
 // * & ! and - before a value
 unsafe fn unary(want: u64) -> u64 {
     if accept(b'*') {
@@ -2356,19 +2379,7 @@ unsafe fn unary(want: u64) -> u64 {
     }
     if accept(b'-') {
         if KIND == NUMBER {
-            // The lowest number is one further than the highest
-            let mut v: u64 = VALUE;
-            if v > 0 {
-                v = v - 1;
-            }
-            let number_kind: u64 = number_type(v, SUFFIX, want);
-            if !is_signed(number_kind) {
-                fail(b"wrong type for -\0".as_ptr() as *mut u8);
-            }
-            emit_number(0 - VALUE);
-            next();
-            PLACE = IN_REGISTER;
-            return number_kind;
+            return negative_number(want);
         }
         let t: u64 = unary(want);
         load(t);
@@ -3356,6 +3367,38 @@ unsafe fn number_pattern(place: u64, offset: u64, t: u64, fail_label: usize) {
     emit_goto_if_false(fail_label);
 }
 
+// (pattern, pattern, ..) for the fields of a variant
+unsafe fn tuple_pattern(place: u64, offset: u64, inside: u64, kind: u64, fail_label: usize) {
+    let mut i: u64 = *TYPE_FIELDS.add(inside as usize);
+    let end: u64 = i + *TYPE_COUNT.add(inside as usize);
+    expect(b'(');
+    while !is_symbol(b')') {
+        if is_range() {
+            next();
+            i = end;
+            break;
+        }
+        if i == end {
+            fail(b"too many values\0".as_ptr() as *mut u8);
+        }
+        patterns(
+            place,
+            offset + *FIELD_PLACE.add(i as usize),
+            *FIELD_TYPE.add(i as usize),
+            kind,
+            fail_label,
+        );
+        i = i + 1;
+        if !accept(b',') {
+            break;
+        }
+    }
+    if i != end {
+        fail(b"missing value\0".as_ptr() as *mut u8);
+    }
+    expect(b')');
+}
+
 // Type::Variant, with its fields, or Type { fields }
 unsafe fn type_pattern(place: u64, offset: u64, t: u64, kind: u64, fail_label: usize) {
     if read_type() != t {
@@ -3386,35 +3429,9 @@ unsafe fn type_pattern(place: u64, offset: u64, t: u64, kind: u64, fail_label: u
         fields_pattern(place, offset, inside, kind, fail_label);
         return;
     }
+    // For the place of the fields
     size_of(t);
-    let mut i: u64 = *TYPE_FIELDS.add(inside as usize);
-    let end: u64 = i + *TYPE_COUNT.add(inside as usize);
-    expect(b'(');
-    while !is_symbol(b')') {
-        if is_range() {
-            next();
-            i = end;
-            break;
-        }
-        if i == end {
-            fail(b"too many values\0".as_ptr() as *mut u8);
-        }
-        patterns(
-            place,
-            offset + *FIELD_PLACE.add(i as usize),
-            *FIELD_TYPE.add(i as usize),
-            kind,
-            fail_label,
-        );
-        i = i + 1;
-        if !accept(b',') {
-            break;
-        }
-    }
-    if i != end {
-        fail(b"missing value\0".as_ptr() as *mut u8);
-    }
-    expect(b')');
+    tuple_pattern(place, offset, inside, kind, fail_label);
 }
 
 // { name, name: pattern, .. }
@@ -3714,6 +3731,48 @@ unsafe fn read_tuple(t: u64) {
     *TYPE_COUNT.add(t as usize) = FIELDS - first;
 }
 
+// Name, Name = 3, Name(type) or Name { field: type }. next_number is the number of a variant
+// that does not give one. The result is the number of the variant
+unsafe fn read_variant(t: usize, next_number: u64) -> u64 {
+    let mut number: u64 = next_number;
+    let v: usize = VARIANTS as usize;
+    if v >= TABLE_MAX as usize {
+        fail(b"too many variants\0".as_ptr() as *mut u8);
+    }
+    let variant: u64 = new_name();
+    if find_variant(t as u64, variant) != 0 {
+        fail(b"name used twice\0".as_ptr() as *mut u8);
+    }
+    *VARIANT_NAME.add(v) = variant;
+    let has_fields: bool = is_symbol(b'(') || is_symbol(b'{');
+    if has_fields {
+        let inside: u64 = new_type();
+        *VARIANT_TYPE.add(v) = inside;
+        *TYPE_INSIDE.add(inside as usize) = 1;
+        *TYPE_DATA.add(t) = 1;
+        if is_symbol(b'(') {
+            read_tuple(inside);
+        } else {
+            read_fields(inside);
+        }
+    }
+    if accept(b'=') {
+        let negative: bool = accept(b'-');
+        if KIND != NUMBER {
+            fail(b"number expected\0".as_ptr() as *mut u8);
+        }
+        number = VALUE;
+        if negative {
+            number = 0 - number;
+        }
+        next();
+    }
+    *VARIANT_VALUE.add(v) = number;
+    VARIANTS = VARIANTS + 1;
+    *TYPE_COUNT.add(t) = VARIANTS - *TYPE_VARIANTS.add(t);
+    return number;
+}
+
 // A variant without a number has the one before it, plus 1
 unsafe fn enum_item(step: u64) {
     let name: u64 = new_name();
@@ -3729,47 +3788,11 @@ unsafe fn enum_item(step: u64) {
         return;
     }
     let t: usize = *SYMBOL_TYPE.add(*GLOBAL_OF_NAME.add(name as usize) as usize) as usize;
-    let first: u64 = VARIANTS;
     let mut value: u64 = 0;
-    *TYPE_VARIANTS.add(t) = first;
+    *TYPE_VARIANTS.add(t) = VARIANTS;
     expect(b'{');
     while !is_symbol(b'}') {
-        let v: usize = VARIANTS as usize;
-        if v >= TABLE_MAX as usize {
-            fail(b"too many variants\0".as_ptr() as *mut u8);
-        }
-        let variant: u64 = new_name();
-        if find_variant(t as u64, variant) != 0 {
-            fail(b"name used twice\0".as_ptr() as *mut u8);
-        }
-        *VARIANT_NAME.add(v) = variant;
-        let has_fields: bool = is_symbol(b'(') || is_symbol(b'{');
-        if has_fields {
-            let inside: u64 = new_type();
-            *VARIANT_TYPE.add(v) = inside;
-            *TYPE_INSIDE.add(inside as usize) = 1;
-            *TYPE_DATA.add(t) = 1;
-            if is_symbol(b'(') {
-                read_tuple(inside);
-            } else {
-                read_fields(inside);
-            }
-        }
-        if accept(b'=') {
-            let negative: bool = accept(b'-');
-            if KIND != NUMBER {
-                fail(b"number expected\0".as_ptr() as *mut u8);
-            }
-            value = VALUE;
-            if negative {
-                value = 0 - value;
-            }
-            next();
-        }
-        *VARIANT_VALUE.add(v) = value;
-        value = value + 1;
-        VARIANTS = VARIANTS + 1;
-        *TYPE_COUNT.add(t) = VARIANTS - first;
+        value = read_variant(t, value) + 1;
         if !accept(b',') {
             break;
         }
@@ -4206,11 +4229,30 @@ unsafe fn write_output(path: *mut u8) {
     }
 }
 
+// A number that never needed another type is an i32
+unsafe fn set_unknown_types() {
+    let mut number: usize = 1;
+    while number < TABLE_SIZE {
+        if *LET_TYPE.add(number) == INTEGER {
+            *LET_TYPE.add(number) = I32;
+        }
+        number = number + 1;
+    }
+}
+
+unsafe fn emit_statics() {
+    let mut i: usize = 0;
+    while i < STATICS_USED as usize {
+        emit_byte(*STATIC_BYTES.add(i));
+        i = i + 1;
+    }
+}
+
 // The functions are compiled until no type of a let changes. Then the sizes of the frames
 // and the places of the labels are known one time later, so the code is made again
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
-    // mmap of 128 MiB: read and write, private, without a file, not counted in advance
-    HEAP = syscall(LINUX_MMAP, 0, 0x8000000, 3, 0x4022, (0 - 1) as u64, 0) as *mut u8;
+    // Read and write, private, without a file, not counted in advance
+    HEAP = syscall(LINUX_MMAP, 0, HEAP_SIZE, 3, 0x4022, (0 - 1) as u64, 0) as *mut u8;
     if argc != 3 {
         print(b"usage: rust1 input output\n\0".as_ptr() as *mut u8);
         return 2;
@@ -4230,14 +4272,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     while CHANGED != 0 {
         compile();
     }
-    // A number that never needed another type is an i32
-    let mut label: usize = 1;
-    while label < TABLE_SIZE {
-        if *LET_TYPE.add(label) == INTEGER {
-            *LET_TYPE.add(label) = I32;
-        }
-        label = label + 1;
-    }
+    set_unknown_types();
     // The sizes of the frames, then the places of the labels
     compile();
     compile();
@@ -4247,11 +4282,7 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if SIZE != STATICS_START {
         fail(b"internal error: the size changed\0".as_ptr() as *mut u8);
     }
-    let mut i: usize = 0;
-    while i < STATICS_USED as usize {
-        emit_byte(*STATIC_BYTES.add(i));
-        i = i + 1;
-    }
+    emit_statics();
     write_output(*argv.add(2));
     return 0;
 }
