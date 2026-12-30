@@ -172,7 +172,7 @@ q ./rust0 count.rs count3.txt
 q ./asm count3 riscv.txt elf.txt count3.txt; q ./count3; echo $?
 ```
 
-The result is `42` again, but the file now has 282 bytes, not 144. rust0 does not try to make good code. It uses one rule for all values: put the result in `a0`, and save it on the stack if another value must be computed. rust0 writes text for asm, so you can read it. This is the code for `x < 42`, at the start of each loop turn:
+The result is `42` again, but the file now has 4,258 bytes, not 144. The code starts at the byte 4,096, and step 5 explains why. rust0 does not try to make good code. It uses one rule for all values: put the result in `a0`, and save it on the stack if another value must be computed. rust0 writes text for asm, so you can read it. This is the code for `x < 42`, at the start of each loop turn:
 
 ```
 sed -n '/^0000:/,/^jal/p' count3.txt
@@ -201,14 +201,14 @@ rust0 accepts only what `rust1.rs` needs: functions, `if`, `while`, integers, po
 ```
 q ./rust0 rust1.rs rust1.txt
 q ./asm rust1_a riscv.txt elf.txt rust1.txt
-timeout 300 qemu-riscv64 ./rust1_a rust1.rs rust1_b
+timeout 60 qemu-riscv64 ./rust1_a rust1.rs rust1_b
 timeout 60 qemu-riscv64 ./rust1_b rust1.rs rust1_c
 cmp rust1_b rust1_c && echo same
 ```
 
 There are three files for one source:
 
-- `rust1_a` is `rust1.rs` compiled by rust0. It has 87,864 bytes.
+- `rust1_a` is `rust1.rs` compiled by rust0. It has 90,428 bytes.
 - `rust1_b` is `rust1.rs` compiled by `rust1_a`. It has 97,232 bytes, because rust1 and rust0 do not write the same code.
 - `rust1_c` is `rust1.rs` compiled by `rust1_b`. It is equal to `rust1_b`.
 
@@ -216,7 +216,7 @@ This last comparison is the important one. `rust1_a` and `rust1_b` are the same 
 
 rust1 writes an ELF file directly, so `asm` is not used after this step. From here, qemu runs without the limit on the extensions, because rust1 can write the multiplication of the extension M in the programs that it makes.
 
-`rust1_a` needs about 75 seconds in qemu, and `rust1_b` does the same work in less than one second. The reason is not the instructions. rust0 puts the variables and the code in the same part of the file. qemu translates the code page by page, and it must translate a page again after each write in it. rust1 puts them in two parts, and the problem disappears.
+rust0 puts all the variables at the start of the file, and the code in the next page. A page is 4,096 bytes of memory. qemu translates the code page by page, and it must translate a page again after each write in it. The first rust0 put the variables between the functions, in the same pages. `rust1_a` then needed 75 seconds for its work. Now it needs less than one second.
 
 rust1 reads only one file, and `rust2` has 44. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
 

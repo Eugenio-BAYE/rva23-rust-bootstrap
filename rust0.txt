@@ -34,7 +34,7 @@
 #   8 for a static
 # s4: input fd, s5: output fd, s7: type of the last value, s9: 1 the second time
 # s10: place of the last variable, s2 and s11: for the current statement
-# s6: next label, t3: label of the current loop
+# s6: next label, t3: label of the current loop, tp: 1 to write nothing
 # Types: 0 number, 1 u64, 2 i64, 3 u8, 5 bool, 7 usize, + 8 for each *mut.
 # Odd types are unsigned
 # Return addresses: t0 getc and putc, t1 puts, ra the others
@@ -133,13 +133,14 @@ getc:
     ecall
     c.mv a4, a0
     blt a0, zero, exit              # read error
-    c.beqz a0, eof
+    c.beqz a0, io_end
     lbu a4, 0(a1)
-eof:
+io_end:
     c.jr t0
 
-# Write a5
+# Write a5, but not if tp is 1
 putc:
+    bne tp, zero, io_end
     sb a5, 0(a1)
     addi a7, zero, 64
     c.mv a0, s5
@@ -339,8 +340,18 @@ _start:
     c.add gp, s0
     c.mv s3, gp
     c.li s9, 0
+    c.ldsp a1, 24(sp)               # output
+    addi a0, zero, -100             # AT_FDCWD
+    addi a2, zero, 577              # O_WRONLY|O_CREAT|O_TRUNC
+    addi a3, zero, 384              # mode 0600
+    addi a7, zero, 56               # sys_openat
+    ecall
+    c.mv s5, a0
 # The whole compilation runs twice: calls need the types of functions that come
-# later. The second time, the output starts again and all the names are known
+# later. The first time, only the variables are written. The second time, all the
+# names are known, and only the functions are written.
+# So the variables are together, and the functions start in the next 4 KiB page.
+# If a page has both, qemu translates its code again after each change of a variable
 pass:
     c.ldsp a1, 16(sp)               # input
     addi a0, zero, -100             # AT_FDCWD
@@ -348,18 +359,13 @@ pass:
     addi a7, zero, 56               # sys_openat
     ecall
     c.mv s4, a0
-    c.ldsp a1, 24(sp)               # output
-    addi a0, zero, -100
-    addi a2, zero, 577              # O_WRONLY|O_CREAT|O_TRUNC
-    addi a3, zero, 384              # mode 0600
-    ecall
-    c.mv s5, a0
     c.ldsp a1, 8(sp)                # argv[0], as I/O buffer
     c.li a2, 1
     c.li s6, 0
+    xori tp, s9, 1
     jal t0, getc
     jal t1, puts
-    .asciz "_start:\nc.ldsp a0, 0(sp)\nc.addi4spn a1, sp, 8\njal ra, entry\naddi a7, zero, 93\necall\nsyscall:\nc.mv a7, a0\nc.mv a0, a1\nc.mv a1, a2\nc.mv a2, a3\nc.mv a3, a4\nc.mv a4, a5\nc.mv a5, a6\necall\nc.jr ra\n"
+    .asciz ".balign 4096\n_start:\nc.ldsp a0, 0(sp)\nc.addi4spn a1, sp, 8\njal ra, entry\naddi a7, zero, 93\necall\nsyscall:\nc.mv a7, a0\nc.mv a0, a1\nc.mv a1, a2\nc.mv a2, a3\nc.mv a3, a4\nc.mv a4, a5\nc.mv a5, a6\necall\nc.jr ra\n"
     .balign 2
     la a5, name_syscall
     ld s11, 0(a5)
@@ -370,12 +376,13 @@ pass:
 item:
     beq s1, zero, end
     addi a5, s8, -18
-    c.beqz a5, static
+    beq a5, zero, static
     addi a5, s8, -17
     c.bnez a5, item_fn              # unsafe
     jal ra, token
 item_fn:
     bne s8, zero, fail              # fn
+    xori tp, s9, 1
     jal ra, token
     c.mv s11, s1
     jal t1, puts
@@ -430,6 +437,7 @@ no_result:
     c.j item
 
 static:
+    c.mv tp, s9
     jal ra, token
     addi a5, s8, -10
     bne a5, zero, fail              # mut
@@ -1111,6 +1119,7 @@ end:
     c.li s9, 1
     jal zero, pass
 finish:
+    c.li tp, 0
     jal t1, puts
     .asciz "end_of_file:\n"
     .balign 2

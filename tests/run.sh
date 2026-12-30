@@ -58,12 +58,10 @@ arguments='fn main() {
 echo "== rust1"
 check "rust0 compiles rust1" small ./rust0 "$root/rust1.rs" rust1.txt
 small ./asm rust1_a "$root/riscv.txt" "$root/elf.txt" rust1.txt
-# Slow with qemu, because rust0 puts variables and code in the same pages. The
-# other tests use the rust1 made by rustc, and both are compared at the end
-timeout 300 qemu-riscv64 ./rust1_a "$root/rust1.rs" rust1_b &
-slow=$!
+run ./rust1_a "$root/rust1.rs" rust1
 reference "$root/rust1.rs" rust1_host "$arguments"
-./rust1_host "$root/rust1.rs" rust1
+./rust1_host "$root/rust1.rs" rust1_b
+check "rust1 made by rust0 and rust1 made by rustc make the same file" cmp -s rust1 rust1_b
 run ./rust1 "$root/rust1.rs" rust1_c
 run ./rust1 "$root/join.rs" join
 check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
@@ -203,9 +201,5 @@ if [ -d "$core" ]; then
 else
     echo "      no sources of core here, rust2 is not compared with rustc"
 fi
-
-echo "== rust1 made by rust0"
-wait $slow
-check "same file as the rust1 of the tests above" cmp -s rust1 rust1_b
 
 if [ $failures = 0 ]; then echo "ALL OK"; else echo "$failures WRONG"; exit 1; fi
