@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# hello.txt: a small program to test asm and elf.txt.
+
+_start:
+  li a0, 1
+  la a1, message
+  li a2, 13
+  li a7, 64
+  ecall
+  c.li a0, 0
+  addi a7, zero, 93
+  ecall
+message: .asciz "Hello, \"asm\"\n"
+end_of_file:

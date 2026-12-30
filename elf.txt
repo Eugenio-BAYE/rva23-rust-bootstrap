@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# elf.txt: the start of an ELF program, for asm. Give it after riscv.txt and before the program.
+#
+# The program must define _start, its first instruction, and end with the label end_of_file.
+# asm gives the address 0x600000 to the first byte of the output, so this file must come first.
+# The memory of the program is the size of its file: other memory comes from system calls, or from
+# .balign. All of it is readable, writable and executable.
+
+elf_header:
+.hex 7F 45 4C 46                                # an ELF file
+.hex 02 01 01 03                                # 64 bits, little endian, version 1, Linux
+.hex 00 00 00 00 00 00 00 00
+.hex 02 00  F3 00                               # a program, for RISC-V
+.word 1                                         # version 1
+.quad _start                                    # address of the first instruction
+.quad elf_segment - elf_header                  # position of the program header
+.quad 0                                         # no sections
+.word 1                                         # flags: with compressed instructions
+.hex 40 00  38 00  01 00                        # sizes of both headers, one program header
+.hex 00 00  00 00  00 00                        # no sections
+
+elf_segment:
+.word 1                                         # load this in memory:
+.word 7                                         # readable, writable, executable
+.quad 0                                         # from the start of the file
+.quad elf_header                                # at this address
+.quad elf_header
+.quad end_of_file - elf_header                  # size in the file
+.quad end_of_file - elf_header                  # size in memory
+.quad 1                                         # alignment

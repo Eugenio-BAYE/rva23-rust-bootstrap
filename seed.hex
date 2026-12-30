@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# seed: make a program from a text of hexadecimal digits
+#
+#   seed output input
+#
+# This text is written in its own language: seed makes seed from it, with the same bytes.
+#
+# NOTATION
+#   7F 45      Two hexadecimal digits give a byte. Spaces and new lines have no effect.
+#   # text     A comment, up to the end of the line.
+#   =name      A label: "name" is the position of the next byte.
+#   >name      A reference: it completes the instruction of 4 bytes just before it, which was
+#              written with a distance of zero. The instruction itself says what is needed:
+#                jal                     distance from the instruction to the label
+#                beq bne blt bge ...     distance from the instruction to the label
+#                addi rd, gp, name       distance from the start of the file to the label. The
+#                                        program must put the address of its start in gp.
+#   A name ends with a space or a new line. Only its last 8 characters count.
+#   A label can be used before its definition.
+#
+# In this file an instruction is one group of digits, in the order of the bytes in memory, then a
+# comment with its assembly text and, after a semicolon, the reason. "c." means the form of 2
+# bytes. Data is written in separate bytes. li, mv, j, ret, beqz and bnez are the usual short names
+# of addi, addi, jal, jalr, beq and bne.
+#
+# WHAT IS NOT DETECTED
+#   - A character that is not a digit is read as some digit. A last digit without its pair is lost.
+#   - A label defined two times: one of them is used. An "=" or ">" without a name.
+#   - A label too far: 4 KB for a branch, 1 MB for jal, 2047 bytes from the start for addi.
+#   - A reference after something else than jal, a branch or addi.
+#   - An input of more than 8 MB, an output of more than 1 MB, more than 200,000 labels.
+#   A reference to an unknown label, and a file that cannot be read or written, give the exit
+#   code 1. The input must be an ordinary file, because it is read with one system call.
+#
+# HOW IT WORKS
+#   The text is read two times. The first time gives the position of all the labels. The second
+#   time gives the bytes again, and completes the instructions. Then the output is written.
+#
+# MEMORY                                  REGISTERS
+#   0x600000   this program                 s0  place of the arguments, first value of sp
+#   0x700000   output, at most 1 MB         s1  end of the output
+#   0x800000   input, then zeros,           s3  start of the output
+#              up to 0x1000000              s4  1 during the first reading, 0 during the second
+#   the stack  labels, from sp to s0:       s5  next character of the input
+#              8 bytes of name,             a5  digits of the current byte, after a bit 1
+#              8 bytes of position          gp  start of this program
+#                                           a0 to a6 are free for each block
+
+# ---- ELF header, 64 bytes ----
+7F 45 4C 46                # an ELF file
+02 01 01 03                # 64 bits, little endian, version 1, Linux
+00 00 00 00 00 00 00 00
+02 00                      # a program
+F3 00                      # for RISC-V
+01 00 00 00                # version 1
+78 00 60 00 00 00 00 00    # address of the first instruction
+40 00 00 00 00 00 00 00    # position of the program header
+00 00 00 00 00 00 00 00    # no sections
+01 00 00 00                # with compressed instructions
+40 00 38 00 01 00          # sizes of both headers, one program header
+00 00 00 00 00 00          # no sections
+
+# ---- Program header, 56 bytes ----
+01 00 00 00                # load this in memory:
+07 00 00 00                # readable, writable, executable
+00 00 00 00 00 00 00 00    # from the start of the file
+00 00 60 00 00 00 00 00    # at this address
+00 00 60 00 00 00 00 00
+C3 01 00 00 00 00 00 00    # size in the file
+00 00 A0 00 00 00 00 00    # size in memory: up to 0x1000000
+01 00 00 00 00 00 00 00    # alignment
+
+# ---- Read the input ----
+# At the start: 0(sp) number of arguments, 16(sp) output name, 24(sp) input name.
+# If the file does not open, "read" also fails, because it receives the error as its file number.
+    E265                # c.ldsp a1, 24(sp)
+    0146                # c.li a2, 0               ; only read
+    EF000000 >open      # jal ra, open
+    B7058000            # lui a1, 0x800
+    2E86                # c.mv a2, a1              ; at most 8 MB, the same number as the address
+    9D08                # c.addi a7, 7             ; 63, read
+    73000000            # ecall
+    6350A000 >fail      # blez a0, fail
+    B7016000            # lui gp, 0x600
+    B7097000            # lui s3, 0x700
+    0A84                # c.mv s0, sp              ; no label
+    054A                # c.li s4, 1               ; first reading
+
+# ---- Read the text one time ----
+=reading
+    CE84                # c.mv s1, s3              ; the output is empty
+    B70A8000            # lui s5, 0x800
+=newbyte
+    8547                # c.li a5, 1               ; no digit
+=next
+    03C50A00            # lbu a0, 0(s5)
+    850A                # c.addi s5, 1
+    63000500 >end       # beqz a0, end             ; a zero follows the text
+    0115                # c.addi a0, -32           ; small numbers give short instructions
+    6350A000 >next      # blez a0, next            ; space, new line and tab
+    8D45                # c.li a1, 3               ; '#' - 32
+    6300B500 >comment   # beq a0, a1, comment
+    F545                # c.li a1, 29              ; '=' - 32, more than the digits 0 to 9
+    6360B500 >digit     # bltu a0, a1, digit
+    FD45                # c.li a1, 31              ; '>' - 32 is 30, the letters are more
+    6360B500 >name      # bltu a0, a1, name
+    2505                # c.addi a0, 9             ; the low 4 bits of 'A' and 'a' are 1, and must be 10
+
+# The low 4 bits of a0 are the value of the digit.
+=digit
+    3D89                # c.andi a0, 15
+    9207                # c.slli a5, 4
+    C98F                # c.or a5, a0
+    13D58700            # srli a0, a5, 8           ; the first bit 1 is here after 2 digits
+    63000500 >next      # beqz a0, next
+    2380F400            # sb a5, 0(s1)
+    8504                # c.addi s1, 1
+    6F000000 >newbyte   # j newbyte
+
+=comment
+    03C50A00            # lbu a0, 0(s5)
+    850A                # c.addi s5, 1
+    5599                # c.andi a0, -11           ; 0 for a new line (10) and the end of the text
+    63100500 >comment   # bnez a0, comment
+    6F000000 >next      # j next
+
+# ---- A name, after the mark in a0 ----
+# Its characters go in a1, 8 bits for each one. 32 is removed from each, only to find the end.
+# a1 starts with 31, from the block above. This is the same for all names, so it has no effect.
+=name
+    0146                # c.li a2, 0
+=letter
+    A205                # c.slli a1, 8
+    D18D                # c.or a1, a2
+    03C60A00            # lbu a2, 0(s5)
+    850A                # c.addi s5, 1
+    0116                # c.addi a2, -32
+    6340C000 >letter    # bgtz a2, letter          ; not a space or a new line
+    0589                # c.andi a0, 1             ; 1 for '=', 0 for '>'
+    63000500 >refer     # beqz a0, refer
+    4111                # c.addi sp, -16           ; a new label
+    2EE0                # c.sdsp a1, 0(sp)
+    26E4                # c.sdsp s1, 8(sp)
+    6F000000 >newbyte   # j newbyte
+
+# ---- A reference to the name in a1 ----
+=refer
+    63100A00 >newbyte   # bnez s4, newbyte         ; the labels are not all known
+    0A87                # c.mv a4, sp
+=search
+    63008700 >fail      # beq a4, s0, fail         ; unknown label
+    0863                # c.ld a0, 0(a4)
+    1067                # c.ld a2, 8(a4)           ; position of the label
+    4107                # c.addi a4, 16
+    6310B500 >search    # bne a0, a1, search
+
+# a5 = place of the instruction, a3 = the instruction, a2 = the label, then the distance
+    9387C4FF            # addi a5, s1, -4
+    9443                # c.lw a3, 0(a5)
+    13F5C601            # andi a0, a3, 28          ; 16 for addi, 0 for a branch, 12 for jal
+    C145                # c.li a1, 16
+    6310B500 >jump      # bne a0, a1, jump
+    5206                # c.slli a2, 20            ; the 12 low bits of a2 are the distance from 0x700000
+    D18E                # c.or a3, a2
+    6F000000 >done      # j done
+=jump
+    1D8E                # c.sub a2, a5
+    13870100 >moves     # addi a4, gp, moves
+    2A97                # c.add a4, a0             ; branches: list at 0 in "moves", jal: at 12
+
+# Each move takes some bits of a2 and puts them in the instruction.
+=move
+    03450700            # lbu a0, 0(a4)            ; which bits
+    83451700            # lbu a1, 1(a4)            ; where they are in the distance
+    03082700            # lb a6, 2(a4)             ; where they go, negative for the last move
+    0D07                # c.addi a4, 3
+    B355B600            # srl a1, a2, a1
+    6D8D                # c.and a0, a1
+    33150501            # sll a0, a0, a6           ; only the 6 low bits of a6 count
+    C98E                # c.or a3, a0
+    63500800 >move      # bgez a6, move
+=done
+    94C3                # c.sw a3, 0(a5)
+    6F000000 >newbyte   # j newbyte
+
+# ---- End of the text ----
+=end
+    7D1A                # c.addi s4, -1
+    63000A00 >reading   # beqz s4, reading         ; read it a second time
+
+    0C68                # c.ld a1, 16(s0)
+    13061024            # li a2, 0x241             ; write, create, empty the old file
+    9306D01E            # li a3, 0x1ED             ; everybody can read and execute it
+    EF000000 >open      # jal ra, open
+    CE85                # c.mv a1, s3
+    33863441            # sub a2, s1, s3
+    A108                # c.addi a7, 8             ; 64, write
+    73000000            # ecall
+    118D                # c.sub a0, a2
+    63000500 >exit      # beqz a0, exit            ; everything is written
+=fail
+    0545                # c.li a0, 1
+=exit
+    9308D005            # li a7, 93                ; exit
+    73000000            # ecall
+
+# ---- Open the file with the name in a1, a2 = how, a3 = permissions of a new file ----
+# Gives in a0 the number of the file, negative after an error. Changes a7.
+=open
+    1305C0F9            # li a0, -100              ; a name starts from the current directory
+    93088003            # li a7, 56                ; openat
+    73000000            # ecall
+    8280                # c.jr ra
+
+# ---- Moves of bits ----
+# For each move: a mask of the bits, their first place in the distance, and in the instruction.
+# The last move of a list goes to the place 1F (31), written 9F: the added bit ends the list.
+=moves
+0F 01 08                   # branch: bits 4 to 1
+3F 05 19                   #         bits 10 to 5
+01 0B 07                   #         bit 11
+01 0C 9F                   #         bit 12, the sign
+FF 01 15                   # jal:    bits 8 to 1
+03 09 1D                   #         bits 10 to 9
+01 0B 14                   #         bit 11
+FF 0C 0C                   #         bits 19 to 12
+01 14 9F                   #         bit 20, the sign

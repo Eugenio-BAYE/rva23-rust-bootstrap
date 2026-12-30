@@ -1,0 +1,777 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# asm: an assembler for RISC-V, 64 bits
+#
+#   asm output input...
+#
+# This text is written in the language of seed, which is explained at the start of seed.hex.
+# In short: "=name" is a label, and ">name" completes the instruction before it.
+#
+# asm knows only 4 statements: .define, .hex, .asciz and .balign. All the instructions, the
+# registers and .byte, .word, .quad, li, la are in riscv.txt, which is the first input. The start
+# of riscv.txt explains the language of the table. docs/chain.md explains the language of the programs.
+#
+# HOW IT WORKS
+#   All the inputs are put in memory, one after the other, as one text. The text is read two times.
+#   The first time finds the position of the labels: an unknown label counts as the current place.
+#   The second time makes the bytes again, with all the labels. Then the output is written.
+#   A definition is not changed to another form: its symbol gives its place in the text, and
+#   asm reads it again for each instruction.
+#
+# ERRORS
+#   Each error ends the program with the exit code 1, and writes the number of the line in the
+#   whole text (riscv.txt included) to the standard error. The number is 0 if a file is the
+#   problem. No output is written after an error in the text.
+#
+# WHAT IS NOT DETECTED
+#   - A wrong definition in the table: a bad word there can give an error or a wrong instruction.
+#   - A strange character in the name of a label, such as "a+b:". It is part of the name.
+#   - A number from 0x8000000000000000 to 0xFFFFFFFFFFFFFFFF is the same as the negative number
+#     with the same 64 bits. So 0xFFFFFFFFFFFFFFFF is accepted where -1 is accepted.
+#   - An address that does not fit in .word (the program would need more than 2 GB).
+#   - A label with a name that is also a number, such as "10:". In .word 10, it is the number.
+#   - Commas and parentheses are the same as spaces: "add a0 (a1) a2" is accepted.
+#   - The line after a last line without its new line: two inputs are joined there.
+#
+# MEMORY
+#   0x00600000  this program
+#   0x00700000  16,384 lists of symbols: each one is the address of its first symbol, or 0
+#   0x00800000  symbols, 32 bytes for each one, at most 262,144:
+#                 0  address of the next symbol in the same list, or 0
+#                 8  value: for a label its place in the output, for a definition the place
+#                    in the text just after the name
+#                16  address of the name, in the text
+#                24  key: 256 * length of the name + class
+#   0x01000000  text, at most 16 MB
+#   0x02000000  output, at most 128 MB. A statement can go over this limit before the check, so
+#               the memory continues up to 0x10000000.
+#   The stack: 0(sp) place of the current instruction definition, 16(sp) name of the output
+#
+# The class of a symbol is one letter: l for a label. For a definition it is the first letter of
+# the word after .define: i for instruction, o for operand, r for register, s for set.
+#
+# REGISTERS
+#   s0   place in the text                  s6   number of bytes of the instruction
+#   s1   place in the output                s7   place in the definition of the instruction
+#   s2   1 during the first reading,        s8   place in the definition of the operand
+#        0 during the second                s9   bits of the instruction
+#   s3   number of the line                 s10  value of the operand
+#   s4   end of the text                    s11  1 when the value is in a permitted range
+#   s5   next free symbol                   gp   start of this program
+#   The functions change only a0 to a3, a6, a7 and t0 to t6, not s0 to s11 (emit changes s1, s6 and
+#   s9). Each one says what it receives and gives. define, readnum, value and label keep their return
+#   address in a6 or a7, so the stack is not used for calls.
+
+# ---- ELF header, 64 bytes ----
+7F 45 4C 46                # an ELF file
+02 01 01 03                # 64 bits, little endian, version 1, Linux
+00 00 00 00 00 00 00 00
+02 00                      # a program
+F3 00                      # for RISC-V
+01 00 00 00                # version 1
+78 00 60 00 00 00 00 00    # address of the first instruction
+40 00 00 00 00 00 00 00    # position of the program header
+00 00 00 00 00 00 00 00    # no sections
+01 00 00 00                # with compressed instructions
+40 00 38 00 01 00          # sizes of both headers, one program header
+00 00 00 00 00 00          # no sections
+
+# ---- Program header, 56 bytes ----
+01 00 00 00                # load this in memory:
+07 00 00 00                # readable, writable, executable
+00 00 00 00 00 00 00 00    # from the start of the file
+00 00 60 00 00 00 00 00    # at this address
+00 00 60 00 00 00 00 00
+18 07 00 00 00 00 00 00    # size in the file
+00 00 A0 0F 00 00 00 00    # size in memory: up to 0x10000000
+01 00 00 00 00 00 00 00    # alignment
+
+# ==== Read the inputs ====
+# At the start: 0(sp) number of arguments, 16(sp) output name, 24(sp) first input name. A 0 comes
+# after the last name. s0 = place of the next name, s1 = number of the open file.
+    B7016000            # lui gp, 0x600
+    8149                # c.li s3, 0               ; no line for the errors of files
+    0265                # c.ldsp a0, 0(sp)
+    8D42                # c.li t0, 3
+    63405500 >fail      # blt a0, t0, fail         ; an input is necessary
+    2008                # c.addi4spn s0, sp, 24
+    370A0001            # lui s4, 0x1000
+=file
+    0C60                # c.ld a1, 0(s0)
+    63800500 >start     # beqz a1, start           ; no other file
+    2104                # c.addi s0, 8
+    0146                # c.li a2, 0               ; only read
+    EF000000 >open      # jal ra, open
+    AA84                # c.mv s1, a0
+=part
+    2685                # c.mv a0, s1
+    D285                # c.mv a1, s4
+    37060002            # lui a2, 0x2000
+    33064641            # sub a2, a2, s4           ; the free size
+    9308F003            # li a7, 63                ; read
+    73000000            # ecall
+    63400500 >fail      # bltz a0, fail
+    2A9A                # c.add s4, a0
+    63100500 >part      # bnez a0, part
+    6F000000 >file      # j file                   ; the file stays open, up to the end of the program
+
+=start
+    B7020002            # lui t0, 0x2000
+    63005A00 >fail      # beq s4, t0, fail         ; the text is too long
+    B70A8000            # lui s5, 0x800
+    0549                # c.li s2, 1
+
+# ==== Read the text one time ====
+=reading
+    37040001            # lui s0, 0x1000
+    B7040002            # lui s1, 0x2000
+    8549                # c.li s3, 1
+
+# ---- A statement at s0 ----
+=stmt
+    B702000A            # lui t0, 0xA000
+    63F05400 >fail      # bgeu s1, t0, fail        ; the output is too long
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63000600 >endline   # beqz a2, endline
+    2A84                # c.mv s0, a0
+    B382C500            # add t0, a1, a2
+    83C2F2FF            # lbu t0, -1(t0)           ; last character of the word
+    1303A003            # li t1, 58                ; ':'
+    63906200 >command   # bne t0, t1, command
+    7D16                # c.addi a2, -1            ; the name of a label, without ':'
+    63000600 >fail      # beqz a2, fail
+    9306C006            # li a3, 108               ; 'l'
+    2687                # c.mv a4, s1
+    EF000000 >define    # jal ra, define
+    6F000000 >stmt      # j stmt                   ; a statement can follow on the same line
+
+=command
+    93069006            # li a3, 105               ; 'i'
+    EF000000 >find      # jal ra, find
+    63100500 >instr     # bnez a0, instr
+    93860100 >tdefine   # addi a3, gp, tdefine
+    EF000000 >same      # jal ra, same
+    63100500 >dodefine  # bnez a0, dodefine
+    93860100 >thex      # addi a3, gp, thex
+    EF000000 >same      # jal ra, same
+    63100500 >dohex     # bnez a0, dohex
+    93860100 >tasciz    # addi a3, gp, tasciz
+    EF000000 >same      # jal ra, same
+    63100500 >doasciz   # bnez a0, doasciz
+    93860100 >tbalign   # addi a3, gp, tbalign
+    EF000000 >same      # jal ra, same
+    63100500 >dobalign  # bnez a0, dobalign
+    6F000000 >fail      # j fail                   ; unknown statement
+
+# ---- After a statement: only a comment can follow ----
+=endstmt
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63100600 >fail      # bnez a2, fail
+
+# ---- Go to the next line, from the place a0 ----
+=endline
+    83420500            # lbu t0, 0(a0)
+    63800200 >endtext   # beqz t0, endtext
+    0505                # c.addi a0, 1
+    2943                # c.li t1, 10              ; new line
+    63906200 >endline   # bne t0, t1, endline
+    2A84                # c.mv s0, a0
+    8509                # c.addi s3, 1
+    6F000000 >stmt      # j stmt
+
+=endtext
+    63104501 >fail      # bne a0, s4, fail         ; a character 0 inside the text
+    63000900 >output    # beqz s2, output
+    0149                # c.li s2, 0
+    6F000000 >reading   # j reading
+
+# ==== Write the output ====
+=output
+    8149                # c.li s3, 0
+    C265                # c.ldsp a1, 16(sp)
+    13061024            # li a2, 0x241             ; write, create, empty the old file
+    9306D01E            # li a3, 0x1ED             ; everybody can read and execute it
+    EF000000 >open      # jal ra, open
+    B7050002            # lui a1, 0x2000
+    3386B440            # sub a2, s1, a1
+    93080004            # li a7, 64                ; write
+    73000000            # ecall
+    6310C500 >fail      # bne a0, a2, fail
+    0145                # c.li a0, 0
+    9308D005            # li a7, 93                ; exit
+    73000000            # ecall
+
+# ==== .define class name definition ====
+=dodefine
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63000600 >fail      # beqz a2, fail
+    03CD0500            # lbu s10, 0(a1)           ; the first letter of the class
+    EF000000 >word      # jal ra, word
+    63000600 >fail      # beqz a2, fail
+    2A84                # c.mv s0, a0
+    EA86                # c.mv a3, s10
+    2A87                # c.mv a4, a0              ; the value is the place after the name
+    EF000000 >define    # jal ra, define
+    2285                # c.mv a0, s0
+    6F000000 >endline   # j endline                ; the definition is read when it is used
+
+# ==== .hex digits ====
+=dohex
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63000600 >endline   # beqz a2, endline
+    2A84                # c.mv s0, a0
+    3383C500            # add t1, a1, a2           ; end of the word
+    854E                # c.li t4, 1               ; the digits of a byte, after a bit 1
+=hexdigit
+    83C30500            # lbu t2, 0(a1)
+    8505                # c.addi a1, 1
+    EF0F0000 >digit     # jal t6, digit
+    C142                # c.li t0, 16
+    63F05300 >fail      # bgeu t2, t0, fail
+    920E                # c.slli t4, 4
+    B3EE7E00            # or t4, t4, t2
+    93D28E00            # srli t0, t4, 8           ; the first bit 1 is here after 2 digits
+    63800200 >hexnext   # beqz t0, hexnext
+    2380D401            # sb t4, 0(s1)
+    8504                # c.addi s1, 1
+    854E                # c.li t4, 1
+=hexnext
+    63906500 >hexdigit  # bne a1, t1, hexdigit
+    8542                # c.li t0, 1
+    63905E00 >fail      # bne t4, t0, fail         ; a digit without its pair
+    6F000000 >dohex     # j dohex
+
+# ==== .asciz "text" ====
+=doasciz
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word             ; only to find the start of the text
+    83C20500            # lbu t0, 0(a1)
+    13032002            # li t1, 34                ; '"'
+    63906200 >fail      # bne t0, t1, fail
+    13841500            # addi s0, a1, 1
+=string
+    83430400            # lbu t2, 0(s0)
+    0504                # c.addi s0, 1
+    63800300 >fail      # beqz t2, fail
+    A942                # c.li t0, 10
+    63805300 >fail      # beq t2, t0, fail         ; the text must end on its line
+    93022002            # li t0, 34                ; '"'
+    63805300 >endstr    # beq t2, t0, endstr
+    9302C005            # li t0, 92                ; '\'
+    63905300 >put       # bne t2, t0, put
+    83430400            # lbu t2, 0(s0)
+    0504                # c.addi s0, 1
+    EF0F0000 >escape    # jal t6, escape
+=put
+    23807400            # sb t2, 0(s1)
+    8504                # c.addi s1, 1
+    6F000000 >string    # j string
+=endstr
+    23800400            # sb zero, 0(s1)
+    8504                # c.addi s1, 1
+    6F000000 >endstmt   # j endstmt
+
+# ==== .balign n ====
+# t0 = n - 1: its bits must be 0 in the place. A place has the same low 21 bits as its address.
+=dobalign
+    2285                # c.mv a0, s0
+    EF000000 >readnum   # jal ra, readnum
+    2A84                # c.mv s0, a0
+    9382F6FF            # addi t0, a3, -1
+    33F35600            # and t1, a3, t0
+    63100300 >fail      # bnez t1, fail            ; not a power of 2
+    37031000            # lui t1, 0x100
+    63F06200 >fail      # bgeu t0, t1, fail        ; 0, or more than 1 MB
+=zeros
+    33F35400            # and t1, s1, t0
+    63000300 >endstmt   # beqz t1, endstmt
+    23800400            # sb zero, 0(s1)
+    8504                # c.addi s1, 1
+    6F000000 >zeros     # j zeros
+
+# ==== An instruction ====
+# Its definition, at a0, is: number of bytes, fixed bits, names of the operands. If the last word is
+# "...", the instruction starts again while there are words in the statement.
+=instr
+    2AE0                # c.sdsp a0, 0(sp)
+    EF000000 >readnum   # jal ra, readnum
+    368B                # c.mv s6, a3
+    EF000000 >readnum   # jal ra, readnum
+    B68C                # c.mv s9, a3
+    AA8B                # c.mv s7, a0
+=operand
+    5E85                # c.mv a0, s7
+    EF000000 >word      # jal ra, word
+    AA8B                # c.mv s7, a0
+    63000600 >last      # beqz a2, last
+    83C20500            # lbu t0, 0(a1)
+    1303E002            # li t1, 46                ; '.'
+    63806200 >again     # beq t0, t1, again
+    9306F006            # li a3, 111               ; 'o'
+    EF000000 >find      # jal ra, find
+    63000500 >fail      # beqz a0, fail
+
+# The definition of the operand starts with a class: number, distance, value, or the class of a
+# symbol. t5 = its first letter. Then a1, a2 = the word of the statement.
+    EF000000 >word      # jal ra, word
+    2A8C                # c.mv s8, a0
+    03CF0500            # lbu t5, 0(a1)
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63000600 >fail      # beqz a2, fail            ; an operand is missing
+    2A84                # c.mv s0, a0
+    9302E006            # li t0, 110               ; 'n'
+    63005F00 >isnumber  # beq t5, t0, isnumber
+    93024006            # li t0, 100               ; 'd'
+    63005F00 >isdist    # beq t5, t0, isdist
+    93026007            # li t0, 118               ; 'v'
+    63005F00 >isvalue   # beq t5, t0, isvalue
+
+# A register, or the word of a set: the definition of this word is its number.
+    FA86                # c.mv a3, t5
+    EF000000 >find      # jal ra, find
+    63000500 >fail      # beqz a0, fail
+    EF000000 >readnum   # jal ra, readnum
+    368D                # c.mv s10, a3
+    6F000000 >steps     # j steps
+
+=isnumber
+    EF000000 >number    # jal ra, number
+    63000500 >fail      # beqz a0, fail
+    368D                # c.mv s10, a3
+    6F000000 >steps     # j steps
+
+=isdist
+    EF000000 >label     # jal ra, label
+    330D9540            # sub s10, a0, s1          ; from the start of the instruction to the label
+    6F000000 >steps     # j steps
+
+=isvalue
+    EF000000 >value     # jal ra, value
+    2A8D                # c.mv s10, a0
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    8542                # c.li t0, 1
+    63105600 >steps     # bne a2, t0, steps
+    83C20500            # lbu t0, 0(a1)
+    1303D002            # li t1, 45                ; '-'
+    63906200 >steps     # bne t0, t1, steps        ; the word is the next value of the list
+    EF000000 >word      # jal ra, word
+    63000600 >fail      # beqz a2, fail
+    2A84                # c.mv s0, a0
+    EF000000 >value     # jal ra, value
+    330DAD40            # sub s10, s10, a0
+
+# ---- The steps of an operand: from, add, move ----
+# Each step is a word and its numbers. t5 = the first letter of the word.
+=steps
+    814D                # c.li s11, 0
+=step
+    6285                # c.mv a0, s8
+    EF000000 >word      # jal ra, word
+    63000600 >checked   # beqz a2, checked
+    03CF0500            # lbu t5, 0(a1)
+    EF000000 >readnum   # jal ra, readnum
+    2A8C                # c.mv s8, a0
+    93021006            # li t0, 97                ; 'a'
+    63105F00 >three     # bne t5, t0, three
+    369D                # c.add s10, a3            ; add n
+    6F000000 >step      # j step
+=three
+    3687                # c.mv a4, a3
+    EF000000 >readnum   # jal ra, readnum
+    B687                # c.mv a5, a3
+    EF000000 >readnum   # jal ra, readnum
+    2A8C                # c.mv s8, a0
+    93026006            # li t0, 102               ; 'f'
+    63005F00 >from      # beq t5, t0, from
+
+# move a4 a5 a3: a4 = first bit in the value, a5 = number of bits, a3 = first bit in the instruction
+    B352ED00            # srl t0, s10, a4
+    7D53                # c.li t1, -1
+    3313F300            # sll t1, t1, a5
+    1343F3FF            # not t1, t1               ; a5 bits 1
+    B3F26200            # and t0, t0, t1
+    B392D200            # sll t0, t0, a3
+    B3EC5C00            # or s9, s9, t0
+    6F000000 >step      # j step
+
+# from a4 a5 a3: the value can be from a4 to a5, by steps of a3, which is a power of 2
+=from
+    6340ED00 >step      # blt s10, a4, step
+    63C0A701 >step      # blt a5, s10, step
+    B302ED40            # sub t0, s10, a4
+    FD16                # c.addi a3, -1
+    B3F2D200            # and t0, t0, a3
+    63900200 >step      # bnez t0, step
+    854D                # c.li s11, 1
+    6F000000 >step      # j step
+
+=checked
+    63800D00 >fail      # beqz s11, fail           ; the value is in none of the ranges
+    6F000000 >operand   # j operand
+
+# ---- The end of an instruction ----
+=last
+    EF000000 >emit      # jal ra, emit
+    6F000000 >endstmt   # j endstmt
+=again
+    EF000000 >emit      # jal ra, emit
+    2285                # c.mv a0, s0
+    EF000000 >word      # jal ra, word
+    63000600 >endline   # beqz a2, endline
+    0265                # c.ldsp a0, 0(sp)
+    6F000000 >instr     # j instr
+
+# ==== Functions ====
+
+# ---- word: find the next word of a line ----
+# Receives a0 = a place. Gives a1 = start of the word, a2 = its length, a0 = the place after it.
+# At the end of the line a2 is 0, and a0 is the place of the new line, the '#' or the final 0.
+# Changes t0 to t3. t1 and t2 are sets of characters: bit n is 1 if the character n is in the set.
+=word
+    93820100 >sets      # addi t0, gp, sets
+    03B30200            # ld t1, 0(t0)             ; the characters that separate words
+    83B38200            # ld t2, 8(t0)             ; the characters that end a line
+    7D15                # c.addi a0, -1
+=skip
+    0505                # c.addi a0, 1
+    83420500            # lbu t0, 0(a0)
+    130E0004            # li t3, 64                ; a set has only the characters 0 to 63
+    63F0C201 >begin     # bgeu t0, t3, begin
+    335E5300            # srl t3, t1, t0
+    137E1E00            # andi t3, t3, 1
+    63100E00 >skip      # bnez t3, skip
+=begin
+    AA85                # c.mv a1, a0
+    33637300            # or t1, t1, t2            ; the characters that end a word
+=inword
+    83420500            # lbu t0, 0(a0)
+    130E0004            # li t3, 64
+    63F0C201 >inside    # bgeu t0, t3, inside
+    335E5300            # srl t3, t1, t0
+    137E1E00            # andi t3, t3, 1
+    63100E00 >endword   # bnez t3, endword
+    130E7002            # li t3, 39                ; '''
+    6380C201 >quote     # beq t0, t3, quote
+=inside
+    0505                # c.addi a0, 1
+    130EA003            # li t3, 58                ; ':' is the last character of its word
+    6390C201 >inword    # bne t0, t3, inword
+=endword
+    3306B540            # sub a2, a0, a1
+    8280                # c.jr ra
+=quote
+    83421500            # lbu t0, 1(a0)            ; it can be any character, such as a space or '#'
+    294E                # c.li t3, 10
+    6380C201 >inside    # beq t0, t3, inside       ; but not the end of the line
+    0D05                # c.addi a0, 3             ; two quotes and the character
+    130EC005            # li t3, 92                ; '\'
+    6390C201 >inword    # bne t0, t3, inword
+    0505                # c.addi a0, 1
+    6F000000 >inword    # j inword
+
+# ---- readnum: read the next word, which must be a number ----
+# Receives a0 = a place. Gives a3 = the number, a0 = the place after it.
+# Changes a1, a2 and t0 to t4, t6. The return address is in a6.
+=readnum
+    0688                # c.mv a6, ra
+    EF000000 >word      # jal ra, word
+    63000600 >fail      # beqz a2, fail
+    AA88                # c.mv a7, a0
+    EF000000 >number    # jal ra, number
+    63000500 >fail      # beqz a0, fail
+    4685                # c.mv a0, a7
+    0288                # c.jr a6
+
+# ---- number: the value of a number ----
+# Receives a1 = the word, a2 = its length, not 0. Gives a0 = 1 and a3 = the number, or a0 = 0 if
+# the word is not a number. Changes t0 to t4 and t6, a4 and a5 not.
+# t0 = next character, t1 = end of the word, t4 = 10 or 16.
+=number
+    AE82                # c.mv t0, a1
+    3383C500            # add t1, a1, a2
+    8146                # c.li a3, 0
+    83C30200            # lbu t2, 0(t0)
+    130ED002            # li t3, 45                ; '-'
+    6390C301 >positive  # bne t2, t3, positive
+    8502                # c.addi t0, 1
+=positive
+    83C30200            # lbu t2, 0(t0)
+    130E7002            # li t3, 39                ; '''
+    6380C301 >char      # beq t2, t3, char
+    A94E                # c.li t4, 10
+    130E0003            # li t3, 48                ; '0'
+    6390C301 >digits    # bne t2, t3, digits
+    83C31200            # lbu t2, 1(t0)
+    130E8007            # li t3, 120               ; 'x'
+    6390C301 >digits    # bne t2, t3, digits
+    8902                # c.addi t0, 2
+    C14E                # c.li t4, 16
+=digits
+    63F06200 >notnum    # bgeu t0, t1, notnum      ; no digit
+=onedigit
+    83C30200            # lbu t2, 0(t0)
+    8502                # c.addi t0, 1
+    EF0F0000 >digit     # jal t6, digit
+    63F0D301 >notnum    # bgeu t2, t4, notnum
+    13DED603            # srli t3, a3, 61
+    63100E00 >notnum    # bnez t3, notnum          ; 8 times the number is more than 64 bits
+    139E3600            # slli t3, a3, 3
+    8606                # c.slli a3, 1             ; 8 + 2 = 10 times the number
+    938F6EFF            # addi t6, t4, -10
+    63800F00 >plus      # beqz t6, plus
+    8A06                # c.slli a3, 2             ; 8 + 8 = 16 times the number
+=plus
+    F296                # c.add a3, t3
+    63E0C601 >notnum    # bltu a3, t3, notnum      ; more than 64 bits
+    9E96                # c.add a3, t2
+    63E0C601 >notnum    # bltu a3, t3, notnum      ; more than 64 bits
+    63E06200 >onedigit  # bltu t0, t1, onedigit
+=sign
+    83C30500            # lbu t2, 0(a1)
+    130ED002            # li t3, 45                ; '-'
+    6390C301 >isnum     # bne t2, t3, isnum
+    B306D040            # neg a3, a3
+    6340D000 >notnum    # bgtz a3, notnum          ; less than -0x8000000000000000
+=isnum
+    0545                # c.li a0, 1
+    8280                # c.jr ra
+=notnum
+    0145                # c.li a0, 0
+    8280                # c.jr ra
+
+# A character between quotes. The word has at least a quote here.
+=char
+    83C31200            # lbu t2, 1(t0)
+    8902                # c.addi t0, 2
+    130E0002            # li t3, 32
+    63E0C301 >notnum    # bltu t2, t3, notnum
+    130EC005            # li t3, 92                ; '\'
+    6390C301 >endchar   # bne t2, t3, endchar
+    83C30200            # lbu t2, 0(t0)
+    8502                # c.addi t0, 1
+    EF0F0000 >escape    # jal t6, escape
+=endchar
+    9E86                # c.mv a3, t2
+    83C30200            # lbu t2, 0(t0)
+    8502                # c.addi t0, 1
+    130E7002            # li t3, 39                ; '''
+    6390C301 >notnum    # bne t2, t3, notnum
+    63906200 >notnum    # bne t0, t1, notnum
+    6F000000 >sign      # j sign
+
+# ---- digit: the value of a digit ----
+# Receives t2 = a character. Gives t2 = 0 to 15, or 16 if it is not a digit. Changes t3.
+# The return address is in t6.
+=digit
+    938303FD            # addi t2, t2, -48         ; '0'
+    294E                # c.li t3, 10
+    63E0C301 >enddigit  # bltu t2, t3, enddigit
+    93E30302            # ori t2, t2, 32           ; a capital letter becomes a small letter
+    9383F3FC            # addi t2, t2, -49         ; 'a' - '0'
+    13BE6300            # sltiu t3, t2, 6
+    A903                # c.addi t2, 10
+    63100E00 >enddigit  # bnez t3, enddigit
+    C143                # c.li t2, 16
+=enddigit
+    828F                # c.jr t6
+
+# ---- escape: the character for a letter after '\' ----
+# Receives t2 = the letter. Gives t2 = the character. Changes t3 and a0. The return address is in t6.
+=escape
+    138E0100 >escapes   # addi t3, gp, escapes
+=escnext
+    03450E00            # lbu a0, 0(t3)
+    63000500 >fail      # beqz a0, fail            ; end of the list
+    090E                # c.addi t3, 2
+    63107500 >escnext   # bne a0, t2, escnext
+    8343FEFF            # lbu t2, -1(t3)
+    828F                # c.jr t6
+
+# ---- value: a number, or the address of a label ----
+# Receives a1, a2 = a word. Gives a0 = the value. Changes a3 and what number and find change.
+# A word that can be a number is a number. The return address is in a6.
+=value
+    0688                # c.mv a6, ra
+    EF000000 >number    # jal ra, number
+    63000500 >address   # beqz a0, address
+    3685                # c.mv a0, a3
+    0288                # c.jr a6
+=address
+    EF000000 >label     # jal ra, label
+    B702A001            # lui t0, 0x1A00           ; 0x2000000 - 0x600000: from a place to its address
+    33055540            # sub a0, a0, t0
+    0288                # c.jr a6
+
+# ---- label: the place of a label in the output ----
+# Receives a1, a2 = its name. Gives a0 = the place. Changes a3 and what find changes.
+# The return address is in a7.
+=label
+    8688                # c.mv a7, ra
+    9306C006            # li a3, 108               ; 'l'
+    EF000000 >find      # jal ra, find
+    63100500 >known     # bnez a0, known
+    63000900 >fail      # beqz s2, fail            ; unknown at the second reading
+    2685                # c.mv a0, s1
+=known
+    8288                # c.jr a7
+
+# ---- define: add a symbol, during the first reading only ----
+# Receives a1, a2 = its name, a3 = its class, a4 = its value. The return address is in a7.
+# Changes a0 and what find changes. find gives t3 = key, t4 = address of the list.
+=define
+    63000900 >defined   # beqz s2, defined
+    8688                # c.mv a7, ra
+    EF000000 >find      # jal ra, find
+    63100500 >fail      # bnez a0, fail            ; it is defined two times
+    B7020001            # lui t0, 0x1000
+    63805A00 >fail      # beq s5, t0, fail         ; too many symbols
+    83B20E00            # ld t0, 0(t4)             ; the new symbol becomes the first one of its list
+    23B05E01            # sd s5, 0(t4)
+    23B05A00            # sd t0, 0(s5)
+    23B4EA00            # sd a4, 8(s5)
+    23B8BA00            # sd a1, 16(s5)
+    23BCCA01            # sd t3, 24(s5)
+    938A0A02            # addi s5, s5, 32
+    8288                # c.jr a7
+=defined
+    8280                # c.jr ra
+
+# ---- find: the value of a symbol ----
+# Receives a1, a2 = its name, a3 = its class. Gives a0 = its value, or 0 if it does not exist,
+# t3 = its key, t4 = the address of its list. Changes t0 to t2, t6.
+# The number of the list comes from all the characters: h = 33 * h + character, then 14 bits.
+=find
+    B682                # c.mv t0, a3
+    2E83                # c.mv t1, a1
+    B383C500            # add t2, a1, a2
+=hash
+    03450300            # lbu a0, 0(t1)
+    0503                # c.addi t1, 1
+    139E5200            # slli t3, t0, 5
+    F292                # c.add t0, t3
+    AA92                # c.add t0, a0
+    63107300 >hash      # bne t1, t2, hash
+    CA12                # c.slli t0, 50
+    93D2F202            # srli t0, t0, 47          ; 8 * the 14 low bits
+    B70E7000            # lui t4, 0x700
+    969E                # c.add t4, t0
+    131E8600            # slli t3, a2, 8
+    336EDE00            # or t3, t3, a3
+    F682                # c.mv t0, t4              ; a list starts like a symbol, with the next address
+=symbol
+    83B20200            # ld t0, 0(t0)
+    1685                # c.mv a0, t0
+    63800200 >endfind   # beqz t0, endfind         ; not found
+    03B38201            # ld t1, 24(t0)
+    6310C301 >symbol    # bne t1, t3, symbol       ; another length or another class
+    03B30201            # ld t1, 16(t0)
+    AE83                # c.mv t2, a1
+=compare
+    03450300            # lbu a0, 0(t1)
+    83CF0300            # lbu t6, 0(t2)
+    6310F501 >symbol    # bne a0, t6, symbol
+    0503                # c.addi t1, 1
+    8503                # c.addi t2, 1
+    B38FB340            # sub t6, t2, a1
+    6390CF00 >compare   # bne t6, a2, compare
+    03B58200            # ld a0, 8(t0)
+=endfind
+    8280                # c.jr ra
+
+# ---- same: compare a word with a text that ends with 0 ----
+# Receives a1, a2 = the word, a3 = the text. Gives a0 = 1 if they are the same, or 0. Changes t0-t2.
+=same
+    AE82                # c.mv t0, a1
+    3383C500            # add t1, a1, a2
+=samenext
+    83C30600            # lbu t2, 0(a3)
+    63806200 >sameend   # beq t0, t1, sameend
+    03C50200            # lbu a0, 0(t0)
+    8502                # c.addi t0, 1
+    8506                # c.addi a3, 1
+    63007500 >samenext  # beq a0, t2, samenext
+    0145                # c.li a0, 0
+    8280                # c.jr ra
+=sameend
+    13B51300            # sltiu a0, t2, 1          ; 1 if the text ends too
+    8280                # c.jr ra
+
+# ---- emit: write the s6 low bytes of s9 to the output ----
+=emit
+    23809401            # sb s9, 0(s1)
+    8504                # c.addi s1, 1
+    93DC8C00            # srli s9, s9, 8
+    7D1B                # c.addi s6, -1
+    63100B00 >emit      # bnez s6, emit
+    8280                # c.jr ra
+
+# ---- open: open a file ----
+# Receives a1 = its name, a2 = how, a3 = permissions of a new file. Gives a0 = its number.
+=open
+    1305C0F9            # li a0, -100              ; a name starts from the current directory
+    93088003            # li a7, 56                ; openat
+    73000000            # ecall
+    63400500 >fail      # bltz a0, fail
+    8280                # c.jr ra
+
+# ==== An error: write the number of the line s3, and end ====
+# The digits are written before sp, from the last to the first. a1 = place of the last written one.
+=fail
+    9305F1FF            # addi a1, sp, -1
+    A942                # c.li t0, 10
+    23805500            # sb t0, 0(a1)             ; new line
+=decimal
+    0143                # c.li t1, 0               ; t1 = s3 / 10, and the rest stays in s3
+=divide
+    63E05900 >rest      # bltu s3, t0, rest
+    D919                # c.addi s3, -10
+    0503                # c.addi t1, 1
+    6F000000 >divide    # j divide
+=rest
+    93890903            # addi s3, s3, 48          ; '0'
+    FD15                # c.addi a1, -1
+    23803501            # sb s3, 0(a1)
+    9A89                # c.mv s3, t1
+    63900900 >decimal   # bnez s3, decimal
+    0945                # c.li a0, 2               ; standard error
+    3306B140            # sub a2, sp, a1
+    93080004            # li a7, 64                ; write
+    73000000            # ecall
+    0545                # c.li a0, 1
+    9308D005            # li a7, 93                ; exit
+    73000000            # ecall
+
+# ==== Data ====
+# The names of the statements of asm, each one with a 0 at its end
+=tdefine
+2E 64 65 66 69 6E 65 00    # .define
+=thex
+2E 68 65 78 00             # .hex
+=tasciz
+2E 61 73 63 69 7A 00       # .asciz
+=tbalign
+2E 62 61 6C 69 67 6E 00    # .balign
+
+# The letters after '\', each one with its character. A 0 ends the list.
+=escapes
+6E 0A                      # \n  new line
+74 09                      # \t  tab
+72 0D                      # \r  return
+30 00                      # \0  zero
+5C 5C                      # \\
+22 22                      # \"
+27 27                      # \'
+00
+
+# Two sets of characters, 8 bytes for each one. The bit n is the character n.
+00 00 00                   # so that the sets start at a multiple of 8
+=sets
+00 22 00 00 01 13 00 00    # separate words: tab 9, return 13, space 32, ( 40, ) 41, comma 44
+01 04 00 00 08 00 00 00    # end a line: end of the text 0, new line 10, '#' 35

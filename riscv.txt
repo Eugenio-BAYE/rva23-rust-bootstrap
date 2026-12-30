@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Eugenio BAYE
+#
+# riscv.txt: the instructions of RISC-V, for asm. It is the first input of asm.
+#
+# THE LANGUAGE OF THIS TABLE
+#
+#   .define instruction NAME SIZE BITS OPERAND...
+#       SIZE is the number of bytes, BITS are the fixed bits (opcode, funct3, funct7...). The
+#       operands are in the order of the statement. If the last word is ... the instruction
+#       starts again while the statement has more words.
+#
+#   .define operand NAME CLASS STEP...
+#       CLASS says what the word in the statement is:
+#         number       a number
+#         distance     a label: the value is the distance from the instruction to the label
+#         value        a number, or a label (its address), or label - label
+#         other word   a name from the .define lines of this class: "register" or "set". Only the
+#                      first letter of a class counts.
+#       The steps are done in their order. There are three:
+#         from A B N   the value can be A, A+N, A+2N... up to B. N is a power of 2. At least one
+#                      "from" must accept the value, or the statement is an error.
+#         add N        add N to the value
+#         move A N B   take N bits of the value, from the bit A, and put them in the instruction,
+#                      from the bit B
+#
+#   .define register NAME NUMBER
+#   .define set NAME NUMBER
+#
+# Example: for "addi a0, a1, -1", the line of addi has 4 bytes, the bits 0x13 and the operands
+# rd rs1 imm12. The operand rd puts the 5 bits of the number of a0 from the bit 7.
+#
+# The encodings that the manual reserves, or keeps for hints, are errors for the compressed
+# instructions: for example "c.addi a0, 0" and "c.li zero, 1".
+
+
+# ==== Registers ====
+
+.define register zero 0
+.define register ra 1
+.define register sp 2
+.define register gp 3
+.define register tp 4
+.define register t0 5
+.define register t1 6
+.define register t2 7
+.define register s0 8
+.define register s1 9
+.define register a0 10
+.define register a1 11
+.define register a2 12
+.define register a3 13
+.define register a4 14
+.define register a5 15
+.define register a6 16
+.define register a7 17
+.define register s2 18
+.define register s3 19
+.define register s4 20
+.define register s5 21
+.define register s6 22
+.define register s7 23
+.define register s8 24
+.define register s9 25
+.define register s10 26
+.define register s11 27
+.define register t3 28
+.define register t4 29
+.define register t5 30
+.define register t6 31
+
+
+# ==== Data ====
+# Each value is written with its low byte first.
+
+.define operand byte   number  from -0x80 0xFF 1                move 0 8 0
+.define operand word   value   from -0x80000000 0xFFFFFFFF 1    move 0 32 0
+.define operand quad   value   from -0x8000000000000000 0x7FFFFFFFFFFFFFFF 1    move 0 32 0  move 32 32 32
+
+.define instruction .byte 1 0 byte ...
+.define instruction .word 4 0 word ...
+.define instruction .quad 8 0 quad ...
+
+
+# ==== Operands of the instructions of 4 bytes ====
+
+.define operand rd      register  from 0 31 1            move 0 5 7
+.define operand rs1     register  from 0 31 1            move 0 5 15
+.define operand rs2     register  from 0 31 1            move 0 5 20
+
+# I: a number of 12 bits. S: the same number in two parts, for the stores.
+.define operand imm12   number    from -2048 2047 1      move 0 12 20
+.define operand store12 number    from -2048 2047 1      move 0 5 7  move 5 7 25
+
+# Number of bits of a shift, for 64 bits and for 32 bits
+.define operand shift64 number    from 0 63 1            move 0 6 20
+.define operand shift32 number    from 0 31 1            move 0 5 20
+
+# U: the 20 high bits
+.define operand imm20   number    from 0 0xFFFFF 1       move 0 20 12
+
+# B: a branch, 4 KB before or after. J: jal, 1 MB before or after.
+.define operand branch  distance  from -4096 4094 2      move 1 4 8    move 5 6 25   move 11 1 7   move 12 1 31
+.define operand jump    distance  from -0x100000 0xFFFFE 2    move 1 10 21  move 11 1 20  move 12 8 12  move 20 1 31
+
+
+# ==== RV32I and RV64I ====
+
+.define instruction lui    4 0x00000037 rd imm20
+.define instruction auipc  4 0x00000017 rd imm20
+
+.define instruction jal    4 0x0000006F rd jump
+.define instruction jalr   4 0x00000067 rd imm12 rs1
+
+.define instruction beq    4 0x00000063 rs1 rs2 branch
+.define instruction bne    4 0x00001063 rs1 rs2 branch
+.define instruction blt    4 0x00004063 rs1 rs2 branch
+.define instruction bge    4 0x00005063 rs1 rs2 branch
+.define instruction bltu   4 0x00006063 rs1 rs2 branch
+.define instruction bgeu   4 0x00007063 rs1 rs2 branch
+
+.define instruction lb     4 0x00000003 rd imm12 rs1
+.define instruction lh     4 0x00001003 rd imm12 rs1
+.define instruction lw     4 0x00002003 rd imm12 rs1
+.define instruction ld     4 0x00003003 rd imm12 rs1
+.define instruction lbu    4 0x00004003 rd imm12 rs1
+.define instruction lhu    4 0x00005003 rd imm12 rs1
+.define instruction lwu    4 0x00006003 rd imm12 rs1
+
+.define instruction sb     4 0x00000023 rs2 store12 rs1
+.define instruction sh     4 0x00001023 rs2 store12 rs1
+.define instruction sw     4 0x00002023 rs2 store12 rs1
+.define instruction sd     4 0x00003023 rs2 store12 rs1
+
+.define instruction addi   4 0x00000013 rd rs1 imm12
+.define instruction slti   4 0x00002013 rd rs1 imm12
+.define instruction sltiu  4 0x00003013 rd rs1 imm12
+.define instruction xori   4 0x00004013 rd rs1 imm12
+.define instruction ori    4 0x00006013 rd rs1 imm12
+.define instruction andi   4 0x00007013 rd rs1 imm12
+.define instruction slli   4 0x00001013 rd rs1 shift64
+.define instruction srli   4 0x00005013 rd rs1 shift64
+.define instruction srai   4 0x40005013 rd rs1 shift64
+
+.define instruction add    4 0x00000033 rd rs1 rs2
+.define instruction sub    4 0x40000033 rd rs1 rs2
+.define instruction sll    4 0x00001033 rd rs1 rs2
+.define instruction slt    4 0x00002033 rd rs1 rs2
+.define instruction sltu   4 0x00003033 rd rs1 rs2
+.define instruction xor    4 0x00004033 rd rs1 rs2
+.define instruction srl    4 0x00005033 rd rs1 rs2
+.define instruction sra    4 0x40005033 rd rs1 rs2
+.define instruction or     4 0x00006033 rd rs1 rs2
+.define instruction and    4 0x00007033 rd rs1 rs2
+
+# On 32 bits: the result is a number of 32 bits, extended with its sign
+.define instruction addiw  4 0x0000001B rd rs1 imm12
+.define instruction slliw  4 0x0000101B rd rs1 shift32
+.define instruction srliw  4 0x0000501B rd rs1 shift32
+.define instruction sraiw  4 0x4000501B rd rs1 shift32
+.define instruction addw   4 0x0000003B rd rs1 rs2
+.define instruction subw   4 0x4000003B rd rs1 rs2
+.define instruction sllw   4 0x0000103B rd rs1 rs2
+.define instruction srlw   4 0x0000503B rd rs1 rs2
+.define instruction sraw   4 0x4000503B rd rs1 rs2
+
+.define instruction ecall  4 0x00000073
+.define instruction ebreak 4 0x00100073
+
+# fence before, after: each operand is a set of i (input), o (output), r (read), w (write).
+# "fence" alone does not exist here: write "fence iorw, iorw".
+.define set w 1
+.define set r 2
+.define set rw 3
+.define set o 4
+.define set ow 5
+.define set or 6
+.define set orw 7
+.define set i 8
+.define set iw 9
+.define set ir 10
+.define set irw 11
+.define set io 12
+.define set iow 13
+.define set ior 14
+.define set iorw 15
+.define operand before  set  from 1 15 1   move 0 4 24
+.define operand after   set  from 1 15 1   move 0 4 20
+.define instruction fence     4 0x0000000F before after
+.define instruction fence.tso 4 0x8330000F
+
+
+# ==== Two instructions together, 8 bytes ====
+# The first instruction has the bits 0 to 31, the second one the bits 32 to 63. The second one adds
+# a number of 12 bits with a sign. So its bit 11 can remove 0x1000, and "add 0x800" corrects the
+# 20 high bits before they go in the first instruction.
+
+# la rd, label: auipc rd, high part ; addi rd, rd, low part
+.define operand la_rd     register  from 0 31 1    move 0 5 7  move 0 5 39  move 0 5 47
+.define operand la_label  distance  from -0x80000000 0x7FFFF7FF 1    move 0 12 52  add 0x800  move 12 20 12
+.define instruction la  8 0x0000001300000017 la_rd la_label
+
+# li rd, n: lui rd, high part ; addiw rd, rd, low part. Always 8 bytes, unlike other assemblers.
+# From 0x80000000 to 0xFFFFFFFF, the 32 high bits of the register become 1: this is what addiw does.
+.define operand li_number number    from -0x80000000 0xFFFFFFFF 1    move 0 12 52  add 0x800  move 12 20 12
+.define instruction li  8 0x0000001B00000037 la_rd li_number
+
+
+# ==== Operands of the compressed instructions, 2 bytes ====
+
+# All the registers, but not zero
+.define operand c_rd     register  from 1 31 1      move 0 5 7
+.define operand c_rs2    register  from 1 31 1      move 0 5 2
+.define operand c_rs2_0  register  from 0 31 1      move 0 5 2
+
+# s0 s1 a0 a1 a2 a3 a4 a5: only the 3 low bits of the number
+.define operand c_rd3    register  from 8 15 1      move 0 3 7
+.define operand c_rs3    register  from 8 15 1      move 0 3 2
+
+# sp has no bits, because the instruction always uses it
+.define operand c_sp     register  from 2 2 1
+
+# c.lui does not accept sp, which is for c.addi16sp
+.define operand c_lui_rd register  from 1 1 1  from 3 31 1      move 0 5 7
+
+# Numbers of 6 bits with a sign
+.define operand c_imm6   number    from -32 31 1                move 0 5 2  move 5 1 12
+.define operand c_not0   number    from -32 -1 1  from 1 31 1   move 0 5 2  move 5 1 12
+.define operand c_shift  number    from 1 63 1                  move 0 5 2  move 5 1 12
+
+# The 20 high bits, when they are the extension of a number of 6 bits with a sign
+.define operand c_imm20  number    from 1 31 1  from 0xFFFE0 0xFFFFF 1    move 0 5 2  move 5 1 12
+
+# Numbers to add to sp
+.define operand c_add16  number    from -512 -16 16  from 16 496 16    move 5 1 2  move 7 2 3  move 6 1 5  move 4 1 6  move 9 1 12
+.define operand c_add4   number    from 4 1020 4     move 3 1 5  move 2 1 6  move 6 4 7  move 4 2 11
+
+# Places in memory from a register, for 4 bytes and for 8 bytes
+.define operand c_mem4   number    from 0 124 4      move 6 1 5  move 2 1 6  move 3 3 10
+.define operand c_mem8   number    from 0 248 8      move 6 2 5  move 3 3 10
+
+# Places in memory from sp: load or store, 4 bytes or 8 bytes
+.define operand c_load4  number    from 0 252 4      move 6 2 2  move 2 3 4  move 5 1 12
+.define operand c_load8  number    from 0 504 8      move 6 3 2  move 3 2 5  move 5 1 12
+.define operand c_store4 number    from 0 252 4      move 6 2 7  move 2 4 9
+.define operand c_store8 number    from 0 504 8      move 6 3 7  move 3 3 10
+
+# Jumps: 2 KB before or after for c.j, 256 bytes for c.beqz and c.bnez
+.define operand c_jump   distance  from -2048 2046 2    move 5 1 2  move 1 3 3  move 7 1 6  move 6 1 7  move 10 1 8  move 8 2 9  move 4 1 11  move 11 1 12
+.define operand c_branch distance  from -256 254 2      move 5 1 2  move 1 2 3  move 6 2 5  move 3 2 10  move 8 1 12
+
+
+# ==== Compressed instructions ====
+
+.define instruction c.addi4spn 2 0x0000 c_rs3 c_sp c_add4
+.define instruction c.lw       2 0x4000 c_rs3 c_mem4 c_rd3
+.define instruction c.ld       2 0x6000 c_rs3 c_mem8 c_rd3
+.define instruction c.sw       2 0xC000 c_rs3 c_mem4 c_rd3
+.define instruction c.sd       2 0xE000 c_rs3 c_mem8 c_rd3
+
+.define instruction c.nop      2 0x0001
+.define instruction c.addi     2 0x0001 c_rd c_not0
+.define instruction c.addiw    2 0x2001 c_rd c_imm6
+.define instruction c.li       2 0x4001 c_rd c_imm6
+.define instruction c.addi16sp 2 0x6101 c_sp c_add16
+.define instruction c.lui      2 0x6001 c_lui_rd c_imm20
+.define instruction c.srli     2 0x8001 c_rd3 c_shift
+.define instruction c.srai     2 0x8401 c_rd3 c_shift
+.define instruction c.andi     2 0x8801 c_rd3 c_imm6
+.define instruction c.sub      2 0x8C01 c_rd3 c_rs3
+.define instruction c.xor      2 0x8C21 c_rd3 c_rs3
+.define instruction c.or       2 0x8C41 c_rd3 c_rs3
+.define instruction c.and      2 0x8C61 c_rd3 c_rs3
+.define instruction c.subw     2 0x9C01 c_rd3 c_rs3
+.define instruction c.addw     2 0x9C21 c_rd3 c_rs3
+.define instruction c.j        2 0xA001 c_jump
+.define instruction c.beqz     2 0xC001 c_rd3 c_branch
+.define instruction c.bnez     2 0xE001 c_rd3 c_branch
+
+.define instruction c.slli     2 0x0002 c_rd c_shift
+.define instruction c.lwsp     2 0x4002 c_rd c_load4 c_sp
+.define instruction c.ldsp     2 0x6002 c_rd c_load8 c_sp
+.define instruction c.jr       2 0x8002 c_rd
+.define instruction c.mv       2 0x8002 c_rd c_rs2
+.define instruction c.ebreak   2 0x9002
+.define instruction c.jalr     2 0x9002 c_rd
+.define instruction c.add      2 0x9002 c_rd c_rs2
+.define instruction c.swsp     2 0xC002 c_rs2_0 c_store4 c_sp
+.define instruction c.sdsp     2 0xE002 c_rs2_0 c_store8 c_sp
