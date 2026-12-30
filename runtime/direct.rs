@@ -51,7 +51,6 @@ direct! {
     82: fsync(file: i32) -> i32;
     83: fdatasync(file: i32) -> i32;
     88: utimensat(directory: i32, path: *const u8, times: *const u8, flags: i32) -> i32;
-    452: fchmodat(directory: i32, path: *const u8, rights: u32, flags: i32) -> i32;
 }
 
 // Processes and time

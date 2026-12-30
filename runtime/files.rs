@@ -5,7 +5,7 @@
 // give it HERE.
 
 use crate::direct::{close, fcntl, ioctl};
-use crate::memory::malloc;
+use crate::memory::{free, malloc};
 use crate::{linux, linux_result};
 use core::ptr::null_mut;
 
@@ -167,6 +167,27 @@ pub unsafe extern "C" fn dup2(file: i32, wanted: i32) -> i32 {
     unsafe { linux_result(linux(LINUX_DUP3, [file as u64, wanted as u64, 0, 0, 0, 0])) as i32 }
 }
 
+const LINUX_FCHMODAT2: u64 = 452;
+
+// The first call has no flags. The second one has them, but only since Linux 6.6
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fchmodat(directory: i32, path: *const u8, rights: u32, flags: i32) -> i32 {
+    let call = if flags == 0 {
+        LINUX_FCHMODAT
+    } else {
+        LINUX_FCHMODAT2
+    };
+    let arguments = [
+        directory as u64,
+        path as u64,
+        rights as u64,
+        flags as u64,
+        0,
+        0,
+    ];
+    unsafe { linux_result(linux(call, arguments)) as i32 }
+}
+
 // The path without links: Linux gives it for a file that is open
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
@@ -191,6 +212,9 @@ pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
     let size = unsafe { readlink(link.as_ptr(), result, PATH_MAX - 1) };
     unsafe { close(file) };
     if size == -1 {
+        if to.is_null() {
+            unsafe { free(result) };
+        }
         return null_mut();
     }
     unsafe { *result.offset(size) = 0 }
@@ -198,11 +222,8 @@ pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
 }
 
 // In decimal
-fn write_number(to: &mut [u8], number: u32) {
-    let mut digits_count = 1;
-    while number / 10u32.pow(digits_count) > 0 {
-        digits_count += 1;
-    }
+pub fn write_number(to: &mut [u8], number: u32) {
+    let digits_count = number.checked_ilog10().unwrap_or(0) + 1;
     let mut rest = number;
     for place in (0..digits_count as usize).rev() {
         to[place] = b'0' + (rest % 10) as u8;

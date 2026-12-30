@@ -224,6 +224,15 @@ unsafe fn free_unwanted() {
     UNWANTED_LOCK.unlock();
 }
 
+// The bytes for a thread: its guard, its stack and its Thread. None if the size is too large for
+// a number
+fn area_size(wanted_stack: usize) -> Option<usize> {
+    wanted_stack
+        .checked_mul(STACK_FACTOR)?
+        .checked_add(GUARD + size_of::<Thread>())?
+        .checked_next_multiple_of(PAGE)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_create(
     to: *mut usize,
@@ -232,8 +241,9 @@ pub unsafe extern "C" fn pthread_create(
     data: *mut u8,
 ) -> i32 {
     unsafe { free_unwanted() };
-    let stack_size = unsafe { *settings } * STACK_FACTOR;
-    let area_size = (GUARD + stack_size + size_of::<Thread>()).next_multiple_of(PAGE);
+    let Some(area_size) = area_size(unsafe { *settings }) else {
+        return ERROR_TRY_AGAIN;
+    };
     let area = unsafe { new_area(area_size) };
     if area == 0 {
         return ERROR_TRY_AGAIN;

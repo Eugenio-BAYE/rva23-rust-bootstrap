@@ -331,13 +331,16 @@ pub unsafe extern "C" fn sigaddset(set: *mut [u64; 16], signal: i32) -> i32 {
     0
 }
 
+// A call to Linux that waits starts again after the signal, in place of giving an error
+const RESTART: i32 = 0x1000_0000;
+
 // The result is the old handler
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn signal(signal: i32, handler: usize) -> usize {
     let action = SignalAction {
         handler,
         blocked: [0; 16],
-        flags: 0,
+        flags: RESTART,
         restorer: 0,
     };
     let mut old = SignalAction {
