@@ -39,9 +39,9 @@ pub fn fail(message: impl Display) -> ! {
     std::process::exit(1);
 }
 
-// Options of rustc that ask for what this linker always does, or that are only for shared
-// libraries
-const IGNORED: [&str; 10] = [
+// Options of rustc that ask for what this linker always does, that are only for shared
+// libraries, or that only make the file smaller (-O1)
+const IGNORED: [&str; 11] = [
     "-shared",
     "--no-undefined-version",
     "-static",
@@ -52,6 +52,7 @@ const IGNORED: [&str; 10] = [
     "--eh-frame-hdr",
     "--strip-all",
     "--strip-debug",
+    "-O1",
 ];
 // The next argument belongs to these options. -L gives a directory for the libraries of -l
 const IGNORED_WITH_VALUE: [&str; 2] = ["-L", "-z"];
