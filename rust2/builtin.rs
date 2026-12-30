@@ -613,26 +613,52 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
     add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
 }
 
+// The last place where the lines were counted. The next one is often after it in the same file
+struct Counted {
+    file: u16,
+    at: usize,
+    line: u64,
+    column: u64,
+}
+
+static mut COUNTED: Counted = Counted {
+    file: 0,
+    at: 0,
+    line: 1,
+    column: 1,
+};
+
+unsafe fn count_lines(file: u16, place: usize) {
+    let must_start_again = COUNTED.file != file || COUNTED.at > place;
+    if must_start_again {
+        COUNTED = Counted {
+            file,
+            at: 0,
+            line: 1,
+            column: 1,
+        };
+    }
+    let text = file_text(file);
+    while COUNTED.at < place {
+        COUNTED.column += 1;
+        if text[COUNTED.at] == b'\n' {
+            COUNTED.line += 1;
+            COUNTED.column = 1;
+        }
+        COUNTED.at += 1;
+    }
+}
+
 unsafe fn expand_position(code: u32, call: u32) {
     let macro_info = &*MACROS_.add(code as usize);
     let place = first_call(call);
-    let text = file_text(place.file);
-    let mut line: u64 = 1;
-    let mut column: u64 = 1;
-    let mut i: usize = 0;
-    while i < place.start as usize {
-        column += 1;
-        if text[i] == b'\n' {
-            line += 1;
-            column = 1;
-        }
-        i += 1;
-    }
+    count_lines(place.file, place.start as usize);
+    let is_line = macro_info.builtin == K_LINE;
     add_number_token(
-        if macro_info.builtin == K_LINE {
-            line
+        if is_line {
+            COUNTED.line
         } else {
-            column
+            COUNTED.column
         },
         call,
     );

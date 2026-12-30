@@ -158,6 +158,8 @@ unsafe fn push(t: u32) {
 // The list where a type is, from what it is and its parts
 unsafe fn type_list(is: Is, number: u32, second: u32, parts: *mut u32, count: u32) -> *mut u32 {
     let mut hash = (is as u32 as u64 * 31 + number as u64) * 0x9E3779B97F4A7C15 ^ second as u64;
+    // Without this, all the first parameters of the items would be in one list, with any name
+    hash = (hash ^ hash >> 29) * 0xBF58476D1CE4E5B9;
     let mut i: usize = 0;
     while i < count as usize {
         hash = (hash ^ hash >> 29 ^ *parts.add(i) as u64) * 0xBF58476D1CE4E5B9;

@@ -761,8 +761,9 @@ unsafe fn impl_with_member(of: u32, kind: Node, name: u32) -> u32 {
     let mut number = *IMPL_FIRST.add(type_(of).subject as usize);
     while number != 0 {
         let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
+        // may_match is first because it is faster
         let has_member =
-            impl_member(impl_info.tree, kind, name) != 0 && may_match(impl_info.of, of);
+            may_match(impl_info.of, of) && impl_member(impl_info.tree, kind, name) != 0;
         if has_member {
             let before = TRAIL_COUNT;
             let answer = try_impl(number, of);
