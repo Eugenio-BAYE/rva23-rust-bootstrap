@@ -16,6 +16,7 @@
 # An undefined label stops the program with a segmentation fault. A label that
 # is defined twice, or too far for its instruction, is not detected.
 # Any other character above space outside a comment is an error, not detected.
+# A write error, such as a full disk, is not detected.
 
 # The input is processed twice. The first pass fills the label table and writes
 # bad references, the second one overwrites the output.

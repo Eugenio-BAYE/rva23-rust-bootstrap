@@ -19,8 +19,11 @@
 # the exit code. The input is read twice.
 # Limits: types only choose signed or unsigned code, a wrong one is not
 # reported. Also not detected: overflow, a missing argument, a function defined
-# twice, letters after a decimal number, break outside a loop. In *pointer = value, the pointer is
-# computed before the value. Keywords and type names cannot be used as names.
+# twice, letters after a decimal number, break outside a loop, and more than 256
+# variables at the same time in a function, with its parameters: the code is
+# wrong. There is no division: a / starts a comment, even alone. In
+# *pointer = value, the pointer is computed before the value. Keywords and type
+# names cannot be used as names.
 
 # Generated code: the result is in a0, s0 is the frame. A variable is pushed on
 # the stack at its let, and removed at the end of its block. Labels are numbers.
