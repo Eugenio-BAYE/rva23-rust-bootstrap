@@ -1,6 +1,6 @@
 # From Rust to RISC-V in rust2
 
-rust2 is the last compiler of the chain today. It reads normal Rust, with generics, traits, macros and closures, and it writes a RISC-V program. This page follows one small program through its steps. The outputs are real, but some are cut.
+rust2 is the last compiler that this project writes. The next one is the real `rustc`: see `rustc.md`. rust2 reads normal Rust, with generics, traits, macros and closures, and it writes a RISC-V program. This page follows one small program through its steps. The outputs are real, but some are cut.
 
 ## Build rust2
 
@@ -8,6 +8,7 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in 
 
 ```
 S=$PWD; cd /tmp/chain
+q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
 q ./catm rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
