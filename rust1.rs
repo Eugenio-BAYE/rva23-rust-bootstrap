@@ -100,35 +100,36 @@ unsafe fn print(text: *mut u8) {
     );
 }
 
+// rust0 has no multiplication: 8 times the number, plus 2 times the number
 unsafe fn times10(number: u64) -> u64 {
     return (number << 3) + (number << 1);
 }
 
+// rust0 has no division: count how many times 10 fits in the number. 42 gives 4
+unsafe fn divide_by_10(number: u64) -> u64 {
+    let mut count: u64 = 0;
+    while times10(count + 1) <= number {
+        count = count + 1;
+    }
+    return count;
+}
+
+unsafe fn print_character(character: u8) {
+    // print stops at the first 0, and new memory contains only zeros
+    let character_address: *mut u8 = alloc(2);
+    *character_address = character;
+    print(character_address);
+}
+
+// Shows a number on the screen: the line number of an error, as in "line 42: name expected".
+// For 42, it first shows 4, then the last digit, 2
 unsafe fn print_number(number: u64) {
-    let text: *mut u8 = alloc(8);
-    let mut rest: u64 = number;
-    let mut power: u64 = 1;
-    while times10(power) <= number {
-        power = times10(power);
+    let number_without_last_digit: u64 = divide_by_10(number);
+    if number_without_last_digit != 0 {
+        print_number(number_without_last_digit);
     }
-    while true {
-        let mut digit: u8 = b'0';
-        while rest >= power {
-            rest = rest - power;
-            digit = digit + 1;
-        }
-        *text = digit;
-        print(text);
-        if power == 1 {
-            return;
-        }
-        // power / 10
-        let mut smaller: u64 = 1;
-        while times10(smaller) < power {
-            smaller = times10(smaller);
-        }
-        power = smaller;
-    }
+    let last_digit: u64 = number - times10(number_without_last_digit);
+    print_character(b'0' + last_digit as u8);
 }
 
 unsafe fn exit(code: u64) {
@@ -2108,6 +2109,10 @@ unsafe fn is_place_until_end() -> bool {
     return is_place;
 }
 
+unsafe fn starts_literal() -> bool {
+    return TOKEN_KIND != TOKEN_WORD || is_keyword(WORD_TRUE) || is_keyword(WORD_FALSE);
+}
+
 // Compiles a number, a character, a text, true or false
 unsafe fn compile_literal(expected_type: u64) -> u64 {
     let token_value: u64 = TOKEN_VALUE;
@@ -2158,42 +2163,43 @@ unsafe fn compile_name(expected_type: u64) -> u64 {
     return compile_variable(symbol, expected_type);
 }
 
-// A value without operator before it: a number, a name, a call, a block or ( )
+// Compiles ( ), after "("
+unsafe fn compile_parentheses(expected_type: u64) -> u64 {
+    let mut value_type: u64 = UNIT;
+    if is_place_until_end() {
+        value_type = compile_value_with_prefixes(expected_type);
+    } else {
+        value_type = compile_expression(ANY_LEVEL, expected_type);
+    }
+    expect_symbol(b')');
+    return value_type;
+}
+
+// Compiles one piece of an expression, without what is before and after it: in "a + 42", it is
+// called for "a", then for "42". The first token is enough to know what the piece is
 unsafe fn compile_one_value(expected_type: u64) -> u64 {
     VALUE_LOCATION = IN_REGISTER_A0;
-    let is_statement_word: bool = starts_block()
-        || is_keyword(WORD_RETURN)
-        || is_keyword(WORD_BREAK)
-        || is_keyword(WORD_CONTINUE);
-    if is_statement_word {
-        let value_type: u64 = compile_block_or_exit(expected_type);
+    if starts_block_or_exit() {
+        let block_type: u64 = compile_block_or_exit(expected_type);
         VALUE_LOCATION = IN_REGISTER_A0;
-        // Before as, the numbers inside are i32
+        // In "{ 1 } as u8", 1 is an i32 and not a u8, like a number with an operator. So this
+        // counts as an operator, see compile_operand
         OPERATORS_COUNT = OPERATORS_COUNT + 1;
-        return value_type;
+        return block_type;
     }
     if accept_symbol(b'(') {
-        let mut value_type: u64 = UNIT;
-        if is_place_until_end() {
-            value_type = compile_value_with_prefixes(expected_type);
-        } else {
-            value_type = compile_expression(ANY_LEVEL, expected_type);
-        }
-        expect_symbol(b')');
-        return value_type;
+        return compile_parentheses(expected_type);
     }
     if accept_symbol(b'[') {
-        let value_type: u64 = compile_array(expected_type);
+        let array_type: u64 = compile_array(expected_type);
         VALUE_LOCATION = IN_REGISTER_A0;
-        return value_type;
+        return array_type;
     }
-    let is_literal: bool =
-        TOKEN_KIND != TOKEN_WORD || is_keyword(WORD_TRUE) || is_keyword(WORD_FALSE);
-    if is_literal {
+    if starts_literal() {
         return compile_literal(expected_type);
     }
-    let is_owner_value: bool = IMPL_TYPE != 0 && accept_word(WORD_IMPL_TYPE);
-    if is_owner_value {
+    let is_impl_type: bool = IMPL_TYPE != 0 && accept_word(WORD_IMPL_TYPE);
+    if is_impl_type {
         return compile_struct_or_path(IMPL_TYPE);
     }
     return compile_name(expected_type);
@@ -3050,9 +3056,7 @@ unsafe fn compile_statement(expected_type: u64) -> u64 {
     if starts_block() {
         return compile_block_or_exit(expected_type);
     }
-    let is_exit_word: bool =
-        is_keyword(WORD_RETURN) || is_keyword(WORD_BREAK) || is_keyword(WORD_CONTINUE);
-    if is_exit_word {
+    if is_exit_word() {
         return compile_expression(ANY_LEVEL, expected_type);
     }
     let source_start: usize = TOKEN_START;
@@ -3085,6 +3089,14 @@ unsafe fn starts_block() -> bool {
         || is_keyword(WORD_MATCH)
         || is_keyword(WORD_WHILE)
         || is_keyword(WORD_LOOP);
+}
+
+unsafe fn is_exit_word() -> bool {
+    return is_keyword(WORD_RETURN) || is_keyword(WORD_BREAK) || is_keyword(WORD_CONTINUE);
+}
+
+unsafe fn starts_block_or_exit() -> bool {
+    return starts_block() || is_exit_word();
 }
 
 // Compiles a value that contains statements (if, match, while, loop, { }), or return, break
