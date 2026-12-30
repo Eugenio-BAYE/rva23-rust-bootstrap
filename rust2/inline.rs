@@ -13,7 +13,7 @@
 // Its Return becomes a jump to the end
 
 // Tokens in the source of a small function, to know it before its code is made
-const SMALL_TOKENS: u32 = 50;
+const SMALL_TOKENS: u32 = 100;
 const SMALL_CODE: u32 = 12;
 const INLINE_DEPTH: u32 = 12;
 // In a frame longer than this, two small functions can use the same bytes
