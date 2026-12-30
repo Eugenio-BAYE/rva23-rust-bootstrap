@@ -25,6 +25,50 @@ fn area(s: Shape) -> u64 {
         Shape::Box { .. } => 7,
     }
 }
+// The comparisons that derive writes: first the numbers of the variants, then the fields
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    High = 5,
+    Low = -5,
+    Middle = 0,
+}
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Size {
+    Unknown,
+    Exact(f64),
+    Between { low: i8, high: f64 },
+    Infinite,
+}
+fn order_number(order: Option<core::cmp::Ordering>) -> u64 {
+    match order {
+        None => 3,
+        Some(order) => (order as i8 + 1) as u64,
+    }
+}
+fn comparisons() -> u64 {
+    let levels = [Level::High, Level::Low, Level::Middle];
+    let sizes = [
+        Size::Unknown,
+        Size::Exact(1.5),
+        Size::Exact(f64::NAN),
+        Size::Between { low: -1, high: 2.0 },
+        Size::Between { low: -1, high: 1.0 },
+        Size::Infinite,
+    ];
+    let mut s: u64 = 7;
+    for a in levels {
+        for b in levels {
+            s = s.wrapping_mul(31) + (a == b) as u64 * 8 + (a.cmp(&b) as i8 + 1) as u64;
+            s = s.wrapping_mul(31) + order_number(a.partial_cmp(&b));
+        }
+    }
+    for a in sizes {
+        for b in sizes {
+            s = s.wrapping_mul(31) + (a == b) as u64 * 8 + order_number(a.partial_cmp(&b));
+        }
+    }
+    s
+}
 pub fn test() -> u64 {
     let p = P { x: 5u8, y: 6 };
     let all = [
@@ -43,5 +87,5 @@ pub fn test() -> u64 {
     if all[1] == Shape::Circle(4) && all[1] != all[2] {
         s += 1;
     }
-    s
+    s ^ comparisons()
 }
