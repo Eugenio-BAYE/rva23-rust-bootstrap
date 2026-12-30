@@ -352,7 +352,7 @@ Three functions of `runtime/` have no Rust code, because only an instruction can
 | `new_thread` | The same for a new thread. It starts with an empty stack, so the address of its first function is in a register. |
 | `thread_pointer` | Read the register `tp`. Each thread has its own value there: the address of its data. |
 
-`runtime/` only has the functions that the tests need. If one is missing, the program stops with the code 101 and writes the name of the function.
+`runtime/` only has the functions that the tests and `rustc` need. If one is missing, the program stops with the code 101 and writes the name of the function.
 
 ## A program with procedural macros
 

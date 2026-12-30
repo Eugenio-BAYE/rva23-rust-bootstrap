@@ -1,6 +1,6 @@
 # rva23-bootstrap
 
-This repository builds a Rust compiler for RISC-V Linux (RVA23) from a program of 220 bytes. A person can read each step, and no step uses C. With this chain, one can build the real `rustc` 1.100.0 from source, with Cranelift in place of LLVM. This `rustc` compiles the standard library and programs that use it. The next goal is that it compiles itself.
+This repository builds a Rust compiler for RISC-V Linux (RVA23) from a program of 220 bytes. A person can read each step, and no step uses C. With this chain, one can build the real `rustc` 1.100.0 from source, with Cranelift in place of LLVM. This `rustc` compiles the standard library and programs that use it. It also compiles its own source: the result is a second `rustc`, which works. The next goal is that the second one makes the same file again.
 
 ## The chain
 
@@ -82,7 +82,7 @@ This command builds the chain from hex0. Then it compares `rust1` with `rustc` o
 ## Limits
 
 - Nothing ran on real hardware, only in qemu.
-- `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests need. If one is missing, the program stops and writes its name.
+- `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests and `rustc` need. If one is missing, the program stops and writes its name.
 - `rust2` does not support `asm!`, `async`, or unwinding: a panic ends the program.
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
 - The programs that `rust2` makes are slow, because it does not optimize them.
