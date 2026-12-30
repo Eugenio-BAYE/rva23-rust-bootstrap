@@ -69,7 +69,7 @@ unsafe fn write_program(path: *mut u8) {
     while i < STUBS_COUNT {
         let at = i as u64 * STUB_SIZE;
         let distance = (PROGRAM_START + TEXT_PLACE) as i64
-            + *MADE_AT.add(*STUBS.add(i as usize) as usize) as i64
+            + text_place_of_instance(instance_of_stub(i)) as i64
             - (PROGRAM_START + at) as i64;
         let low = (distance << 52) >> 52;
         put_long(

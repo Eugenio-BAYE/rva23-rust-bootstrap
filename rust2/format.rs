@@ -378,9 +378,9 @@ unsafe fn crate_after(number: u32) -> u32 {
 
 // Function of an impl of core, by a name that only one type has
 unsafe fn core_method(name: &[u8]) -> u32 {
-    let mut member_number = *MEMBER_FIRST.add(name_number(name) as usize);
+    let mut member_number = first_member_with_name(name_number(name));
     while member_number != 0 {
-        let member = &*MEMBERS.add(member_number as usize);
+        let member = member_with_number(member_number);
         let is_method_of_core =
             tree(member.owner).kind == Node::Impl && member.tree < crate_after(find_crate(K_CORE));
         if is_method_of_core {

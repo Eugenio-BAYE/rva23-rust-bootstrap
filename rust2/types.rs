@@ -125,6 +125,14 @@ static mut VALUE_ITEMS: *mut u32 = 0 as *mut u32;
 // Type that the constant must have, by tree of a constant in a type. 0 if nothing says it
 static mut VALUE_WANTS: *mut u32 = 0 as *mut u32;
 
+unsafe fn item_of_value(value_tree: u32) -> u32 {
+    return *VALUE_ITEMS.add(value_tree as usize);
+}
+
+unsafe fn set_item_of_value(value_tree: u32, value: u32) {
+    *VALUE_ITEMS.add(value_tree as usize) = value;
+}
+
 unsafe fn init_types() {
     KNOWN_TYPES = reserve_large() as *mut Type;
     TYPE_FIRST = reserve() as *mut u32;
@@ -1483,7 +1491,7 @@ unsafe fn constant_from(value_tree: u32, item: u32, want: u32) -> u32 {
     }
     let start = STACK_COUNT;
     push_own_parameters(item);
-    *VALUE_ITEMS.add(value_tree as usize) = item;
+    set_item_of_value(value_tree, item);
     *VALUE_WANTS.add(value_tree as usize) = want;
     return new_type(Is::Computation, value_tree, 0, start);
 }

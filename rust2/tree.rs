@@ -363,7 +363,7 @@ unsafe fn tree_edition(tree_id: u32) -> u32 {
 }
 
 unsafe fn file_edition(file: u16) -> u32 {
-    return (*FILES.add(file as usize)).edition;
+    return file_with_number(file).edition;
 }
 
 unsafe fn tree_file(tree_id: u32) -> u16 {

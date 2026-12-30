@@ -48,6 +48,22 @@ static mut IS_NEEDED: *mut u8 = 0 as *mut u8;
 static mut NEEDED: *mut u32 = 0 as *mut u32;
 static mut NEEDED_COUNT: usize = 0;
 
+unsafe fn is_instance_needed(instance: u32) -> bool {
+    return *IS_NEEDED.add(instance as usize) != 0;
+}
+
+unsafe fn set_is_instance_needed(instance: u32, is_true: bool) {
+    *IS_NEEDED.add(instance as usize) = is_true as u8;
+}
+
+unsafe fn text_place_of_instance(instance: u32) -> u32 {
+    return *MADE_AT.add(instance as usize);
+}
+
+unsafe fn set_text_place_of_instance(instance: u32, value: u32) {
+    *MADE_AT.add(instance as usize) = value;
+}
+
 // Write the distance in AUIPC and JALR, the two instructions of a call or of a long jump
 unsafe fn end_long_jump(at: usize, distance: i64) {
     let low = (distance << 52) >> 52;
@@ -62,10 +78,10 @@ static mut COMPARE_AT: usize = 0;
 static mut STOP_AT: usize = 0;
 
 unsafe fn need(instance: u32) {
-    if *IS_NEEDED.add(instance as usize) != 0 {
+    if is_instance_needed(instance) {
         return;
     }
-    *IS_NEEDED.add(instance as usize) = 1;
+    set_is_instance_needed(instance, true);
     *NEEDED.add(NEEDED_COUNT) = instance;
     NEEDED_COUNT += 1;
 }
@@ -256,11 +272,11 @@ impl Machine {
     }
 
     unsafe fn call_with(&self, instruction: &Code) {
-        let result = &*PASSED.add(instruction.source as usize);
+        let result = passed_with_number(instruction.source as usize);
         let mut at = result.size as u64;
         let mut place = instruction.source as usize + 1;
-        while (*PASSED.add(place)).align != 0 {
-            let one = &*PASSED.add(place);
+        while passed_with_number(place).align != 0 {
+            let one = passed_with_number(place);
             at = round_up(at, one.align as u64);
             self.copy_any(SP, at as i64, SP, self.at(one.place), one.size as u64);
             at += one.size as u64;
@@ -305,7 +321,7 @@ impl Machine {
 
     // The function of compiler_builtins with this name
     unsafe fn call_symbol(&mut self, name: &[u8]) {
-        let found = *SYMBOLS.add(name_number(name) as usize);
+        let found = tree_of_symbol(name_number(name));
         if found != 0 {
             self.call(instance(PLAIN, found, UNIT));
             return;
@@ -1365,10 +1381,10 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
         let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
         if is_call {
             let mut place = instruction.source as usize;
-            one = (*PASSED.add(place)).size as u64;
+            one = passed_with_number(place).size as u64;
             place += 1;
-            while (*PASSED.add(place)).align != 0 {
-                let passed = &*PASSED.add(place);
+            while passed_with_number(place).align != 0 {
+                let passed = passed_with_number(place);
                 one = round_up(one, passed.align as u64) + passed.size as u64;
                 place += 1;
             }
@@ -1382,12 +1398,12 @@ unsafe fn out_size(first: *mut Code, count: usize) -> u64 {
 }
 
 unsafe fn make_machine_code(number: u32, places: *mut u32) {
-    let has_no_code = (*INSTANCES.add(number as usize)).code as u64 == 0;
+    let has_no_code = instance_with_number(number).code as u64 == 0;
     if has_no_code {
         make_code(number);
     }
     inline_small_functions(number);
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     let count = INLINED_COUNT;
     let out = out_size(INLINED, count);
     let own = INLINED_FRAME as u64 - (i.arguments_end & 0xfffffff0) as u64;
@@ -1399,7 +1415,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         jumps_count: 0,
         has_long_jumps: count >= LARGE_FUNCTION,
     };
-    *MADE_AT.add(number as usize) = TEXT_SIZE as u32;
+    set_text_place_of_instance(number, TEXT_SIZE as u32);
     let frame = machine.frame as i64;
     if is_near(0 - frame) {
         put_i(ADDI, SP, SP, 0 - frame);
@@ -1411,7 +1427,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     let mut place: usize = 0;
     while place < count {
         *places.add(place) = TEXT_SIZE as u32;
-        machine.code(&*INLINED.add(place));
+        machine.code(instruction_with_number(place));
         place += 1;
     }
     place = 0;
@@ -1424,7 +1440,7 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
 // The next function can take the place of the intermediate code. make_code makes it again if
 // a constant needs this function
 unsafe fn forget_code(number: u32) {
-    let i = &mut *INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     let start = ALL_CODE_COUNT - i.code_count as usize;
     let is_the_last_one = ALL_CODE.add(start) as u64 == i.code as u64;
     if is_the_last_one {
@@ -1577,14 +1593,14 @@ unsafe fn make_program(entry: u32) {
             make_machine_code(*NEEDED.add(i), places);
             i += 1;
         } else {
-            need(*STUBS.add(stubs as usize));
+            need(instance_of_stub(stubs));
             stubs += 1;
         }
     }
     i = 0;
     while i < CALLS_LATER_COUNT {
         let call_later = &*CALLS_LATER.add(i);
-        let distance = *MADE_AT.add(call_later.to as usize) as i64 - call_later.at as i64;
+        let distance = text_place_of_instance(call_later.to) as i64 - call_later.at as i64;
         end_long_jump(call_later.at as usize, distance);
         i += 1;
     }

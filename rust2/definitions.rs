@@ -78,6 +78,18 @@ static mut BINDING_FIRST: *mut u32 = 0 as *mut u32;
 // First name of each definition
 static mut INSIDE: *mut u32 = 0 as *mut u32;
 
+unsafe fn first_binding_inside(definition_id: u32) -> u32 {
+    return *INSIDE.add(definition_id as usize);
+}
+
+unsafe fn set_first_binding_inside(definition_id: u32, value: u32) {
+    *INSIDE.add(definition_id as usize) = value;
+}
+
+unsafe fn binding_with_number<'a>(number: u32) -> &'a mut Binding {
+    return &mut *BINDINGS.add(number as usize);
+}
+
 unsafe fn definition<'a>(meaning: u32) -> &'a mut Definition {
     return &mut *DEFINITIONS.add(meaning as usize);
 }
@@ -107,7 +119,7 @@ fn binding_list(module: u32, space: u32, name: u32) -> usize {
 unsafe fn find_binding(module: u32, space: u32, name: u32) -> u32 {
     let mut binding = *BINDING_FIRST.add(binding_list(module, space, name));
     while binding != 0 {
-        let binding_info = &*BINDINGS.add(binding as usize);
+        let binding_info = binding_with_number(binding);
         let is_wanted = binding_info.module == module
             && binding_info.name == name
             && binding_info.space == space;
@@ -158,7 +170,7 @@ unsafe fn bind(
 ) -> bool {
     let old = find_binding(module, space, name);
     if old != 0 {
-        let binding_info = &mut *BINDINGS.add(old as usize);
+        let binding_info = binding_with_number(old);
         let is_hidden = is_star && !binding_info.is_star;
         if is_hidden {
             return false;
@@ -187,7 +199,7 @@ unsafe fn bind(
     }
     BINDINGS_COUNT += 1;
     let first = BINDING_FIRST.add(binding_list(module, space, name));
-    *BINDINGS.add(BINDINGS_COUNT as usize) = Binding {
+    *binding_with_number(BINDINGS_COUNT) = Binding {
         module,
         name,
         space,
@@ -196,10 +208,10 @@ unsafe fn bind(
         import,
         is_star,
         next: *first,
-        after: *INSIDE.add(module as usize),
+        after: first_binding_inside(module),
     };
     *first = BINDINGS_COUNT;
-    *INSIDE.add(module as usize) = BINDINGS_COUNT;
+    set_first_binding_inside(module, BINDINGS_COUNT);
     return true;
 }
 
@@ -223,8 +235,12 @@ struct Step {
 static mut STEPS: *mut Step = 0 as *mut Step;
 static mut STEPS_COUNT: usize = 0;
 
+unsafe fn step_with_number<'a>(number: usize) -> &'a mut Step {
+    return &mut *STEPS.add(number);
+}
+
 unsafe fn add_step(name: u32, token_id: u32) {
-    *STEPS.add(STEPS_COUNT) = Step {
+    *step_with_number(STEPS_COUNT) = Step {
         name,
         token: token_id,
     };
@@ -250,7 +266,7 @@ unsafe fn extern_crate(owner: u32, name: u32) -> u32 {
     if step == 0 {
         return 0;
     }
-    let other = (*SETTINGS.add(step - 1)).value;
+    let other = setting_with_number(step - 1).value;
     return crate_(find_crate(if other == 0 { name } else { other })).root;
 }
 
@@ -300,7 +316,7 @@ unsafe fn find_exported_macro(name: u32, owner: u32) -> u32 {
             (word == K_CORE || word == K_STD) && find_setting(Subject::Use, owner, word) != 0;
         if is_macro_of_core {
             let binding = find_binding(crate_(crate_number).root, MACROS, name);
-            let is_exported = binding != 0 && (*BINDINGS.add(binding as usize)).visibility == 0;
+            let is_exported = binding != 0 && binding_with_number(binding).visibility == 0;
             if is_exported {
                 return binding;
             }
@@ -354,8 +370,8 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
 unsafe fn macro_module(token_id: u32) -> u32 {
     let mut context = token(token_id as usize).context;
     while context != 0 {
-        let context_info = &*CONTEXTS.add(context as usize);
-        let macro_info = &*MACROS_.add(context_info.code as usize);
+        let context_info = context_with_number(context);
+        let macro_info = macro_with_number(context_info.code);
         let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
         if is_new_macro {
             return macro_info.module;
@@ -408,7 +424,7 @@ unsafe fn find_path(
     scope: u32,
     is_use: bool,
 ) -> u32 {
-    let step = &*STEPS.add(first);
+    let step = step_with_number(first);
     let owner = definition(module).owner;
     let mut i = first + 1;
     let mut meaning: u32 = 0;
@@ -429,7 +445,7 @@ unsafe fn find_path(
         if step.name != 0 {
             i = first;
         }
-        let name = (*STEPS.add(i)).name;
+        let name = step_with_number(i).name;
         let starts_at_crate = name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF;
         if starts_at_crate {
             return find_path(i, end, module, space, scope, false);
@@ -443,7 +459,7 @@ unsafe fn find_path(
         meaning = name_from_here(step, module, first_space, scope);
     }
     while i < end && meaning != 0 {
-        let name = (*STEPS.add(i)).name;
+        let name = step_with_number(i).name;
         if name == K_SUPER {
             meaning = definition(meaning).parent;
         } else if name != K_SELF {
@@ -454,7 +470,7 @@ unsafe fn find_path(
             let is_hidden_import = binding != 0
                 && is_use
                 && is_last
-                && !is_visible((*BINDINGS.add(binding as usize)).visibility, module);
+                && !is_visible(binding_with_number(binding).visibility, module);
             let is_found = binding != 0 && !is_hidden_import;
             meaning = if is_found {
                 bound_definition(binding)
@@ -486,10 +502,22 @@ struct Import {
 // First import with the name _ of each module
 static mut UNNAMED: *mut u32 = 0 as *mut u32;
 
+unsafe fn first_unnamed_import_of(module: u32) -> u32 {
+    return *UNNAMED.add(module as usize);
+}
+
+unsafe fn set_first_unnamed_import_of(module: u32, value: u32) {
+    *UNNAMED.add(module as usize) = value;
+}
+
 static mut IMPORTS: *mut Import = 0 as *mut Import;
 static mut IMPORTS_COUNT: u32 = 0;
 // The ones before are finished, for a block
 static mut IMPORTS_DONE: u32 = 0;
+
+unsafe fn import_with_number<'a>(number: u32) -> &'a mut Import {
+    return &mut *IMPORTS.add(number as usize);
+}
 
 // use a::*: take the names of a that this module can see. The result is true if there is a
 // new one
@@ -500,9 +528,9 @@ unsafe fn resolve_star(import: u32, i: &Import) -> bool {
         return false;
     }
     let mut changed = false;
-    let mut binding = *INSIDE.add(meaning as usize);
+    let mut binding = first_binding_inside(meaning);
     while binding != 0 {
-        let binding_info = &*BINDINGS.add(binding as usize);
+        let binding_info = binding_with_number(binding);
         let can_be_imported =
             binding_info.name != K__ && is_visible(binding_info.visibility, i.module);
         if can_be_imported {
@@ -526,7 +554,7 @@ unsafe fn resolve_star(import: u32, i: &Import) -> bool {
 // Try one import again. The result is true if it gives a new name, then the other imports
 // can change too
 unsafe fn resolve_import(import: u32) -> bool {
-    let i = &mut *IMPORTS.add(import as usize);
+    let i = import_with_number(import);
     if i.is_star {
         return resolve_star(import, i);
     }
@@ -538,13 +566,13 @@ unsafe fn resolve_import(import: u32) -> bool {
         if i.definition == 0 {
             return false;
         }
-        i.after = *UNNAMED.add(i.module as usize);
-        *UNNAMED.add(i.module as usize) = import;
+        i.after = first_unnamed_import_of(i.module);
+        set_first_unnamed_import_of(i.module, import);
         return true;
     }
     let mut changed = false;
     // use a::{self} takes the module a, but not a function or a macro with the same name
-    let is_module_only = (*STEPS.add(i.end - 1)).name == K_SELF;
+    let is_module_only = step_with_number(i.end - 1).name == K_SELF;
     let spaces_end = if is_module_only { TYPES + 1 } else { 3 };
     let mut space: u32 = if is_module_only { TYPES } else { 0 };
     while space < spaces_end {
@@ -553,8 +581,8 @@ unsafe fn resolve_import(import: u32) -> bool {
             let old = find_binding(i.module, space, i.name);
             // use a::b in a module that has its own b: the import found itself
             let is_other = old != 0
-                && !(*BINDINGS.add(old as usize)).is_star
-                && (*BINDINGS.add(old as usize)).import != import;
+                && !binding_with_number(old).is_star
+                && binding_with_number(old).import != import;
             let is_new = !is_other
                 && bind(
                     i.module,
@@ -601,7 +629,7 @@ unsafe fn crate_of<'a>(meaning: u32) -> &'a mut Crate {
 }
 
 unsafe fn bound_definition(binding: u32) -> u32 {
-    return (*BINDINGS.add(binding as usize)).definition;
+    return binding_with_number(binding).definition;
 }
 
 // Fields of a struct or of a variant

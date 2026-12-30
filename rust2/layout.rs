@@ -64,6 +64,10 @@ static mut FIELD_OFFSETS: *mut u64 = 0 as *mut u64;
 static mut FIELD_TYPES: *mut u32 = 0 as *mut u32;
 static mut FIELDS_COUNT: u32 = 0;
 
+unsafe fn shape_with_number<'a>(number: u32) -> &'a mut Shape {
+    return &mut *SHAPES.add(number as usize);
+}
+
 unsafe fn init_layout() {
     LAYOUTS = reserve() as *mut Layout;
     LAYOUT_PLACES = reserve() as *mut u32;
@@ -189,7 +193,7 @@ unsafe fn push_field_types(fields: u32, type_id: u32) {
 
 unsafe fn add_shape(discriminant: u64) {
     SHAPES_COUNT += 1;
-    *SHAPES.add(SHAPES_COUNT as usize) = Shape {
+    *shape_with_number(SHAPES_COUNT) = Shape {
         fields: FIELDS_COUNT,
         count: 0,
         discriminant,
@@ -393,8 +397,8 @@ unsafe fn place_fields(
         }
         i += 1;
     }
-    (*SHAPES.add(SHAPES_COUNT as usize)).fields = FIELDS_COUNT;
-    (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
+    shape_with_number(SHAPES_COUNT).fields = FIELDS_COUNT;
+    shape_with_number(SHAPES_COUNT).count = count as u32;
     place_ordered(start, count, ordered, &operator);
     let before = PLACED_FREE_OFFSET;
     let can_move_free_place = !keep_last && PLACED_FREE_COUNT != 0 && count > 1 && before != 0;
@@ -579,12 +583,12 @@ unsafe fn push_captures(type_id: u32) {
     let start = STACK_COUNT;
     push_after(type_id, 2);
     let arguments = new_type(Is::Tuple, 0, 0, start);
-    let mut capture_number = *CAPTURE_FIRST.add(type_(type_id).subject as usize);
+    let mut capture_number = first_capture_of(type_(type_id).subject);
     while capture_number != 0 {
-        let capture = &*CAPTURES.add(capture_number as usize);
+        let capture = capture_with_number(capture_number);
         let one = concrete(
             place_type(
-                *VARIABLE_TYPES.add(capture.variable as usize),
+                type_of_variable(capture.variable),
                 capture.steps,
                 capture.steps_count,
             ),
@@ -679,7 +683,7 @@ unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
 unsafe fn union_layout(own_layout: &mut Layout, start: usize, packed: u64) {
     let count = STACK_COUNT - start;
     let types = new_type(Is::Tuple, 0, 0, start);
-    (*SHAPES.add(SHAPES_COUNT as usize)).count = count as u32;
+    shape_with_number(SHAPES_COUNT).count = count as u32;
     let mut i: usize = 0;
     while i < count {
         let field_layout = layout(part(types, i as u32));
@@ -1053,7 +1057,7 @@ unsafe fn place_variant(
     place_fields(own_layout, start, used, repr, false);
     PLACED_ALIGN = higher_of(PLACED_ALIGN, repr.align);
     PLACED_SIZE = round_up(PLACED_SIZE, PLACED_ALIGN);
-    let step = &mut *SHAPES.add(SHAPES_COUNT as usize);
+    let step = shape_with_number(SHAPES_COUNT);
     let mut i: usize = 0;
     while i < step.count as usize {
         *FIELD_OFFSETS.add(step.fields as usize + i) += forward;
@@ -1121,7 +1125,7 @@ unsafe fn place_around_free_values(
                 return false;
             }
             SHAPES_COUNT -= 1;
-            FIELDS_COUNT -= (*SHAPES.add(SHAPES_COUNT as usize + 1)).count;
+            FIELDS_COUNT -= shape_with_number(SHAPES_COUNT + 1).count;
             place_variant(own_layout, variant_tree, type_id, 0, forward, repr);
         }
         index += 1;
@@ -1206,7 +1210,7 @@ unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
 }
 
 unsafe fn shape_of<'a>(type_id: u32, variant: u32) -> &'a Shape {
-    return &*SHAPES.add((layout(type_id).shapes + variant) as usize);
+    return shape_with_number(layout(type_id).shapes + variant);
 }
 
 unsafe fn field_offset(type_id: u32, variant: u32, number: u32) -> u64 {

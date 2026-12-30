@@ -77,7 +77,7 @@ impl Body {
     // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
     unsafe fn closure(&mut self, value_tree: u32, want: u32) -> u32 {
         NEEDS_CAPTURES = true;
-        *VALUE_ITEMS.add(value_tree as usize) = self.item;
+        set_item_of_value(value_tree, self.item);
         let parameters = child(value_tree, CLOSURE_PARAMETERS);
         let written = child(value_tree, CLOSURE_RESULT);
         let body = child(value_tree, CLOSURE_BODY);
@@ -162,7 +162,7 @@ impl Body {
             let can_be_called =
                 is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure;
             if can_be_called {
-                *DEREFS.add(callee_tree as usize) = steps as u8;
+                set_derefs_count_of(callee_tree, steps as u8);
                 let signature = settle(function_signature(type_id));
                 return self.arguments(arguments, signature, 0, want);
             }
@@ -177,7 +177,7 @@ impl Body {
                 let can_be_called = is_true(use_of(CORE[C_FN_ONCE], type_id, types));
                 if can_be_called {
                     NEEDS_CAPTURES = true;
-                    *DEREFS.add(callee_tree as usize) = steps as u8;
+                    set_derefs_count_of(callee_tree, steps as u8);
                     push(types);
                     push(name_type(C_FN_ONCE, b"Output", type_id, types));
                     return self.arguments(arguments, new_type(Is::Tuple, 0, 0, start), 0, want);
@@ -195,7 +195,8 @@ impl Body {
         return new_variable(ANY);
     }
 
-    // An argument whose parameter has the type type_id. hoped is this type, if the result is what we want
+    // An argument whose parameter has the type type_id. hoped is this type, if the
+    // result is what we want
     unsafe fn argument(&mut self, value_tree: u32, type_id: u32, hoped: u32) {
         // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
         // fn f<W: Write>(to: &W, text: &W::Text)
@@ -311,7 +312,7 @@ impl Body {
             return self.qualified_value(value_tree);
         }
         if node.value == MEANS_VARIABLE {
-            return *VARIABLE_TYPES.add(node.other as usize);
+            return type_of_variable(node.other);
         }
         let is_constant_parameter = node.value == MEANS_PARAMETER && node.rest == 0;
         if is_constant_parameter {
@@ -563,9 +564,9 @@ impl Body {
 
     // <_>::default(): only the trait is known, and the type will be known later
     unsafe fn member_of_any_type(&self, type_id: u32, name: u32, module: u32) -> u32 {
-        let mut number = *MEMBER_FIRST.add(name as usize);
+        let mut number = first_member_with_name(name);
         while number != 0 {
-            let member = &*MEMBERS.add(number as usize);
+            let member = member_with_number(number);
             let is_in_trait = tree(member.owner).kind == Node::Trait
                 && self.is_in_scope(tree(member.owner).other, module);
             if is_in_trait {
@@ -605,9 +606,9 @@ impl Body {
             number: 0,
             answer: NO,
         };
-        let mut number = *MEMBER_FIRST.add(name as usize);
+        let mut number = first_member_with_name(name);
         while number != 0 {
-            let member = &*MEMBERS.add(number as usize);
+            let member = member_with_number(number);
             let is_trait = tree(member.owner).kind == Node::Trait;
             let has_self = tree(member.tree).kind == Node::Function
                 && tree(first_parameter(member.tree)).kind == Node::SelfParameter;
@@ -643,7 +644,7 @@ impl Body {
         while pass < 2 {
             let best = self.best_member(type_id, name, module, is_method, pass);
             if best.number != 0 {
-                let member = &*MEMBERS.add(best.number as usize);
+                let member = member_with_number(best.number);
                 self.try_member(member.owner, member.tree, type_id, is_method);
                 let is_only_type_sure =
                     best.answer == MAYBE && tree(member.owner).kind == Node::Trait;
@@ -718,7 +719,7 @@ impl Body {
         let count = list.count;
         let mut i: u32 = 0;
         while i < count {
-            let condition = &*CONDITIONS.add((first + i) as usize);
+            let condition = condition_with_number(first + i);
             let is_condition_false = if condition.right == 0 {
                 solve(replace(condition.left, arguments)) == NO
             } else {
@@ -765,17 +766,17 @@ impl Body {
         }
         let mut around = module;
         while around != 0 {
-            let mut inside = *INSIDE.add(around as usize);
+            let mut inside = first_binding_inside(around);
             while inside != 0 {
-                let binding_info = &*BINDINGS.add(inside as usize);
+                let binding_info = binding_with_number(inside);
                 if binding_info.definition == meaning {
                     return true;
                 }
                 inside = binding_info.after;
             }
-            let mut unnamed = *UNNAMED.add(around as usize);
+            let mut unnamed = first_unnamed_import_of(around);
             while unnamed != 0 {
-                let i = &*IMPORTS.add(unnamed as usize);
+                let i = import_with_number(unnamed);
                 if i.definition == meaning {
                     return true;
                 }
@@ -802,7 +803,7 @@ impl Body {
         while type_id != 0 && steps < 20 {
             let found = self.find_method(type_id, name, module);
             if found != 0 {
-                *DEREFS.add(first as usize) = steps as u8;
+                set_derefs_count_of(first, steps as u8);
                 return found;
             }
             last = type_id;
@@ -814,7 +815,7 @@ impl Body {
             let slice_type = type_of(Is::Slice, 0, part(last, INSIDE_TYPE));
             let found = self.find_method(slice_type, name, module);
             if found != 0 {
-                *DEREFS.add(first as usize) = (steps - 1) as u8;
+                set_derefs_count_of(first, (steps - 1) as u8);
                 if METHOD_BORROW != 0 {
                     METHOD_CHANGE = METHOD_BORROW;
                     METHOD_BORROW = type_of(Is::Reference, type_(METHOD_BORROW).subject, last);

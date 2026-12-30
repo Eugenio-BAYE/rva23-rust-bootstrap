@@ -145,7 +145,7 @@ unsafe fn needed_trait(of: u32, number: u32) -> u32 {
     let mut left = number;
     let mut i: u32 = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         let is_trait_of_parameter = condition.right == 0
             && type_(part(condition.left, USE_SELF)).is == Is::Parameter
             && definition(type_(condition.left).subject).name != K_SIZED;

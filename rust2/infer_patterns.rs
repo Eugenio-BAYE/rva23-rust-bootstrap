@@ -38,7 +38,7 @@ impl Body {
             while type_(type_id).is == Is::Reference
                 || self.sees_through_pointer(pattern_tree, type_id)
             {
-                *DEREFS.add(pattern_tree as usize) += 1;
+                set_derefs_count_of(pattern_tree, derefs_count_of(pattern_tree) + 1);
                 if type_(type_id).is == Is::Reference {
                     let is_shared = type_(type_id).subject == 0 || own_mode == BY_REFERENCE;
                     own_mode = if is_shared { BY_REFERENCE } else { BY_MUT };
@@ -98,7 +98,7 @@ impl Body {
         if node.other == pattern {
             keep_type(VARIABLE_TYPES.add(pattern as usize), own);
         } else {
-            unify(*VARIABLE_TYPES.add(node.other as usize), own);
+            unify(type_of_variable(node.other), own);
         }
         if tree(node.first).kind != Node::Nothing {
             self.pattern(node.first, type_id, mode);
@@ -184,7 +184,7 @@ impl Body {
             wrong_type(pattern, type_id, 0);
             return;
         }
-        *CALLS.add(pattern as usize) = fields;
+        set_used_by_tree(pattern, fields);
         self.pattern_fields(pattern, fields, own, mode);
     }
 
@@ -261,7 +261,8 @@ impl Body {
         return meaning == type_(type_id).subject || definition(meaning).kind == Def::TypeAlias;
     }
 
-    // If the type is a pointer like Box or Vec and the pattern is for what is behind it, like (a, b)
+    // If the type is a pointer like Box or Vec and the pattern is for what is behind it, like
+    // (a, b)
     // for a Box<(u8, u8)> and [a, b] for a Vec<u8>. The trait DerefPure says which types can
     // do this
     unsafe fn sees_through_pointer(&self, pattern: u32, type_id: u32) -> bool {

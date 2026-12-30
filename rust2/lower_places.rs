@@ -211,7 +211,7 @@ impl Builder {
 
     unsafe fn variable_place(&mut self, variable: u32) -> Slot {
         let at = *self.variables.add(variable as usize);
-        let kind = self.concrete_type(*VARIABLE_TYPES.add(variable as usize));
+        let kind = self.concrete_type(type_of_variable(variable));
         let root = if needs_drop(kind) {
             *self.roots.add(variable as usize)
         } else {
@@ -255,34 +255,34 @@ impl Builder {
                 is_virtual: true,
             };
         }
-        let mut first_capture = *CAPTURE_FIRST.add(self.closure as usize);
+        let mut first_capture = first_capture_of(self.closure);
         let mut i: u32 = 1;
         while i < number {
-            first_capture = (*CAPTURES.add(first_capture as usize)).next;
+            first_capture = capture_with_number(first_capture).next;
             i += 1;
         }
         let env = new_place(true, self.captured, self.closure_type());
         let mut slot = self.field_place(&env, 0, number - 1);
-        let is_reference_captured = (*CAPTURES.add(first_capture as usize)).mode != BY_COPY;
+        let is_reference_captured = capture_with_number(first_capture).mode != BY_COPY;
         if is_reference_captured {
             return self.behind(&slot, false);
         }
         // Only a closure that is called once can give it away
-        let is_dropped_here = needs_drop(kind) && *IS_ONCE.add(self.closure as usize) != 0;
+        let is_dropped_here = needs_drop(kind) && runs_only_once(self.closure);
         slot.path = if is_dropped_here { path } else { 0 };
         return slot;
     }
 
     // Give their number to the parts of variables that the closure has
     unsafe fn note_captures(&mut self) {
-        let mut capture_number = *CAPTURE_FIRST.add(self.closure as usize);
+        let mut capture_number = first_capture_of(self.closure);
         let mut i: u32 = 0;
         while capture_number != 0 {
-            let capture = &*CAPTURES.add(capture_number as usize);
+            let capture = capture_with_number(capture_number);
             let mut path = self.root_path(capture.variable);
             let mut step: u32 = 0;
             while step < capture.steps_count {
-                let one = *STEPS_TO.add((capture.steps + step) as usize);
+                let one = capture_step(capture.steps + step);
                 path = self.child_path(path, if one == STEP_DEREF { BOX_INSIDE } else { one });
                 step += 1;
             }
@@ -293,7 +293,7 @@ impl Builder {
     }
 
     unsafe fn closure_type(&self) -> u32 {
-        return self.concrete_type(*TREE_TYPES.add(self.closure as usize));
+        return self.concrete_type(type_of_tree(self.closure));
     }
 
     unsafe fn fail(&self, tree_id: u32, message: &[u8]) {
@@ -345,8 +345,8 @@ impl Builder {
             !is_mut && is_fixed(value_tree) && is_shared_value(value_tree, self.arguments);
         if can_be_static {
             // The value lives as long as the program
-            *IS_PROMOTED.add(value_tree as usize) = 1;
-            *VALUE_ITEMS.add(value_tree as usize) = self.item;
+            set_is_promoted_value(value_tree, true);
+            set_item_of_value(value_tree, self.item);
             let at = self.space(8, 8);
             let constant_instance = instance(VALUE, value_tree, self.arguments);
             self.memory_address(at, value_address(constant_instance));
@@ -359,7 +359,7 @@ impl Builder {
 
     unsafe fn temporary_place(&mut self, value_tree: u32, at: u32, kind: u32) -> Slot {
         let mut slot = new_place(false, at, kind);
-        let is_extended = *IS_EXTENDED.add(value_tree as usize) != 0;
+        let is_extended = has_extended_life(value_tree);
         // The value of a constant can keep a reference to it
         let is_dropped_here = !is_extended || !self.is_constant;
         if is_extended {
@@ -377,8 +377,7 @@ impl Builder {
     }
 
     unsafe fn changed_place(&mut self, value_tree: u32, is_mut: bool) -> Slot {
-        let is_other_type =
-            *BORROW.add(value_tree as usize) != 0 || *CHANGE.add(value_tree as usize) != 0;
+        let is_other_type = borrow_type_of(value_tree) != 0 || changed_type_of(value_tree) != 0;
         if is_other_type {
             let kind = self.final_kind(value_tree);
             let to = self.temporary(kind);
@@ -390,7 +389,7 @@ impl Builder {
 
     unsafe fn place_behind(&mut self, value_tree: u32, is_mut: bool) -> Slot {
         let mut slot = self.place(value_tree, is_mut);
-        let mut derefs = *DEREFS.add(value_tree as usize);
+        let mut derefs = derefs_count_of(value_tree);
         while derefs > 0 {
             slot = self.behind(&slot, is_mut);
             derefs -= 1;

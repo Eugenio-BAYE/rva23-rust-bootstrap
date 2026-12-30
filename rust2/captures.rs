@@ -39,6 +39,14 @@ static mut INNER_STEPS: [u32; STEPS_MAX] = [0; STEPS_MAX];
 static mut INNER_START: usize = 0;
 static mut INNER_COUNT: usize = 0;
 
+unsafe fn capture_step(step_number: u32) -> u32 {
+    return *STEPS_TO.add(step_number as usize);
+}
+
+unsafe fn set_capture_step(step_number: u32, value: u32) {
+    *STEPS_TO.add(step_number as usize) = value;
+}
+
 static mut CAPTURES: *mut Capture = 0 as *mut Capture;
 static mut CAPTURES_COUNT: u32 = 0;
 // By tree of the closure, in the order of the source
@@ -50,6 +58,30 @@ static mut GIVES_FUNCTION: *mut u8 = 0 as *mut u8;
 // The closures that are read now, from the outside
 static mut OPEN_CLOSURES: [u32; 64] = [0; 64];
 static mut OPEN_CLOSURES_COUNT: usize = 0;
+
+unsafe fn gives_function_away(call_tree: u32) -> bool {
+    return *GIVES_FUNCTION.add(call_tree as usize) != 0;
+}
+
+unsafe fn set_gives_function_away(call_tree: u32, is_true: bool) {
+    *GIVES_FUNCTION.add(call_tree as usize) = is_true as u8;
+}
+
+unsafe fn runs_only_once(closure: u32) -> bool {
+    return *IS_ONCE.add(closure as usize) != 0;
+}
+
+unsafe fn set_runs_only_once(closure: u32, is_true: bool) {
+    *IS_ONCE.add(closure as usize) = is_true as u8;
+}
+
+unsafe fn first_capture_of(closure: u32) -> u32 {
+    return *CAPTURE_FIRST.add(closure as usize);
+}
+
+unsafe fn capture_with_number<'a>(number: u32) -> &'a mut Capture {
+    return &mut *CAPTURES.add(number as usize);
+}
 
 unsafe fn init_captures() {
     CAPTURES = reserve() as *mut Capture;
@@ -88,14 +120,13 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
     let mut place: u32 = 0;
     let mut number = *list;
     while number != 0 {
-        let capture = &mut *CAPTURES.add(number as usize);
+        let capture = capture_with_number(number);
         let after = capture.next;
         let mut same: u32 = 0;
         if capture.variable == variable {
             while same < capture.steps_count
                 && same < own_count
-                && *STEPS_TO.add((capture.steps + same) as usize)
-                    == *STEPS_TO.add((steps + same) as usize)
+                && capture_step(capture.steps + same) == capture_step(steps + same)
             {
                 same += 1;
             }
@@ -111,7 +142,7 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
             if place == 0 {
                 place = number;
             } else {
-                (*CAPTURES.add(last as usize)).next = after;
+                capture_with_number(last).next = after;
                 number = after;
                 continue;
             }
@@ -122,14 +153,14 @@ unsafe fn add_capture(closure: u32, variable: u32, mode: u32, steps: u32, count:
     if place == 0 {
         CAPTURES_COUNT += 1;
         place = CAPTURES_COUNT;
-        (*CAPTURES.add(place as usize)).next = 0;
+        capture_with_number(place).next = 0;
         if last == 0 {
             *list = place;
         } else {
-            (*CAPTURES.add(last as usize)).next = place;
+            capture_with_number(last).next = place;
         }
     }
-    let capture = &mut *CAPTURES.add(place as usize);
+    let capture = capture_with_number(place);
     capture.variable = variable;
     capture.mode = own_mode;
     capture.steps = steps;
@@ -150,12 +181,12 @@ unsafe fn use_variable(variable: u32, mode: u32) {
     let mut steps_left = OUTER_COUNT;
     while steps_left > OUTER_START {
         steps_left -= 1;
-        *STEPS_TO.add(STEPS_TO_COUNT as usize) = OUTER_STEPS[steps_left];
+        set_capture_step(STEPS_TO_COUNT, OUTER_STEPS[steps_left]);
         STEPS_TO_COUNT += 1;
     }
     steps_left = INNER_START;
     while steps_left < INNER_COUNT {
-        *STEPS_TO.add(STEPS_TO_COUNT as usize) = INNER_STEPS[steps_left];
+        set_capture_step(STEPS_TO_COUNT, INNER_STEPS[steps_left]);
         STEPS_TO_COUNT += 1;
         steps_left += 1;
     }
@@ -169,7 +200,7 @@ unsafe fn use_variable(variable: u32, mode: u32) {
             return;
         }
         if own == BY_COPY {
-            *IS_ONCE.add(closure as usize) = 1;
+            set_runs_only_once(closure, true);
         }
         if tree(closure).flags & FLAG_MOVE != 0 {
             own = BY_COPY;
@@ -179,7 +210,7 @@ unsafe fn use_variable(variable: u32, mode: u32) {
         }
         let mut step: u32 = 0;
         while step < count {
-            let one = *STEPS_TO.add((steps + step) as usize);
+            let one = capture_step(steps + step);
             let stops_here = one == STEP_END || one == STEP_DEREF && own == BY_COPY;
             if stops_here {
                 count = step;
@@ -189,12 +220,8 @@ unsafe fn use_variable(variable: u32, mode: u32) {
         count = without_shared_parts(variable, steps, count);
         add_capture(closure, variable, own, steps, count);
         // The copy that the closure inside takes only reads the variable
-        let only_reads = own == BY_COPY
-            && is_copy(place_type(
-                *VARIABLE_TYPES.add(variable as usize),
-                steps,
-                count,
-            ));
+        let only_reads =
+            own == BY_COPY && is_copy(place_type(type_of_variable(variable), steps, count));
         if only_reads {
             own = BY_REFERENCE;
         }
@@ -207,8 +234,8 @@ unsafe fn without_shared_parts(variable: u32, steps: u32, count: u32) -> u32 {
     let mut i = count;
     while i > 0 {
         i -= 1;
-        if *STEPS_TO.add((steps + i) as usize) == STEP_DEREF {
-            let base = place_type(*VARIABLE_TYPES.add(variable as usize), steps, i);
+        if capture_step(steps + i) == STEP_DEREF {
+            let base = place_type(type_of_variable(variable), steps, i);
             let is_shared = type_(base).is == Is::Reference && type_(base).subject == 0;
             return if is_shared { i + 1 } else { count };
         }
@@ -243,7 +270,7 @@ unsafe fn place_type(variable: u32, steps: u32, count: u32) -> u32 {
     let mut type_id = simplest(variable);
     let mut i: u32 = 0;
     while i < count {
-        let one = *STEPS_TO.add((steps + i) as usize);
+        let one = capture_step(steps + i);
         if one == STEP_DEREF {
             type_id = part(type_id, INSIDE_TYPE);
         } else if type_(type_id).is == Is::Tuple {
@@ -297,9 +324,9 @@ unsafe fn note_variables(tree_id: u32, closure: u32) {
 }
 
 unsafe fn name_mode(pattern: u32) -> u32 {
-    let borrow = *BORROW.add(pattern as usize);
+    let borrow = borrow_type_of(pattern);
     if borrow == 0 {
-        let kind = *TREE_TYPES.add(pattern as usize);
+        let kind = type_of_tree(pattern);
         return if is_copy(kind) { BY_REFERENCE } else { BY_COPY };
     }
     let is_borrowed_mut = type_(known(borrow)).subject != 0;
@@ -354,7 +381,7 @@ unsafe fn push_step(step: u32) {
 
 // Type of the value after count of its derefs
 unsafe fn type_after(value_tree: u32, count: u32) -> u32 {
-    let mut type_id = simplest(*TREE_TYPES.add(value_tree as usize));
+    let mut type_id = simplest(type_of_tree(value_tree));
     let mut steps_left = count;
     while steps_left > 0 {
         type_id = simplest(deref(type_id));
@@ -398,7 +425,7 @@ unsafe fn use_place(value_tree: u32, mode: u32) {
     match node.kind {
         Node::Paren => use_adjusted(node.first, mode),
         Node::FieldValue | Node::TupleField => {
-            let derefs = *DEREFS.add(node.first as usize) as u32;
+            let derefs = derefs_count_of(node.first) as u32;
             let struct_type = type_after(node.first, derefs);
             push_step(field_step(struct_type, value_tree));
             use_adjusted(node.first, mode);
@@ -415,8 +442,8 @@ unsafe fn use_place(value_tree: u32, mode: u32) {
             if node.value as u8 == b'*' {
                 use_deref(
                     node.first,
-                    type_after(node.first, *DEREFS.add(node.first as usize) as u32),
-                    *DEREFS.add(node.first as usize) as u32,
+                    type_after(node.first, derefs_count_of(node.first) as u32),
+                    derefs_count_of(node.first) as u32,
                     mode,
                 );
             } else {
@@ -435,21 +462,17 @@ unsafe fn use_place(value_tree: u32, mode: u32) {
 
 // A place that is not a part of the one around
 unsafe fn use_new(value_tree: u32, mode: u32) {
-    if *BORROW.add(value_tree as usize) != 0 {
-        let borrow = *BORROW.add(value_tree as usize);
+    if borrow_type_of(value_tree) != 0 {
+        let borrow = borrow_type_of(value_tree);
         let is_borrowed_mut = type_(known(borrow)).subject != 0;
         let borrow_mode = if is_borrowed_mut {
             BY_MUT
         } else {
             BY_REFERENCE
         };
-        use_other(
-            value_tree,
-            *DEREFS.add(value_tree as usize) as u32,
-            borrow_mode,
-        );
+        use_other(value_tree, derefs_count_of(value_tree) as u32, borrow_mode);
     } else {
-        use_other(value_tree, *DEREFS.add(value_tree as usize) as u32, mode);
+        use_other(value_tree, derefs_count_of(value_tree) as u32, mode);
     }
 }
 
@@ -478,7 +501,7 @@ unsafe fn use_deref(value_tree: u32, type_id: u32, count: u32, mode: u32) {
     } else {
         STEP_DEREF
     });
-    if *BORROW.add(value_tree as usize) != 0 {
+    if borrow_type_of(value_tree) != 0 {
         use_new(value_tree, own);
     } else {
         use_derefs(value_tree, count, own);
@@ -495,17 +518,17 @@ unsafe fn use_derefs(value_tree: u32, count: u32, mode: u32) {
 }
 
 unsafe fn use_deref_of(value_tree: u32, count: u32, mode: u32) {
-    let borrow = *BORROW.add(value_tree as usize);
-    *BORROW.add(value_tree as usize) = 0;
+    let borrow = borrow_type_of(value_tree);
+    set_borrow_type_of(value_tree, 0);
     use_deref(value_tree, type_after(value_tree, count), count, mode);
-    *BORROW.add(value_tree as usize) = borrow;
+    set_borrow_type_of(value_tree, borrow);
 }
 
 unsafe fn use_adjusted(value_tree: u32, mode: u32) {
-    if *BORROW.add(value_tree as usize) != 0 {
+    if borrow_type_of(value_tree) != 0 {
         use_new(value_tree, mode);
     } else {
-        use_derefs(value_tree, *DEREFS.add(value_tree as usize) as u32, mode);
+        use_derefs(value_tree, derefs_count_of(value_tree) as u32, mode);
     }
 }
 
@@ -524,9 +547,9 @@ unsafe fn use_field(value_tree: u32, number: u32, pattern: u32) {
 unsafe fn use_pattern(pattern_tree: u32, pattern: u32) {
     let node = tree(pattern);
     let type_id = known_type_of(pattern);
-    let can_split = *DEREFS.add(pattern as usize) == 0
-        && *BORROW.add(pattern_tree as usize) == 0
-        && *CHANGE.add(pattern_tree as usize) == 0
+    let can_split = derefs_count_of(pattern) == 0
+        && borrow_type_of(pattern_tree) == 0
+        && changed_type_of(pattern_tree) == 0
         && is_place(pattern_tree);
     let is_struct = has_only_fields(type_id);
     let is_ignored = can_split && node.kind == Node::PatternAny;
@@ -578,7 +601,7 @@ unsafe fn use_pattern(pattern_tree: u32, pattern: u32) {
 
 unsafe fn use_part(pattern_tree: u32, part: u32) {
     let node = tree(part);
-    let has_parts = *DEREFS.add(part as usize) == 0
+    let has_parts = derefs_count_of(part) == 0
         && (node.kind == Node::PatternAny
             || node.kind == Node::PatternParen
             || node.kind == Node::PatternTuple
@@ -590,7 +613,7 @@ unsafe fn use_part(pattern_tree: u32, part: u32) {
     }
     use_derefs(
         pattern_tree,
-        *DEREFS.add(pattern_tree as usize) as u32,
+        derefs_count_of(pattern_tree) as u32,
         pattern_mode(part),
     );
 }
@@ -603,7 +626,7 @@ unsafe fn use_pattern_in(pattern_tree: u32, pattern: u32) {
     if is_used_whole {
         use_derefs(
             pattern_tree,
-            *DEREFS.add(pattern_tree as usize) as u32,
+            derefs_count_of(pattern_tree) as u32,
             pattern_mode(pattern),
         );
         return;
@@ -641,14 +664,10 @@ unsafe fn use_value(value_tree: u32) {
     if has_no_value {
         return;
     }
-    let is_used_by_reference =
-        *BORROW.add(value_tree as usize) != 0 || *DEREFS.add(value_tree as usize) != 0;
+    let is_used_by_reference = borrow_type_of(value_tree) != 0 || derefs_count_of(value_tree) != 0;
     if is_used_by_reference {
-        let can_be_read = *BORROW.add(value_tree as usize) == 0
-            && is_copy(type_after(
-                value_tree,
-                *DEREFS.add(value_tree as usize) as u32,
-            ));
+        let can_be_read = borrow_type_of(value_tree) == 0
+            && is_copy(type_after(value_tree, derefs_count_of(value_tree) as u32));
         use_new(value_tree, if can_be_read { BY_REFERENCE } else { BY_COPY });
         return;
     }
@@ -657,7 +676,7 @@ unsafe fn use_value(value_tree: u32) {
 
 // To read a value that can be copied, a reference is enough
 unsafe fn mode_of_use(value_tree: u32) -> u32 {
-    let is_copied = is_copy(*TREE_TYPES.add(value_tree as usize));
+    let is_copied = is_copy(type_of_tree(value_tree));
     return if is_copied { BY_REFERENCE } else { BY_COPY };
 }
 
@@ -775,7 +794,7 @@ unsafe fn use_call(value_tree: u32) {
         use_value(node.first);
     } else {
         let mode = call_mode(type_id, tree(node.first).next);
-        *GIVES_FUNCTION.add(value_tree as usize) = (mode == BY_COPY) as u8;
+        set_gives_function_away(value_tree, mode == BY_COPY);
         use_new(node.first, mode);
     }
     let mut argument = tree(node.first).next;
@@ -817,14 +836,14 @@ unsafe fn call_mode(type_id: u32, first_argument: u32) -> u32 {
         };
     }
     if type_(known_type).is == Is::Closure {
-        if *IS_ONCE.add(type_(known_type).subject as usize) != 0 {
+        if runs_only_once(type_(known_type).subject) {
             return BY_COPY;
         }
         // Like what it does with its own variables
         let mut mode = BY_REFERENCE;
-        let mut capture_number = *CAPTURE_FIRST.add(type_(known_type).subject as usize);
+        let mut capture_number = first_capture_of(type_(known_type).subject);
         while capture_number != 0 {
-            let capture = &*CAPTURES.add(capture_number as usize);
+            let capture = capture_with_number(capture_number);
             if capture.mode == BY_MUT {
                 mode = BY_MUT;
             }

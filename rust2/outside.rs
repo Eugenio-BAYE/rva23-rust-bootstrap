@@ -555,7 +555,7 @@ unsafe fn add_new_tokens(kind: u32, text: &[u8]) {
 // The names that a macro makes for itself have their own context, like in rules.rs
 unsafe fn new_context(code: u32, call: u32) -> u32 {
     CONTEXTS_COUNT += 1;
-    *CONTEXTS.add(CONTEXTS_COUNT as usize) = Context {
+    *context_with_number(CONTEXTS_COUNT) = Context {
         code,
         parent: token(call as usize).context,
         call,
@@ -600,7 +600,7 @@ unsafe fn answer_place(link: u64, call: u32) {
     send_number(column_of(token_info.file, token_info.start, line) as u32);
     send_number(token_info.start);
     send_number(token_info.end);
-    send_text(text_of_path((*FILES.add(token_info.file as usize)).path));
+    send_text(text_of_path(file_with_number(token_info.file).path));
     send_text(token_text(token_info));
     finish_message(link);
 }
@@ -608,7 +608,7 @@ unsafe fn answer_place(link: u64, call: u32) {
 // The message of a call starts with the new variables, the number of the macro and the count
 // of its lists
 unsafe fn start_call(meaning: u32, lists: u32, module: u32) {
-    let macro_info = &*MACROS_.add(definition(meaning).code as usize);
+    let macro_info = macro_with_number(definition(meaning).code);
     start_message();
     send_variables(crate_(macro_info.owner), definition(module).owner);
     send_number(macro_info.number);
@@ -627,7 +627,7 @@ unsafe fn send_variables(program: &mut Crate, caller: u32) {
     let mut count: u32 = 0;
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
-        let setting = &*SETTINGS.add(i);
+        let setting = setting_with_number(i);
         let is_variable = setting.kind == Subject::Env && setting.owner == caller;
         if is_variable {
             send_text(name_text(setting.name));
@@ -643,7 +643,7 @@ unsafe fn send_variables(program: &mut Crate, caller: u32) {
 // The result is the first one
 unsafe fn finish_call(meaning: u32, call: u32) -> usize {
     let code = definition(meaning).code;
-    let link = crate_((*MACROS_.add(code as usize)).owner).link;
+    let link = crate_(macro_with_number(code).owner).link;
     finish_message(link);
     loop {
         if !read_message(link) {
@@ -680,7 +680,7 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
 
 unsafe fn is_outside_macro(meaning: u32, kind: u32) -> bool {
     let is_macro = meaning != 0 && definition(meaning).kind == Def::Macro;
-    return is_macro && (*MACROS_.add(definition(meaning).code as usize)).builtin == kind;
+    return is_macro && macro_with_number(definition(meaning).code).builtin == kind;
 }
 
 // name!( )
@@ -718,7 +718,7 @@ unsafe fn expand_outside_derive(item: u32, path: u32, module: u32) -> bool {
     let call = tree(path).token;
     let edition = call_edition(call);
     let code = definition(meaning).code;
-    if (*MACROS_.add(code as usize)).builtin == 0 {
+    if macro_with_number(code).builtin == 0 {
         let first = expand_rules(code, copy_item(item), call, K_DERIVE);
         read_items_of(first, module, edition, meaning);
         return true;
@@ -903,7 +903,7 @@ unsafe fn add_outside_macro(root: u32, number: u32, kind: u32, name: u32) {
     };
     let meaning = define(Def::Macro, name, root, 0);
     let code = new_macro(0, builtin, root);
-    (*MACROS_.add(code as usize)).number = number;
+    macro_with_number(code).number = number;
     definition(meaning).code = code;
     bind(root, MACROS, name, meaning, 0, 0, false);
     if kind == ATTRIBUTE_MACRO {

@@ -32,15 +32,31 @@ static mut IS_NUMBER: *mut u8 = 0 as *mut u8;
 static mut TRAIL: *mut u32 = 0 as *mut u32;
 static mut TRAIL_COUNT: usize = 0;
 
+unsafe fn number_kind_of_variable(variable: u32) -> u8 {
+    return *IS_NUMBER.add(variable as usize);
+}
+
+unsafe fn set_number_kind_of_variable(variable: u32, value: u8) {
+    *IS_NUMBER.add(variable as usize) = value;
+}
+
+unsafe fn type_in_variable(variable: u32) -> u32 {
+    return *VARIABLES.add(variable as usize);
+}
+
+unsafe fn set_type_in_variable(variable: u32, value: u32) {
+    *VARIABLES.add(variable as usize) = value;
+}
+
 unsafe fn new_variable(kind: u32) -> u32 {
     VARIABLES_COUNT += 1;
-    *VARIABLES.add(VARIABLES_COUNT as usize) = 0;
-    *IS_NUMBER.add(VARIABLES_COUNT as usize) = kind as u8;
+    set_type_in_variable(VARIABLES_COUNT, 0);
+    set_number_kind_of_variable(VARIABLES_COUNT, kind as u8);
     return simple_type(Is::Variable, VARIABLES_COUNT, kind);
 }
 
 unsafe fn set_variable(variable: u32, type_id: u32) {
-    *VARIABLES.add(type_(variable).subject as usize) = type_id;
+    set_type_in_variable(type_(variable).subject, type_id);
     *TRAIL.add(TRAIL_COUNT) = type_(variable).subject;
     TRAIL_COUNT += 1;
 }
@@ -48,7 +64,7 @@ unsafe fn set_variable(variable: u32, type_id: u32) {
 unsafe fn go_back(count: usize) {
     while TRAIL_COUNT > count {
         TRAIL_COUNT -= 1;
-        *VARIABLES.add(*TRAIL.add(TRAIL_COUNT) as usize) = 0;
+        set_type_in_variable(*TRAIL.add(TRAIL_COUNT), 0);
     }
 }
 
@@ -56,7 +72,7 @@ unsafe fn go_back(count: usize) {
 unsafe fn known(type_id: u32) -> u32 {
     let mut current = type_id;
     while type_(current).is == Is::Variable {
-        let next = *VARIABLES.add(type_(current).subject as usize);
+        let next = type_in_variable(type_(current).subject);
         if next == 0 {
             return current;
         }
@@ -159,8 +175,12 @@ struct Definer {
 static mut DEFINERS: *mut Definer = 0 as *mut Definer;
 static mut DEFINERS_COUNT: usize = 0;
 
+unsafe fn definer_with_number<'a>(number: usize) -> &'a mut Definer {
+    return &mut *DEFINERS.add(number);
+}
+
 unsafe fn add_definer(alias: u32, function: u32) {
-    *DEFINERS.add(DEFINERS_COUNT) = Definer { alias, function };
+    *definer_with_number(DEFINERS_COUNT) = Definer { alias, function };
     DEFINERS_COUNT += 1;
 }
 
@@ -250,7 +270,7 @@ unsafe fn names_segment(tree_id: u32, name: u32) -> bool {
 unsafe fn definer_of(item: u32) -> u32 {
     let mut i: usize = 0;
     while i < DEFINERS_COUNT {
-        let definer = &*DEFINERS.add(i);
+        let definer = definer_with_number(i);
         if definer.alias == item {
             return definer.function;
         }
@@ -270,7 +290,7 @@ unsafe fn is_defining(type_id: u32) -> bool {
     }
     let mut i: usize = 0;
     while i < DEFINERS_COUNT {
-        let definer = &*DEFINERS.add(i);
+        let definer = definer_with_number(i);
         let is_definer = definer.alias == item && definer.function == DEFINING;
         if is_definer {
             return true;
@@ -376,6 +396,10 @@ struct Condition {
 static mut CONDITIONS: *mut Condition = 0 as *mut Condition;
 static mut CONDITIONS_COUNT: u32 = 0;
 
+unsafe fn condition_with_number<'a>(number: u32) -> &'a mut Condition {
+    return &mut *CONDITIONS.add(number as usize);
+}
+
 // In "impl<S: Server> Encode<Store<S>> for Box<S::Name>", S::Name has no value before S is
 // found in Store<S>. The pairs with such a type wait here
 static mut POSTPONED: *mut Condition = 0 as *mut Condition;
@@ -401,7 +425,7 @@ unsafe fn unify_impl(own: u32, wanted: u32) -> bool {
 }
 
 unsafe fn add_condition(left: u32, right: u32) {
-    *CONDITIONS.add(CONDITIONS_COUNT as usize) = Condition { left, right };
+    *condition_with_number(CONDITIONS_COUNT) = Condition { left, right };
     CONDITIONS_COUNT += 1;
 }
 
@@ -487,7 +511,7 @@ unsafe fn is_sized(type_id: u32) -> bool {
     // where T: Sized
     let mut number = FACTS_START;
     while number < FACTS_COUNT && !is_known {
-        let fact = (*FACTS.add(number as usize)).left;
+        let fact = fact_with_number(number).left;
         let has_sized_bound = type_(fact).is == Is::TraitUse
             && part(fact, USE_SELF) == type_id
             && definition(type_(fact).subject).name == K_SIZED;
@@ -619,19 +643,23 @@ static mut FACTS_START: u32 = 0;
 // Crate of the item that is read now, 0 to use the impls of all the crates
 static mut READING_CRATE: u32 = 0;
 
+unsafe fn fact_with_number<'a>(number: u32) -> &'a mut Condition {
+    return &mut *FACTS.add(number as usize);
+}
+
 // Add something that is true in this item, like T: Ord, then what the trait itself asks
 // for, like T: Eq
 unsafe fn add_fact(left: u32, right: u32) {
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
-        let fact = &*FACTS.add(i as usize);
+        let fact = fact_with_number(i);
         let is_known_fact = fact.left == left && fact.right == right;
         if is_known_fact {
             return;
         }
         i += 1;
     }
-    *FACTS.add(FACTS_COUNT as usize) = Condition { left, right };
+    *fact_with_number(FACTS_COUNT) = Condition { left, right };
     FACTS_COUNT += 1;
     if right != 0 {
         return;
@@ -641,7 +669,7 @@ unsafe fn add_fact(left: u32, right: u32) {
     let count = list.count;
     i = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         let own_left = replace(condition.left, left);
         let own_right = if condition.right == 0 {
             0
@@ -676,7 +704,7 @@ unsafe fn enter_item(item: u32) {
         let end = CONDITIONS_COUNT;
         let mut i = first;
         while i < end {
-            let condition = &*CONDITIONS.add(i as usize);
+            let condition = condition_with_number(i);
             // where u8: Trait does not say more than the impls
             if type_(condition.left).has & HAS_PARAMETER != 0 {
                 add_fact(condition.left, condition.right);
@@ -688,7 +716,7 @@ unsafe fn enter_item(item: u32) {
     // T::Name: Trait can be used with another name of the same type
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
-        let fact = &mut *FACTS.add(i as usize);
+        let fact = fact_with_number(i);
         fact.left = normal_parts(fact.left);
         i += 1;
     }
@@ -716,6 +744,18 @@ static mut TRAIT_IMPLS_COUNT: u32 = 0;
 // First impl of each trait, by definition
 static mut IMPL_FIRST: *mut u32 = 0 as *mut u32;
 static mut IMPL_TREES_DONE: u32 = 0;
+
+unsafe fn first_impl_of(trait_id: u32) -> u32 {
+    return *IMPL_FIRST.add(trait_id as usize);
+}
+
+unsafe fn set_first_impl_of(trait_id: u32, value: u32) {
+    *IMPL_FIRST.add(trait_id as usize) = value;
+}
+
+unsafe fn impl_with_number<'a>(number: u32) -> &'a mut Impl {
+    return &mut *TRAIT_IMPLS.add(number as usize);
+}
 
 unsafe fn init_traits() {
     VARIABLES = reserve() as *mut u32;
@@ -769,7 +809,7 @@ unsafe fn collect_impls() {
         if gives_trait {
             let meaning = type_(of).subject;
             TRAIT_IMPLS_COUNT += 1;
-            *TRAIT_IMPLS.add(TRAIT_IMPLS_COUNT as usize) = Impl {
+            *impl_with_number(TRAIT_IMPLS_COUNT) = Impl {
                 tree: tree_id,
                 owner: crate_with_tree(tree_id),
                 of,
@@ -780,9 +820,9 @@ unsafe fn collect_impls() {
                 },
                 sized: 0,
                 sized_count: 0,
-                next: *IMPL_FIRST.add(meaning as usize),
+                next: first_impl_of(meaning),
             };
-            *IMPL_FIRST.add(meaning as usize) = TRAIT_IMPLS_COUNT;
+            set_first_impl_of(meaning, TRAIT_IMPLS_COUNT);
         }
     }
 }
@@ -1046,7 +1086,7 @@ unsafe fn solve_with_facts(of: u32, type_id: u32) -> u32 {
     FOUND_USE = 0;
     let mut is_found = false;
     while i < FACTS_COUNT && !is_found {
-        let fact = (*FACTS.add(i as usize)).left;
+        let fact = fact_with_number(i).left;
         let is_right_trait = type_(fact).is == Is::TraitUse && type_(fact).subject == meaning;
         if is_right_trait {
             is_found = is_same_use(fact, of);
@@ -1082,13 +1122,13 @@ static mut HAS_UNSEEN_IMPL: bool = false;
 // If the item that is read now can use an impl. In core, u32 == _ can only be u32 == u32,
 // even if another crate of the program has impl PartialEq<Value> for u32
 unsafe fn is_impl_seen(number: u32) -> bool {
-    let owner = (*TRAIT_IMPLS.add(number as usize)).owner;
+    let owner = impl_with_number(number).owner;
     return READING_CRATE == 0 || can_see_crate(READING_CRATE, owner);
 }
 
 // Try an impl, then go back to before
 unsafe fn answer_of_impl(number: u32, of: u32, before: usize) -> u32 {
-    if !may_match((*TRAIT_IMPLS.add(number as usize)).of, of) {
+    if !may_match(impl_with_number(number).of, of) {
         return NO;
     }
     if !is_impl_seen(number) {
@@ -1105,7 +1145,7 @@ unsafe fn solve_with_impls(of: u32, before: usize) -> u32 {
     let has_variable = type_(of).has & HAS_VARIABLE != 0;
     let mut best: u32 = 0;
     let mut maybe = false;
-    let mut number = *IMPL_FIRST.add(type_(of).subject as usize);
+    let mut number = first_impl_of(type_(of).subject);
     while number != 0 {
         let answer = answer_of_impl(number, of, before);
         if answer != NO {
@@ -1124,7 +1164,7 @@ unsafe fn solve_with_impls(of: u32, before: usize) -> u32 {
                 maybe = answer == MAYBE;
             }
         }
-        number = (*TRAIT_IMPLS.add(number as usize)).next;
+        number = impl_with_number(number).next;
     }
     if best == 0 {
         return NO;
@@ -1180,7 +1220,7 @@ unsafe fn solve_conditions(list: &List, arguments: u32) -> u32 {
     // An equality can give the variables of the next conditions
     let mut i: u32 = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         if condition.right == 0 {
             let one = solve(replace(condition.left, arguments));
             if one == NO {
@@ -1207,7 +1247,7 @@ unsafe fn solve_conditions(list: &List, arguments: u32) -> u32 {
 // Compare the use of a trait with one impl. Then the conditions of the impl must be true.
 // The answer is YES, NO or MAYBE
 unsafe fn try_impl(number: u32, of: u32) -> u32 {
-    let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
+    let impl_info = impl_with_number(number);
     let arguments = new_arguments(parameters_count(impl_info.tree));
     if !unify_impl(replace(impl_info.of, arguments), of) {
         return NO;
@@ -1265,7 +1305,7 @@ unsafe fn is_more_special(first: u32, second: u32) -> bool {
 // If each type of the first impl is also in the second one. Then the first one is more
 // special
 unsafe fn is_part_of(first: u32, second: u32) -> bool {
-    let impl_info = &mut *TRAIT_IMPLS.add(first as usize);
+    let impl_info = impl_with_number(first);
     load_conditions(impl_info);
     // Only the conditions of the first impl are true here
     let start = FACTS_START;
@@ -1280,7 +1320,7 @@ unsafe fn is_part_of(first: u32, second: u32) -> bool {
     FACTS_TURN = LAST_TURN;
     let mut i: u32 = 0;
     while i < impl_info.conditions.count {
-        let condition = &*CONDITIONS.add((impl_info.conditions.first + i) as usize);
+        let condition = condition_with_number(impl_info.conditions.first + i);
         add_fact(condition.left, condition.right);
         i += 1;
     }
@@ -1344,7 +1384,7 @@ unsafe fn solve_own(of: u32, type_id: u32) -> u32 {
         add_written_bounds(owner);
         let mut i = first;
         while i < CONDITIONS_COUNT {
-            let condition = &*CONDITIONS.add(i as usize);
+            let condition = condition_with_number(i);
             i += 1;
             if condition.right != 0 {
                 continue;
@@ -1393,7 +1433,7 @@ unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
     let count = list.count;
     let mut i: u32 = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         i += 1;
         let used = replace(condition.left, own);
         let is_equality = condition.right != 0;
@@ -1429,7 +1469,7 @@ unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
     let count = list.count;
     let mut i: u32 = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         let is_above = condition.right == 0
             && type_(part(condition.left, USE_SELF)).is == Is::Parameter
             && find_above(replace(condition.left, own), wanted, depth + 1);
@@ -1743,7 +1783,7 @@ unsafe fn projection_value(type_id: u32) -> u32 {
     let projection = known_all(type_id);
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
-        let fact = &*FACTS.add(i as usize);
+        let fact = fact_with_number(i);
         let is_given = fact.right != 0 && fact.left == projection;
         if is_given {
             return fact.right;
@@ -1769,7 +1809,7 @@ unsafe fn projection_value(type_id: u32) -> u32 {
         // A special impl can leave the name to the impl that it completes
         let other = impl_with_name(of, definition(name).name);
         if other != 0 {
-            let impl_info = &*TRAIT_IMPLS.add(other as usize);
+            let impl_info = impl_with_number(other);
             try_impl(other, of);
             let written = impl_member(impl_info.tree, Node::TypeAlias, definition(name).name);
             push_parts(FOUND_ARGUMENTS);
@@ -1796,9 +1836,9 @@ unsafe fn projection_value(type_id: u32) -> u32 {
 }
 
 unsafe fn impl_with_name(of: u32, name: u32) -> u32 {
-    let mut number = *IMPL_FIRST.add(type_(of).subject as usize);
+    let mut number = first_impl_of(type_(of).subject);
     while number != 0 {
-        let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
+        let impl_info = impl_with_number(number);
         let has_name_and_type =
             impl_member(impl_info.tree, Node::TypeAlias, name) != 0 && may_match(impl_info.of, of);
         if has_name_and_type {
@@ -1922,7 +1962,7 @@ unsafe fn value_by_bounds(type_id: u32, number: u32) -> u32 {
         add_written_bounds(owner);
         let mut i = first;
         while i < CONDITIONS_COUNT {
-            let condition = &*CONDITIONS.add(i as usize);
+            let condition = condition_with_number(i);
             i += 1;
             let left = replace(condition.left, owner);
             if condition.right == 0 {

@@ -15,6 +15,14 @@ unsafe fn has_side_to_drop(place: &Slot) -> bool {
 static mut SIDES: *mut u32 = 0 as *mut u32;
 const ALL_SIDES: u32 = 0;
 
+unsafe fn side_to_test(pattern_tree: u32) -> u32 {
+    return *SIDES.add(pattern_tree as usize);
+}
+
+unsafe fn set_side_to_test(pattern_tree: u32, value: u32) {
+    *SIDES.add(pattern_tree as usize) = value;
+}
+
 unsafe fn has_name(pattern: u32) -> bool {
     if tree(pattern).kind == Node::PatternName {
         return true;
@@ -49,7 +57,7 @@ unsafe fn has_choice(pattern: u32) -> bool {
 unsafe fn start_choices(pattern: u32, side: u32) {
     let must_note_side = tree(pattern).kind == Node::PatternOr && has_name(pattern);
     if must_note_side {
-        *SIDES.add(pattern as usize) = side;
+        set_side_to_test(pattern, side);
     }
     let mut current = tree(pattern).first;
     while current != 0 {
@@ -280,7 +288,7 @@ impl Builder {
             path: given.path,
             is_virtual: given.is_virtual,
         };
-        let mut derefs = *DEREFS.add(pattern as usize);
+        let mut derefs = derefs_count_of(pattern);
         let is_mut = derefs > 0 && pattern_mode(pattern) == BY_MUT;
         while derefs > 0 {
             place = self.behind(&place, is_mut);
@@ -312,7 +320,7 @@ impl Builder {
     // Copy the value to the variable, or its address with ref
     unsafe fn name_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
-        let borrow = *BORROW.add(pattern as usize);
+        let borrow = borrow_type_of(pattern);
         let variable = node.other;
         if self.is_binding {
             if tree(node.first).kind != Node::Nothing {
@@ -331,7 +339,7 @@ impl Builder {
         let mut at = *self.variables.add(variable as usize);
         let is_own_variable = at == 0 || variable == pattern && !self.has_variables;
         if is_own_variable {
-            let kind = self.concrete_type(*VARIABLE_TYPES.add(variable as usize));
+            let kind = self.concrete_type(type_of_variable(variable));
             at = self.temporary(kind) + 1;
             self.set_variable_place(variable, at - 1);
         }
@@ -358,7 +366,7 @@ impl Builder {
             side_place = self.space(4, 4) + 1;
             self.set_variable_place(pattern, side_place - 1);
         }
-        let chosen = *SIDES.add(pattern as usize);
+        let chosen = side_to_test(pattern);
         let done = self.new_label();
         let mut number: u32 = 0;
         let mut current = first;
@@ -426,7 +434,7 @@ impl Builder {
 
     unsafe fn variant_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
         let node = tree(pattern);
-        let fields = *CALLS.add(pattern as usize);
+        let fields = used_by_tree(pattern);
         let variant = variant_number(place.kind, fields);
         self.test_variant(place, variant, other);
         if node.kind == Node::PatternTupleStruct {
@@ -445,7 +453,7 @@ impl Builder {
     }
 
     unsafe fn path_pattern_code(&mut self, pattern: u32, other: u32, place: &Slot) {
-        let used = self.concrete_type(*CALLS.add(pattern as usize));
+        let used = self.concrete_type(used_by_tree(pattern));
         if type_(used).detail == 1 {
             let variant = variant_number(place.kind, fields_of(type_(used).subject));
             self.test_variant(place, variant, other);
@@ -618,8 +626,7 @@ impl Builder {
 
     // rest in [a, rest @ ..] takes the items from first to end, if it is not a reference
     unsafe fn bind_rest(&mut self, pattern: u32, place: &Slot, first: u32, end: u32) {
-        let is_moved =
-            tree(pattern).kind == Node::PatternName && *BORROW.add(pattern as usize) == 0;
+        let is_moved = tree(pattern).kind == Node::PatternName && borrow_type_of(pattern) == 0;
         if !is_moved {
             return;
         }
@@ -629,7 +636,7 @@ impl Builder {
             self.move_matched(&one);
             index += 1;
         }
-        let kind = self.concrete_type(*VARIABLE_TYPES.add(pattern as usize));
+        let kind = self.concrete_type(type_of_variable(pattern));
         let own = new_place(false, *self.variables.add(pattern as usize) - 1, kind);
         self.own(pattern, &own, Role::Variable);
     }
@@ -654,10 +661,10 @@ impl Builder {
 
     // name @ .. in a slice or an array
     unsafe fn pattern_rest(&mut self, elements: u32, place: &Slot, offset: u32, count: u64) {
-        let variable_type = *VARIABLE_TYPES.add(tree(elements).other as usize);
+        let variable_type = type_of_variable(tree(elements).other);
         let kind = self.concrete_type(variable_type);
         let mut inside = slot_at(place, offset, kind);
-        if *BORROW.add(elements as usize) != 0 {
+        if borrow_type_of(elements) != 0 {
             inside.kind = part(kind, INSIDE_TYPE);
         }
         if type_(place.kind).is == Is::Slice {
@@ -667,7 +674,7 @@ impl Builder {
         }
         let at = self.temporary(kind);
         self.set_variable_place(tree(elements).other, at);
-        if *BORROW.add(elements as usize) != 0 {
+        if borrow_type_of(elements) != 0 {
             self.address(&inside, at);
         } else {
             self.load(&inside, at);

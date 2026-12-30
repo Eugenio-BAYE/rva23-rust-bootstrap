@@ -54,6 +54,10 @@ static mut SETTINGS_COUNT: usize = 0;
 // By name: the place of the last setting + 1, or 0
 static mut LAST_SETTING: *mut u32 = 0 as *mut u32;
 
+unsafe fn setting_with_number<'a>(number: usize) -> &'a mut Setting {
+    return &mut *SETTINGS.add(number);
+}
+
 unsafe fn crate_<'a>(number: u32) -> &'a mut Crate {
     return &mut *CRATES.add(number as usize);
 }
@@ -109,7 +113,7 @@ unsafe fn copy_path(text: &[u8]) -> *mut u8 {
 
 unsafe fn new_setting(kind: Subject, owner: u32, name: u32, value: u32) {
     let last = &mut *LAST_SETTING.add(name as usize);
-    *SETTINGS.add(SETTINGS_COUNT) = Setting {
+    *setting_with_number(SETTINGS_COUNT) = Setting {
         kind,
         owner,
         name,
@@ -139,7 +143,7 @@ unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
     let mut found: usize = 0;
     let mut place = *LAST_SETTING.add(name as usize) as usize;
     while place != 0 {
-        let setting = &*SETTINGS.add(place - 1);
+        let setting = setting_with_number(place - 1);
         let is_wanted = setting.kind == kind && (setting.owner == owner || setting.owner == 0);
         if is_wanted {
             found = place;
@@ -152,7 +156,7 @@ unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
 unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
-        let step = &*SETTINGS.add(i);
+        let step = setting_with_number(i);
         let is_wanted = step.kind == Subject::Option
             && step.name == name
             && step.value == value
@@ -256,7 +260,7 @@ unsafe fn read_program(path: *mut u8) {
             add_setting(Subject::Option, &text[starts[1]..ends[1]]);
         } else if same_text(word, b"use") {
             add_setting(Subject::Use, &text[starts[1]..ends[1]]);
-            let setting = &*SETTINGS.add(SETTINGS_COUNT - 1);
+            let setting = setting_with_number(SETTINGS_COUNT - 1);
             add_seen_crate(if setting.value == 0 {
                 setting.name
             } else {

@@ -71,6 +71,14 @@ static mut IS_EXTENDED: *mut u8 = 0 as *mut u8;
 // By tree: 0 not known, 1 no, 2 yes
 static mut CAN_LEAVE: *mut u8 = 0 as *mut u8;
 
+unsafe fn has_extended_life(value_tree: u32) -> bool {
+    return *IS_EXTENDED.add(value_tree as usize) != 0;
+}
+
+unsafe fn set_has_extended_life(value_tree: u32, is_true: bool) {
+    *IS_EXTENDED.add(value_tree as usize) = is_true as u8;
+}
+
 unsafe fn init_drops() {
     DROP_TRAIT = core_item(b"ops", b"Drop");
     NEEDS = reserve();
@@ -194,7 +202,7 @@ unsafe fn extend_all(first: u32) {
 
 unsafe fn extend_last(block: u32) {
     // For its super let
-    *IS_EXTENDED.add(block as usize) = 1;
+    set_has_extended_life(block, true);
     let statement = tree(block).last;
     let ends_with_value = statement != 0 && tree(statement).kind == Node::StatementValue;
     if ends_with_value {
@@ -203,7 +211,7 @@ unsafe fn extend_last(block: u32) {
 }
 
 unsafe fn extend_place(value_tree: u32) {
-    *IS_EXTENDED.add(value_tree as usize) = 1;
+    set_has_extended_life(value_tree, true);
     let node = tree(value_tree);
     match node.kind {
         Node::FieldValue | Node::TupleField | Node::Index | Node::Paren => extend_place(node.first),
@@ -577,7 +585,8 @@ impl Builder {
         };
     }
 
-    // The part value_tree of a value is ready at this place. The trees from next are computed after it
+    // The part value_tree of a value is ready at this place. The trees from next are
+    // computed after it
     unsafe fn own_part(&mut self, value_tree: u32, at: u32, next: u32) {
         let kind = self.final_kind(value_tree);
         let must_own = needs_drop(kind) && one_can_leave(next);

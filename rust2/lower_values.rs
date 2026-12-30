@@ -34,7 +34,7 @@ unsafe fn written_place(value_tree: u32) -> u32 {
 // Number of the part that goes to this place of a list. In (a, .., b), b has the last one
 unsafe fn part_of_place(list: u32, place: u32, total: u32) -> u32 {
     if tree(place).kind == Node::StructField {
-        return field_place_number(*CALLS.add(list as usize), tree(place).value);
+        return field_place_number(used_by_tree(list), tree(place).value);
     }
     let is_no_part = is_rest_place(place) || tree(place).kind == Node::Nothing;
     if is_no_part {
@@ -166,9 +166,9 @@ impl Builder {
     // Write the value in the frame, with its last type
     unsafe fn value(&mut self, value_tree: u32, to: u32) {
         MAKING_TREE = value_tree;
-        let borrow = *BORROW.add(value_tree as usize);
-        let change = *CHANGE.add(value_tree as usize);
-        let is_as_written = borrow == 0 && *DEREFS.add(value_tree as usize) == 0;
+        let borrow = borrow_type_of(value_tree);
+        let change = changed_type_of(value_tree);
+        let is_as_written = borrow == 0 && derefs_count_of(value_tree) == 0;
         if is_as_written {
             if change == 0 {
                 self.plain_value(value_tree, to);
@@ -578,7 +578,7 @@ impl Builder {
             }
             return;
         }
-        let used = *CALLS.add(value_tree as usize);
+        let used = used_by_tree(value_tree);
         if used == 0 {
             return;
         }
@@ -1000,7 +1000,7 @@ impl Builder {
     // a, .. or a, ..base: the fields that are not written come from the base, or from their
     // default values
     unsafe fn load_other_fields(&mut self, value_tree: u32, to: u32, kind: u32, variant: u32) {
-        let fields = *CALLS.add(value_tree as usize);
+        let fields = used_by_tree(value_tree);
         let base = tree(value_tree).last;
         let has_base = tree(base).kind != Node::Nothing;
         let base_place = if has_base {
@@ -1040,7 +1040,7 @@ impl Builder {
 
     unsafe fn struct_value_code(&mut self, value_tree: u32, to: u32) {
         let kind = self.kind(value_tree);
-        let fields = *CALLS.add(value_tree as usize);
+        let fields = used_by_tree(value_tree);
         let variant = variant_number(kind, fields);
         let mut field = tree(tree(value_tree).first).next;
         let mark = self.owned_count;
@@ -1064,7 +1064,7 @@ impl Builder {
         let mut slot = self.variable_place(capture.variable);
         let mut step: u32 = 0;
         while step < capture.steps_count {
-            let one = *STEPS_TO.add((capture.steps + step) as usize);
+            let one = capture_step(capture.steps + step);
             slot = if one == STEP_DEREF {
                 self.behind(&slot, capture.mode == BY_MUT)
             } else {
@@ -1077,10 +1077,10 @@ impl Builder {
 
     unsafe fn closure_value(&mut self, value_tree: u32, to: u32) {
         let kind = self.kind(value_tree);
-        let mut capture_number = *CAPTURE_FIRST.add(value_tree as usize);
+        let mut capture_number = first_capture_of(value_tree);
         let mut i: u32 = 0;
         while capture_number != 0 {
-            let capture = &*CAPTURES.add(capture_number as usize);
+            let capture = capture_with_number(capture_number);
             let source = self.capture_source(capture);
             let at = to + field_offset(kind, 0, i) as u32;
             if capture.mode == BY_COPY {
@@ -1107,7 +1107,7 @@ impl Builder {
     }
 
     unsafe fn any_block(&mut self, block: u32, to: u32, keeps: bool) {
-        let is_plain_block = *CHANGE.add(block as usize) == 0 && *BORROW.add(block as usize) == 0;
+        let is_plain_block = changed_type_of(block) == 0 && borrow_type_of(block) == 0;
         if is_plain_block {
             self.block(block, to, keeps);
             return;
@@ -1117,19 +1117,19 @@ impl Builder {
         self.block(block, from, keeps);
         let mut last = kind;
         let mut at = from;
-        if *BORROW.add(block as usize) != 0 {
+        if borrow_type_of(block) != 0 {
             let mut inside = new_place(false, from, kind);
-            let mut derefs = *DEREFS.add(block as usize);
+            let mut derefs = derefs_count_of(block);
             while derefs > 0 {
                 inside = self.behind(&inside, false);
                 derefs -= 1;
             }
-            last = self.concrete_type(*BORROW.add(block as usize));
+            last = self.concrete_type(borrow_type_of(block));
             at = self.temporary(last);
             self.address(&inside, at);
         }
-        if *CHANGE.add(block as usize) != 0 {
-            let new_kind = self.concrete_type(*CHANGE.add(block as usize));
+        if changed_type_of(block) != 0 {
+            let new_kind = self.concrete_type(changed_type_of(block));
             self.change(at, last, to, new_kind);
         } else {
             self.copy(to, at, layout(last).size);
@@ -1194,8 +1194,8 @@ impl Builder {
             let kind = self.final_kind(value_tree);
             let at = self.temporary(kind);
             self.value(value_tree, at);
-            let is_in_let = *IS_EXTENDED.add(block_tree as usize) != 0;
-            *IS_EXTENDED.add(path as usize) = is_in_let as u8;
+            let is_in_let = has_extended_life(block_tree);
+            set_has_extended_life(path, is_in_let);
             if !is_in_let {
                 self.end_with_statement(mark);
             }
@@ -1248,7 +1248,7 @@ impl Builder {
         }
         extend(value_tree);
         let is_only_a_name = tree(path).kind == Node::PatternName
-            && *BORROW.add(path as usize) == 0
+            && borrow_type_of(path) == 0
             && tree(tree(path).first).kind == Node::Nothing;
         if is_only_a_name {
             let kind = self.final_kind(value_tree);
@@ -1287,7 +1287,7 @@ impl Builder {
         let is_first_use =
             tree(pattern).kind == Node::PatternName && tree(pattern).other == pattern;
         if is_first_use {
-            let kind = self.concrete_type(*VARIABLE_TYPES.add(pattern as usize));
+            let kind = self.concrete_type(type_of_variable(pattern));
             let at = self.temporary(kind);
             self.set_variable_place(pattern, at);
             let needs_a_flag = is_empty && needs_drop(kind);

@@ -127,6 +127,10 @@ struct Passed {
 static mut PASSED: *mut Passed = 0 as *mut Passed;
 static mut PASSED_COUNT: u32 = 0;
 
+unsafe fn passed_with_number<'a>(number: usize) -> &'a mut Passed {
+    return &mut *PASSED.add(number);
+}
+
 // One function for given types
 
 const PLAIN: u32 = 0;
@@ -161,11 +165,15 @@ static mut INSTANCES: *mut Instance = 0 as *mut Instance;
 static mut INSTANCES_COUNT: u32 = 0;
 static mut INSTANCE_FIRST: *mut u32 = 0 as *mut u32;
 
+unsafe fn instance_with_number<'a>(number: u32) -> &'a mut Instance {
+    return &mut *INSTANCES.add(number as usize);
+}
+
 unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
     let list = INSTANCE_FIRST.add((item * 31 + arguments) as usize % INSTANCE_LISTS);
     let mut known_instance = *list;
     while known_instance != 0 {
-        let i = &*INSTANCES.add(known_instance as usize);
+        let i = instance_with_number(known_instance);
         let is_same = i.kind == kind && i.item == item && i.arguments == arguments;
         if is_same {
             return known_instance;
@@ -173,7 +181,7 @@ unsafe fn instance(kind: u32, item: u32, arguments: u32) -> u32 {
         known_instance = i.next;
     }
     INSTANCES_COUNT += 1;
-    *INSTANCES.add(INSTANCES_COUNT as usize) = Instance {
+    *instance_with_number(INSTANCES_COUNT) = Instance {
         kind,
         item,
         arguments,
@@ -261,6 +269,10 @@ static mut RUNNING: *mut Running = 0 as *mut Running;
 static mut RUNNING_COUNT: usize = 0;
 static mut FRAMES: *mut u8 = 0 as *mut u8;
 static mut IN_CONSTANT: u32 = 0;
+
+unsafe fn call_with_number<'a>(number: usize) -> &'a mut Running {
+    return &mut *RUNNING.add(number);
+}
 
 unsafe fn init_code() {
     PASSED = reserve() as *mut Passed;
@@ -495,7 +507,7 @@ fn is_test(op: Op) -> bool {
 const SHOWN_CALLS: usize = 24;
 
 unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64) {
-    let i = &*INSTANCES.add(instance as usize);
+    let i = instance_with_number(instance);
     if i.code as u64 == 0 {
         make_code(instance);
     }
@@ -507,7 +519,7 @@ unsafe fn enter(instance: u32, frame: *mut u8, result: *mut u8, result_size: u64
     } else {
         after = frame.add(round_up(i.frame as u64, 16) as usize);
     }
-    *RUNNING.add(RUNNING_COUNT) = Running {
+    *call_with_number(RUNNING_COUNT) = Running {
         code: i.code,
         frame: own,
         result,
@@ -528,7 +540,7 @@ unsafe fn fail_running(message: &[u8]) {
     let mut i: usize = 1;
     while i < SHOWN_CALLS && i <= RUNNING_COUNT {
         put(b" ");
-        let instance = (*RUNNING.add(RUNNING_COUNT - i)).instance;
+        let instance = call_with_number(RUNNING_COUNT - i).instance;
         put(instance_name(instance));
         i += 1;
     }
@@ -543,21 +555,21 @@ unsafe fn run(instance: u32, result: *mut u8, size: u64) {
     let mut frame = FRAMES;
     if first > 0 {
         // Calls can be in progress, with their arguments after the frame
-        frame = (*RUNNING.add(first - 1)).after.add(FRAME_SPACE);
+        frame = call_with_number(first - 1).after.add(FRAME_SPACE);
     }
     enter(instance, frame, result, size);
     while RUNNING_COUNT > first {
-        step(&mut *RUNNING.add(RUNNING_COUNT - 1));
+        step(call_with_number(RUNNING_COUNT - 1));
     }
 }
 
 unsafe fn begin_call(running: &Running, instance: u32, passed: u32) {
     let frame = running.after;
-    let result = &*PASSED.add(passed as usize);
+    let result = passed_with_number(passed as usize);
     let mut at = result.size as u64;
     let mut argument = passed + 1;
     loop {
-        let one = &*PASSED.add(argument as usize);
+        let one = passed_with_number(argument as usize);
         if one.align == 0 {
             break;
         }
@@ -608,7 +620,7 @@ unsafe fn bits_step(instruction: &Code, frame: *mut u8) {
 }
 
 unsafe fn jump(running: &mut Running, target: u32) {
-    let first = (*INSTANCES.add(running.instance as usize)).code;
+    let first = instance_with_number(running.instance).code;
     running.code = first.add(target as usize);
 }
 
@@ -901,7 +913,7 @@ unsafe fn put_calls() {
     let mut i = RUNNING_COUNT;
     while i > 0 && i + 16 > RUNNING_COUNT {
         i -= 1;
-        let instance = (*RUNNING.add(i)).instance;
+        let instance = call_with_number(i).instance;
         write(2, instance_name(instance));
         write(2, if i > 0 { b" < " } else { b"\n" });
     }
@@ -915,10 +927,18 @@ static mut STUBS: *mut u32 = 0 as *mut u32;
 static mut STUBS_COUNT: u32 = 0;
 static mut FUNCTION_STUBS: *mut u32 = 0 as *mut u32;
 
+unsafe fn instance_of_stub(stub: u32) -> u32 {
+    return *STUBS.add(stub as usize);
+}
+
+unsafe fn set_instance_of_stub(stub: u32, value: u32) {
+    *STUBS.add(stub as usize) = value;
+}
+
 unsafe fn address_of(instance: u32) -> u64 {
     let stub = FUNCTION_STUBS.add(instance as usize);
     if *stub == 0 {
-        *STUBS.add(STUBS_COUNT as usize) = instance;
+        set_instance_of_stub(STUBS_COUNT, instance);
         STUBS_COUNT += 1;
         *stub = STUBS_COUNT;
     }
@@ -931,11 +951,11 @@ unsafe fn function_at(address: u64) -> u32 {
     if is_wrong {
         stop(b"call of an address that is not a function");
     }
-    return *STUBS.add(slot as usize);
+    return instance_of_stub(slot as u32);
 }
 
 unsafe fn instance_name<'a>(instance: u32) -> &'a [u8] {
-    let i = &*INSTANCES.add(instance as usize);
+    let i = instance_with_number(instance);
     if i.kind == DROP {
         return b"drop";
     }

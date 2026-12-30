@@ -257,7 +257,7 @@ impl Body {
         let type_id = self.type_in(child(value_tree, CAST_TYPE));
         let known_type = known(type_id);
         let from = self.value(node.first, if is_soft(node.first) { type_id } else { 0 });
-        *CASTS.add(CASTS_COUNT) = Wait {
+        *cast_with_number(CASTS_COUNT) = Wait {
             left: from,
             right: type_id,
             tree: node.first,
@@ -474,19 +474,19 @@ impl Body {
         let node = tree(value_tree);
         let own_loop = self.find_loop(node.value);
         let has_value = tree(node.first).kind != Node::Nothing;
-        let hope = (*LOOPS.add(own_loop)).result;
+        let hope = loop_with_number(own_loop).result;
         let type_id = if has_value {
             self.value(node.first, hope)
         } else {
             UNIT
         };
-        (*LOOPS.add(own_loop)).has_break = true;
+        loop_with_number(own_loop).has_break = true;
         let mut branches = Branches {
-            result: (*LOOPS.add(own_loop)).result,
-            cell: (*LOOPS.add(own_loop)).cell,
+            result: loop_with_number(own_loop).result,
+            cell: loop_with_number(own_loop).cell,
         };
         branches.add(node.first, type_id);
-        (*LOOPS.add(own_loop)).result = branches.result;
+        loop_with_number(own_loop).result = branches.result;
         return NEVER;
     }
 
@@ -677,7 +677,7 @@ impl Body {
     // Type of { return }: the one that the code around needs
     unsafe fn lost_type(&self) -> u32 {
         let variable = new_variable(ANY);
-        *IS_NUMBER.add(type_(variable).subject as usize) = LOST;
+        set_number_kind_of_variable(type_(variable).subject, LOST);
         return variable;
     }
 
@@ -805,7 +805,7 @@ impl Body {
     // Loops
 
     unsafe fn open_loop(&self, value_tree: u32, want: u32) {
-        *LOOPS.add(LOOPS_COUNT) = AnyLoop {
+        *loop_with_number(LOOPS_COUNT) = AnyLoop {
             tree: value_tree,
             label: tree(value_tree).value,
             result: self.solid_want(want),
@@ -817,7 +817,7 @@ impl Body {
 
     unsafe fn close_loop(&self) -> AnyLoop {
         LOOPS_COUNT -= 1;
-        let own_loop = &*LOOPS.add(LOOPS_COUNT);
+        let own_loop = loop_with_number(LOOPS_COUNT);
         return AnyLoop {
             tree: own_loop.tree,
             label: own_loop.label,
@@ -831,8 +831,9 @@ impl Body {
         let mut i = LOOPS_COUNT;
         while i > 0 {
             i -= 1;
-            let is_wanted_loop = label == 0 && tree((*LOOPS.add(i)).tree).kind != Node::BlockValue
-                || label != 0 && (*LOOPS.add(i)).label == label;
+            let is_wanted_loop = label == 0
+                && tree(loop_with_number(i).tree).kind != Node::BlockValue
+                || label != 0 && loop_with_number(i).label == label;
             if is_wanted_loop {
                 return i;
             }
@@ -1048,7 +1049,7 @@ impl Body {
             let is_position = is_list && (is_numeric(i) || type_(i).is == Is::Variable);
             let is_item = is_position && try_unify(i, primitive(K_USIZE));
             if is_item {
-                *DEREFS.add(tree(value_tree).first as usize) = steps as u8;
+                set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return part(type_id, INSIDE_TYPE);
             }
             let before = TRAIL_COUNT;
@@ -1059,13 +1060,13 @@ impl Body {
             }
             let is_found = answer != NO && type_(type_id).is != Is::Reference;
             if is_found {
-                *DEREFS.add(tree(value_tree).first as usize) = steps as u8;
+                set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return name_type(C_INDEX, b"Output", type_id, i);
             }
             go_back(before);
             let changed_index = self.index_by_reference(value_tree, type_id, i);
             if changed_index != 0 {
-                *DEREFS.add(tree(value_tree).first as usize) = steps as u8;
+                set_derefs_count_of(tree(value_tree).first, steps as u8);
                 return name_type(C_INDEX, b"Output", type_id, changed_index);
             }
             type_id = deref(type_id);
@@ -1083,7 +1084,7 @@ impl Body {
         while type_id != 0 && steps < 20 {
             let found = field_type(type_id, name, place, self.module);
             if found != 0 {
-                *DEREFS.add(value_tree as usize) = steps as u8;
+                set_derefs_count_of(value_tree, steps as u8);
                 return settle(found);
             }
             type_id = deref(type_id);
@@ -1196,7 +1197,7 @@ impl Body {
     unsafe fn struct_value(&mut self, value_tree: u32, want: u32) -> u32 {
         let path = tree(value_tree).first;
         let fields = self.struct_path(path);
-        *CALLS.add(value_tree as usize) = fields;
+        set_used_by_tree(value_tree, fields);
         let type_id = STRUCT_TYPE;
         if type_(type_id).is == Is::Named {
             self.add_waits(definition(type_(type_id).subject).tree, type_id);

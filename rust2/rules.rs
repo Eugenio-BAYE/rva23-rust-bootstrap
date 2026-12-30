@@ -61,6 +61,14 @@ static mut RULES_COUNT: u32 = 0;
 static mut LOCATIONS: *mut Location = 0 as *mut Location;
 static mut LOCATIONS_COUNT: u32 = 0;
 
+unsafe fn rule_with_number<'a>(number: u32) -> &'a mut Rule {
+    return &mut *RULES.add(number as usize);
+}
+
+unsafe fn macro_with_number<'a>(number: u32) -> &'a mut Macro {
+    return &mut *MACROS_.add(number as usize);
+}
+
 unsafe fn location<'a>(number: u32) -> &'a mut Location {
     return &mut *LOCATIONS.add(number as usize);
 }
@@ -157,7 +165,7 @@ unsafe fn compile_pattern(from: usize, to: usize) {
 unsafe fn add_rule(macro_number: u32, last: u32, from: usize, to: usize, body: usize) -> u32 {
     RULES_COUNT += 1;
     let rule = RULES_COUNT;
-    *RULES.add(rule as usize) = Rule {
+    *rule_with_number(rule) = Rule {
         first: LOCATIONS_COUNT + 1,
         body: body as u32,
         next: 0,
@@ -166,16 +174,16 @@ unsafe fn add_rule(macro_number: u32, last: u32, from: usize, to: usize, body: u
     compile_pattern(from, to);
     add_location(Place::Finish, 0, 0, 0);
     if last == 0 {
-        (*MACROS_.add(macro_number as usize)).first_rule = rule;
+        macro_with_number(macro_number).first_rule = rule;
     } else {
-        (*RULES.add(last as usize)).next = rule;
+        rule_with_number(last).next = rule;
     }
     return rule;
 }
 
 // Read the rules, the first time that a macro is used
 unsafe fn compile_macro(macro_number: u32) {
-    let macro_info = tree((*MACROS_.add(macro_number as usize)).tree);
+    let macro_info = tree(macro_with_number(macro_number).tree);
     let mut at = macro_info.other as usize;
     let has_only_one_rule = macro_info.kind == Node::Macro && is_open(at, b'(');
     if has_only_one_rule {
@@ -206,7 +214,7 @@ unsafe fn compile_macro(macro_number: u32) {
         // =>
         let body = close + 3;
         last = add_rule(macro_number, last, open + 1, close, body);
-        (*RULES.add(last as usize)).word = word;
+        rule_with_number(last).word = word;
         at = token(body).value as usize + 1;
         let is_separator = is_symbol(at, b';') || is_symbol(at, b',');
         if is_separator {
@@ -238,9 +246,13 @@ static mut THREADS_COUNT: usize = 0;
 static mut THREADS_NEXT: *mut Thread = 0 as *mut Thread;
 static mut THREADS_NEXT_COUNT: usize = 0;
 
+unsafe fn event_with_number<'a>(number: u32) -> &'a mut Event {
+    return &mut *EVENTS.add(number as usize);
+}
+
 unsafe fn add_event(before: u32, location_number: u32, start: u32, end: u32) -> u32 {
     EVENTS_COUNT += 1;
-    *EVENTS.add(EVENTS_COUNT as usize) = Event {
+    *event_with_number(EVENTS_COUNT) = Event {
         before,
         location: location_number,
         start,
@@ -581,7 +593,7 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     // The first event is not used, so that 0 is a failure
     let first = add_event(0, 0, 0, 0);
     THREADS_COUNT = 0;
-    add_thread((*RULES.add(rule as usize)).first, first);
+    add_thread(rule_with_number(rule).first, first);
     let mut token_id = from;
     loop {
         THREADS_NEXT_COUNT = 0;
@@ -690,7 +702,7 @@ unsafe fn read_repeat(part_number: u32, is_start: bool, has_turn: bool) {
 // From the events to what each part found
 unsafe fn read_events(rule: u32, last: u32) {
     FOUNDS_COUNT = 0;
-    let first = (*RULES.add(rule as usize)).first;
+    let first = rule_with_number(rule).first;
     let mut location_number = first;
     while location(location_number).place != Place::Finish {
         location(location_number).found = 0;
@@ -701,7 +713,7 @@ unsafe fn read_events(rule: u32, last: u32) {
     let mut event = last;
     let mut after: u32 = 0;
     while event != 0 {
-        let event_info = &mut *EVENTS.add(event as usize);
+        let event_info = event_with_number(event);
         let before = event_info.before;
         event_info.before = after;
         after = event;
@@ -709,7 +721,7 @@ unsafe fn read_events(rule: u32, last: u32) {
     }
     event = after;
     while event != 0 {
-        let event_info = &*EVENTS.add(event as usize);
+        let event_info = event_with_number(event);
         event = event_info.before;
         if event_info.location == 0 {
             continue;
@@ -749,6 +761,10 @@ struct Context {
 static mut CONTEXTS: *mut Context = 0 as *mut Context;
 static mut CONTEXTS_COUNT: u32 = 0;
 
+unsafe fn context_with_number<'a>(number: u32) -> &'a mut Context {
+    return &mut *CONTEXTS.add(number as usize);
+}
+
 struct Copier {
     code: u32,
     rule: u32,
@@ -764,14 +780,14 @@ impl Copier {
     unsafe fn context(&self, parent: u32) -> u32 {
         let mut new_context = CONTEXTS_COUNT;
         while new_context >= self.first_context {
-            let is_known = (*CONTEXTS.add(new_context as usize)).parent == parent;
+            let is_known = context_with_number(new_context).parent == parent;
             if is_known {
                 return new_context;
             }
             new_context -= 1;
         }
         CONTEXTS_COUNT += 1;
-        *CONTEXTS.add(CONTEXTS_COUNT as usize) = Context {
+        *context_with_number(CONTEXTS_COUNT) = Context {
             code: self.code,
             parent,
             call: self.call,
@@ -784,16 +800,16 @@ impl Copier {
         let mut code = self.code;
         let mut context = crate_name.context;
         while context != 0 {
-            let context_info = &*CONTEXTS.add(context as usize);
+            let context_info = context_with_number(context);
             code = context_info.code;
             context = context_info.parent;
         }
-        return (*MACROS_.add(code as usize)).owner;
+        return macro_with_number(code).owner;
     }
 
     // What $name is in the current repetition, 0 if it is not a part of the rule
     unsafe fn find(&self, name: u32) -> u32 {
-        let mut location_number = (*RULES.add(self.rule as usize)).first;
+        let mut location_number = rule_with_number(self.rule).first;
         while location(location_number).place != Place::Finish {
             let is_found = location(location_number).place == Place::Part
                 && location(location_number).name == name;
@@ -1225,7 +1241,7 @@ fn longest_hashes(text: &[u8]) -> usize {
 // open is the bracket of the call. The result is the first new token
 // The word is K_DERIVE for #[derive(name)], and 0 for name!()
 unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
-    let macro_info = &mut *MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     if macro_info.first_rule == 0 {
         compile_macro(code);
     }
@@ -1241,15 +1257,15 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
     let edition = crate_(macro_info.owner).edition;
     let mut rule = macro_info.first_rule;
     while rule != 0 {
-        if (*RULES.add(rule as usize)).word != word {
-            rule = (*RULES.add(rule as usize)).next;
+        if rule_with_number(rule).word != word {
+            rule = rule_with_number(rule).next;
             continue;
         }
         let last = match_rule(rule, from, to, edition);
         if last != 0 {
             read_events(rule, last);
             let first = TOKENS_COUNT;
-            let body = (*RULES.add(rule as usize)).body as usize;
+            let body = rule_with_number(rule).body as usize;
             let mut copier = Copier {
                 code,
                 rule,
@@ -1262,7 +1278,7 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
             finish_tokens(first);
             return first;
         }
-        rule = (*RULES.add(rule as usize)).next;
+        rule = rule_with_number(rule).next;
     }
     fail_at(
         token(call as usize).file,

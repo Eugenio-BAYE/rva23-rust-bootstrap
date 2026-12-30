@@ -365,7 +365,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
 unsafe fn first_call<'a>(call: u32) -> &'a Token {
     let mut token_info = token(call as usize);
     while token_info.context != 0 {
-        token_info = token((*CONTEXTS.add(token_info.context as usize)).call as usize);
+        token_info = token(context_with_number(token_info.context).call as usize);
     }
     return token_info;
 }
@@ -377,7 +377,7 @@ unsafe fn call_fail(call: u32, message: &[u8]) {
 
 // A path in the folder of a file. The result ends with 0
 unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
-    let path = (*FILES.add(file as usize)).path;
+    let path = file_with_number(file).path;
     let mut size = length(path);
     while size > 0 && *path.add(size - 1) != b'/' {
         size -= 1;
@@ -456,7 +456,7 @@ unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
 }
 
 unsafe fn call_edition(call: u32) -> u32 {
-    return (*FILES.add(first_call(call).file as usize)).edition;
+    return file_with_number(first_call(call).file).edition;
 }
 
 unsafe fn add_module_path(module: u32) {
@@ -550,7 +550,7 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
 
 // The new tokens are from first to the end. False if the call has a tree of its own
 unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool {
-    let macro_info = &*MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     let close = token(open).value as usize;
     let place = first_call(call);
     match macro_info.builtin {
@@ -569,7 +569,7 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_CONCAT => expand_concat(open, call, module),
         K_LINE | K_COLUMN => expand_position(code, call),
         K_FILE => {
-            let path = (*FILES.add(place.file as usize)).path;
+            let path = file_with_number(place.file).path;
             add_text_token(Kind::Text, text_of_path(path));
         }
         K_MODULE_PATH => {
@@ -649,7 +649,7 @@ unsafe fn count_lines<'a>(file: u16, place: usize) -> &'a Counted {
 }
 
 unsafe fn expand_position(code: u32, call: u32) {
-    let macro_info = &*MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     let place = first_call(call);
     let counted = count_lines(place.file, place.start as usize);
     let is_line = macro_info.builtin == K_LINE;
@@ -662,7 +662,7 @@ unsafe fn expand_position(code: u32, call: u32) {
 }
 
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
-    let macro_info = &*MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     let place = first_call(call);
     let given = text_argument(open, module, call);
     let text = read_file(path_near(place.file, given));
@@ -677,7 +677,7 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
 // env!("NAME") and option_env!("NAME"). The values come from the description of the
 // program
 unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
-    let macro_info = &*MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     let given = text_argument(open, module, call);
     let step = find_setting(Subject::Env, definition(module).owner, name_number(given));
     let is_option = macro_info.builtin == K_OPTION_ENV;
@@ -697,7 +697,7 @@ unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
         if is_option {
             emit(b"(");
         }
-        let setting = &*SETTINGS.add(step - 1);
+        let setting = setting_with_number(step - 1);
         let setting_value = name_text(setting.value);
         add_text_token(Kind::Text, setting_value);
         if is_option {

@@ -45,6 +45,30 @@ static mut USED_WORDS: usize = 0;
 static mut RESULT_END: u32 = 0;
 static mut IS_REMOVED: *mut u8 = 0 as *mut u8;
 
+unsafe fn first_instruction_of_block(block: usize) -> u32 {
+    return *BLOCKS.add(block);
+}
+
+unsafe fn set_first_instruction_of_block(block: usize, value: u32) {
+    *BLOCKS.add(block) = value;
+}
+
+unsafe fn is_instruction_removed(place: usize) -> bool {
+    return *IS_REMOVED.add(place) != 0;
+}
+
+unsafe fn set_is_instruction_removed(place: usize, is_true: bool) {
+    *IS_REMOVED.add(place) = is_true as u8;
+}
+
+unsafe fn block_at_instruction(place: usize) -> u32 {
+    return *BLOCK_AT.add(place);
+}
+
+unsafe fn set_block_at_instruction(place: usize, value: u32) {
+    *BLOCK_AT.add(place) = value;
+}
+
 // Copies of the block that are still true
 static mut COPY_TARGETS: [u32; 32] = [0; 32];
 static mut COPY_SOURCES: [u32; 32] = [0; 32];
@@ -173,7 +197,7 @@ unsafe fn written(instruction: &Code) -> Bytes {
     let size = instruction.size as u32;
     let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
     if is_call {
-        let result = &*PASSED.add(instruction.source as usize);
+        let result = passed_with_number(instruction.source as usize);
         return bytes_at(result.place, result.size);
     }
     let count = match instruction.op {
@@ -224,34 +248,34 @@ fn ends_block(op: Op) -> bool {
 unsafe fn find_blocks() {
     let mut i: usize = 0;
     while i <= INLINED_COUNT {
-        *BLOCK_AT.add(i) = 0;
-        *IS_REMOVED.add(i) = 0;
+        set_block_at_instruction(i, 0);
+        set_is_instruction_removed(i, false);
         i += 1;
     }
     *BLOCK_AT = 1;
     i = 0;
     while i < INLINED_COUNT {
-        let instruction = &*INLINED.add(i);
+        let instruction = instruction_with_number(i);
         let is_jump = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
         if is_jump {
-            *BLOCK_AT.add(instruction.target as usize) = 1;
+            set_block_at_instruction(instruction.target as usize, 1);
         }
         if ends_block(instruction.op) {
-            *BLOCK_AT.add(i + 1) = 1;
+            set_block_at_instruction(i + 1, 1);
         }
         i += 1;
     }
     BLOCKS_COUNT = 0;
     i = 0;
     while i < INLINED_COUNT {
-        if *BLOCK_AT.add(i) != 0 {
-            *BLOCKS.add(BLOCKS_COUNT) = i as u32;
+        if block_at_instruction(i) != 0 {
+            set_first_instruction_of_block(BLOCKS_COUNT, i as u32);
             BLOCKS_COUNT += 1;
-            *BLOCK_AT.add(i) = BLOCKS_COUNT as u32;
+            set_block_at_instruction(i, BLOCKS_COUNT as u32);
         }
         i += 1;
     }
-    *BLOCKS.add(BLOCKS_COUNT) = INLINED_COUNT as u32;
+    set_first_instruction_of_block(BLOCKS_COUNT, INLINED_COUNT as u32);
 }
 
 unsafe fn find_shared() {
@@ -262,7 +286,7 @@ unsafe fn find_shared() {
     }
     i = 0;
     while i < INLINED_COUNT {
-        let instruction = &*INLINED.add(i);
+        let instruction = instruction_with_number(i);
         if instruction.op == Op::Address {
             add_bytes(SHARED, bytes_at(instruction.source, instruction.other));
         }
@@ -336,8 +360,8 @@ unsafe fn read_first_value(place: *mut u32, bytes: Bytes, instruction: &Code) {
 
 unsafe fn read_first_arguments(list: u32) {
     let mut place = list as usize + 1;
-    while (*PASSED.add(place)).align != 0 {
-        let one = &mut *PASSED.add(place);
+    while passed_with_number(place).align != 0 {
+        let one = passed_with_number(place);
         one.place = first_value(bytes_at(one.place, one.size));
         place += 1;
     }
@@ -347,10 +371,10 @@ unsafe fn read_first_values() {
     COPIES_COUNT = 0;
     let mut i: usize = 0;
     while i < INLINED_COUNT {
-        if *BLOCK_AT.add(i) != 0 {
+        if block_at_instruction(i) != 0 {
             COPIES_COUNT = 0;
         }
-        let instruction = &mut *INLINED.add(i);
+        let instruction = instruction_with_number(i);
         let from_target = target_read(instruction);
         let from_source = source_read(instruction);
         let from_other = other_read(instruction);
@@ -384,8 +408,8 @@ unsafe fn want_what_it_reads(instruction: &Code) {
     let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
     if is_call {
         let mut place = instruction.source as usize + 1;
-        while (*PASSED.add(place)).align != 0 {
-            let one = &*PASSED.add(place);
+        while passed_with_number(place).align != 0 {
+            let one = passed_with_number(place);
             add_bytes(WANTED, bytes_at(one.place, one.size));
             place += 1;
         }
@@ -410,11 +434,11 @@ unsafe fn want_after_block(block: usize) {
         *WANTED.add(i) = 0;
         i += 1;
     }
-    let end = *BLOCKS.add(block + 1) as usize;
-    let last = &*INLINED.add(end - 1);
+    let end = first_instruction_of_block(block + 1) as usize;
+    let last = instruction_with_number(end - 1);
     let has_jump = last.op == Op::Jump || last.op == Op::JumpIfZero;
     if has_jump {
-        let target = *BLOCK_AT.add(last.target as usize) as usize - 1;
+        let target = block_at_instruction(last.target as usize) as usize - 1;
         add_set(WANTED, READ_LATER.add(target * FRAME_WORDS));
     }
     let continues = last.op == Op::JumpIfZero || !ends_block(last.op);
@@ -442,12 +466,12 @@ unsafe fn is_unread(instruction: &Code) -> bool {
 // WANTED at the start of a block. The values that are not read do not count
 unsafe fn want_before_block(block: usize) {
     want_after_block(block);
-    let first = *BLOCKS.add(block) as usize;
-    let mut i = *BLOCKS.add(block + 1) as usize;
+    let first = first_instruction_of_block(block) as usize;
+    let mut i = first_instruction_of_block(block + 1) as usize;
     while i > first {
         i -= 1;
-        let instruction = &*INLINED.add(i);
-        let counts = *IS_REMOVED.add(i) == 0 && !is_unread(instruction);
+        let instruction = instruction_with_number(i);
+        let counts = !is_instruction_removed(i) && !is_unread(instruction);
         if counts {
             want_before(instruction);
         }
@@ -485,16 +509,16 @@ unsafe fn remove_unread() {
     let mut block: usize = 0;
     while block < BLOCKS_COUNT {
         want_after_block(block);
-        let first = *BLOCKS.add(block) as usize;
-        let mut i = *BLOCKS.add(block + 1) as usize;
+        let first = first_instruction_of_block(block) as usize;
+        let mut i = first_instruction_of_block(block + 1) as usize;
         while i > first {
             i -= 1;
-            let instruction = &*INLINED.add(i);
-            if *IS_REMOVED.add(i) != 0 {
+            let instruction = instruction_with_number(i);
+            if is_instruction_removed(i) {
                 continue;
             }
             if is_unread(instruction) {
-                *IS_REMOVED.add(i) = 1;
+                set_is_instruction_removed(i, true);
             } else {
                 want_before(instruction);
             }
@@ -507,8 +531,8 @@ unsafe fn remove_unread() {
 
 unsafe fn has_argument_in(call: &Code, bytes: Bytes) -> bool {
     let mut place = call.source as usize + 1;
-    while (*PASSED.add(place)).align != 0 {
-        let one = &*PASSED.add(place);
+    while passed_with_number(place).align != 0 {
+        let one = passed_with_number(place);
         if do_touch(bytes_at(one.place, one.size), bytes) {
             return true;
         }
@@ -544,8 +568,8 @@ unsafe fn has_whole_places(instruction: &Code, bytes: Bytes) -> bool {
         return true;
     }
     let mut place = instruction.source as usize + 1;
-    while (*PASSED.add(place)).align != 0 {
-        let one = &*PASSED.add(place);
+    while passed_with_number(place).align != 0 {
+        let one = passed_with_number(place);
         if !stays_inside(bytes_at(one.place, one.size), bytes) {
             return false;
         }
@@ -559,17 +583,17 @@ unsafe fn has_whole_places(instruction: &Code, bytes: Bytes) -> bool {
 const NOT_FOUND: usize = 0xffffffff;
 
 unsafe fn first_maker_of(copy: usize, block: usize) -> usize {
-    let instruction = &*INLINED.add(copy);
+    let instruction = instruction_with_number(copy);
     let from = bytes_at(instruction.source, instruction.other);
     let to = bytes_at(instruction.target, instruction.other);
-    let first = *BLOCKS.add(block) as usize;
+    let first = first_instruction_of_block(block) as usize;
     let mut i = copy;
     while i > first && copy - i < RESULT_DISTANCE {
         i -= 1;
-        if *IS_REMOVED.add(i) != 0 {
+        if is_instruction_removed(i) {
             continue;
         }
-        let maker = &*INLINED.add(i);
+        let maker = instruction_with_number(i);
         let made = written(maker);
         let makes_all = made.start == from.start && made.size == from.size;
         let can_replace = makes_all && can_make_at(maker, from, to);
@@ -629,10 +653,10 @@ unsafe fn change_places(instruction: &mut Code, from: Bytes, to: Bytes) {
     }
     let mut place = instruction.source as usize;
     loop {
-        let one = &mut *PASSED.add(place);
+        let one = passed_with_number(place);
         one.place = moved_place(one.place, one.size, from, to);
         place += 1;
-        if (*PASSED.add(place)).align == 0 {
+        if passed_with_number(place).align == 0 {
             return;
         }
     }
@@ -640,7 +664,7 @@ unsafe fn change_places(instruction: &mut Code, from: Bytes, to: Bytes) {
 
 // Remove a copy when nobody else reads the first value: make this value at its last place
 unsafe fn move_result(copy: usize, block: usize) {
-    let instruction = &*INLINED.add(copy);
+    let instruction = instruction_with_number(copy);
     let from = bytes_at(instruction.source, instruction.other);
     let to = bytes_at(instruction.target, instruction.other);
     let can_move = instruction.op == Op::Copy
@@ -658,23 +682,23 @@ unsafe fn move_result(copy: usize, block: usize) {
     }
     let mut i = first_maker;
     while i < copy {
-        change_places(&mut *INLINED.add(i), from, to);
+        change_places(instruction_with_number(i), from, to);
         i += 1;
     }
-    *IS_REMOVED.add(copy) = 1;
+    set_is_instruction_removed(copy, true);
 }
 
 unsafe fn move_results() {
     let mut block: usize = 0;
     while block < BLOCKS_COUNT {
         want_after_block(block);
-        let first = *BLOCKS.add(block) as usize;
-        let mut i = *BLOCKS.add(block + 1) as usize;
+        let first = first_instruction_of_block(block) as usize;
+        let mut i = first_instruction_of_block(block + 1) as usize;
         while i > first {
             i -= 1;
             move_result(i, block);
-            if *IS_REMOVED.add(i) == 0 {
-                want_before(&*INLINED.add(i));
+            if !is_instruction_removed(i) {
+                want_before(instruction_with_number(i));
             }
         }
         block += 1;
@@ -687,21 +711,21 @@ unsafe fn close_holes() {
     let mut i: usize = 0;
     // BLOCK_AT becomes the new place of each instruction
     while i < INLINED_COUNT {
-        *BLOCK_AT.add(i) = kept as u32;
-        if *IS_REMOVED.add(i) == 0 {
-            *INLINED.add(kept) = *INLINED.add(i);
+        set_block_at_instruction(i, kept as u32);
+        if !is_instruction_removed(i) {
+            *instruction_with_number(kept) = *instruction_with_number(i);
             kept += 1;
         }
         i += 1;
     }
-    *BLOCK_AT.add(INLINED_COUNT) = kept as u32;
+    set_block_at_instruction(INLINED_COUNT, kept as u32);
     INLINED_COUNT = kept;
     i = 0;
     while i < kept {
-        let instruction = &mut *INLINED.add(i);
+        let instruction = instruction_with_number(i);
         let is_jump = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
         if is_jump {
-            instruction.target = *BLOCK_AT.add(instruction.target as usize);
+            instruction.target = block_at_instruction(instruction.target as usize);
         }
         i += 1;
     }
@@ -722,7 +746,7 @@ unsafe fn find_used() {
     add_bytes(WANTED, bytes_at(0, RESULT_END));
     i = 0;
     while i < INLINED_COUNT {
-        let instruction = &*INLINED.add(i);
+        let instruction = instruction_with_number(i);
         add_bytes(WANTED, written(instruction));
         want_what_it_reads(instruction);
         i += 1;
@@ -753,10 +777,10 @@ unsafe fn move_places(instruction: &mut Code) {
     }
     let mut place = instruction.source as usize;
     loop {
-        let one = &mut *PASSED.add(place);
+        let one = passed_with_number(place);
         one.place = new_place_of(one.place);
         place += 1;
-        if (*PASSED.add(place)).align == 0 {
+        if passed_with_number(place).align == 0 {
             return;
         }
     }
@@ -778,7 +802,7 @@ unsafe fn remove_free_bytes() {
     }
     let mut i: usize = 0;
     while i < INLINED_COUNT {
-        move_places(&mut *INLINED.add(i));
+        move_places(instruction_with_number(i));
         i += 1;
     }
     INLINED_FRAME = next;

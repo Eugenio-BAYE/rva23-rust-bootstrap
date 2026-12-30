@@ -64,8 +64,12 @@ const FILES_MAX: usize = 65536;
 static mut FILES: *mut File = 0 as *mut File;
 static mut FILES_COUNT: usize = 0;
 
+unsafe fn file_with_number<'a>(number: u16) -> &'a mut File {
+    return &mut *FILES.add(number as usize);
+}
+
 unsafe fn file_text<'a>(file: u16) -> &'a [u8] {
-    let file_info = &*FILES.add(file as usize);
+    let file_info = file_with_number(file);
     return bytes(file_info.text, file_info.size);
 }
 
@@ -91,7 +95,7 @@ unsafe fn read_tokens(path: *mut u8, edition: u32) -> usize {
     if FILES_COUNT == FILES_MAX {
         stop(b"too many files");
     }
-    *FILES.add(FILES_COUNT) = File {
+    *file_with_number(FILES_COUNT as u16) = File {
         path,
         text: text.as_ptr() as *mut u8,
         size: text.len(),
@@ -127,7 +131,7 @@ unsafe fn line_in_text(text: &[u8], place: usize) -> u64 {
 unsafe fn put_call(call: u32) {
     let token_info = first_call(call);
     put(b"in the code of the macro at ");
-    put(text_of_path((*FILES.add(token_info.file as usize)).path));
+    put(text_of_path(file_with_number(token_info.file).path));
     put(b":");
     let line = line_in_text(file_text(token_info.file), token_info.start as usize);
     put_number(line);
@@ -146,7 +150,7 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     if call != 0 {
         put_call(call);
     }
-    let path = (*FILES.add(file as usize)).path;
+    let path = file_with_number(file).path;
     put(text_of_path(path));
     put(b":");
     put_number(line_in_text(text, place));

@@ -26,7 +26,7 @@ const PRELUDE_IMPORT: u32 = 0x80000000;
 
 unsafe fn new_macro(macro_tree: u32, builtin: u32, module: u32) -> u32 {
     MACROS_COUNT += 1;
-    *MACROS_.add(MACROS_COUNT as usize) = Macro {
+    *macro_with_number(MACROS_COUNT) = Macro {
         tree: macro_tree,
         builtin,
         owner: definition(module).owner,
@@ -54,8 +54,8 @@ unsafe fn inner_macros_crate(token_id: u32) -> u32 {
     if context == 0 {
         return 0;
     }
-    let code = (*CONTEXTS.add(context as usize)).code;
-    let macro_info = &*MACROS_.add(code as usize);
+    let code = context_with_number(context).code;
+    let macro_info = macro_with_number(code);
     let after_name = find_attribute(macro_info.tree, K_MACRO_EXPORT);
     let has_option = after_name != 0
         && is_open(after_name, b'(')
@@ -90,7 +90,7 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
     if CONTEXTS_COUNT > CONTEXTS_MAX {
         call_fail(call, b"too many macros");
     }
-    let macro_info = &*MACROS_.add(code as usize);
+    let macro_info = macro_with_number(code);
     if macro_info.builtin == 0 {
         return expand_rules(code, open, call, 0);
     }
@@ -119,7 +119,7 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
 // The new tokens from start know the call that made them
 unsafe fn note_call(start: usize, call: u32) {
     CONTEXTS_COUNT += 1;
-    *CONTEXTS.add(CONTEXTS_COUNT as usize) = Context {
+    *context_with_number(CONTEXTS_COUNT) = Context {
         code: 0,
         parent: 0,
         call,
@@ -136,7 +136,7 @@ unsafe fn note_call(start: usize, call: u32) {
 }
 
 unsafe fn macro_parser(meaning: u32, first: usize, call: u32) -> Parser {
-    let macro_info = &*MACROS_.add(definition(meaning).code as usize);
+    let macro_info = macro_with_number(definition(meaning).code);
     // A builtin macro copies the tokens of the call
     let edition = if macro_info.builtin == 0 {
         crate_(macro_info.owner).edition
@@ -175,7 +175,7 @@ unsafe fn visibility_module(item: u32, module: u32) -> u32 {
 
 unsafe fn add_import(first: usize, module: u32, name: u32, visibility: u32, is_star: bool) {
     IMPORTS_COUNT += 1;
-    *IMPORTS.add(IMPORTS_COUNT as usize) = Import {
+    *import_with_number(IMPORTS_COUNT) = Import {
         module,
         first,
         end: STEPS_COUNT,
@@ -193,7 +193,7 @@ unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibil
     let first = STEPS_COUNT;
     let mut i = before;
     while i < end {
-        let step = &*STEPS.add(i);
+        let step = step_with_number(i);
         add_step(step.name, step.token);
         i += 1;
     }
@@ -216,10 +216,10 @@ unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibil
         add_import(first, module, 0, visibility, true);
         return;
     }
-    let mut name = (*STEPS.add(STEPS_COUNT - 1)).name;
+    let mut name = step_with_number(STEPS_COUNT - 1).name;
     let is_self_in_braces = name == K_SELF && STEPS_COUNT > first + 1;
     if is_self_in_braces {
-        name = (*STEPS.add(STEPS_COUNT - 2)).name;
+        name = step_with_number(STEPS_COUNT - 2).name;
     }
     if tree(use_tree).other != 0 {
         name = tree(use_tree).other;
@@ -585,9 +585,9 @@ unsafe fn collect_extern_crate(item: u32, module: u32) {
 
 // #[macro_use] extern crate
 unsafe fn use_macros(root: u32) {
-    let mut binding = *INSIDE.add(root as usize);
+    let mut binding = first_binding_inside(root);
     while binding != 0 {
-        let binding_info = &*BINDINGS.add(binding as usize);
+        let binding_info = binding_with_number(binding);
         let is_visible_macro = binding_info.space == MACROS && binding_info.visibility == 0;
         if is_visible_macro {
             add_scope(binding_info.name, binding_info.definition);
@@ -892,7 +892,7 @@ unsafe fn read_format(tree_id: u32, open: usize, module: u32, call: u32) {
     tree(tree_id).kind = Node::FormatArguments;
     // With a new line at the end
     let macro_number = definition(find_macro(path, module)).code;
-    let has_new_line = (*MACROS_.add(macro_number as usize)).builtin == K_FORMAT_ARGS_NL;
+    let has_new_line = macro_with_number(macro_number).builtin == K_FORMAT_ARGS_NL;
     if has_new_line {
         tree(tree_id).flags = FLAG_STAR;
     }
@@ -994,7 +994,7 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
     let open = tree(tree_id).other as usize;
     let first = expand_call(meaning, open, call, module);
     if first == 0 {
-        let builtin = (*MACROS_.add(definition(meaning).code as usize)).builtin;
+        let builtin = macro_with_number(definition(meaning).code).builtin;
         let is_format = builtin == K_FORMAT_ARGS
             || builtin == K_FORMAT_ARGS_NL
             || builtin == K_CONST_FORMAT_ARGS;
@@ -1033,8 +1033,7 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
 
 unsafe fn expand_type_macro(tree_id: u32, module: u32) {
     let meaning = macro_or_fail(tree(tree_id).first, module);
-    let is_other_macro =
-        (*MACROS_.add(definition(meaning).code as usize)).builtin != K_PATTERN_TYPE;
+    let is_other_macro = macro_with_number(definition(meaning).code).builtin != K_PATTERN_TYPE;
     if is_other_macro {
         expand_value(tree_id, module);
         return;
@@ -1272,7 +1271,7 @@ unsafe fn check_macro(item: u32, module: u32) {
 unsafe fn find_prelude(number: u32) {
     let crate_info = crate_(number);
     if crate_info.prelude >= PRELUDE_IMPORT {
-        let i = &*IMPORTS.add((crate_info.prelude - PRELUDE_IMPORT) as usize);
+        let i = import_with_number(crate_info.prelude - PRELUDE_IMPORT);
         crate_info.prelude = 0;
         crate_info.prelude = find_path(i.first, i.end, i.module, TYPES, 0, true);
         return;
@@ -1298,7 +1297,7 @@ unsafe fn find_prelude(number: u32) {
     );
     let binding = find_binding(root, TYPES, K_PRELUDE);
     if binding != 0 {
-        let second_name = (*STEPS.add(first + 1)).name;
+        let second_name = step_with_number(first + 1).name;
         let b2 = find_binding(bound_definition(binding), TYPES, second_name);
         if b2 != 0 {
             crate_info.prelude = bound_definition(b2);

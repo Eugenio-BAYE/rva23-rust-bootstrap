@@ -118,6 +118,14 @@ static mut ALL_CODE_COUNT: usize = 0;
 // By value, 1 if a function uses the address of its value, that never changes
 static mut IS_PROMOTED: *mut u8 = 0 as *mut u8;
 
+unsafe fn is_promoted_value(value_tree: u32) -> bool {
+    return *IS_PROMOTED.add(value_tree as usize) != 0;
+}
+
+unsafe fn set_is_promoted_value(value_tree: u32, is_true: bool) {
+    *IS_PROMOTED.add(value_tree as usize) = is_true as u8;
+}
+
 unsafe fn are_fields_fixed(first: u32) -> bool {
     let mut field = first;
     while field != 0 {
@@ -298,6 +306,14 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
 // By item, 1 if its types are known
 static mut IS_INFERRED: *mut u8 = 0 as *mut u8;
 
+unsafe fn has_known_types(item: u32) -> bool {
+    return *IS_INFERRED.add(item as usize) != 0;
+}
+
+unsafe fn set_has_known_types(item: u32, is_true: bool) {
+    *IS_INFERRED.add(item as usize) = is_true as u8;
+}
+
 unsafe fn init_lower() {
     init_code();
     init_inline();
@@ -319,10 +335,10 @@ unsafe fn init_lower() {
 }
 
 unsafe fn need_types(item: u32) {
-    if *IS_INFERRED.add(item as usize) != 0 {
+    if has_known_types(item) {
         return;
     }
-    *IS_INFERRED.add(item as usize) = 1;
+    set_has_known_types(item, true);
     infer_item(item);
     end_facts();
 }
@@ -448,7 +464,7 @@ unsafe fn fail_type(message: &[u8], type_id: u32) {
     }
     put(b"\n");
     flush();
-    let is_in_function = MAKING != 0 && (*INSTANCES.add(MAKING as usize)).kind == PLAIN;
+    let is_in_function = MAKING != 0 && instance_with_number(MAKING).kind == PLAIN;
     if is_in_function {
         let last = tree(MAKING_TREE);
         fail_at(
@@ -472,17 +488,16 @@ unsafe fn is_constant_item(item: u32) -> bool {
 }
 
 unsafe fn value_type_of(number: u32) -> u32 {
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     if is_constant_item(i.item) {
         let value_type = type_from(written_type(i.item), i.item);
         return concrete(value_type, i.arguments);
     }
-    let needs_its_length =
-        *VALUE_ITEMS.add(i.item as usize) != 0 && *IS_PROMOTED.add(i.item as usize) == 0;
+    let needs_its_length = item_of_value(i.item) != 0 && !is_promoted_value(i.item);
     if needs_its_length {
         need_length(i.item);
     }
-    let closure_type = known_all(*TREE_TYPES.add(i.item as usize));
+    let closure_type = known_all(type_of_tree(i.item));
     return concrete(closure_type, i.arguments);
 }
 
@@ -518,11 +533,11 @@ unsafe fn compute_constant(type_id: u32) -> u32 {
 
 // A constant in a type
 unsafe fn need_length(value_tree: u32) {
-    if *IS_INFERRED.add(value_tree as usize) != 0 {
+    if has_known_types(value_tree) {
         return;
     }
-    *IS_INFERRED.add(value_tree as usize) = 1;
-    infer_length(value_tree, *VALUE_ITEMS.add(value_tree as usize));
+    set_has_known_types(value_tree, true);
+    infer_length(value_tree, item_of_value(value_tree));
     end_facts();
 }
 
@@ -559,7 +574,7 @@ unsafe fn member_of_impl(found: u32, of: u32, function: u32) -> u32 {
         return 0;
     }
     try_impl(other, of);
-    return impl_member((*TRAIT_IMPLS.add(other as usize)).tree, kind, name);
+    return impl_member(impl_with_number(other).tree, kind, name);
 }
 
 // Number of the places in a list, without ..
@@ -594,7 +609,7 @@ unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
     };
     if member != 0 {
         if is_tracked(function) {
-            *TRACKED.add(member as usize) = 1;
+            set_is_tracked_method(member, true);
         }
         let start = STACK_COUNT;
         push_parts(FOUND_ARGUMENTS);
@@ -663,6 +678,14 @@ unsafe fn choose_function(type_id: u32) {
 // Functions and statics that the other languages see, by name
 static mut SYMBOLS: *mut u32 = 0 as *mut u32;
 
+unsafe fn tree_of_symbol(name: u32) -> u32 {
+    return *SYMBOLS.add(name as usize);
+}
+
+unsafe fn set_tree_of_symbol(name: u32, value: u32) {
+    *SYMBOLS.add(name as usize) = value;
+}
+
 // Text of #[name = "text"], or 0
 unsafe fn attribute_text(tree_id: u32, name: u32) -> u32 {
     let place = find_attribute(tree_id, name);
@@ -679,15 +702,15 @@ unsafe fn collect_symbols(list: *mut u32, count: usize) {
         if attributes_of(tree_id) != 0 {
             let name = attribute_text(tree_id, K_EXPORT_NAME);
             if name != 0 {
-                *SYMBOLS.add(name as usize) = tree_id;
+                set_tree_of_symbol(name, tree_id);
             }
             let has_symbol = find_attribute(tree_id, K_NO_MANGLE) != 0
                 || find_attribute(tree_id, K_RUSTC_STD_INTERNAL_SYMBOL) != 0;
             if has_symbol {
-                *SYMBOLS.add(tree(tree_id).value as usize) = tree_id;
+                set_tree_of_symbol(tree(tree_id).value, tree_id);
             }
             if find_attribute(tree_id, K_PANIC_HANDLER) != 0 {
-                *SYMBOLS.add(name_number(b"panic_impl") as usize) = tree_id;
+                set_tree_of_symbol(name_number(b"panic_impl"), tree_id);
             }
         }
         i += 1;
@@ -700,8 +723,8 @@ unsafe fn find_symbol(function: u32) -> u32 {
     if name == 0 {
         name = tree(function).value;
     }
-    if *SYMBOLS.add(name as usize) != 0 {
-        return *SYMBOLS.add(name as usize);
+    if tree_of_symbol(name) != 0 {
+        return tree_of_symbol(name);
     }
     let text = name_text(name);
     if !starts_with(text, b"__rust_") {
@@ -720,7 +743,7 @@ unsafe fn find_symbol(function: u32) -> u32 {
         add_text(text[i]);
         i += 1;
     }
-    let found = *SYMBOLS.add(name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start)) as usize);
+    let found = tree_of_symbol(name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start)));
     TEXTS_SIZE = start;
     return found;
 }
@@ -759,9 +782,9 @@ unsafe fn has_own_code(function: u32) -> bool {
 }
 
 unsafe fn impl_with_member(of: u32, kind: Node, name: u32) -> u32 {
-    let mut number = *IMPL_FIRST.add(type_(of).subject as usize);
+    let mut number = first_impl_of(type_(of).subject);
     while number != 0 {
-        let impl_info = &mut *TRAIT_IMPLS.add(number as usize);
+        let impl_info = impl_with_number(number);
         // may_match is first because it is faster
         let has_member =
             may_match(impl_info.of, of) && impl_member(impl_info.tree, kind, name) != 0;
@@ -789,9 +812,17 @@ unsafe fn core_function(module: &[u8], name: &[u8]) -> u32 {
 // By tree of a method: 1 if its trait has #[track_caller] for it
 static mut TRACKED: *mut u8 = 0 as *mut u8;
 
+unsafe fn is_tracked_method(method_tree: u32) -> bool {
+    return *TRACKED.add(method_tree as usize) != 0;
+}
+
+unsafe fn set_is_tracked_method(method_tree: u32, is_true: bool) {
+    *TRACKED.add(method_tree as usize) = is_true as u8;
+}
+
 unsafe fn is_tracked(function: u32) -> bool {
     return tree(function).kind == Node::Function
-        && (*TRACKED.add(function as usize) != 0 || find_attribute(function, K_TRACK_CALLER) != 0);
+        && (is_tracked_method(function) || find_attribute(function, K_TRACK_CALLER) != 0);
 }
 
 // The function when only its address is known: then nothing gives a place to it
@@ -842,7 +873,7 @@ unsafe fn call_location(tree_id: u32) -> u64 {
     }
     let kind = named(core_item(b"panic", b"Location"), 0);
     let memory = new_memory(layout(kind).size, layout(kind).align);
-    let path = (*FILES.add(file as usize)).path;
+    let path = file_with_number(file).path;
     let name = FILE_NAMES.add(file as usize);
     if *name == 0 {
         *name = new_text(text_of_path(path));
@@ -938,7 +969,7 @@ unsafe fn pass(start: usize, to: u32, result: u32) -> u32 {
         add_passed(ARGUMENTS[i], ARGUMENTS[i + 1]);
         i += 2;
     }
-    *PASSED.add(PASSED_COUNT as usize) = Passed {
+    *passed_with_number(PASSED_COUNT as usize) = Passed {
         place: 0,
         size: 0,
         align: 0,
@@ -950,7 +981,7 @@ unsafe fn pass(start: usize, to: u32, result: u32) -> u32 {
 
 unsafe fn add_passed(place: u32, kind: u32) {
     let own_layout = layout(kind);
-    *PASSED.add(PASSED_COUNT as usize) = Passed {
+    *passed_with_number(PASSED_COUNT as usize) = Passed {
         place,
         size: own_layout.size as u32,
         align: own_layout.align as u32,
@@ -1049,19 +1080,19 @@ impl Builder {
     // Type of a value before its changes
     unsafe fn kind(&self, value_tree: u32) -> u32 {
         MAKING_TREE = value_tree;
-        return self.concrete_type(*TREE_TYPES.add(value_tree as usize));
+        return self.concrete_type(type_of_tree(value_tree));
     }
 
     // Type of a value after its changes
     unsafe fn final_kind(&self, value_tree: u32) -> u32 {
-        if *CHANGE.add(value_tree as usize) != 0 {
-            return self.concrete_type(*CHANGE.add(value_tree as usize));
+        if changed_type_of(value_tree) != 0 {
+            return self.concrete_type(changed_type_of(value_tree));
         }
-        if *BORROW.add(value_tree as usize) != 0 {
-            return self.concrete_type(*BORROW.add(value_tree as usize));
+        if borrow_type_of(value_tree) != 0 {
+            return self.concrete_type(borrow_type_of(value_tree));
         }
-        let mut type_id = known_all(*TREE_TYPES.add(value_tree as usize));
-        let mut derefs = *DEREFS.add(value_tree as usize);
+        let mut type_id = known_all(type_of_tree(value_tree));
+        let mut derefs = derefs_count_of(value_tree);
         type_id = self.concrete_type(type_id);
         while derefs > 0 {
             type_id = finish(deref(type_id));
@@ -1262,7 +1293,7 @@ unsafe fn patterns_count(first: u32) -> u32 {
 
 // If a pattern takes a mutable reference
 unsafe fn pattern_changes(pattern: u32) -> bool {
-    let borrow = *BORROW.add(pattern as usize);
+    let borrow = borrow_type_of(pattern);
     let is_borrowed_name = tree(pattern).kind == Node::PatternName && borrow != 0;
     let is_borrowed_mut = is_borrowed_name && type_(known(borrow)).subject != 0;
     if is_borrowed_mut {
@@ -1342,13 +1373,13 @@ const OWNED_PLACE: usize = 0xf0000000;
 
 // Everything is empty at the start. work is the memory of the lists
 unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     let is_closure = i.kind == CLOSURE || i.kind == CLOSURE_POINTER;
     let mut item = i.item;
     let is_item = i.kind == PLAIN || i.kind == VALUE || is_closure;
-    let has_shared_value = is_item && *VALUE_ITEMS.add(item as usize) != 0;
+    let has_shared_value = is_item && item_of_value(item) != 0;
     if has_shared_value {
-        item = *VALUE_ITEMS.add(i.item as usize);
+        item = item_of_value(i.item);
     }
     return Builder {
         instance: number,
@@ -1400,7 +1431,7 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
 
 // Make the intermediate code of an instance, once
 unsafe fn make_code(number: u32) {
-    let i = &mut *INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     if LEVEL == WORKPLACES_MAX {
         stop(b"too many constants inside each other");
     }
@@ -1412,7 +1443,7 @@ unsafe fn make_code(number: u32) {
     let making = MAKING;
     let making_tree = MAKING_TREE;
     MAKING = number;
-    MAKING_TREE = (*INSTANCES.add(number as usize)).item;
+    MAKING_TREE = instance_with_number(number).item;
     let mut builder = new_builder(number, work);
     builder.instance_code(i.kind, i.item);
     if builder.has_new_flag {
@@ -1557,7 +1588,7 @@ impl Builder {
         };
         self.arguments_end = self.top;
         // It makes places in the frame, so it is after the arguments
-        let is_called_once = self.closure != 0 && *IS_ONCE.add(self.closure as usize) != 0;
+        let is_called_once = self.closure != 0 && runs_only_once(self.closure);
         if is_called_once {
             self.own_captures();
         }

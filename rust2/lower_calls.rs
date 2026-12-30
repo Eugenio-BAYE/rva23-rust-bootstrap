@@ -32,7 +32,7 @@ unsafe fn is_variadic(function: u32) -> bool {
 
 impl Builder {
     unsafe fn call_instance(&mut self, instance: u32, start: usize, to: u32, result: u32) {
-        let i = &*INSTANCES.add(instance as usize);
+        let i = instance_with_number(instance);
         let needs_call_place = i.kind == PLAIN && is_tracked(i.item);
         if needs_call_place {
             // The last argument is the address of the place
@@ -233,8 +233,8 @@ impl Builder {
         self.push_tuple(tuple, tuple_kind);
         self.call_place(&callee, start, to, result);
         // call_once takes the value
-        let is_callee_left = type_(own_kind).is != Is::Closure
-            || *IS_ONCE.add(type_(own_kind).subject as usize) == 0;
+        let is_callee_left =
+            type_(own_kind).is != Is::Closure || !runs_only_once(type_(own_kind).subject);
         if is_callee_left {
             self.drop_place(&callee);
         }
@@ -269,7 +269,7 @@ impl Builder {
         if is == Is::Closure {
             let at = self.space(8, 8);
             self.address(&slot, at);
-            let can_run_once = *IS_ONCE.add(type_(slot.kind).subject as usize) != 0;
+            let can_run_once = runs_only_once(type_(slot.kind).subject);
             if can_run_once {
                 self.move_out(&slot);
             }
@@ -378,7 +378,7 @@ impl Builder {
         self.arguments_code(tree(callee_tree).next);
         self.forget_parts(mark);
         self.call_place(&callee, start, to, self.kind(value_tree));
-        let must_end_callee = *GIVES_FUNCTION.add(value_tree as usize) != 0 && callee.path != 0;
+        let must_end_callee = gives_function_away(value_tree) && callee.path != 0;
         if must_end_callee {
             // Nothing happens if the call itself took the value
             self.drop_tracked(&callee);
@@ -419,7 +419,7 @@ impl Builder {
         let other_arguments = tree(tree(first).next).next;
         self.arguments_code(other_arguments);
         self.forget_parts(mark);
-        let called = self.concrete_type(*CALLS.add(value_tree as usize));
+        let called = self.concrete_type(used_by_tree(value_tree));
         self.call_function(called, start, to, self.kind(value_tree));
     }
 }

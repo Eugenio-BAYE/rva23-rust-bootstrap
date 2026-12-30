@@ -36,6 +36,10 @@ static mut NEW_PLACES_COUNT: usize = 0;
 const MOVED_PASSED: u32 = 0x4000000;
 static mut MOVED_COUNT: u32 = 0;
 
+unsafe fn instruction_with_number<'a>(number: usize) -> &'a mut Code {
+    return &mut *INLINED.add(number);
+}
+
 unsafe fn init_inline() {
     INLINED = reserve_large() as *mut Code;
     ORIGINAL = reserve_large() as *mut Code;
@@ -43,7 +47,7 @@ unsafe fn init_inline() {
 }
 
 unsafe fn has_small_source(number: u32) -> bool {
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     if i.kind == SHIM {
         return true;
     }
@@ -57,7 +61,7 @@ unsafe fn has_small_source(number: u32) -> bool {
 
 // If the function is small. Then its code is made
 unsafe fn is_small(number: u32) -> bool {
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     if i.code as u64 != 0 {
         return i.code_count <= SMALL_CODE;
     }
@@ -79,7 +83,7 @@ unsafe fn is_small(number: u32) -> bool {
 }
 
 unsafe fn add_inlined(op: Op, target: u32, source: u32, other: u32) {
-    *INLINED.add(INLINED_COUNT) = Code {
+    *instruction_with_number(INLINED_COUNT) = Code {
         op,
         size: 0,
         flag: 0,
@@ -101,8 +105,8 @@ unsafe fn moved_passed(first: u32, base: u32) -> u32 {
     let moved = MOVED_PASSED + MOVED_COUNT;
     let mut place = first;
     loop {
-        let one = &*PASSED.add(place as usize);
-        *PASSED.add((MOVED_PASSED + MOVED_COUNT) as usize) = Passed {
+        let one = passed_with_number(place as usize);
+        *passed_with_number((MOVED_PASSED + MOVED_COUNT) as usize) = Passed {
             place: one.place + base,
             size: one.size,
             align: one.align,
@@ -163,7 +167,7 @@ unsafe fn add_moved(instruction: &Code, base: u32) {
     } else {
         instruction.source
     };
-    *INLINED.add(INLINED_COUNT) = Code {
+    *instruction_with_number(INLINED_COUNT) = Code {
         op,
         size: instruction.size,
         flag: instruction.flag,
@@ -185,7 +189,7 @@ unsafe fn add_moved(instruction: &Code, base: u32) {
 // The code of a small function in place of its call. The frame of the caller is from base
 // to end
 unsafe fn add_call(call: &Code, base: u32, end: u32, depth: u32) {
-    let i = &*INSTANCES.add(call.target as usize);
+    let i = instance_with_number(call.target);
     // With its own bytes, more of its values are private for shorten.rs, which removes the
     // bytes that are not used. A very large frame uses the same bytes again
     let free = if INLINED_FRAME < SHARED_FRAME {
@@ -194,11 +198,11 @@ unsafe fn add_call(call: &Code, base: u32, end: u32, depth: u32) {
         end
     };
     let own_base = round_up(free as u64, 16) as u32;
-    let result = &*PASSED.add(call.source as usize);
+    let result = passed_with_number(call.source as usize);
     let mut at = result.size as u64;
     let mut place = call.source as usize + 1;
-    while (*PASSED.add(place)).align != 0 {
-        let one = &*PASSED.add(place);
+    while passed_with_number(place).align != 0 {
+        let one = passed_with_number(place);
         at = round_up(at, one.align as u64);
         copy_inlined(own_base + at as u32, base + one.place, one.size);
         at += one.size as u64;
@@ -252,7 +256,7 @@ unsafe fn add_function(code: *mut Code, count: u32, base: u32, frame: u32, depth
 
 // Write in INLINED the code of a function with its small functions inside
 unsafe fn inline_small_functions(number: u32) {
-    let i = &*INSTANCES.add(number as usize);
+    let i = instance_with_number(number);
     if PASSED_COUNT > MOVED_PASSED {
         stop(b"too many arguments in the program");
     }

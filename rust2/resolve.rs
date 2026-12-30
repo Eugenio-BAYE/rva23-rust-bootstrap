@@ -44,6 +44,10 @@ static mut RIBS_COUNT: usize = 0;
 // First one that can be seen
 static mut RIBS_START: usize = 0;
 
+unsafe fn rib_with_number<'a>(number: usize) -> &'a mut Rib {
+    return &mut *RIBS.add(number);
+}
+
 unsafe fn is_name_of_rib(rib: &Rib, name: u32, context: u32, space: u32) -> bool {
     if rib.kind == RibKind::Item {
         return false;
@@ -89,8 +93,8 @@ unsafe fn hidden_context(kind: RibKind, context: u32) -> u32 {
     }
     let mut outer = context;
     while outer != 0 {
-        let context_info = &*CONTEXTS.add(outer as usize);
-        let macro_info = &*MACROS_.add(context_info.code as usize);
+        let context_info = context_with_number(outer);
+        let macro_info = macro_with_number(context_info.code);
         let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
         if is_new_macro {
             return outer;
@@ -106,7 +110,7 @@ unsafe fn add_rib(kind: RibKind, name: u32, token_id: u32, tree: u32) {
     } else {
         hidden_context(kind, token(token_id as usize).context)
     };
-    *RIBS.add(RIBS_COUNT) = Rib {
+    *rib_with_number(RIBS_COUNT) = Rib {
         kind,
         name,
         context,
@@ -126,7 +130,7 @@ unsafe fn tree_fail(tree_id: u32, message: &[u8]) {
     if token_info.context == 0 {
         fail_at(token_info.file, token_info.start as usize, message);
     }
-    call_fail((*CONTEXTS.add(token_info.context as usize)).call, message);
+    call_fail(context_with_number(token_info.context).call, message);
 }
 
 // If the whole path means a definition of this kind
@@ -231,7 +235,7 @@ impl Resolver {
         let mut i = RIBS_COUNT;
         let mut is_outside = false;
         while i > RIBS_START {
-            let rib_info = &*RIBS.add(i - 1);
+            let rib_info = rib_with_number(i - 1);
             // An item does not see the variables and the parameters around it
             let is_visible = rib_info.kind == RibKind::Block || !is_outside;
             let is_found = is_visible && is_name_of_rib(rib_info, name, context, space);
@@ -254,7 +258,7 @@ impl Resolver {
             if is_finished {
                 return found;
             }
-            context = (*CONTEXTS.add(context as usize)).parent;
+            context = context_with_number(context).parent;
         }
     }
 
@@ -284,7 +288,7 @@ impl Resolver {
         if can_be_local {
             let rib = self.find_rib(name, tree(first).token, first_space);
             if rib != 0 {
-                let rib_info = &*RIBS.add(rib - 1);
+                let rib_info = rib_with_number(rib - 1);
                 let means = if rib_info.kind == RibKind::Variable {
                     MEANS_VARIABLE
                 } else {
@@ -444,7 +448,7 @@ impl Resolver {
         let context = token(node.token as usize).context;
         let mut i = first;
         while i < RIBS_COUNT {
-            let rib_info = &*RIBS.add(i);
+            let rib_info = rib_with_number(i);
             let is_same_variable = rib_info.name == name
                 && rib_info.context == context
                 && rib_info.kind == RibKind::Variable;
@@ -464,9 +468,9 @@ impl Resolver {
     unsafe fn find_constant(&self, name: u32, token_id: u32) -> u32 {
         let rib = self.find_rib(name, token_id, VALUES);
         let mut meaning: u32 = 0;
-        let is_in_block = rib != 0 && (*RIBS.add(rib - 1)).kind == RibKind::Block;
+        let is_in_block = rib != 0 && rib_with_number(rib - 1).kind == RibKind::Block;
         if is_in_block {
-            let enum_tree = (*RIBS.add(rib - 1)).tree;
+            let enum_tree = rib_with_number(rib - 1).tree;
             meaning = bound_definition(find_binding(enum_tree, VALUES, name));
         } else {
             let steps = STEPS_COUNT;

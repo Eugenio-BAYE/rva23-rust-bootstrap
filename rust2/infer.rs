@@ -154,6 +154,14 @@ static mut MEMBERS_COUNT: u32 = 0;
 // By name
 static mut MEMBER_FIRST: *mut u32 = 0 as *mut u32;
 
+unsafe fn first_member_with_name(name: u32) -> u32 {
+    return *MEMBER_FIRST.add(name as usize);
+}
+
+unsafe fn member_with_number<'a>(number: u32) -> &'a mut Member {
+    return &mut *MEMBERS.add(number as usize);
+}
+
 unsafe fn add_members(list: u32, owner: u32) {
     let mut member = tree(list).first;
     while member != 0 {
@@ -165,7 +173,7 @@ unsafe fn add_members(list: u32, owner: u32) {
         if is_member {
             MEMBERS_COUNT += 1;
             let first = MEMBER_FIRST.add(tree(member).value as usize);
-            *MEMBERS.add(MEMBERS_COUNT as usize) = Member {
+            *member_with_number(MEMBERS_COUNT) = Member {
                 owner,
                 tree: member,
                 next: *first,
@@ -187,6 +195,22 @@ static mut VARIABLE_TYPES: *mut u32 = 0 as *mut u32;
 // or the pattern of a struct, it is the tree of the Fields
 static mut CALLS: *mut u32 = 0 as *mut u32;
 
+unsafe fn used_by_tree(tree_id: u32) -> u32 {
+    return *CALLS.add(tree_id as usize);
+}
+
+unsafe fn set_used_by_tree(tree_id: u32, value: u32) {
+    *CALLS.add(tree_id as usize) = value;
+}
+
+unsafe fn type_of_variable(pattern_tree: u32) -> u32 {
+    return *VARIABLE_TYPES.add(pattern_tree as usize);
+}
+
+unsafe fn type_of_tree(tree_id: u32) -> u32 {
+    return *TREE_TYPES.add(tree_id as usize);
+}
+
 // What happens to a value before its use, in this order. In a pattern, DEREFS and BORROW
 // say how many references are removed and if the variable takes a reference
 // Number of *
@@ -198,6 +222,26 @@ static mut CHANGE: *mut u32 = 0 as *mut u32;
 // The values that must have another type, with this type
 static mut AIMS: *mut Wait = 0 as *mut Wait;
 static mut AIMS_COUNT: usize = 0;
+
+unsafe fn changed_type_of(value_tree: u32) -> u32 {
+    return *CHANGE.add(value_tree as usize);
+}
+
+unsafe fn borrow_type_of(tree_id: u32) -> u32 {
+    return *BORROW.add(tree_id as usize);
+}
+
+unsafe fn set_borrow_type_of(tree_id: u32, value: u32) {
+    *BORROW.add(tree_id as usize) = value;
+}
+
+unsafe fn derefs_count_of(tree_id: u32) -> u8 {
+    return *DEREFS.add(tree_id as usize);
+}
+
+unsafe fn set_derefs_count_of(tree_id: u32, value: u8) {
+    *DEREFS.add(tree_id as usize) = value;
+}
 
 // The value has the type from, and to where it is used
 unsafe fn aim(value_tree: u32, from: u32, to: u32) {
@@ -237,9 +281,17 @@ struct AnyLoop {
 static mut LOOPS: *mut AnyLoop = 0 as *mut AnyLoop;
 static mut LOOPS_COUNT: usize = 0;
 
+unsafe fn loop_with_number<'a>(number: usize) -> &'a mut AnyLoop {
+    return &mut *LOOPS.add(number);
+}
+
 // The two types of each value as type. They say something only at the end
 static mut CASTS: *mut Wait = 0 as *mut Wait;
 static mut CASTS_COUNT: usize = 0;
+
+unsafe fn cast_with_number<'a>(number: usize) -> &'a mut Wait {
+    return &mut *CASTS.add(number);
+}
 
 // Say how a value of the type from becomes to. false if it can not
 unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
@@ -275,7 +327,7 @@ unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
         }
         let is_reached = is_same || can_lose_size(type_id, part(to_type, INSIDE_TYPE));
         if is_reached {
-            *DEREFS.add(value_tree as usize) = steps;
+            set_derefs_count_of(value_tree, steps);
             let borrowed = type_of(other_info.is, other_info.subject, type_id);
             keep_type(BORROW.add(value_tree as usize), borrowed);
             if !is_same {
@@ -303,7 +355,7 @@ unsafe fn end_aims() {
     i = 0;
     while i < CASTS_COUNT {
         let before = TRAIL_COUNT;
-        let cast = &*CASTS.add(i);
+        let cast = cast_with_number(i);
         // The other casts are for numbers and pointers
         if !find_steps(cast.tree, cast.left, cast.right) {
             go_back(before);
@@ -316,8 +368,8 @@ unsafe fn end_aims() {
 unsafe fn end_casts() {
     let mut i: usize = 0;
     while i < CASTS_COUNT {
-        let from = known((*CASTS.add(i)).left);
-        let to = known((*CASTS.add(i)).right);
+        let from = known(cast_with_number(i).left);
+        let to = known(cast_with_number(i).right);
         let before = TRAIL_COUNT;
         let has_failed_try = type_(to).has & HAS_VARIABLE != 0 && !can_become(from, to);
         if has_failed_try {
@@ -395,7 +447,7 @@ unsafe fn add_waits_of_item(item: u32, arguments: u32) {
     let count = list.count;
     let mut i: u32 = 0;
     while i < count {
-        let condition = &*CONDITIONS.add((first + i) as usize);
+        let condition = condition_with_number(first + i);
         let left = replace(condition.left, arguments);
         if condition.right == 0 {
             wait(settle(left), 0);
@@ -1010,7 +1062,7 @@ unsafe fn opaque_signature(want: u32) -> WantedSignature {
     add_bounds(want, tree(impl_tree).first, opaque_item(impl_tree));
     let mut i = first;
     while i < CONDITIONS_COUNT {
-        let condition = &*CONDITIONS.add(i as usize);
+        let condition = condition_with_number(i);
         i += 1;
         let used = type_(condition.left).subject;
         if condition.right == 0 {
@@ -1071,7 +1123,7 @@ unsafe fn mark_lost(want: u32) {
     let type_id = known(want);
     let is_open = type_(type_id).is == Is::Variable && type_(type_id).detail == ANY;
     if is_open {
-        *IS_NUMBER.add(type_(type_id).subject as usize) = LOST;
+        set_number_kind_of_variable(type_(type_id).subject, LOST);
     }
 }
 
@@ -1324,7 +1376,7 @@ unsafe fn infer_function(function: u32, module: u32) {
     add_hidden_waits(result);
     let mut i: usize = 0;
     while i < DEFINERS_COUNT {
-        let definer = &*DEFINERS.add(i);
+        let definer = definer_with_number(i);
         if definer.function == function {
             let hidden_type = child(definer.alias, ALIAS_TYPE);
             add_hidden_waits(type_from(hidden_type, definer.alias));
@@ -1353,7 +1405,7 @@ unsafe fn add_hidden_waits(type_id: u32) {
     );
     let end = CONDITIONS_COUNT;
     while i < end {
-        let condition = &*CONDITIONS.add(i as usize);
+        let condition = condition_with_number(i);
         wait(with_type(condition.left, type_id, hidden), condition.right);
         if condition.right != 0 {
             add_hidden_waits(condition.right);
@@ -1450,7 +1502,7 @@ unsafe fn end_lost_variable(variable: u32, edition: u32) {
 
 unsafe fn end_variable(variable: u32, kind: u32) {
     let type_id = simple_type(Is::Variable, variable, kind);
-    if *IS_NUMBER.add(variable as usize) as u32 == kind {
+    if number_kind_of_variable(variable) as u32 == kind {
         set_variable(
             type_id,
             primitive(if kind == INTEGER { K_I32 } else { K_F64 }),
@@ -1466,10 +1518,10 @@ unsafe fn end_variables(edition: u32) {
     while turn < 2 {
         let mut variable = FIRST_VARIABLE;
         while variable <= VARIABLES_COUNT {
-            if *IS_NUMBER.add(variable as usize) == LOST {
+            if number_kind_of_variable(variable) == LOST {
                 end_lost_variable(variable, edition);
             }
-            if *VARIABLES.add(variable as usize) == 0 {
+            if type_in_variable(variable) == 0 {
                 let kind = if turn == 0 { INTEGER } else { FLOAT };
                 end_variable(variable, kind);
             }
@@ -1550,5 +1602,5 @@ unsafe fn without_variables(type_id: u32) -> u32 {
 
 // Type of a value or of a pattern, if it is known now
 unsafe fn known_type_of(value_tree: u32) -> u32 {
-    return known(*TREE_TYPES.add(value_tree as usize));
+    return known(type_of_tree(value_tree));
 }

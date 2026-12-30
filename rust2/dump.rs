@@ -433,7 +433,7 @@ unsafe fn put_name(path: u32) {
 }
 
 unsafe fn put_file_place(token_id: u32, start: u32) {
-    let file_info = &*FILES.add(token(token_id as usize).file as usize);
+    let file_info = file_with_number(token(token_id as usize).file);
     put(bytes(file_info.path, length(file_info.path)));
     put(b" ");
     put_number(start as u64);
@@ -636,8 +636,7 @@ fn is_pattern(kind: Node) -> bool {
 // Types of the values and of the patterns inside a tree
 unsafe fn put_value_types(tree_id: u32) {
     // The function that a method call uses is at its name
-    let is_method_found =
-        tree(tree_id).kind == Node::MethodCall && *CALLS.add(tree_id as usize) != 0;
+    let is_method_found = tree(tree_id).kind == Node::MethodCall && used_by_tree(tree_id) != 0;
     if is_method_found {
         let segment = child(tree_id, METHOD_SEGMENT);
         let name = token(tree(segment).token as usize);
@@ -646,7 +645,7 @@ unsafe fn put_value_types(tree_id: u32) {
             put(b" ");
             put_number(name.end as u64);
             put(b"\t");
-            let called = *CALLS.add(tree_id as usize);
+            let called = used_by_tree(tree_id);
             put_type(simplest(called));
             put(b"\n");
         }
@@ -656,28 +655,28 @@ unsafe fn put_value_types(tree_id: u32) {
     if has_no_type {
         return;
     }
-    let found = *TREE_TYPES.add(tree_id as usize);
+    let found = type_of_tree(tree_id);
     let has_type = found != 0 && kind != Node::Paren && kind != Node::PatternParen;
     if has_type {
         put_typed(tree_id, simplest(found));
         // After each change
-        let has_deref = *DEREFS.add(tree_id as usize) != 0 && !is_pattern(kind);
+        let has_deref = derefs_count_of(tree_id) != 0 && !is_pattern(kind);
         if has_deref {
             let mut inside = simplest(found);
-            let mut i = *DEREFS.add(tree_id as usize);
+            let mut i = derefs_count_of(tree_id);
             while i > 0 {
                 inside = known_all(normal(deref(inside)));
                 put_typed(tree_id, inside);
                 i -= 1;
             }
         }
-        let has_borrow = *BORROW.add(tree_id as usize) != 0 && !is_pattern(kind);
+        let has_borrow = borrow_type_of(tree_id) != 0 && !is_pattern(kind);
         if has_borrow {
-            let borrow = *BORROW.add(tree_id as usize);
+            let borrow = borrow_type_of(tree_id);
             put_typed(tree_id, simplest(borrow));
         }
-        if *CHANGE.add(tree_id as usize) != 0 {
-            let changed = *CHANGE.add(tree_id as usize);
+        if changed_type_of(tree_id) != 0 {
+            let changed = changed_type_of(tree_id);
             put_typed(tree_id, simplest(changed));
         }
     }
@@ -717,9 +716,9 @@ unsafe fn put_sizes() {
     collect_impls();
     find_core();
     init_lower();
-    let mut binding = *INSIDE.add(crate_(CRATES_COUNT).root as usize);
+    let mut binding = first_binding_inside(crate_(CRATES_COUNT).root);
     while binding != 0 {
-        let binding_info = &*BINDINGS.add(binding as usize);
+        let binding_info = binding_with_number(binding);
         let meaning = definition(binding_info.definition);
         if meaning.kind == Def::TypeAlias {
             let aliased = concrete(aliased_type(meaning.tree), UNIT);
