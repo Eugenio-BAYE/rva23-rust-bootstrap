@@ -613,53 +613,49 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
     add_text_token(Kind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
 }
 
-// The last place where the lines were counted. The next one is often after it in the same file
+// The last place of a file where the lines were counted. The next one is often after it
 struct Counted {
-    file: u16,
     at: usize,
+    // From 0
     line: u64,
     column: u64,
 }
 
-static mut COUNTED: Counted = Counted {
-    file: 0,
-    at: 0,
-    line: 1,
-    column: 1,
-};
+// By file
+static mut COUNTED: *mut Counted = 0 as *mut Counted;
 
-unsafe fn count_lines(file: u16, place: usize) {
-    let must_start_again = COUNTED.file != file || COUNTED.at > place;
-    if must_start_again {
-        COUNTED = Counted {
-            file,
+unsafe fn count_lines<'a>(file: u16, place: usize) -> &'a Counted {
+    let counted = &mut *COUNTED.add(file as usize);
+    if counted.at > place {
+        *counted = Counted {
             at: 0,
-            line: 1,
-            column: 1,
+            line: 0,
+            column: 0,
         };
     }
     let text = file_text(file);
-    while COUNTED.at < place {
-        COUNTED.column += 1;
-        if text[COUNTED.at] == b'\n' {
-            COUNTED.line += 1;
-            COUNTED.column = 1;
+    while counted.at < place {
+        counted.column += 1;
+        if text[counted.at] == b'\n' {
+            counted.line += 1;
+            counted.column = 0;
         }
-        COUNTED.at += 1;
+        counted.at += 1;
     }
+    return counted;
 }
 
 unsafe fn expand_position(code: u32, call: u32) {
     let macro_info = &*MACROS_.add(code as usize);
     let place = first_call(call);
-    count_lines(place.file, place.start as usize);
+    let counted = count_lines(place.file, place.start as usize);
     let is_line = macro_info.builtin == K_LINE;
     let number = if is_line {
-        COUNTED.line
+        counted.line
     } else {
-        COUNTED.column
+        counted.column
     };
-    add_number_token(number, call);
+    add_number_token(number + 1, call);
 }
 
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {

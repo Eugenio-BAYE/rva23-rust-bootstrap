@@ -576,13 +576,7 @@ unsafe fn collect_extern_crate(item: u32, module: u32) {
         bind(module, TYPES, new_name, root, visibility, 0, false);
         if definition(module).parent == 0 {
             // Then all the modules can also name it
-            *SETTINGS.add(SETTINGS_COUNT) = Setting {
-                kind: Subject::Use,
-                owner,
-                name: new_name,
-                value: crate_of(root).name,
-            };
-            SETTINGS_COUNT += 1;
+            new_setting(Subject::Use, owner, new_name, crate_of(root).name);
         }
     }
     if find_attribute(item, K_MACRO_USE) != 0 {
@@ -1363,6 +1357,8 @@ unsafe fn init_expand() {
     CRATES = reserve() as *mut Crate;
     SEEN_CRATES = reserve();
     SETTINGS = reserve() as *mut Setting;
+    LAST_SETTING = reserve() as *mut u32;
+    COUNTED = reserve() as *mut Counted;
     DEFINITIONS = reserve() as *mut Definition;
     BINDINGS = reserve() as *mut Binding;
     BINDING_FIRST = reserve() as *mut u32;

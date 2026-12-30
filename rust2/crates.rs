@@ -34,6 +34,8 @@ struct Setting {
     name: u32,
     // Name number of the text after =, 0 if there is none
     value: u32,
+    // The setting before with the same name: its place + 1, or 0
+    before: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +52,8 @@ static mut SEEN_CRATES: *mut u8 = 0 as *mut u8;
 const CRATES_MAX: u32 = 4096;
 static mut SETTINGS: *mut Setting = 0 as *mut Setting;
 static mut SETTINGS_COUNT: usize = 0;
+// By name: the place of the last setting + 1, or 0
+static mut LAST_SETTING: *mut u32 = 0 as *mut u32;
 
 unsafe fn crate_<'a>(number: u32) -> &'a mut Crate {
     return &mut *CRATES.add(number as usize);
@@ -104,6 +108,20 @@ unsafe fn copy_path(text: &[u8]) -> *mut u8 {
     return start;
 }
 
+unsafe fn new_setting(kind: Subject, owner: u32, name: u32, value: u32) {
+    let last = &mut *LAST_SETTING.add(name as usize);
+    *SETTINGS.add(SETTINGS_COUNT) = Setting {
+        kind,
+        owner,
+        name,
+        value,
+        before: *last,
+    };
+    SETTINGS_COUNT += 1;
+    *last = SETTINGS_COUNT as u32;
+}
+
+// NAME or NAME=VALUE, for the last crate
 unsafe fn add_setting(kind: Subject, text: &[u8]) {
     let mut i: usize = 0;
     while i < text.len() && text[i] != b'=' {
@@ -114,28 +132,22 @@ unsafe fn add_setting(kind: Subject, text: &[u8]) {
     } else {
         0
     };
-    *SETTINGS.add(SETTINGS_COUNT) = Setting {
-        kind,
-        owner: CRATES_COUNT,
-        name: name_number(&text[..i]),
-        value,
-    };
-    SETTINGS_COUNT += 1;
+    new_setting(kind, CRATES_COUNT, name_number(&text[..i]), value);
 }
 
-// 0 if there is none, or its place + 1
+// 0 if there is none, or its place + 1. The oldest one is used
 unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
-    let mut i: usize = 0;
-    while i < SETTINGS_COUNT {
-        let step = &*SETTINGS.add(i);
-        let is_wanted =
-            step.kind == kind && step.name == name && (step.owner == owner || step.owner == 0);
+    let mut found: usize = 0;
+    let mut place = *LAST_SETTING.add(name as usize) as usize;
+    while place != 0 {
+        let setting = &*SETTINGS.add(place - 1);
+        let is_wanted = setting.kind == kind && (setting.owner == owner || setting.owner == 0);
         if is_wanted {
-            return i + 1;
+            found = place;
         }
-        i += 1;
+        place = setting.before as usize;
     }
-    return 0;
+    return found;
 }
 
 unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
