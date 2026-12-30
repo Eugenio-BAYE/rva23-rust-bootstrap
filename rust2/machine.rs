@@ -1,15 +1,16 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // From the code of code.rs to RISC-V. All the values stay in the frame: each
-// instruction reads its places, computes in registers, and writes the result.
+// instruction reads its places, computes in registers, and writes the result. registers.rs
+// removes the reads of a value that is still in a register.
 //
 // Frame of a function, from sp: result and arguments of the calls that it makes, its
 // places, ra. Then its own result and arguments, in the frame of the function that
 // called it.
 //
 // Example: a = b + c is two loads in the registers a0 and a1, one addition in a2, and one
-// store. A better compiler keeps the values in registers. This
-// one does not, so that each Code can be checked alone.
+// store. A better compiler keeps the values in registers and has no store. This one always
+// writes the result, so that each Code can be checked alone.
 
 // Bytes that a jump can go forward or back
 const LONGEST_JUMP: i64 = 0x100000;
@@ -455,8 +456,10 @@ impl Machine {
             Op::JumpIfZero => {
                 self.read_from_frame(A0, instruction.source, 1, false);
                 let over = branch(BNE, A0, ZERO, 0);
+                IS_LEAVING = true;
                 self.jump_code(instruction.target);
                 end_branch(over);
+                IS_LEAVING = false;
             }
             Op::Call | Op::CallPointer => self.call_with(instruction),
             Op::Function => {
@@ -592,7 +595,14 @@ impl Machine {
         }
         self.read_from_frame(A0, instruction.source, size, is_signed);
         self.read_from_frame(A1, instruction.other, size, is_signed);
-        self.binary_code(instruction.op, size, is_signed);
+        let is_i32 = size == 4 && is_signed;
+        match instruction.op {
+            // The number in the register is then the one that a load gives: see registers.rs
+            Op::Add if is_i32 => put_register_instruction(ADDW, A2, A0, A1),
+            Op::Sub if is_i32 => put_register_instruction(SUBW, A2, A0, A1),
+            Op::Mul if is_i32 => put_register_instruction(MULW, A2, A0, A1),
+            _ => self.binary_code(instruction.op, size, is_signed),
+        }
         self.write_in_frame(
             A2,
             instruction.target,
@@ -1518,6 +1528,8 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         has_long_jumps: count >= LARGE_FUNCTION,
     };
     set_text_place_of_instance(number, TEXT_SIZE as u32);
+    note_arrival();
+    mark_jump_targets();
     let frame = machine.frame as i64;
     if is_near(0 - frame) {
         put_number_instruction(ADDI, SP, SP, 0 - frame);
@@ -1528,6 +1540,9 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
     machine.write_with(SD, RA, frame - 8);
     let mut place: usize = 0;
     while place < count {
+        if is_jump_target(place) {
+            note_arrival();
+        }
         *places.add(place) = TEXT_SIZE as u32;
         machine.code(instruction_with_number(place));
         place += 1;

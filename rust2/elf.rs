@@ -138,6 +138,7 @@ unsafe fn build(path: *mut u8) {
     collect_impls();
     find_core();
     init_lower();
+    init_registers();
     init_machine();
     let binding = find_binding(crate_(CRATES_COUNT).root, VALUES, name_number(b"entry"));
     if binding == 0 {

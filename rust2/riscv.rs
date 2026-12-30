@@ -31,6 +31,10 @@ const SRA: u32 = 0x40005033;
 const OR: u32 = 0x6033;
 const AND: u32 = 0x7033;
 const MUL: u32 = 0x2000033;
+// On 32 bits, with a sign
+const ADDW: u32 = 0x3b;
+const SUBW: u32 = 0x4000003b;
+const MULW: u32 = 0x200003b;
 const MULH: u32 = 0x2001033;
 const MULHU: u32 = 0x2003033;
 const DIV: u32 = 0x2004033;
@@ -119,8 +123,12 @@ static mut TEXT: *mut u8 = 0 as *mut u8;
 static mut TEXT_SIZE: usize = 0;
 
 unsafe fn put_instruction(bits: u32) {
+    if replace_load(bits) {
+        return;
+    }
     *(TEXT.add(TEXT_SIZE) as *mut u32) = bits;
     TEXT_SIZE += 4;
+    note_instruction(bits);
 }
 
 unsafe fn text_word(text_place: usize) -> *mut u32 {
@@ -174,6 +182,7 @@ unsafe fn branch(code: u32, left: u32, right: u32, to: usize) -> usize {
 
 unsafe fn end_branch(text_place: usize) {
     *text_word(text_place) |= branch_bits(TEXT_SIZE as i64 - text_place as i64);
+    note_arrival();
 }
 
 unsafe fn jump_to(to: usize) -> usize {
@@ -190,6 +199,7 @@ unsafe fn jump_to(to: usize) -> usize {
 
 unsafe fn end_jump(text_place: usize) {
     *text_word(text_place) |= jump_bits(TEXT_SIZE as i64 - text_place as i64);
+    note_arrival();
 }
 
 unsafe fn move_register(to_register: u32, from_register: u32) {

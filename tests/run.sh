@@ -118,7 +118,7 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-run ./join rust2.rs "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,inline,shorten,machine,elf,dump,main}.rs
+run ./join rust2.rs "$root"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,registers,inline,shorten,machine,elf,dump,main}.rs
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")

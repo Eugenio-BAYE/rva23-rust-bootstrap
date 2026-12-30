@@ -146,6 +146,29 @@ unsafe fn is_private(bytes: Bytes) -> bool {
     return !has_one_of(SHARED, bytes);
 }
 
+// The instructions where a jump arrives, in the last code. It uses the table of the blocks,
+// that are not necessary any more
+unsafe fn mark_jump_targets() {
+    let mut i: usize = 0;
+    while i <= INLINED_COUNT {
+        set_block_at_instruction(i, 0);
+        i += 1;
+    }
+    i = 0;
+    while i < INLINED_COUNT {
+        let instruction = instruction_with_number(i);
+        let is_jump = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
+        if is_jump {
+            set_block_at_instruction(instruction.target as usize, 1);
+        }
+        i += 1;
+    }
+}
+
+unsafe fn is_jump_target(place: usize) -> bool {
+    return block_at_instruction(place) != 0;
+}
+
 // What an instruction reads and writes in the frame. A call also reads its arguments
 
 fn is_wide(instruction: &Code) -> bool {
