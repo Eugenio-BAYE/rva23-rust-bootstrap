@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // Names that are easy to confuse. Only compared with rustc, never run

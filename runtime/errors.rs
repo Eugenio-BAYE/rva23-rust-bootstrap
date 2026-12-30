@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // The texts of the errors of Linux. They are the ones of the GNU C library.

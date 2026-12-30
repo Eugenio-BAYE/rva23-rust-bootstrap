@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 """Tests of seed, called by first_tools.sh. check_hex.py gives the reference, with llvm-mc."""
 import subprocess

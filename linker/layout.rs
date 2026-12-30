@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // Give an address to each section that the program uses.

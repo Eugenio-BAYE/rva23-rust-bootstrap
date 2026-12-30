@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // pin!(value) uses super let: the value lives longer than the block of the macro

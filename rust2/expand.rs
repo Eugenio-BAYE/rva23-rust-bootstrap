@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // Read all the files of a crate, replace the macros, and find what each module has

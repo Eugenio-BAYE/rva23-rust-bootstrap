@@ -1,5 +1,4 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Test seed and asm. Usage: tests/first_tools.sh

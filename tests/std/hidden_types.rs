@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 #![feature(type_alias_impl_trait, impl_trait_in_assoc_type)]

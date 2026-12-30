@@ -1,5 +1,4 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Build rustc with rust2: the files that Cranelift generates, the macro programs, then rustc.

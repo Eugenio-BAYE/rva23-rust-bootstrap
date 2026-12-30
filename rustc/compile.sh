@@ -1,5 +1,4 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Compile with our rustc: the standard library, rustc itself, or a program.

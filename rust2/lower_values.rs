@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // Code for the values: operators, literals, blocks, if, loops, casts and automatic changes of

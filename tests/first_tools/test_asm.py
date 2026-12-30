@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 """Tests of asm, called by first_tools.sh. The formats below are written from the manual, apart from
 riscv.txt, and the bytes are compared with those of GNU as and of llvm-mc.

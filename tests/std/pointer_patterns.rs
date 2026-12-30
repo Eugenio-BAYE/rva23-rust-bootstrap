@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // Patterns for what is behind a Box or a Vec, without a * in the source. Drop shows what is

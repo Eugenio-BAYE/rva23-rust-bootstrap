@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // An archive (.a or .rlib) is a list of files. Each one has a header of 60 bytes in text:

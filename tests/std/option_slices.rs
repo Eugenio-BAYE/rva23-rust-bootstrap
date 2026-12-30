@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // The place of the value in an Option. The library finds it with offset_of!(Self, Some.0)

@@ -84,6 +84,6 @@ This command builds the chain from seed. Then it compares `rust1` with `rustc` o
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
 - The programs that `rust2` makes are slow, because it does not optimize them.
 
-## License
+## Origin
 
-GPL-3.0-or-later. The idea to start from hexadecimal text comes from the project [stage0](https://github.com/oriansj/stage0). `docs/chain.md` explains what changed.
+The idea to start from hexadecimal text comes from the project [stage0](https://github.com/oriansj/stage0). `docs/chain.md` explains what changed.

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // From the text of a RISC-V instruction to its 32 bits: the instructions that Cranelift writes

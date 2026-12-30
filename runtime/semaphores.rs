@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // A semaphore is a number: sem_post adds 1, and sem_wait waits until it can remove 1.

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // A very small assembler for the asm! blocks of RISC-V. It only knows the instructions of

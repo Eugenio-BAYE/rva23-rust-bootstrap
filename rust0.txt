@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 
 # rust0 for RISC-V Linux, RV64I + C. Usage: rust0 input output

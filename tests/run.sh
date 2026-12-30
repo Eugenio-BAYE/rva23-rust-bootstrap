@@ -1,5 +1,4 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 #
 # Test the whole chain. Usage: tests/run.sh [number of random programs] [first]

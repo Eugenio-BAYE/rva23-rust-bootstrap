@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // dyn Trait. The table of a type for a trait has the function that drops it (or 0), its

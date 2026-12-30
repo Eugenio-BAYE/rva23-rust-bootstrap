@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Eugenio BAYE
 #
 # elf.txt: the start of an ELF program, for asm. Give it after riscv.txt and before the program.

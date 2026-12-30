@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Eugenio BAYE
 
 // format_args!: make a core::fmt::Arguments. Its template and its flags are explained in
