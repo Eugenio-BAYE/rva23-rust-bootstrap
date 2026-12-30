@@ -15,11 +15,13 @@ mod direct;
 mod directories;
 mod errors;
 mod files;
+mod libraries;
 mod lock;
 mod memory;
 mod names;
 pub mod process;
 pub mod semaphores;
+mod spawn;
 mod threads;
 mod unwind;
 
