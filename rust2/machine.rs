@@ -711,26 +711,21 @@ impl Machine {
         let is_signed = instruction.flag & WITH_SIGN != 0;
         match instruction.op {
             Op::Div => {
-                return self.wide_call(
-                    if is_signed { b"__divti3" } else { b"__udivti3" },
-                    instruction,
-                )
+                let name: &[u8] = if is_signed { b"__divti3" } else { b"__udivti3" };
+                return self.wide_call(name, instruction);
             }
             Op::Rem => {
-                return self.wide_call(
-                    if is_signed { b"__modti3" } else { b"__umodti3" },
-                    instruction,
-                )
+                let name: &[u8] = if is_signed { b"__modti3" } else { b"__umodti3" };
+                return self.wide_call(name, instruction);
             }
             Op::MulOverflow => {
-                return self.wide_call(
-                    if is_signed {
-                        b"__rust_i128_mulo"
-                    } else {
-                        b"__rust_u128_mulo"
-                    },
-                    instruction,
-                )
+                let signed_name: &[u8] = b"__rust_i128_mulo";
+                let name: &[u8] = if is_signed {
+                    signed_name
+                } else {
+                    b"__rust_u128_mulo"
+                };
+                return self.wide_call(name, instruction);
             }
             _ => {}
         }
@@ -1081,6 +1076,26 @@ impl Machine {
         self.write(A0, instruction.target, 1);
     }
 
+    unsafe fn float_to_float(&mut self, instruction: &Code, size: u64, to: u64) {
+        self.read_float(A0, instruction.source, size);
+        // From and to f32, except for f64
+        let is_from_double = size == 8 && to != 8;
+        if is_from_double {
+            let kind = if to == 2 { DOUBLE * 2 } else { 0 };
+            put_r(FLOAT_TO_FLOAT | kind, A0, A0, 1);
+        }
+        let is_to_double = size != 8 && to == 8;
+        if is_to_double {
+            put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
+        }
+        let is_double_to_small = size == 8 && to == 2;
+        if is_double_to_small {
+            self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(instruction.target));
+        } else {
+            self.write_float(A0, instruction.target, to);
+        }
+    }
+
     // Between integers and floats. A conversion with 128 bits is a call
     unsafe fn convert(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
@@ -1095,47 +1110,20 @@ impl Machine {
         }
         let is_float_to_float = from_float && to_float;
         if is_float_to_float {
-            self.read_float(A0, instruction.source, size);
-            // From and to f32, except for f64
-            let is_from_double = size == 8 && to != 8;
-            if is_from_double {
-                put_r(
-                    FLOAT_TO_FLOAT | if to == 2 { DOUBLE * 2 } else { 0 },
-                    A0,
-                    A0,
-                    1,
-                );
-            }
-            let is_to_double = size != 8 && to == 8;
-            if is_to_double {
-                put_r(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
-            }
-            let is_double_to_small = size == 8 && to == 2;
-            if is_double_to_small {
-                self.write_with(FLOAT_STORE | 1 << 12, A0, self.at(instruction.target));
-            } else {
-                self.write_float(A0, instruction.target, to);
-            }
+            self.float_to_float(instruction, size, to);
             return;
         }
         if from_float {
             self.float_to_integer(instruction, size, to);
             return;
         }
-        self.read(
-            A0,
-            instruction.source,
-            if size == 16 { 8 } else { size },
-            is_signed,
-        );
+        // A register has 8 bytes: the high half of 16 bytes is written after
+        let read_size = if size == 16 { 8 } else { size };
+        self.read(A0, instruction.source, read_size, is_signed);
         if to_float {
             let kind = if to == 8 { DOUBLE } else { 0 };
-            put_r(
-                INTEGER_TO_FLOAT | kind,
-                A0,
-                A0,
-                if is_signed { 2 } else { 3 },
-            );
+            let sign = if is_signed { 2 } else { 3 };
+            put_r(INTEGER_TO_FLOAT | kind, A0, A0, sign);
             self.write_float(A0, instruction.target, to);
             return;
         }

@@ -1102,6 +1102,35 @@ unsafe fn take_free_values(own_layout: &mut Layout, count: u64) {
     }
 }
 
+// Place the variants again, but the small ones after the free values if they would cover them.
+// data is the number of the largest one. False if the size is not enough
+unsafe fn place_around_free_values(
+    own_layout: &mut Layout,
+    list: u32,
+    data: u32,
+    t: u32,
+    repr: &Repr,
+) -> bool {
+    let mut index: u32 = 0;
+    let mut v = list;
+    while v != 0 {
+        place_variant(own_layout, v, t, 0, 0, repr);
+        let reaches_free_place = index != data && PLACED_SIZE > own_layout.free_offset;
+        if reaches_free_place {
+            let forward = round_up(own_layout.free_offset + own_layout.free_size, PLACED_ALIGN);
+            if forward + PLACED_SIZE > own_layout.size {
+                return false;
+            }
+            SHAPES_COUNT -= 1;
+            FIELDS_COUNT -= (*SHAPES.add(SHAPES_COUNT as usize + 1)).count;
+            place_variant(own_layout, v, t, 0, forward, repr);
+        }
+        index += 1;
+        v = tree(v).next;
+    }
+    return true;
+}
+
 // The largest variant keeps its place, and its free values say which other variant it
 // is. False if the other variants cannot be around these free values
 unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -> bool {
@@ -1145,22 +1174,8 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -
     }
     own_layout.align = align;
     own_layout.size = round_up(own_layout.size, align);
-    index = 0;
-    v = list;
-    while v != 0 {
-        place_variant(own_layout, v, t, 0, 0, repr);
-        let reaches_free_place = index != data && PLACED_SIZE > own_layout.free_offset;
-        if reaches_free_place {
-            let forward = round_up(own_layout.free_offset + own_layout.free_size, PLACED_ALIGN);
-            if forward + PLACED_SIZE > own_layout.size {
-                return false;
-            }
-            SHAPES_COUNT -= 1;
-            FIELDS_COUNT -= (*SHAPES.add(SHAPES_COUNT as usize + 1)).count;
-            place_variant(own_layout, v, t, 0, forward, repr);
-        }
-        index += 1;
-        v = tree(v).next;
+    if !place_around_free_values(own_layout, list, data, t, repr) {
+        return false;
     }
     own_layout.data_variant = data;
     own_layout.tag_offset = own_layout.free_offset;

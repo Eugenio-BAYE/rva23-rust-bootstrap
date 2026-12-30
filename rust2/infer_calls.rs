@@ -44,19 +44,8 @@ unsafe fn can_be_argument(t: u32) -> bool {
 }
 
 impl Body {
-    // The types of the parameters come from the source, or from the type that the call
-    // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
-    unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
-        NEEDS_CAPTURES = true;
-        *VALUE_ITEMS.add(v as usize) = self.item;
-        let parameters = child(v, CLOSURE_PARAMETERS);
-        let written = child(v, CLOSURE_RESULT);
-        let body = child(v, CLOSURE_BODY);
-        let signature = if want == 0 {
-            0
-        } else {
-            self.wanted_signature(known(want))
-        };
+    // The tuple of the types of the parameters. signature is what the call around hopes for, or 0
+    unsafe fn closure_parameters(&mut self, parameters: u32, signature: u32) -> u32 {
         let start = STACK_COUNT;
         let mut parameter = tree(parameters).first;
         let mut index: u32 = 0;
@@ -78,7 +67,23 @@ impl Body {
             index += 1;
             parameter = tree(parameter).next;
         }
-        let types = new_type(Is::Tuple, 0, 0, start);
+        return new_type(Is::Tuple, 0, 0, start);
+    }
+
+    // The types of the parameters come from the source, or from the type that the call
+    // around hopes for. In v.iter().map(|x| x + 1), the bound of map gives the type of x
+    unsafe fn closure(&mut self, v: u32, want: u32) -> u32 {
+        NEEDS_CAPTURES = true;
+        *VALUE_ITEMS.add(v as usize) = self.item;
+        let parameters = child(v, CLOSURE_PARAMETERS);
+        let written = child(v, CLOSURE_RESULT);
+        let body = child(v, CLOSURE_BODY);
+        let signature = if want == 0 {
+            0
+        } else {
+            self.wanted_signature(known(want))
+        };
+        let types = self.closure_parameters(parameters, signature);
         let mut result: u32 = 0;
         if tree(written).kind != Node::Nothing {
             result = self.type_in(written);
@@ -91,13 +96,14 @@ impl Body {
         if result == 0 {
             result = new_variable(ANY);
         }
+        let start = STACK_COUNT;
         push(types);
         push(result);
         push_own_parameters(self.item);
         let t = new_type(Is::Closure, v, 0, start);
         // The trait can now say more, but only after the body for the result
-        parameter = tree(parameters).first;
-        index = 0;
+        let mut parameter = tree(parameters).first;
+        let mut index: u32 = 0;
         while parameter != 0 {
             self.pattern(tree(parameter).first, part(types, index), BY_VALUE);
             index += 1;

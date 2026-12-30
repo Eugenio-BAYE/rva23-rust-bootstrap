@@ -115,46 +115,51 @@ impl Builder {
         };
     }
 
+    // The address is in the slot itself
+    unsafe fn behind_address(&mut self, slot: &Slot, is_box: bool) -> Slot {
+        let inside = part(slot.kind, INSIDE_TYPE);
+        if slot.is_virtual {
+            return self.virtual_place(slot, BOX_INSIDE, inside);
+        }
+        let mut at = slot.at + slot.offset;
+        let has_extra = extra_of(inside) != THIN;
+        if slot.is_address {
+            at = self.space(if has_extra { 16 } else { 8 }, 8);
+            let pointer = Slot {
+                is_address: true,
+                at: slot.at,
+                offset: slot.offset,
+                extra: NO_PLACE,
+                kind: type_of(Is::Pointer, 0, inside),
+                path: 0,
+                is_virtual: false,
+            };
+            self.load(&pointer, at);
+        }
+        let has_inside_to_drop = is_box && needs_drop(inside);
+        let path = if has_inside_to_drop {
+            self.child_path(slot.path, BOX_INSIDE)
+        } else {
+            0
+        };
+        return Slot {
+            is_address: true,
+            at,
+            offset: 0,
+            extra: if has_extra { at + 8 } else { NO_PLACE },
+            kind: inside,
+            path,
+            is_virtual: false,
+        };
+    }
+
     // The place that a reference, a pointer or a Box shows
     unsafe fn behind(&mut self, slot: &Slot, is_mut: bool) -> Slot {
         let type_info = type_(slot.kind);
         let is_box = is_box(type_info);
         let has_address = type_info.is == Is::Reference || type_info.is == Is::Pointer || is_box;
         if has_address {
-            let inside = part(slot.kind, INSIDE_TYPE);
-            if slot.is_virtual {
-                return self.virtual_place(slot, BOX_INSIDE, inside);
-            }
-            let mut at = slot.at + slot.offset;
-            let has_extra = extra_of(inside) != THIN;
-            if slot.is_address {
-                at = self.space(if has_extra { 16 } else { 8 }, 8);
-                let pointer = Slot {
-                    is_address: true,
-                    at: slot.at,
-                    offset: slot.offset,
-                    extra: NO_PLACE,
-                    kind: type_of(Is::Pointer, 0, inside),
-                    path: 0,
-                    is_virtual: false,
-                };
-                self.load(&pointer, at);
-            }
-            let has_inside_to_drop = is_box && needs_drop(inside);
-            let path = if has_inside_to_drop {
-                self.child_path(slot.path, BOX_INSIDE)
-            } else {
-                0
-            };
-            return Slot {
-                is_address: true,
-                at,
-                offset: 0,
-                extra: if has_extra { at + 8 } else { NO_PLACE },
-                kind: inside,
-                path,
-                is_virtual: false,
-            };
+            return self.behind_address(slot, is_box);
         }
         // Deref and DerefMut
         let own = type_of(Is::Reference, is_mut as u32, slot.kind);

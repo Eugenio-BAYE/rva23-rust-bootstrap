@@ -142,6 +142,52 @@ impl Parser {
         return comma;
     }
 
+    // After &
+    unsafe fn pattern_reference(&mut self, pattern: u32) -> u32 {
+        tree(pattern).kind = Node::PatternReference;
+        if self.is_pinned() {
+            self.next();
+            self.accept_word(K_CONST);
+        }
+        if self.is_word(K_MUT) {
+            self.next();
+            tree(pattern).flags = FLAG_MUT;
+        }
+        add_child(pattern, self.pattern_without_or());
+        return self.close(pattern);
+    }
+
+    // After (: a tuple, or only parentheses around a pattern
+    unsafe fn pattern_tuple(&mut self, pattern: u32) -> u32 {
+        let comma = self.add_patterns(pattern, b')');
+        let first = tree(pattern).first;
+        let is_one = first != 0
+            && first == tree(pattern).last
+            && !comma
+            && tree(first).kind != Node::PatternRest;
+        tree(pattern).kind = if is_one {
+            Node::PatternParen
+        } else {
+            Node::PatternTuple
+        };
+        return self.close(pattern);
+    }
+
+    // .. or ..=9
+    unsafe fn pattern_range_to(&mut self, pattern: u32) -> u32 {
+        let operator = self.operator();
+        self.accept_operator(operator);
+        tree(pattern).kind = Node::PatternRest;
+        if !self.starts_range_end() {
+            return self.close(pattern);
+        }
+        tree(pattern).kind = Node::PatternRange;
+        tree(pattern).value = operator;
+        self.add_nothing(pattern);
+        add_child(pattern, self.pattern_value());
+        return self.close(pattern);
+    }
+
     unsafe fn pattern_without_or(&mut self) -> u32 {
         let pattern = self.open(Node::PatternAny);
         if self.is_word(K__) {
@@ -149,31 +195,10 @@ impl Parser {
             return self.close(pattern);
         }
         if self.accept(b'&') {
-            tree(pattern).kind = Node::PatternReference;
-            if self.is_pinned() {
-                self.next();
-                self.accept_word(K_CONST);
-            }
-            if self.is_word(K_MUT) {
-                self.next();
-                tree(pattern).flags = FLAG_MUT;
-            }
-            add_child(pattern, self.pattern_without_or());
-            return self.close(pattern);
+            return self.pattern_reference(pattern);
         }
         if self.accept(b'(') {
-            let comma = self.add_patterns(pattern, b')');
-            let first = tree(pattern).first;
-            let is_one = first != 0
-                && first == tree(pattern).last
-                && !comma
-                && tree(first).kind != Node::PatternRest;
-            tree(pattern).kind = if is_one {
-                Node::PatternParen
-            } else {
-                Node::PatternTuple
-            };
-            return self.close(pattern);
+            return self.pattern_tuple(pattern);
         }
         if self.accept(b'[') {
             tree(pattern).kind = Node::PatternSlice;
@@ -181,17 +206,7 @@ impl Parser {
             return self.close(pattern);
         }
         if self.is_range() {
-            let operator = self.operator();
-            self.accept_operator(operator);
-            tree(pattern).kind = Node::PatternRest;
-            if !self.starts_range_end() {
-                return self.close(pattern);
-            }
-            tree(pattern).kind = Node::PatternRange;
-            tree(pattern).value = operator;
-            self.add_nothing(pattern);
-            add_child(pattern, self.pattern_value());
-            return self.close(pattern);
+            return self.pattern_range_to(pattern);
         }
         if self.accept(b'!') {
             tree(pattern).kind = Node::PatternNever;
@@ -1193,8 +1208,8 @@ impl Parser {
         return self.close(v);
     }
 
-    unsafe fn closure(&mut self, v: u32) -> u32 {
-        tree(v).kind = Node::Closure;
+    // The words before the first |. It returns the generics of for<'a>, or 0
+    unsafe fn closure_words(&mut self, v: u32) -> u32 {
         let mut generics: u32 = 0;
         loop {
             if self.accept_word(K_FOR) {
@@ -1213,6 +1228,28 @@ impl Parser {
                 break;
             }
         }
+        return generics;
+    }
+
+    unsafe fn closure_parameter(&mut self) -> u32 {
+        let attributes = self.attributes(false);
+        let parameter = self.open(Node::Parameter);
+        set_attributes(parameter, attributes);
+        add_child(parameter, self.pattern_without_or());
+        add_child(
+            parameter,
+            if self.accept(b':') {
+                self.type_()
+            } else {
+                self.nothing()
+            },
+        );
+        return self.close(parameter);
+    }
+
+    unsafe fn closure(&mut self, v: u32) -> u32 {
+        tree(v).kind = Node::Closure;
+        let generics = self.closure_words(v);
         add_child(
             v,
             if generics == 0 {
@@ -1224,19 +1261,7 @@ impl Parser {
         let list = self.open(Node::Parameters);
         self.expect(b'|');
         while !self.is(b'|') {
-            let attributes = self.attributes(false);
-            let parameter = self.open(Node::Parameter);
-            set_attributes(parameter, attributes);
-            add_child(parameter, self.pattern_without_or());
-            add_child(
-                parameter,
-                if self.accept(b':') {
-                    self.type_()
-                } else {
-                    self.nothing()
-                },
-            );
-            add_child(list, self.close(parameter));
+            add_child(list, self.closure_parameter());
             if !self.accept(b',') {
                 break;
             }

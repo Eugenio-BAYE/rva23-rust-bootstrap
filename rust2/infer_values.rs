@@ -848,14 +848,31 @@ impl Body {
         return self.operator(v, left, child(v, RIGHT_VALUE), C_ADD);
     }
 
+    // a == b or a < b, when they are not two simple values
+    unsafe fn compare(&mut self, right: u32, left: u32, right_type: u32, trait_number: usize) {
+        // A pointer is only compared with the same type, that &value can become
+        let has_two_addresses = type_(left).is == Is::Pointer
+            && (type_(right_type).is == Is::Pointer || type_(right_type).is == Is::Reference);
+        if has_two_addresses {
+            self.become_type(right, right_type, left);
+            return;
+        }
+        let is_same_type = type_(left).is == Is::Variable && unify(left, right_type);
+        if is_same_type {
+            return;
+        }
+        wait(use_of(CORE[trait_number], left, right_type), 0);
+    }
+
     // first is C_ADD or C_ADD_ASSIGN
     unsafe fn operator(&mut self, v: u32, left_type: u32, right: u32, first: usize) -> u32 {
         let left = solid(left_type);
         let symbol = tree(v).value;
-        let trait_number = operator_trait(if first == C_ADD {
-            symbol
-        } else {
+        let is_assign = first != C_ADD;
+        let trait_number = operator_trait(if is_assign {
             without_equal(symbol)
+        } else {
+            symbol
         });
         let is_shift = trait_number == C_SHL || trait_number == C_SHR;
         let is_compare = trait_number == C_PARTIAL_EQ || trait_number == C_PARTIAL_ORD;
@@ -884,18 +901,7 @@ impl Body {
             }
         }
         if is_compare {
-            // A pointer is only compared with the same type, that &value can become
-            let has_two_addresses = type_(left).is == Is::Pointer
-                && (type_(right_type).is == Is::Pointer || type_(right_type).is == Is::Reference);
-            if has_two_addresses {
-                self.become_type(right, right_type, left);
-                return answer;
-            }
-            let is_same_type = type_(left).is == Is::Variable && unify(left, right_type);
-            if is_same_type {
-                return answer;
-            }
-            wait(use_of(CORE[trait_number], left, right_type), 0);
+            self.compare(right, left, right_type, trait_number);
             return answer;
         }
         // 1 << &x and &x + 1 have the type of the number: core has these operators for one &
@@ -904,22 +910,14 @@ impl Body {
         let is_with_numbers = is_numeric(left_number) && is_numeric(right_number);
         if is_with_numbers {
             let is_right_accepted = is_shift || unify(left_number, right_number);
-            if is_right_accepted && first == C_ADD {
+            let has_result = is_right_accepted && !is_assign;
+            if has_result {
                 return left_number;
             }
         }
-        let is_right_unknown = type_(right_type).is == Is::Variable && is_simple && !is_shift;
-        if is_right_unknown {
-            // 1 + x.into(): the same type is the usual case
-            let of = use_of(CORE[trait_number + first], left, right_type);
-            if first == C_ADD {
-                return name_type(trait_number, b"Output", left, right_type);
-            }
-            wait(of, 0);
-            return UNIT;
-        }
+        // Also 1 + x.into(): the impls say later what x becomes
         let of = use_of(CORE[trait_number + first], left, right_type);
-        if first != C_ADD {
+        if is_assign {
             wait(of, 0);
             return UNIT;
         }

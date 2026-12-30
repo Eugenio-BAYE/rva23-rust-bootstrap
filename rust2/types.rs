@@ -940,44 +940,50 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
     return replace(known, arguments);
 }
 
+// <T as Trait>::Name
+unsafe fn qualified_type(path_tree: u32, item: u32) -> u32 {
+    let base = type_from(tree(path_tree).first, item);
+    let segment = tree(path_tree).last;
+    let mut after = tree(segment).first;
+    let mut own_name = tree(path_tree).value;
+    if own_name == 0 {
+        return named_types(base, after, item);
+    }
+    while own_name > 1 {
+        after = tree(after).next;
+        own_name -= 1;
+    }
+    // The last segment of the trait has its arguments
+    let start = STACK_COUNT;
+    let name = tree(after).next;
+    let parent = definition(tree(segment).other).parent;
+    let t = definition(parent).tree;
+    push(base);
+    push_arguments(t, after, start, false, item);
+    let item_tree = definition(tree(segment).other).tree;
+    push_arguments(item_tree, name, start, false, item);
+    let first = new_type(Is::Projection, tree(segment).other, 0, start);
+    return named_types(first, tree(name).next, item);
+}
+
+// The last step that belongs to the item of the path. The steps after it are names inside a type
+unsafe fn last_type_step(path_tree: u32) -> u32 {
+    let mut count = children_count(path_tree);
+    let mut last = tree(path_tree).first;
+    while count > tree(path_tree).rest + 1 {
+        last = tree(last).next;
+        count -= 1;
+    }
+    return last;
+}
+
 // The type of a path, like Vec<u8>, Self::Item or <T as Trait>::Name
 unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
     if tree(path_tree).kind == Node::QualifiedPath {
-        let base = type_from(tree(path_tree).first, item);
-        let segment = tree(path_tree).last;
-        let mut after = tree(segment).first;
-        let mut own_name = tree(path_tree).value;
-        if own_name == 0 {
-            return named_types(base, after, item);
-        }
-        while own_name > 1 {
-            after = tree(after).next;
-            own_name -= 1;
-        }
-        // The last segment of the trait has its arguments
-        let start = STACK_COUNT;
-        let name = tree(after).next;
-        let parent = definition(tree(segment).other).parent;
-        let t = definition(parent).tree;
-        push(base);
-        push_arguments(t, after, start, false, item);
-        let item_tree = definition(tree(segment).other).tree;
-        push_arguments(item_tree, name, start, false, item);
-        let first = new_type(Is::Projection, tree(segment).other, 0, start);
-        return named_types(first, tree(name).next, item);
+        return qualified_type(path_tree, item);
     }
     let node = tree(path_tree);
-    let mut last = node.first;
-    let mut index: u32 = 0;
-    let mut step = node.first;
-    while step != 0 {
-        index += 1;
-        step = tree(step).next;
-    }
-    while index > node.rest + 1 {
-        last = tree(last).next;
-        index -= 1;
-    }
+    let last = last_type_step(path_tree);
     let mut base = UNKNOWN;
     let mut after = tree(last).next;
     if node.value == MEANS_PARAMETER {
@@ -1369,6 +1375,22 @@ unsafe fn fits_everywhere(constant: u32, cast_type: u32, item: u32) -> bool {
     return is_short_number(constant) && number_value(constant) <= LARGEST_I8 || has_large_type;
 }
 
+// The result of an operator between two constants, 0 if it is not known now
+unsafe fn constant_operation(v: u32, item: u32, want: u32) -> u32 {
+    let node = tree(v);
+    let left_value = constant_from(node.first, item, want);
+    let right_value = constant_from(child(v, RIGHT_VALUE), item, want);
+    let are_numbers = is_short_number(left_value) && is_short_number(right_value);
+    if !are_numbers {
+        return 0;
+    }
+    return computed_number(
+        node.value,
+        number_value(left_value),
+        number_value(right_value),
+    );
+}
+
 // A constant in a type. want is its type, 0 if nothing says it
 unsafe fn constant_from(v: u32, item: u32, want: u32) -> u32 {
     let node = tree(v);
@@ -1412,16 +1434,7 @@ unsafe fn constant_from(v: u32, item: u32, want: u32) -> u32 {
             }
         }
         Node::Binary => {
-            let left_value = constant_from(node.first, item, want);
-            let right_value = constant_from(child(v, RIGHT_VALUE), item, want);
-            let are_numbers = is_short_number(left_value) && is_short_number(right_value);
-            let result = if are_numbers {
-                let left = number_value(left_value);
-                let right = number_value(right_value);
-                computed_number(node.value, left, right)
-            } else {
-                0
-            };
+            let result = constant_operation(v, item, want);
             if result != 0 {
                 return result;
             }

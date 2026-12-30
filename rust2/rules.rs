@@ -891,6 +891,44 @@ impl Copier {
         }
     }
 
+    // ${concat(a, $b)}: one name made of the names and texts between first and end
+    unsafe fn join_names(&self, open: usize, first: usize, end: usize) {
+        let start = TEXTS_SIZE;
+        let mut context: u32 = token(open).context;
+        let mut t = first;
+        while t < end {
+            if is_symbol(t, b'$') {
+                t += 1;
+                let found_number = self.current(self.find(token(t).value));
+                let token_info = token(found(found_number).start as usize);
+                let is_name = token_info.kind == Kind::Name;
+                let text = if is_name {
+                    name_text(token_info.value)
+                } else {
+                    token_text(token_info)
+                };
+                add_all_text(text);
+                context = token_info.context;
+            } else if token(t).kind == Kind::Name {
+                add_all_text(name_text(token(t).value));
+            } else if token(t).kind == Kind::Text {
+                text_in_token(t);
+            }
+            t += 1;
+        }
+        let name = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        let token_info = token(open);
+        add_token(Token {
+            kind: Kind::Name,
+            symbol: 0,
+            file: token_info.file,
+            context: self.context(context),
+            start: token_info.start,
+            end: token_info.end,
+            value: name,
+        });
+    }
+
     // ${count(name)}, ${index()}, ${ignore(name)}, ${concat(a, $b)}
     unsafe fn copy_function(&self, open: usize) {
         let word = token(open + 1).value;
@@ -918,11 +956,8 @@ impl Copier {
             );
         }
         if word == K_COUNT {
-            let t = if is_symbol(first, b'$') {
-                first + 1
-            } else {
-                first
-            };
+            let has_dollar = is_symbol(first, b'$');
+            let t = if has_dollar { first + 1 } else { first };
             let found_number = self.current(self.find(token(t).value));
             add_number_token(self.count(found_number) as u64, self.call);
             return;
@@ -934,38 +969,7 @@ impl Copier {
                 b"unknown function in a macro",
             );
         }
-        let start = TEXTS_SIZE;
-        let mut context: u32 = token(open).context;
-        let mut t = first;
-        while t < end {
-            if is_symbol(t, b'$') {
-                t += 1;
-                let found_number = self.current(self.find(token(t).value));
-                let token_info = token(found(found_number).start as usize);
-                add_all_text(if token_info.kind == Kind::Name {
-                    name_text(token_info.value)
-                } else {
-                    token_text(token_info)
-                });
-                context = token_info.context;
-            } else if token(t).kind == Kind::Name {
-                add_all_text(name_text(token(t).value));
-            } else if token(t).kind == Kind::Text {
-                text_in_token(t);
-            }
-            t += 1;
-        }
-        let name = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
-        let token_info = token(open);
-        add_token(Token {
-            kind: Kind::Name,
-            symbol: 0,
-            file: token_info.file,
-            context: self.context(context),
-            start: token_info.start,
-            end: token_info.end,
-            value: name,
-        });
+        self.join_names(open, first, end);
     }
 
     // Write the right side of a rule, with what the parts found

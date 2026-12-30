@@ -1480,6 +1480,30 @@ unsafe fn solve_parts(meaning: u32, t: u32) -> u32 {
     return answer;
 }
 
+// A trait that only one kind of type has
+unsafe fn solve_kind(is: Is, wanted: Is) -> u32 {
+    if is == Is::Variable {
+        return MAYBE;
+    }
+    return if is == wanted { YES } else { NO };
+}
+
+// name is Copy or Clone. core has the impls for the other types
+unsafe fn solve_copy(of: u32, t: u32, name: u32) -> u32 {
+    let is = type_(t).is;
+    let depends_on_parts =
+        is == Is::Tuple || is == Is::Pattern || is == Is::Array && name == K_DERIVE_COPY;
+    if depends_on_parts {
+        return solve_parts(type_(of).subject, t);
+    }
+    let is_copied_as_is =
+        is == Is::FunctionItem || is == Is::FunctionPointer || is == Is::Closure || is == Is::Never;
+    if is_copied_as_is {
+        return YES;
+    }
+    return NO_ANSWER;
+}
+
 // The traits that the compiler gives itself. NO_ANSWER if only the impls can say it
 unsafe fn solve_special(of: u32, t: u32) -> u32 {
     let meaning = type_(of).subject;
@@ -1512,44 +1536,17 @@ unsafe fn solve_special(of: u32, t: u32) -> u32 {
     if name == K_SIZED {
         let has_no_size =
             is == Is::Slice || is == Is::Dyn || is == Is::Primitive && type_(t).subject == K_STR;
-        if has_no_size {
-            return NO;
-        }
-        return YES;
+        return if has_no_size { NO } else { YES };
     }
     if name == K_FNPTR {
-        return if is == Is::FunctionPointer {
-            YES
-        } else if is == Is::Variable {
-            MAYBE
-        } else {
-            NO
-        };
+        return solve_kind(is, Is::FunctionPointer);
     }
     if name == K_TUPLE {
-        return if is == Is::Tuple {
-            YES
-        } else if is == Is::Variable {
-            MAYBE
-        } else {
-            NO
-        };
+        return solve_kind(is, Is::Tuple);
     }
     let is_copy_or_clone = name == K_DERIVE_COPY || name == K_DERIVE_CLONE;
     if is_copy_or_clone {
-        let depends_on_parts =
-            is == Is::Tuple || is == Is::Pattern || is == Is::Array && name == K_DERIVE_COPY;
-        if depends_on_parts {
-            return solve_parts(meaning, t);
-        }
-        let is_copied_as_is = is == Is::FunctionItem
-            || is == Is::FunctionPointer
-            || is == Is::Closure
-            || is == Is::Never;
-        if is_copied_as_is {
-            return YES;
-        }
-        return NO_ANSWER;
+        return solve_copy(of, t, name);
     }
     let is_call_trait = name == K_FNONCE || name == K_FNMUT || name == K_FN_TRAIT;
     if is_call_trait {
