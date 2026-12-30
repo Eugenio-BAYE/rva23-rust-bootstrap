@@ -211,9 +211,10 @@ const FRAME_SPACE: usize = 0x10000;
 const FIRST_PROGRAM: u64 = 0x1000000000;
 const SECOND_PROGRAM: u64 = 0x1800000000;
 // Places in the program: functions that have an address, all the functions, memory, and
-// frames of the interpreter
+// frames of the interpreter. The memory is less than 2 GB after the functions, so that two
+// instructions can give an address in it
 const TEXT_PLACE: u64 = 0x10000000;
-const MEMORY_PLACE: u64 = 0x100000000;
+const MEMORY_PLACE: u64 = 0x40000000;
 const FRAMES_PLACE: u64 = 0x200000000;
 static mut PROGRAM_START: u64 = 0;
 

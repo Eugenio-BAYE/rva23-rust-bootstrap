@@ -1,28 +1,29 @@
 // Copyright (C) 2026 Eugenio BAYE
 
-// From the code of code.rs to RISC-V. All the values stay in the frame: each
-// instruction reads its places, computes in registers, and writes the result. registers.rs
-// removes the reads of a value that is still in a register.
+// From the code of code.rs to RISC-V. Each instruction reads its values, computes in
+// registers, and writes the result.
+//
+// A place is in the frame, or it is a register that temporaries.rs chose (s2 to s11). a0 to a7
+// are free for the work inside one instruction. registers.rs removes the reads of a value that
+// is still in a register.
 //
 // Frame of a function, from sp: result and arguments of the calls that it makes, its
 // places, ra. Then its own result and arguments, in the frame of the function that
 // called it.
 //
-// Example: a = b + c is two loads in the registers a0 and a1, one addition in a2, and one
-// store. A better compiler keeps the values in registers and has no store. This one always
-// writes the result, so that each Code can be checked alone.
+// Example: with b in the frame and the results in s2 and s3, "x = b + 1; y = x * x" is
+//     ld a0, 40(sp); li a1, 1; add s2, a0, a1
+//     mul s3, s2, s2
 
-// Bytes that a jump can go forward or back
+// Bytes that a jump and a branch can go forward or back
 const LONGEST_JUMP: i64 = 0x100000;
 const LONGEST_BRANCH: i64 = 0x1000;
-// bnez a0, 8
-const BRANCH_OVER_JUMP: u32 = 0x51463;
-// addi zero, zero, 0
-const DO_NOTHING: u32 = ADDI;
+// And AUIPC with the instruction after it
+const LONGEST_DISTANCE: i64 = 0x7ffff000;
+// This bit changes a branch to the opposite one: BEQ and BNE, BLT and BGE
+const OPPOSITE: u32 = 0x1000;
 // A jump to a jump goes to the last target, but a loop without an end has no last one
 const JUMPS_FOLLOWED: u32 = 8;
-// From this count of Codes, a function uses jumps of two instructions, that go anywhere
-const LARGE_FUNCTION: usize = 8192;
 // Field of the rounding in a float instruction, 7 is the current one
 const ANY_ROUNDING: u32 = 0x7000;
 const STACK_SIZE: u64 = 0x40000000;
@@ -37,8 +38,12 @@ struct Machine {
     arguments_end: u32,
     // Place in the text of each Code
     places: *mut u32,
+    // The same when the function was made the first time, or null if it is the first time.
+    // The second code is never longer, so a target that was near is still near
+    first_places: *mut u32,
+    // Number of the Code that is made
+    current: usize,
     jumps_count: usize,
-    has_long_jumps: bool,
 }
 
 // Jump to a Code whose place is not known, and call of a function that is not made
@@ -205,6 +210,105 @@ unsafe fn atomic_change(change: u8) {
     }
 }
 
+// result = left op right. The first instruction reads both numbers, so result can be the
+// register of one of them
+unsafe fn binary_code(instruction: &Code, result: u32, left: u32, right: u32) {
+    let is_signed = instruction.flag & WITH_SIGN != 0;
+    let is_i32 = instruction.size == 4 && is_signed;
+    let less = if is_signed { SLT } else { SLTU };
+    match instruction.op {
+        // The result is then an i32 with its sign, for registers.rs
+        Op::Add if is_i32 => put_register_instruction(ADDW, result, left, right),
+        Op::Sub if is_i32 => put_register_instruction(SUBW, result, left, right),
+        Op::Mul if is_i32 => put_register_instruction(MULW, result, left, right),
+        Op::Add => put_register_instruction(ADD, result, left, right),
+        Op::Sub => put_register_instruction(SUB, result, left, right),
+        Op::Mul => put_register_instruction(MUL, result, left, right),
+        Op::Div => {
+            put_register_instruction(if is_signed { DIV } else { DIVU }, result, left, right)
+        }
+        Op::Rem => {
+            put_register_instruction(if is_signed { REM } else { REMU }, result, left, right)
+        }
+        Op::And => put_register_instruction(AND, result, left, right),
+        Op::Or => put_register_instruction(OR, result, left, right),
+        Op::Xor => put_register_instruction(XOR, result, left, right),
+        Op::ShiftLeft => {
+            let distance = shift_distance(right, instruction.size as i64);
+            put_register_instruction(SLL, result, left, distance);
+        }
+        Op::ShiftRight => {
+            let distance = shift_distance(right, instruction.size as i64);
+            put_register_instruction(if is_signed { SRA } else { SRL }, result, left, distance);
+        }
+        Op::Equal => {
+            put_register_instruction(XOR, result, left, right);
+            put_number_instruction(SLTIU, result, result, 1);
+        }
+        Op::NotEqual => {
+            put_register_instruction(XOR, result, left, right);
+            put_register_instruction(SLTU, result, ZERO, result);
+        }
+        Op::Less => put_register_instruction(less, result, left, right),
+        _ => {
+            // left <= right is not right < left
+            put_register_instruction(less, result, right, left);
+            put_number_instruction(XORI, result, result, 1);
+        }
+    }
+}
+
+// A processor uses the last 6 bits of a distance, but a small number has fewer bits
+unsafe fn shift_distance(register: u32, size: i64) -> u32 {
+    if size == 8 {
+        return register;
+    }
+    put_number_instruction(ANDI, A1, register, size * 8 - 1);
+    return A1;
+}
+
+// Only the first `size` bytes of the register are the value. Make the other ones 0, or the
+// sign: what a load does
+unsafe fn make_longer(register: u32, size: u64, is_signed: bool) {
+    let known_size = if is_signed {
+        SIGNED_SIZE[register as usize]
+    } else {
+        UNSIGNED_SIZE[register as usize]
+    };
+    let is_done = size == 8 || known_size as u64 <= size;
+    if is_done {
+        return;
+    }
+    match size {
+        1 if is_signed => put_number_instruction(SEXT_B, register, register, 0),
+        2 if is_signed => put_number_instruction(SEXT_H, register, register, 0),
+        4 if is_signed => put_number_instruction(ADDIW, register, register, 0),
+        1 => put_number_instruction(ANDI, register, register, 255),
+        2 => put_register_instruction(ZEXT_H, register, register, ZERO),
+        _ => put_register_instruction(ADD_UW, register, register, ZERO),
+    }
+    let size = size as u8;
+    if is_signed {
+        remember_sizes(register, 8, size);
+    } else {
+        remember_sizes(register, size, size_with_sign(size));
+    }
+}
+
+// An address of the program. AUIPC starts from the place of the instruction, so an address needs
+// two instructions and not four
+unsafe fn load_address(to_register: u32, address: u64) {
+    let here = PROGRAM_START + TEXT_PLACE + TEXT_SIZE as u64;
+    let distance = address as i64 - here as i64;
+    if distance >= LONGEST_DISTANCE || distance < 0 - LONGEST_DISTANCE {
+        load_number(to_register, address);
+        return;
+    }
+    let low = (distance << 52) >> 52;
+    put_instruction(AUIPC | to_register << 7 | (distance - low) as u32 & HIGH_20);
+    put_number_instruction(ADDI, to_register, to_register, low);
+}
+
 impl Machine {
     // Distance of a place from sp
     fn distance_from_sp(&self, place: u32) -> i64 {
@@ -251,6 +355,52 @@ impl Machine {
 
     unsafe fn write_in_frame(&self, from_register: u32, place: u32, size: u64) {
         self.write_with(store_of(size), from_register, self.distance_from_sp(place));
+    }
+
+    // A register that has the value of a place: its own one, or the free register `free` after
+    // a load. The caller must not write in another register before it uses this one
+    unsafe fn register_with_value(&self, free: u32, place: u32, size: u64, is_signed: bool) -> u32 {
+        if is_register_place(place) {
+            let register = register_of_place(place);
+            make_longer(register, size, is_signed);
+            return register;
+        }
+        let load = load_of(size, is_signed);
+        let known = register_with_place(self.distance_from_sp(place), load, free);
+        // a0 and a1 can change before the instruction that uses this value
+        let can_use_known = known != NO_REGISTER && known != A0 && known != A1;
+        if can_use_known {
+            return known;
+        }
+        self.read_from_frame(free, place, size, is_signed);
+        return free;
+    }
+
+    // Where to compute the value of a place: its own register, or `free` before keep_value
+    fn register_for_result(&self, free: u32, place: u32) -> u32 {
+        return if is_register_place(place) {
+            register_of_place(place)
+        } else {
+            free
+        };
+    }
+
+    // The value of a place in this register
+    unsafe fn read_value(&self, register: u32, place: u32, size: u64, is_signed: bool) {
+        let source = self.register_with_value(register, place, size, is_signed);
+        if source != register {
+            move_register(register, source);
+        }
+    }
+
+    unsafe fn keep_value(&self, register: u32, place: u32, size: u64) {
+        if !is_register_place(place) {
+            self.write_in_frame(register, place, size);
+            return;
+        }
+        if register != register_of_place(place) {
+            move_register(register_of_place(place), register);
+        }
     }
 
     // Copy between two addresses: register + distance
@@ -342,50 +492,152 @@ impl Machine {
         );
     }
 
-    unsafe fn jump_code(&mut self, target_instruction: u32) {
+    // Bytes from the current Code to another one, or more. The first time, it is not known
+    unsafe fn longest_distance(&self, target: u32) -> i64 {
+        if self.first_places as u64 == 0 {
+            return LONGEST_DISTANCE;
+        }
+        let place = *self.first_places.add(target as usize) as i64;
+        let start = *self.first_places.add(self.current) as i64;
+        let end = *self.first_places.add(self.current + 1) as i64;
+        return if place > start {
+            place - start
+        } else {
+            end - place
+        };
+    }
+
+    // All the instructions of the function, with jumps that are not finished
+    unsafe fn make_function(&mut self, count: usize) {
+        note_arrival();
+        self.jumps_count = 0;
+        let frame = self.frame as i64;
+        if is_near(0 - frame) {
+            put_number_instruction(ADDI, SP, SP, 0 - frame);
+        } else {
+            load_number(T6, self.frame);
+            put_register_instruction(SUB, SP, SP, T6);
+        }
+        self.write_with(SD, RA, frame - 8);
+        self.current = 0;
+        while self.current < count {
+            if is_jump_target(self.current) {
+                note_arrival();
+            }
+            *self.places.add(self.current) = TEXT_SIZE as u32;
+            let instruction = instruction_with_number(self.current);
+            if self.is_for_next_jump(instruction) {
+                self.current += 1;
+                *self.places.add(self.current) = TEXT_SIZE as u32;
+                let target = instruction_with_number(self.current).target;
+                self.compare_and_jump(instruction, target);
+            } else {
+                self.code(instruction);
+            }
+            self.current += 1;
+        }
+        *self.places.add(count) = TEXT_SIZE as u32;
+    }
+
+    unsafe fn finish_later(&mut self, target: u32) {
         *JUMPS.add(self.jumps_count) = Later32 {
             at: TEXT_SIZE as u32,
-            to: target_instruction,
+            to: target,
         };
         self.jumps_count += 1;
-        if self.has_long_jumps {
+    }
+
+    unsafe fn jump_code(&mut self, first_target: u32) {
+        let target = last_jump_target(first_target);
+        let is_second_time = self.first_places as u64 != 0;
+        let is_to_next = is_second_time
+            && *self.first_places.add(target as usize) == *self.first_places.add(self.current + 1);
+        if is_to_next {
+            return;
+        }
+        self.write_jump_to(target);
+    }
+
+    unsafe fn write_jump_to(&mut self, target: u32) {
+        let distance = self.longest_distance(target);
+        self.finish_later(target);
+        if distance < LONGEST_JUMP {
+            put_instruction(JAL);
+        } else {
             put_instruction(AUIPC | T6 << 7);
             put_number_instruction(JALR, ZERO, T6, 0);
-        } else {
-            put_instruction(JAL);
         }
+    }
+
+    // Jump if the condition of this branch is false. "beqz s2, target" can only go to a near
+    // target. For the other ones it is "bnez s2, over the jump" and a jump
+    unsafe fn jump_if_not(&mut self, code: u32, left: u32, right: u32, first_target: u32) {
+        let target = last_jump_target(first_target);
+        if self.longest_distance(target) < LONGEST_BRANCH {
+            self.finish_later(target);
+            branch(code ^ OPPOSITE, left, right, 0);
+            return;
+        }
+        let over = branch(code, left, right, 0);
+        IS_LEAVING = true;
+        self.write_jump_to(target);
+        end_branch(over);
+        IS_LEAVING = false;
     }
 
     // Write the distance in a jump, now that the place of its target is known
     unsafe fn end_code_jump(&self, jump: &Later32) {
         let at = jump.at as usize;
-        let target = last_jump_target(jump.to);
-        let distance = *self.places.add(target as usize) as i64 - at as i64;
-        if self.has_long_jumps {
+        let distance = *self.places.add(jump.to as usize) as i64 - at as i64;
+        let operation = *text_word(at) & OPERATION_BITS;
+        if operation == AUIPC {
             end_long_jump(at, distance);
             return;
         }
-        let is_to_next_instruction = distance == 4;
-        if is_to_next_instruction {
-            *text_word(at) = DO_NOTHING;
-            return;
+        let is_branch = operation == BRANCH;
+        let longest = if is_branch {
+            LONGEST_BRANCH
+        } else {
+            LONGEST_JUMP
+        };
+        if distance >= longest || distance < 0 - longest {
+            stop_with_message(b"a jump is too long");
         }
-        // JumpIfZero writes "bnez a0, over the jump" then the jump, that can go further than a
-        // branch. When the target is near, it becomes "beqz a0, target"
-        let is_after_branch = *text_word(at - 4) == BRANCH_OVER_JUMP;
-        let distance_of_branch = distance + 4;
-        let is_near_branch =
-            distance_of_branch >= 0 - LONGEST_BRANCH && distance_of_branch < LONGEST_BRANCH;
-        if is_after_branch && is_near_branch {
-            *text_word(at - 4) = BEQ | A0 << 15 | branch_bits(distance_of_branch);
-            *text_word(at) = DO_NOTHING;
-            return;
+        *text_word(at) |= if is_branch {
+            branch_bits(distance)
+        } else {
+            jump_bits(distance)
+        };
+    }
+
+    // A comparison whose result is only for the next instruction, a JumpIfZero: one branch
+    // does both
+    unsafe fn is_for_next_jump(&self, instruction: &Code) -> bool {
+        let is_comparison = instruction.op as u32 >= Op::Equal as u32
+            && instruction.op as u32 <= Op::LessEqual as u32;
+        // Then the value has 8 bytes or less, and no other block reads the result
+        let is_temporary = is_register_place(instruction.target);
+        if !is_comparison || !is_temporary {
+            return false;
         }
-        let is_too_far = distance >= LONGEST_JUMP || distance < -LONGEST_JUMP;
-        if is_too_far {
-            stop_with_message(b"a function is too long");
+        let next = instruction_with_number(self.current + 1);
+        return next.op == Op::JumpIfZero && next.source == instruction.target;
+    }
+
+    unsafe fn compare_and_jump(&mut self, instruction: &Code, target: u32) {
+        let size = instruction.size as u64;
+        let is_signed = instruction.flag & WITH_SIGN != 0;
+        let left = self.register_with_value(A0, instruction.source, size, is_signed);
+        let right = self.register_with_value(A1, instruction.other, size, is_signed);
+        let less = if is_signed { BLT } else { BLTU };
+        let greater_or_equal = if is_signed { BGE } else { BGEU };
+        match instruction.op {
+            Op::Equal => self.jump_if_not(BEQ, left, right, target),
+            Op::NotEqual => self.jump_if_not(BNE, left, right, target),
+            Op::Less => self.jump_if_not(less, left, right, target),
+            // left <= right is right >= left
+            _ => self.jump_if_not(greater_or_equal, right, left, target),
         }
-        *text_word(at) |= jump_bits(distance);
     }
 
     // The function of compiler_builtins with this name
@@ -414,64 +666,44 @@ impl Machine {
         let is_signed = instruction.flag & WITH_SIGN != 0;
         match instruction.op {
             Op::Number => self.number_code(instruction),
-            Op::Copy => self.copy_any(
-                SP,
-                self.distance_from_sp(instruction.target),
-                SP,
-                self.distance_from_sp(instruction.source),
-                instruction.other as u64,
-            ),
+            Op::Copy => self.copy_code(instruction),
             Op::Address => {
-                self.put_address(A0, self.distance_from_sp(instruction.source));
-                self.write_in_frame(A0, instruction.target, 8);
+                let address = self.register_for_result(A0, instruction.target);
+                self.put_address(address, self.distance_from_sp(instruction.source));
+                self.keep_value(address, instruction.target, 8);
             }
-            Op::Load => {
-                self.read_from_frame(A3, instruction.source, 8, false);
-                self.copy_any(
-                    SP,
-                    self.distance_from_sp(instruction.target),
-                    A3,
-                    0,
-                    instruction.other as u64,
-                );
-            }
-            Op::Store => {
-                self.read_from_frame(A3, instruction.target, 8, false);
-                self.copy_any(
-                    A3,
-                    0,
-                    SP,
-                    self.distance_from_sp(instruction.source),
-                    instruction.other as u64,
-                );
-            }
+            Op::Load => self.load_code(instruction),
+            Op::Store => self.store_code(instruction),
             Op::Move => {
-                self.read_from_frame(A0, instruction.source, 8, false);
-                self.add_far(A1, A0, instruction.other as i64);
-                self.write_in_frame(A1, instruction.target, 8);
+                let distance = instruction.other as i64;
+                let base = self.register_with_value(A0, instruction.source, 8, false);
+                // For a far distance, add_far writes in the result before it reads the base
+                let result = if is_near(distance) {
+                    self.register_for_result(A1, instruction.target)
+                } else {
+                    A1
+                };
+                self.add_far(result, base, distance);
+                self.keep_value(result, instruction.target, 8);
             }
             Op::Convert => self.convert(instruction),
             Op::Root | Op::Round | Op::MulAdd => self.float_code(instruction),
             Op::Jump => self.jump_code(instruction.target),
             Op::JumpIfZero => {
-                self.read_from_frame(A0, instruction.source, 1, false);
-                let over = branch(BNE, A0, ZERO, 0);
-                IS_LEAVING = true;
-                self.jump_code(instruction.target);
-                end_branch(over);
-                IS_LEAVING = false;
+                let condition = self.register_with_value(A0, instruction.source, 1, false);
+                self.jump_if_not(BNE, condition, ZERO, instruction.target);
             }
             Op::Call | Op::CallPointer => self.call_with(instruction),
             Op::Function => {
-                load_number(A0, address_of(instruction.source));
-                self.write_in_frame(A0, instruction.target, 8);
+                load_address(A0, address_of(instruction.source));
+                self.keep_value(A0, instruction.target, 8);
             }
             Op::Memory => {
-                load_number(
+                load_address(
                     A0,
                     instruction.source as u64 | (instruction.other as u64) << 32,
                 );
-                self.write_in_frame(A0, instruction.target, 8);
+                self.keep_value(A0, instruction.target, 8);
             }
             Op::CopyMemory => {
                 self.read_from_frame(A0, instruction.target, 8, false);
@@ -523,20 +755,61 @@ impl Machine {
         }
     }
 
+    unsafe fn copy_code(&self, instruction: &Code) {
+        let size = instruction.other;
+        if has_register_size(size) {
+            let value = self.register_with_value(A0, instruction.source, size as u64, false);
+            self.keep_value(value, instruction.target, size as u64);
+            return;
+        }
+        self.copy_any(
+            SP,
+            self.distance_from_sp(instruction.target),
+            SP,
+            self.distance_from_sp(instruction.source),
+            size as u64,
+        );
+    }
+
+    unsafe fn load_code(&self, instruction: &Code) {
+        let size = instruction.other as u64;
+        let base = self.register_with_value(A3, instruction.source, 8, false);
+        if is_register_place(instruction.target) {
+            let value = register_of_place(instruction.target);
+            put_number_instruction(load_of(size, false), value, base, 0);
+            return;
+        }
+        self.copy_any(SP, self.distance_from_sp(instruction.target), base, 0, size);
+    }
+
+    unsafe fn store_code(&self, instruction: &Code) {
+        let size = instruction.other as u64;
+        if has_register_size(instruction.other) {
+            // The value first: make_longer can change its register, which can also have the
+            // address before
+            let value = self.register_with_value(A0, instruction.source, size, false);
+            let base = self.register_with_value(A3, instruction.target, 8, false);
+            put_s(store_of(size), value, base, 0);
+            return;
+        }
+        let base = self.register_with_value(A3, instruction.target, 8, false);
+        self.copy_any(base, 0, SP, self.distance_from_sp(instruction.source), size);
+    }
+
     unsafe fn number_code(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
         let number = instruction.source as u64 | (instruction.other as u64) << 32;
         let mut from = ZERO;
         if number != 0 {
-            from = A0;
+            from = self.register_for_result(A0, instruction.target);
             let used_number = if size >= 8 {
                 number
             } else {
                 with_sign(number, size)
             };
-            load_number(A0, used_number);
+            load_number(from, used_number);
         }
-        self.write_in_frame(from, instruction.target, size);
+        self.keep_value(from, instruction.target, size);
         if size == 16 {
             self.write_in_frame(ZERO, instruction.target + 8, 8);
         }
@@ -593,63 +866,22 @@ impl Machine {
             self.wide_code(instruction);
             return;
         }
-        self.read_from_frame(A0, instruction.source, size, is_signed);
-        self.read_from_frame(A1, instruction.other, size, is_signed);
-        let is_i32 = size == 4 && is_signed;
-        match instruction.op {
-            // The number in the register is then the one that a load gives: see registers.rs
-            Op::Add if is_i32 => put_register_instruction(ADDW, A2, A0, A1),
-            Op::Sub if is_i32 => put_register_instruction(SUBW, A2, A0, A1),
-            Op::Mul if is_i32 => put_register_instruction(MULW, A2, A0, A1),
-            _ => self.binary_code(instruction.op, size, is_signed),
+        let written_size = if is_test(instruction.op) { 1 } else { size };
+        let is_overflow = instruction.op == Op::AddOverflow
+            || instruction.op == Op::SubOverflow
+            || instruction.op == Op::MulOverflow;
+        if is_overflow {
+            self.read_value(A0, instruction.source, size, is_signed);
+            self.read_value(A1, instruction.other, size, is_signed);
+            self.overflow_code(instruction.op, size, is_signed);
+            self.keep_value(A2, instruction.target, written_size);
+            return;
         }
-        self.write_in_frame(
-            A2,
-            instruction.target,
-            if is_test(instruction.op) { 1 } else { size },
-        );
-    }
-
-    // a2 = a0 op a1
-    unsafe fn binary_code(&self, op: Op, size: u64, is_signed: bool) {
-        let less = if is_signed { SLT } else { SLTU };
-        match op {
-            Op::Add => put_register_instruction(ADD, A2, A0, A1),
-            Op::Sub => put_register_instruction(SUB, A2, A0, A1),
-            Op::Mul => put_register_instruction(MUL, A2, A0, A1),
-            Op::Div => put_register_instruction(if is_signed { DIV } else { DIVU }, A2, A0, A1),
-            Op::Rem => put_register_instruction(if is_signed { REM } else { REMU }, A2, A0, A1),
-            Op::And => put_register_instruction(AND, A2, A0, A1),
-            Op::Or => put_register_instruction(OR, A2, A0, A1),
-            Op::Xor => put_register_instruction(XOR, A2, A0, A1),
-            Op::ShiftLeft | Op::ShiftRight => {
-                if size < 8 {
-                    put_number_instruction(ANDI, A1, A1, size as i64 * 8 - 1);
-                }
-                let shift_code = if op == Op::ShiftLeft {
-                    SLL
-                } else if is_signed {
-                    SRA
-                } else {
-                    SRL
-                };
-                put_register_instruction(shift_code, A2, A0, A1);
-            }
-            Op::Equal => {
-                put_register_instruction(XOR, A2, A0, A1);
-                put_number_instruction(SLTIU, A2, A2, 1);
-            }
-            Op::NotEqual => {
-                put_register_instruction(XOR, A2, A0, A1);
-                put_register_instruction(SLTU, A2, ZERO, A2);
-            }
-            Op::Less => put_register_instruction(less, A2, A0, A1),
-            Op::LessEqual => {
-                put_register_instruction(less, A2, A1, A0);
-                put_number_instruction(XORI, A2, A2, 1);
-            }
-            _ => self.overflow_code(op, size, is_signed),
-        }
+        let left = self.register_with_value(A0, instruction.source, size, is_signed);
+        let right = self.register_with_value(A1, instruction.other, size, is_signed);
+        let result = self.register_for_result(A2, instruction.target);
+        binary_code(instruction, result, left, right);
+        self.keep_value(result, instruction.target, written_size);
     }
 
     // a2 = 1 if a0 op a1 does not fit
@@ -699,7 +931,7 @@ impl Machine {
 
     unsafe fn unary_code(&self, op: Op, target_place: u32, source_place: u32, size: u64) {
         let bits = size as i64 * 8;
-        self.read_from_frame(A0, source_place, size, false);
+        self.read_value(A0, source_place, size, false);
         match op {
             Op::Not => put_number_instruction(XORI, A0, A0, -1),
             Op::Negate => put_register_instruction(SUB, A0, ZERO, A0),
@@ -719,7 +951,7 @@ impl Machine {
             }
         }
         let is_count = op == Op::CountOnes || op == Op::LeadingZeros || op == Op::TrailingZeros;
-        self.write_in_frame(A0, target_place, if is_count { 4 } else { size });
+        self.keep_value(A0, target_place, if is_count { 4 } else { size });
     }
 
     // A bit after the number stops the count
@@ -1259,6 +1491,12 @@ impl Machine {
         }
         // A register has 8 bytes: the high half of 16 bytes is written after
         let read_size = if size == 16 { 8 } else { size };
+        let is_small = !to_float && size <= 8 && to <= 8;
+        if is_small {
+            let value = self.register_with_value(A0, instruction.source, size, is_signed);
+            self.keep_value(value, instruction.target, to);
+            return;
+        }
         self.read_from_frame(A0, instruction.source, read_size, is_signed);
         if to_float {
             let kind = if to == 8 { DOUBLE } else { 0 };
@@ -1524,33 +1762,26 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         out,
         arguments_end: instance_info.arguments_end,
         places,
+        first_places: 0 as *mut u32,
+        current: 0,
         jumps_count: 0,
-        has_long_jumps: count >= LARGE_FUNCTION,
     };
     set_text_place_of_instance(number, TEXT_SIZE as u32);
-    note_arrival();
     mark_jump_targets();
-    let frame = machine.frame as i64;
-    if is_near(0 - frame) {
-        put_number_instruction(ADDI, SP, SP, 0 - frame);
-    } else {
-        load_number(T6, machine.frame);
-        put_register_instruction(SUB, SP, SP, T6);
-    }
-    machine.write_with(SD, RA, frame - 8);
-    let mut place: usize = 0;
-    while place < count {
-        if is_jump_target(place) {
-            note_arrival();
-        }
-        *places.add(place) = TEXT_SIZE as u32;
-        machine.code(instruction_with_number(place));
-        place += 1;
-    }
-    place = 0;
-    while place < machine.jumps_count {
-        machine.end_code_jump(&*JUMPS.add(place));
-        place += 1;
+    // Twice: the first time gives the distances of the jumps, the second time chooses the short
+    // ones
+    let start = TEXT_SIZE;
+    let calls_before = CALLS_LATER_COUNT;
+    machine.make_function(count);
+    TEXT_SIZE = start;
+    CALLS_LATER_COUNT = calls_before;
+    machine.first_places = machine.places;
+    machine.places = machine.places.add(count + 1);
+    machine.make_function(count);
+    let mut jump: usize = 0;
+    while jump < machine.jumps_count {
+        machine.end_code_jump(&*JUMPS.add(jump));
+        jump += 1;
     }
 }
 
@@ -1674,8 +1905,9 @@ unsafe fn make_start(entry: u32) {
         out: 0,
         arguments_end: 0,
         places: 0 as *mut u32,
+        first_places: 0 as *mut u32,
+        current: 0,
         jumps_count: 0,
-        has_long_jumps: false,
     };
     machine.write_call(entry);
     put_number_instruction(LD, A0, SP, 0);

@@ -54,6 +54,11 @@ const XORI: u32 = 0x4013;
 const SRLI: u32 = 0x5013;
 const SRAI: u32 = 0x40005013;
 const ORI: u32 = 0x6013;
+const SEXT_B: u32 = 0x60401013;
+const SEXT_H: u32 = 0x60501013;
+const ZEXT_H: u32 = 0x800403b;
+// With zero, it keeps the first 4 bytes and makes the other ones 0
+const ADD_UW: u32 = 0x800003b;
 const ANDI: u32 = 0x7013;
 const CLZ: u32 = 0x60001013;
 const CTZ: u32 = 0x60101013;
@@ -75,7 +80,9 @@ const SD: u32 = 0x3023;
 
 const BEQ: u32 = 0x63;
 const BNE: u32 = 0x1063;
+const BLT: u32 = 0x4063;
 const BLTU: u32 = 0x6063;
+const BGE: u32 = 0x5063;
 const BGEU: u32 = 0x7063;
 const LUI: u32 = 0x37;
 const AUIPC: u32 = 0x17;

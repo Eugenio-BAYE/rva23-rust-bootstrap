@@ -9,11 +9,11 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, in 
 ```
 S=$PWD; cd /tmp/chain
 q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
-q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,registers,inline,shorten,machine,elf,dump,main}.rs
+q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,registers,inline,shorten,temporaries,machine,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
-rust1 reads only one file, so `join` first puts the 45 files together. rust1 needs about three seconds for the 37,000 lines.
+rust1 reads only one file, so `join` first puts the 46 files together. rust1 needs about three seconds for the 37,000 lines.
 
 ## The example
 
@@ -284,35 +284,31 @@ Before the machine code, two files change the intermediate code. The interpreter
 
 `shorten.rs` removes copies. Step 5 gives a new place to each value, so it writes many copies such as "b = a, c = b". If nothing else reads `b`, only "c = a" stays. A value that has an address does not change, because any pointer can read it. The start of the file explains the three steps.
 
+`temporaries.rs` gives a register to the values that are needed only for a short time: made, then read in the same block, with no call between. A block is a list of instructions without a jump inside. These values are never in memory. The other ones, such as the variables that a loop changes, stay in the frame of the function.
+
 `machine.rs` then changes each intermediate instruction to a few RISC-V instructions. This is the code of `Square::area` in `entry`:
 
 ```
-1010000170:  addi  a0,sp,48       the address of the Square, for &self
-1010000174:  sd    a0,80(sp)
-1010000178:  mv    a3,a0
-101000017c:  ld    a0,0(a3)       self.0
-1010000180:  sd    a0,128(sp)
-1010000184:  ld    a0,0(a3)       self.0 again
-1010000188:  sd    a0,136(sp)
-101000018c:  ld    a0,128(sp)
-1010000190:  ld    a1,136(sp)
-1010000194:  mul   a2,a0,a1
-1010000198:  sd    a2,112(sp)     the result
+1010000168:  addi  s2,sp,48       the address of the Square, for &self
+101000016c:  ld    s3,0(s2)       self.0
+1010000170:  ld    s4,0(s2)       self.0 again
+1010000174:  mul   s2,s3,s4       the result
 ```
 
 And this is the `+` of `total`:
 
 ```
-10100001d4:  sd    a2,144(sp)     result of b.area()
-10100001d8:  ld    a0,112(sp)     result of a.area()
-10100001dc:  mv    a1,a2          result of b.area()
-10100001e0:  add   a2,a0,a1
-10100001e4:  sd    a2,208(sp)     result of entry
+101000018c:  add   a2,s2,s5       result of a.area() + result of b.area()
+1010000190:  sd    a2,96(sp)      result of entry
 ```
 
-Every result goes to memory, in the frame of the function. Each instruction reads its values, computes, and writes the result. A good compiler keeps values in registers and would write one `add`. This choice makes slow programs, but one can check each instruction without the ones around it.
+The registers `s2` to `s11` are only for these values. `a0` to `a7` are for the work inside one intermediate instruction. No function saves the registers of the function that called it, so nothing stays in a register during a call.
 
-`registers.rs` removes some of the reads. It remembers which places of the frame are still in a register. Here `a2` still has the result of `b.area()`, so `mv a1,a2` replaces `ld a1,144(sp)`. The write to memory stays, so it is always correct to forget a register. rust2 forgets all of them after a call and at the target of a jump, and it forgets the places after a write with any other pointer than `sp`.
+A better compiler also keeps variables in registers for a whole function. rust2 does not: it must choose which ones, and save them around the calls. With the present rule, one can check a block without the other ones.
+
+`registers.rs` removes some of the reads from memory. It remembers which places of the frame are still in a register. The write to memory stays, so it is always correct to forget a register. rust2 forgets all of them after a call and at the target of a jump, and it forgets the places after a write with any other pointer than `sp`.
+
+`machine.rs` makes each function two times. The first time, it does not know the distance of the jumps, so it uses the longest instructions. The second time, it knows them, and it uses one short instruction for a near target.
 
 To see this code, use any RISC-V disassembler, for example the `objdump` of the GNU tools. The file has no list of sections, so you must give the place of the code by hand: it starts at byte 8192 of the file, and at the address `0x1010000000`.
 

@@ -2,7 +2,7 @@
 
 // What the registers contain, to not read the same place of the frame again.
 //
-// machine.rs writes each result in the frame, and the next instruction often reads it. For
+// machine.rs writes most results in the frame, and an instruction just after often reads them. For
 // "b = a + 1, c = b * 2", without this file:
 //     sd a2, 40(sp)     write b
 //     ld a0, 40(sp)     read b, but a2 still has it

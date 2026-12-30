@@ -116,6 +116,9 @@ fn word_mask(bytes: Bytes, index: u32) -> u64 {
 }
 
 unsafe fn add_bytes(set: *mut u64, bytes: Bytes) {
+    if is_register_place(bytes.start) {
+        return;
+    }
     let mut i = bytes.start / 64;
     while i * 64 < bytes.start + bytes.size {
         *set.add(i as usize) |= word_mask(bytes, i);
@@ -778,6 +781,9 @@ unsafe fn find_used() {
 
 // The place of a value without bytes can be after the end of the frame
 unsafe fn new_place_of(place: u32) -> u32 {
+    if is_register_place(place) {
+        return place;
+    }
     if place >= INLINED_FRAME {
         return 0;
     }
@@ -848,6 +854,7 @@ unsafe fn shorten(result_end: u32) {
     move_results();
     find_read_later();
     remove_unread();
+    keep_temporaries_in_registers();
     close_holes();
     remove_free_bytes();
 }
