@@ -1878,60 +1878,27 @@ unsafe fn first_item(want: u64) -> u64 {
     return expression(ANY_LEVEL, I32);
 }
 
-// [value; count] or [value, value]
-unsafe fn array_value(want: u64) -> u64 {
-    let mut item: u64 = INTEGER;
-    let has_wanted_list: bool = is_array(want) || is_slice(want);
-    if has_wanted_list {
-        item = item_type(want);
-    }
-    if is_symbol(b']') {
-        let is_not_list: bool = !is_array(want) && !is_slice(want);
-        if is_not_list {
-            fail(b"unknown type\0".as_ptr() as *mut u8);
-        }
-        next();
-        return array_of(item, 0);
-    }
-    let start: usize = TOKEN_START;
-    let size: usize = SIZE;
-    let labels: usize = LABELS;
-    let depth: u64 = DEPTH;
-    let want_item: u64 = item;
-    item = first_item(item);
-    if want_item != INTEGER {
-        item = convert(want_item, item);
-    }
-    if item == UNIT {
-        fail(b"wrong type\0".as_ptr() as *mut u8);
-    }
-    if accept(b';') {
-        let count: u64 = array_length();
-        expect(b']');
-        let t: u64 = array_of(item, count);
-        let place: u64 = reserve(size_of(t));
-        if count > 0 {
-            emit_store_frame(item, place);
-            // Each step copies what the steps before wrote
-            emit_frame_address(place);
-            emit2(0x85AA); // c.mv a1,a0
-            emit_frame_address(place + size_of(item));
-            let copied_size: u64 = multiply(size_of(item), count - 1);
-            emit_copy(copied_size, align_shift(item));
-        }
+// The count and ] after [value; and the value is in a0
+unsafe fn repeated_value(item: u64) -> u64 {
+    let count: u64 = array_length();
+    expect(b']');
+    let t: u64 = array_of(item, count);
+    let place: u64 = reserve(size_of(t));
+    if count > 0 {
+        emit_store_frame(item, place);
+        // Each step copies what the steps before wrote
         emit_frame_address(place);
-        return t;
+        emit2(0x85AA); // c.mv a1,a0
+        emit_frame_address(place + size_of(item));
+        let copied_size: u64 = multiply(size_of(item), count - 1);
+        emit_copy(copied_size, align_shift(item));
     }
-    // Count the items, then compile them again
-    let mut count: u64 = 1;
-    while accept(b',') {
-        if is_symbol(b']') {
-            break;
-        }
-        item = convert(item, expression(ANY_LEVEL, item));
-        count = count + 1;
-    }
-    compile_again(start, size, labels, depth);
+    emit_frame_address(place);
+    return t;
+}
+
+// value, value] when the type and the count of the items are known
+unsafe fn listed_values(item: u64, count: u64) -> u64 {
     let t: u64 = array_of(item, count);
     let place: u64 = reserve(size_of(t));
     let mut i: u64 = 0;
@@ -1945,6 +1912,46 @@ unsafe fn array_value(want: u64) -> u64 {
     expect(b']');
     emit_frame_address(place);
     return t;
+}
+
+// After [: value; count] or value, value]
+unsafe fn array_value(want: u64) -> u64 {
+    let mut want_item: u64 = INTEGER;
+    let is_list_wanted: bool = is_array(want) || is_slice(want);
+    if is_list_wanted {
+        want_item = item_type(want);
+    }
+    if accept(b']') {
+        if !is_list_wanted {
+            fail(b"unknown type\0".as_ptr() as *mut u8);
+        }
+        return array_of(want_item, 0);
+    }
+    let start: usize = TOKEN_START;
+    let size: usize = SIZE;
+    let labels: usize = LABELS;
+    let depth: u64 = DEPTH;
+    let mut item: u64 = first_item(want_item);
+    if want_item != INTEGER {
+        item = convert(want_item, item);
+    }
+    if item == UNIT {
+        fail(b"wrong type\0".as_ptr() as *mut u8);
+    }
+    if accept(b';') {
+        return repeated_value(item);
+    }
+    // Count the items, then compile them again
+    let mut count: u64 = 1;
+    while accept(b',') {
+        if is_symbol(b']') {
+            break;
+        }
+        item = convert(item, expression(ANY_LEVEL, item));
+        count = count + 1;
+    }
+    compile_again(start, size, labels, depth);
+    return listed_values(item, count);
 }
 
 unsafe fn struct_or_path(t: u64) -> u64 {
@@ -1980,10 +1987,58 @@ unsafe fn is_place_until_end() -> bool {
     return is_place;
 }
 
-// A value without operator before it: a number, a name, a call, a block or ( )
-unsafe fn primary(want: u64) -> u64 {
+// A number, a character, a text, true or false
+unsafe fn literal(want: u64) -> u64 {
     let v: u64 = VALUE;
     let suffix: u64 = SUFFIX;
+    if KIND == NUMBER {
+        next();
+        emit_number(v);
+        return number_type(v, suffix, want);
+    }
+    if KIND == CHARACTER {
+        next();
+        emit_number(v);
+        return U8;
+    }
+    if KIND == STRING {
+        return text_value();
+    }
+    if accept_word(W_TRUE) {
+        emit_number(1);
+        return BOOL;
+    }
+    if accept_word(W_FALSE) {
+        emit_number(0);
+        return BOOL;
+    }
+    fail(b"name expected\0".as_ptr() as *mut u8);
+    return 0;
+}
+
+// A call, a static, a constant, a struct, an enum or a variable
+unsafe fn named_value(want: u64) -> u64 {
+    let symbol: usize = find(new_name());
+    let kind: u64 = *SYMBOL_KIND.add(symbol);
+    if kind == FUNCTION {
+        return call(symbol, 0);
+    }
+    if kind == STATIC {
+        emit_address(STATICS_START as u64 + PAGE_SIZE + *SYMBOL_VALUE.add(symbol));
+        PLACE = AT_ADDRESS;
+        return *SYMBOL_TYPE.add(symbol);
+    }
+    if kind == CONSTANT {
+        return constant(symbol);
+    }
+    if kind == STRUCT {
+        return struct_or_path(*SYMBOL_TYPE.add(symbol));
+    }
+    return variable(symbol, want);
+}
+
+// A value without operator before it: a number, a name, a call, a block or ( )
+unsafe fn primary(want: u64) -> u64 {
     PLACE = IN_REGISTER;
     let is_statement_word: bool =
         starts_block() || is_keyword(W_RETURN) || is_keyword(W_BREAK) || is_keyword(W_CONTINUE);
@@ -2004,53 +2059,20 @@ unsafe fn primary(want: u64) -> u64 {
         expect(b')');
         return t;
     }
-    if KIND == NUMBER {
-        next();
-        emit_number(v);
-        return number_type(v, suffix, want);
-    }
-    if KIND == CHARACTER {
-        next();
-        emit_number(v);
-        return U8;
-    }
-    if KIND == STRING {
-        return text_value();
-    }
     if accept(b'[') {
         let t: u64 = array_value(want);
         PLACE = IN_REGISTER;
         return t;
     }
-    if accept_word(W_TRUE) {
-        emit_number(1);
-        return BOOL;
-    }
-    if accept_word(W_FALSE) {
-        emit_number(0);
-        return BOOL;
+    let is_literal: bool = KIND != WORD || is_keyword(W_TRUE) || is_keyword(W_FALSE);
+    if is_literal {
+        return literal(want);
     }
     let is_owner_value: bool = OWNER != 0 && accept_word(W_OWNER);
     if is_owner_value {
         return struct_or_path(OWNER);
     }
-    let symbol: usize = find(new_name());
-    let kind: u64 = *SYMBOL_KIND.add(symbol);
-    if kind == FUNCTION {
-        return call(symbol, 0);
-    }
-    if kind == STATIC {
-        emit_address(STATICS_START as u64 + PAGE_SIZE + *SYMBOL_VALUE.add(symbol));
-        PLACE = AT_ADDRESS;
-        return *SYMBOL_TYPE.add(symbol);
-    }
-    if kind == CONSTANT {
-        return constant(symbol);
-    }
-    if kind == STRUCT {
-        return struct_or_path(*SYMBOL_TYPE.add(symbol));
-    }
-    return variable(symbol, want);
+    return named_value(want);
 }
 
 // Multiply a0 by the size of a type
@@ -2756,6 +2778,69 @@ unsafe fn let_statement() {
     expect(b';');
 }
 
+static mut NO_OPERATOR: u64 = 0;
+
+// The operator of the current token: + for +=, << for <<=. NO_OPERATOR for = and for the
+// tokens that are not an assignment
+unsafe fn assignment_operator() -> u64 {
+    if KIND != SYMBOL {
+        return NO_OPERATOR;
+    }
+    let is_shift_with_equal: bool = VALUE >> 16 == b'=' as u64;
+    if is_shift_with_equal {
+        return VALUE & 0xFFFF;
+    }
+    // == != <= and >= also end with =, but they have a precedence
+    let is_operator_with_equal: bool = VALUE >> 8 == b'=' as u64 && precedence() == ANY_LEVEL;
+    if is_operator_with_equal {
+        return VALUE & 255;
+    }
+    return NO_OPERATOR;
+}
+
+// The place on the left has the type t and is in the source at start. It was read once, the
+// current token is the operator. Rust computes the value first, then the place
+unsafe fn assignment(start: usize, t: u64, op: u64) -> u64 {
+    let place: u64 = PLACE;
+    let unknown: u64 = UNKNOWN_LET;
+    if place == IN_REGISTER {
+        fail(b"place expected\0".as_ptr() as *mut u8);
+    }
+    next();
+    let is_shift: bool = op == two(b'<', b'<') || op == two(b'>', b'>');
+    if is_shift {
+        if !is_integer(expression(ANY_LEVEL, INTEGER)) {
+            fail(b"wrong type\0".as_ptr() as *mut u8);
+        }
+    } else {
+        let found: u64 = convert(t, expression(ANY_LEVEL, t));
+        let is_type_missing: bool = t == INTEGER && t != found && place == IN_FRAME;
+        if is_type_missing {
+            set_let_type(unknown, found);
+        }
+    }
+    emit_keep(t);
+    emit_push();
+    let end: usize = TOKEN_START;
+    rewind(start);
+    unary(INTEGER);
+    load_address();
+    emit_pop(1);
+    if op == NO_OPERATOR {
+        emit_store(t);
+    } else {
+        emit2(0x862A); // c.mv a2,a0
+        emit2(0x86AE); // c.mv a3,a1
+        load(t);
+        emit2(0x85AA); // c.mv a1,a0
+        emit2(0x8536); // c.mv a0,a3
+        emit_operator(op, t);
+        emit4(0xA60023 + (size_shift(t) << 12)); // sb a0,0(a2)
+    }
+    rewind(end);
+    return UNIT;
+}
+
 // place = value, place += value, or value
 unsafe fn statement_value(want: u64) -> u64 {
     if starts_block() {
@@ -2778,61 +2863,13 @@ unsafe fn statement_value(want: u64) -> u64 {
     SIZE = size;
     LABELS = labels;
     DEPTH = depth;
-    let place: u64 = PLACE;
-    let unknown: u64 = UNKNOWN_LET;
-    let symbol: u64 = VALUE;
-    let mut op: u64 = 0;
-    let is_operator_with_equal: bool =
-        KIND == SYMBOL && symbol >> 8 & 255 == b'=' as u64 && precedence() == ANY_LEVEL;
-    if is_operator_with_equal {
-        op = symbol & 255;
-    }
-    let is_shift_with_equal: bool = KIND == SYMBOL && symbol >> 16 == b'=' as u64;
-    if is_shift_with_equal {
-        op = symbol & 0xFFFF;
-    }
-    let is_not_assignment: bool = !is_symbol(b'=') && op == 0;
+    let op: u64 = assignment_operator();
+    let is_not_assignment: bool = !is_symbol(b'=') && op == NO_OPERATOR;
     if is_not_assignment {
         rewind(start);
         return expression(ANY_LEVEL, want);
     }
-    if place == IN_REGISTER {
-        fail(b"place expected\0".as_ptr() as *mut u8);
-    }
-    // Rust computes the value first, then the place
-    next();
-    let is_shift: bool = op == two(b'<', b'<') || op == two(b'>', b'>');
-    if is_shift {
-        if !is_integer(expression(ANY_LEVEL, INTEGER)) {
-            fail(b"wrong type\0".as_ptr() as *mut u8);
-        }
-    } else {
-        let found: u64 = convert(t, expression(ANY_LEVEL, t));
-        let is_type_missing: bool = t == INTEGER && t != found && place == IN_FRAME;
-        if is_type_missing {
-            set_let_type(unknown, found);
-        }
-    }
-    emit_keep(t);
-    emit_push();
-    let end: usize = TOKEN_START;
-    rewind(start);
-    unary(INTEGER);
-    load_address();
-    emit_pop(1);
-    if op == 0 {
-        emit_store(t);
-    } else {
-        emit2(0x862A); // c.mv a2,a0
-        emit2(0x86AE); // c.mv a3,a1
-        load(t);
-        emit2(0x85AA); // c.mv a1,a0
-        emit2(0x8536); // c.mv a0,a3
-        emit_operator(op, t);
-        emit4(0xA60023 + (size_shift(t) << 12)); // sb a0,0(a2)
-    }
-    rewind(end);
-    return UNIT;
+    return assignment(start, t, op);
 }
 
 unsafe fn starts_block() -> bool {
