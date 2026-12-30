@@ -237,54 +237,58 @@ unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -
 }
 
 // One instruction on 128 bits, for the interpreter
+unsafe fn wide_unary_step(op: Op, left: &Wide, to: *mut u8) {
+    match op {
+        Op::Not => write_wide(
+            to,
+            &Wide {
+                low: !left.low,
+                high: !left.high,
+            },
+        ),
+        Op::Negate => write_wide(to, &wide_negate(left)),
+        Op::CountOnes => write_number(to, count_ones(left.low) + count_ones(left.high), 4),
+        Op::LeadingZeros => write_number(
+            to,
+            if left.high != 0 {
+                leading_zeros(left.high, 64)
+            } else {
+                64 + leading_zeros(left.low, 64)
+            },
+            4,
+        ),
+        Op::TrailingZeros => write_number(
+            to,
+            if left.low != 0 {
+                leading_zeros(reverse_bits(left.low, 64), 64)
+            } else {
+                64 + leading_zeros(reverse_bits(left.high, 64), 64)
+            },
+            4,
+        ),
+        Op::SwapBytes => write_wide(
+            to,
+            &Wide {
+                low: swap_bytes(left.high, 8),
+                high: swap_bytes(left.low, 8),
+            },
+        ),
+        _ => write_wide(
+            to,
+            &Wide {
+                low: reverse_bits(left.high, 64),
+                high: reverse_bits(left.low, 64),
+            },
+        ),
+    }
+}
+
 unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
     let to = frame.add(instruction.target as usize);
     let left = read_wide(frame.add(instruction.source as usize));
     let is_signed = instruction.flag & WITH_SIGN != 0;
     if instruction.op as u32 >= Op::Not as u32 {
-        match instruction.op {
-            Op::Not => write_wide(
-                to,
-                &Wide {
-                    low: !left.low,
-                    high: !left.high,
-                },
-            ),
-            Op::Negate => write_wide(to, &wide_negate(&left)),
-            Op::CountOnes => write_number(to, count_ones(left.low) + count_ones(left.high), 4),
-            Op::LeadingZeros => write_number(
-                to,
-                if left.high != 0 {
-                    leading_zeros(left.high, 64)
-                } else {
-                    64 + leading_zeros(left.low, 64)
-                },
-                4,
-            ),
-            Op::TrailingZeros => write_number(
-                to,
-                if left.low != 0 {
-                    leading_zeros(reverse_bits(left.low, 64), 64)
-                } else {
-                    64 + leading_zeros(reverse_bits(left.high, 64), 64)
-                },
-                4,
-            ),
-            Op::SwapBytes => write_wide(
-                to,
-                &Wide {
-                    low: swap_bytes(left.high, 8),
-                    high: swap_bytes(left.low, 8),
-                },
-            ),
-            _ => write_wide(
-                to,
-                &Wide {
-                    low: reverse_bits(left.high, 64),
-                    high: reverse_bits(left.low, 64),
-                },
-            ),
-        }
+        wide_unary_step(instruction.op, &left, to);
         return;
     }
     let right = read_wide(frame.add(instruction.other as usize));

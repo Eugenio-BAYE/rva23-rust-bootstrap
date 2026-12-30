@@ -11,6 +11,28 @@ unsafe fn without_reference(t: u32) -> u32 {
     };
 }
 
+// The type that the right value of an operator must have, 0 if the trait does not say it.
+// String + &String: there is only one impl, so the right value becomes &str. In the same way,
+// Some(b"") becomes an Option<&[u8]> when it is compared with one, and a &&T becomes a &T
+unsafe fn wanted_right_type(operator_trait: u32, left: u32, is_compare: bool) -> u32 {
+    let variable = new_variable(ANY);
+    let before = TRAIL_COUNT;
+    let has_no_operator = solve(use_of(operator_trait, left, variable)) == NO;
+    if has_no_operator {
+        go_back(before);
+    }
+    let wanted = known_all(variable);
+    let is_reference = type_(wanted).is == Is::Reference;
+    let is_known_name = type_(wanted).is == Is::Named && type_(wanted).has & HAS_VARIABLE == 0;
+    let is_known_reference = is_reference && type_(wanted).has & HAS_VARIABLE == 0;
+    let is_useful = if is_compare {
+        is_known_name || is_known_reference
+    } else {
+        is_reference
+    };
+    return if is_useful { wanted } else { 0 };
+}
+
 impl Body {
     // want is only what we hope, or 0
     unsafe fn value(&mut self, v: u32, want: u32) -> u32 {
@@ -839,29 +861,10 @@ impl Body {
         let is_compare = trait_number == C_PARTIAL_EQ || trait_number == C_PARTIAL_ORD;
         let is_simple =
             is_numeric(left) || is_primitive(left, K_BOOL) || is_primitive(left, K_CHAR);
-        // String + &String: there is only one impl, so the right value becomes &str. In the same
-        // way, Some(b"") becomes an Option<&[u8]> when it is compared with one, and a &&T becomes a
-        // &T
         let mut wanted = 0;
         let is_right_free = !is_simple && type_(left).is != Is::Variable;
         if is_right_free {
-            wanted = new_variable(ANY);
-            let before = TRAIL_COUNT;
-            let has_no_operator = solve(use_of(CORE[trait_number + first], left, wanted)) == NO;
-            if has_no_operator {
-                go_back(before);
-            }
-            wanted = known_all(wanted);
-            let is_reference = type_(wanted).is == Is::Reference;
-            let is_useful = if is_compare {
-                (is_reference || type_(wanted).is == Is::Named)
-                    && type_(wanted).has & HAS_VARIABLE == 0
-            } else {
-                is_reference
-            };
-            if !is_useful {
-                wanted = 0;
-            }
+            wanted = wanted_right_type(CORE[trait_number + first], left, is_compare);
         }
         let mut right_type =
             solid(self.value(right, if is_simple && !is_shift { left } else { wanted }));

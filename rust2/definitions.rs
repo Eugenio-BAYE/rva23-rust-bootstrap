@@ -363,6 +363,40 @@ unsafe fn macro_module(t: u32) -> u32 {
     return 0;
 }
 
+// ::name, or use name before 2018: a name of the first module, or a crate
+unsafe fn outside_name(owner: u32, name: u32, is_last: bool, space: u32) -> u32 {
+    if crate_(owner).edition < 2018 {
+        let name_space = if is_last { space } else { TYPES };
+        let binding = find_binding(crate_(owner).root, name_space, name);
+        let meaning = if binding != 0 {
+            bound_definition(binding)
+        } else {
+            0
+        };
+        if meaning != 0 {
+            return meaning;
+        }
+    }
+    let can_be_crate = !is_last || space == TYPES;
+    return if can_be_crate {
+        extern_crate(owner, name)
+    } else {
+        0
+    };
+}
+
+// A name of a macro is first a name of the module of this macro
+unsafe fn name_from_here(step: &Step, module: u32, space: u32, scope: u32) -> u32 {
+    let place = macro_module(step.token);
+    if place != 0 {
+        let meaning = find_name(step.name, place, space, 0);
+        if meaning != 0 {
+            return meaning;
+        }
+    }
+    return find_name(step.name, module, space, scope);
+}
+
 // Steps from first to end, 0 if it is not found
 unsafe fn find_path(
     first: usize,
@@ -401,46 +435,29 @@ unsafe fn find_path(
         if i == end {
             return crate_(owner).root;
         }
-        if crate_(owner).edition < 2018 {
-            let binding = find_binding(
-                crate_(owner).root,
-                if i + 1 == end { space } else { TYPES },
-                name,
-            );
-            if binding != 0 {
-                meaning = bound_definition(binding);
-            }
-        }
-        let can_be_crate = meaning == 0 && (i + 1 < end || space == TYPES);
-        if can_be_crate {
-            meaning = extern_crate(owner, name);
-        }
+        meaning = outside_name(owner, name, i + 1 == end, space);
         i += 1;
     } else {
-        let place = macro_module(step.token);
-        if place != 0 {
-            meaning = find_name(step.name, place, first_space, 0);
-        }
-        if meaning == 0 {
-            meaning = find_name(step.name, module, first_space, scope);
-        }
+        meaning = name_from_here(step, module, first_space, scope);
     }
     while i < end && meaning != 0 {
         let name = (*STEPS.add(i)).name;
         if name == K_SUPER {
             meaning = definition(meaning).parent;
         } else if name != K_SELF {
-            let binding = find_binding(meaning, if i + 1 == end { space } else { TYPES }, name);
+            let is_last = i + 1 == end;
+            let binding = find_binding(meaning, if is_last { space } else { TYPES }, name);
             // use a::b only takes what it can see: b can be a public function and also a
             // private module
             let is_hidden_import = binding != 0
                 && is_use
-                && i + 1 == end
+                && is_last
                 && !is_visible((*BINDINGS.add(binding as usize)).visibility, module);
-            meaning = if binding == 0 || is_hidden_import {
-                0
-            } else {
+            let is_found = binding != 0 && !is_hidden_import;
+            meaning = if is_found {
                 bound_definition(binding)
+            } else {
+                0
             };
         }
         i += 1;

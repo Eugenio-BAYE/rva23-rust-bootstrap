@@ -717,6 +717,42 @@ impl Parser {
         return operator_of(TOKENS.add(after)) == op(b':', b':', 0);
     }
 
+    // &pin mut T, &pin const T
+    unsafe fn is_pinned(&self) -> bool {
+        return self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST));
+    }
+
+    // After the & of a type
+    unsafe fn reference_type(&mut self, t: u32) {
+        tree(t).kind = Node::TypeReference;
+        let lifetime = if self.token(0).kind == Kind::Lifetime {
+            self.lifetime()
+        } else {
+            self.nothing()
+        };
+        add_child(t, lifetime);
+        if self.is_pinned() {
+            self.next();
+            tree(t).other = 1;
+            self.accept_word(K_CONST);
+        }
+        if self.accept_word(K_MUT) {
+            tree(t).flags = FLAG_MUT;
+        }
+        add_child(t, self.type_without_plus());
+    }
+
+    // for<'a> Trait, after the generics
+    unsafe fn trait_type_with_generics(&mut self, t: u32, generics: u32) {
+        let bounds = new_tree(Node::Bounds, tree(t).start);
+        let bound = new_tree(Node::TraitBound, tree(t).start);
+        add_child(bound, generics);
+        add_child(bound, self.path(Style::Type));
+        add_child(bounds, self.close(bound));
+        add_child(t, self.close(bounds));
+        tree(t).kind = Node::TypeDyn;
+    }
+
     unsafe fn type_without_plus(&mut self) -> u32 {
         let t = self.open(Node::TypePath);
         if self.is(b'(') {
@@ -745,26 +781,7 @@ impl Parser {
             }
             self.expect(b']');
         } else if self.accept(b'&') {
-            tree(t).kind = Node::TypeReference;
-            add_child(
-                t,
-                if self.token(0).kind == Kind::Lifetime {
-                    self.lifetime()
-                } else {
-                    self.nothing()
-                },
-            );
-            let is_pinned =
-                self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST));
-            if is_pinned {
-                self.next();
-                tree(t).other = 1;
-                self.accept_word(K_CONST);
-            }
-            if self.accept_word(K_MUT) {
-                tree(t).flags = FLAG_MUT;
-            }
-            add_child(t, self.type_without_plus());
+            self.reference_type(t);
         } else if self.accept_word(K_IMPL) {
             tree(t).kind = Node::TypeImpl;
             add_child(t, self.bounds());
@@ -783,14 +800,7 @@ impl Parser {
             if self.is_function_type() {
                 return self.function_type(t, generics);
             }
-            // for<'a> Trait
-            let bounds = new_tree(Node::Bounds, tree(t).start);
-            let bound = new_tree(Node::TraitBound, tree(t).start);
-            add_child(bound, generics);
-            add_child(bound, self.path(Style::Type));
-            add_child(bounds, self.close(bound));
-            add_child(t, self.close(bounds));
-            tree(t).kind = Node::TypeDyn;
+            self.trait_type_with_generics(t, generics);
         } else if self.is_word(K_UNSAFE) && self.is_at(1, b'<') {
             self.next();
             tree(t).kind = Node::TypeBinder;

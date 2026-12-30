@@ -185,6 +185,45 @@ fn has_names(kind: Def) -> bool {
     return kind == Def::Module || kind == Def::Enum || kind == Def::Trait;
 }
 
+// Follow the names after last, as long as they are names of a module, a type or a trait. rest is
+// their number
+unsafe fn follow_names(
+    path: u32,
+    first_meaning: u32,
+    first: u32,
+    all_rest: u32,
+    space: u32,
+) -> bool {
+    let mut meaning = first_meaning;
+    let mut last = first;
+    let mut rest = all_rest;
+    while rest > 0 {
+        let next = tree(last).next;
+        let word = tree(next).value;
+        let kind = definition(meaning).kind;
+        if word == K_SUPER {
+            let parent = definition(real_module(meaning)).parent;
+            meaning = real_module(parent);
+        } else if has_names(kind) {
+            let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
+            let is_missing_in_module = binding == 0 && kind == Def::Module;
+            if is_missing_in_module {
+                return false;
+            }
+            if binding == 0 {
+                break;
+            }
+            meaning = bound_definition(binding);
+        } else {
+            break;
+        }
+        last = next;
+        rest -= 1;
+    }
+    set_meaning(path, MEANS_DEFINITION, meaning, rest);
+    return true;
+}
+
 impl Resolver {
     // Find a name in the function. The result is a rib + 1, or 0. A definition in a
     // block is given in BLOCK_FOUND
@@ -276,31 +315,7 @@ impl Resolver {
         if !is_global {
             meaning = module_or_primitive(meaning, first, rest, space);
         }
-        while rest > 0 {
-            let next = tree(last).next;
-            let word = tree(next).value;
-            let kind = definition(meaning).kind;
-            if word == K_SUPER {
-                let parent = definition(real_module(meaning)).parent;
-                meaning = real_module(parent);
-            } else if has_names(kind) {
-                let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
-                let is_missing_in_module = binding == 0 && kind == Def::Module;
-                if is_missing_in_module {
-                    return false;
-                }
-                if binding == 0 {
-                    break;
-                }
-                meaning = bound_definition(binding);
-            } else {
-                break;
-            }
-            last = next;
-            rest -= 1;
-        }
-        set_meaning(path, MEANS_DEFINITION, meaning, rest);
-        return true;
+        return follow_names(path, meaning, last, rest, space);
     }
 
     unsafe fn fail_path(&self, path: u32) {

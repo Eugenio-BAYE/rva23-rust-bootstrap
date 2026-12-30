@@ -904,25 +904,44 @@ impl Machine {
         self.write_with(FLOAT_STORE | size_bits(size) << 12, from, self.at(place));
     }
 
+    // Change the sign bit. It is in the last 8 bytes of an f128
+    unsafe fn negate_float(&mut self, instruction: &Code) {
+        let size = instruction.size as u64;
+        let mut last: u32 = 0;
+        let mut bytes = size;
+        if size == 16 {
+            last = 8;
+            bytes = 8;
+            let to = self.at(instruction.target);
+            self.copy_any(SP, to, SP, self.at(instruction.source), 8);
+        }
+        self.read(A0, instruction.source + last, bytes, false);
+        put_i(ADDI, A1, ZERO, 1);
+        put_i(SLLI, A1, A1, bytes as i64 * 8 - 1);
+        put_r(XOR, A0, A0, A1);
+        self.write(A0, instruction.target + last, bytes);
+    }
+
+    // The two floats are in A0 and A1
+    unsafe fn compare_floats(&mut self, instruction: &Code, kind: u32) {
+        let code = if instruction.op == Op::Less {
+            FLT
+        } else if instruction.op == Op::LessEqual {
+            FLE
+        } else {
+            FEQ
+        };
+        put_r(code | kind, A2, A0, A1);
+        if instruction.op == Op::NotEqual {
+            put_i(XORI, A2, A2, 1);
+        }
+        self.write(A2, instruction.target, 1);
+    }
+
     unsafe fn float_code(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
         if instruction.op == Op::Negate {
-            if size == 16 {
-                self.copy_any(
-                    SP,
-                    self.at(instruction.target),
-                    SP,
-                    self.at(instruction.source),
-                    8,
-                );
-            }
-            let last = size as u32 - if size == 16 { 8 } else { size as u32 };
-            let bytes = if size == 16 { 8 } else { size };
-            self.read(A0, instruction.source + last, bytes, false);
-            put_i(ADDI, A1, ZERO, 1);
-            put_i(SLLI, A1, A1, bytes as i64 * 8 - 1);
-            put_r(XOR, A0, A0, A1);
-            self.write(A0, instruction.target + last, bytes);
+            self.negate_float(instruction);
             return;
         }
         if size == 16 {
@@ -957,18 +976,7 @@ impl Machine {
             _ => self.read_float(A1, instruction.other, size),
         }
         if is_test(instruction.op) {
-            let code = if instruction.op == Op::Less {
-                FLT
-            } else if instruction.op == Op::LessEqual {
-                FLE
-            } else {
-                FEQ
-            };
-            put_r(code | kind, A2, A0, A1);
-            if instruction.op == Op::NotEqual {
-                put_i(XORI, A2, A2, 1);
-            }
-            self.write(A2, instruction.target, 1);
+            self.compare_floats(instruction, kind);
             return;
         }
         match instruction.op {
@@ -1180,62 +1188,28 @@ impl Machine {
         } else {
             instruction.flag & WITH_SIGN != 0
         };
+        let given = size_for_call(size, from_float, to_float);
+        let result = size_for_call(to, to_float, from_float);
         let mut name: [u8; 16] = [0; 16];
-        let mut index: usize = 0;
-        let start: &[u8] = if !to_float {
-            b"__fix"
-        } else if !from_float {
-            b"__float"
-        } else if size < to {
-            b"__extend"
-        } else {
-            b"__trunc"
-        };
-        while index < start.len() {
-            name[index] = start[index];
-            index += 1;
-        }
-        let unsigned: &[u8] = b"uns";
-        let unsigned_float: &[u8] = b"un";
+        let mut length = append(
+            &mut name,
+            0,
+            conversion_verb(from_float, to_float, size < to),
+        );
         let is_unsigned_integer = !is_signed && !(from_float && to_float);
         if is_unsigned_integer {
-            let more = if from_float { unsigned } else { unsigned_float };
-            let mut name_index: usize = 0;
-            while name_index < more.len() {
-                name[index] = more[name_index];
-                index += 1;
-                name_index += 1;
-            }
+            let unsigned: &[u8] = if from_float { b"uns" } else { b"un" };
+            length = append(&mut name, length, unsigned);
         }
-        // An integer that is small becomes 64 bits. There is no function between f16 and
-        // an integer, so f16 becomes f32
-        let is_small_integer = !from_float && size < 8;
-        let is_from_small_float = size == 2 && !to_float;
-        let given = if is_small_integer {
-            8
-        } else if is_from_small_float {
-            4
-        } else {
-            size
-        };
-        let is_small_result = !to_float && to < 8;
-        let is_to_small_float = to == 2 && !from_float;
-        let result = if is_small_result {
-            8
-        } else if is_to_small_float {
-            4
-        } else {
-            to
-        };
-        name[index] = size_letter(given, from_float);
-        name[index + 1] = if from_float { b'f' } else { b'i' };
-        name[index + 2] = size_letter(result, to_float);
-        name[index + 3] = if to_float { b'f' } else { b'i' };
-        index += 4;
+        name[length] = size_letter(given, from_float);
+        name[length + 1] = if from_float { b'f' } else { b'i' };
+        name[length + 2] = size_letter(result, to_float);
+        name[length + 3] = if to_float { b'f' } else { b'i' };
+        length += 4;
         let has_two_floats = from_float && to_float;
         if has_two_floats {
-            name[index] = b'2';
-            index += 1;
+            name[length] = b'2';
+            length += 1;
         }
         let at = round_up(result, given) as i64;
         let needs_larger_float = given != size && from_float;
@@ -1248,7 +1222,7 @@ impl Machine {
         } else {
             self.copy_any(SP, at, SP, self.at(instruction.source), size);
         }
-        self.call_symbol(&name[..index]);
+        self.call_symbol(&name[..length]);
         let needs_smaller_float = result != to && to_float;
         if needs_smaller_float {
             put_i(FLOAT_LOAD | 2 << 12, A0, SP, 0);
@@ -1348,6 +1322,37 @@ impl Machine {
         }
         self.write(A6, instruction.target, size);
     }
+}
+
+// Write text at the place start of name. The result is the place after it
+fn append(name: &mut [u8; 16], start: usize, text: &[u8]) -> usize {
+    let mut i: usize = 0;
+    while i < text.len() {
+        name[start + i] = text[i];
+        i += 1;
+    }
+    return start + text.len();
+}
+
+fn conversion_verb(from_float: bool, to_float: bool, is_longer: bool) -> &'static [u8] {
+    if !to_float {
+        return b"__fix";
+    }
+    if !from_float {
+        return b"__float";
+    }
+    return if is_longer { b"__extend" } else { b"__trunc" };
+}
+
+// compiler_builtins has no function for an integer below 64 bits, or between f16 and an
+// integer. So a small integer becomes 64 bits, and this f16 becomes f32
+fn size_for_call(size: u64, is_float: bool, other_is_float: bool) -> u64 {
+    let is_small_integer = !is_float && size < 8;
+    if is_small_integer {
+        return 8;
+    }
+    let is_small_float = size == 2 && !other_is_float;
+    return if is_small_float { 4 } else { size };
 }
 
 fn size_letter(size: u64, is_float: bool) -> u8 {

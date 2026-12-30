@@ -220,6 +220,29 @@ fn spread(real: &Real) -> Real {
     };
 }
 
+fn same_real(value: &Real) -> Real {
+    let number = wide_left(&value.number, 0);
+    return new_real(value.class, value.is_negative, number, value.exponent);
+}
+
+// If a bit that is 1 goes out, the last bit of the result is 1
+fn shift_right(number: &Wide, distance: u64) -> Wide {
+    if distance >= 128 {
+        let is_lost = number.low | number.high != 0;
+        return Wide {
+            low: is_lost as u64,
+            high: 0,
+        };
+    }
+    let mut shifted = wide_right(number, distance, false);
+    let back = wide_left(&shifted, distance);
+    let is_lost = back.low != number.low || back.high != number.high;
+    if is_lost {
+        shifted.low |= 1;
+    }
+    return shifted;
+}
+
 // The numbers have 113 bits at most
 fn real_add(left: &Real, right: &Real) -> Real {
     let has_no_number = left.class == Class::NotNumber || right.class == Class::NotNumber;
@@ -229,38 +252,25 @@ fn real_add(left: &Real, right: &Real) -> Real {
     let has_infinite = left.class == Class::Infinite || right.class == Class::Infinite;
     if has_infinite {
         let is_wrong = left.class == right.class && left.is_negative != right.is_negative;
-        return special(
-            if is_wrong {
-                Class::NotNumber
-            } else {
-                Class::Infinite
-            },
-            if left.class == Class::Infinite {
-                left.is_negative
-            } else {
-                right.is_negative
-            },
-        );
+        if is_wrong {
+            return special(Class::NotNumber, false);
+        }
+        let infinite = if left.class == Class::Infinite {
+            left
+        } else {
+            right
+        };
+        return special(Class::Infinite, infinite.is_negative);
     }
     let are_both_zero = left.class == Class::Zero && right.class == Class::Zero;
     if are_both_zero {
         return special(Class::Zero, left.is_negative && right.is_negative);
     }
     if left.class == Class::Zero {
-        return new_real(
-            right.class,
-            right.is_negative,
-            wide_left(&right.number, 0),
-            right.exponent,
-        );
+        return same_real(right);
     }
     if right.class == Class::Zero {
-        return new_real(
-            left.class,
-            left.is_negative,
-            wide_left(&left.number, 0),
-            left.exponent,
-        );
+        return same_real(left);
     }
     let mut large = spread(left);
     let mut small = spread(right);
@@ -268,21 +278,7 @@ fn real_add(left: &Real, right: &Real) -> Real {
         large = spread(right);
         small = spread(left);
     }
-    let distance = (large.exponent - small.exponent) as u64;
-    let mut other = Wide { low: 0, high: 0 };
-    if distance < 128 {
-        other = wide_right(&small.number, distance, false);
-    }
-    let back = if distance < 128 {
-        wide_left(&other, distance)
-    } else {
-        Wide { low: 0, high: 0 }
-    };
-    // The last bit says that something was lost
-    let lost_bits = back.low != small.number.low || back.high != small.number.high;
-    if lost_bits {
-        other.low |= 1;
-    }
+    let other = shift_right(&small.number, (large.exponent - small.exponent) as u64);
     if left.is_negative == right.is_negative {
         return new_real(
             Class::Finite,

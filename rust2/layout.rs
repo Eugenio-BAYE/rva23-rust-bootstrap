@@ -1073,6 +1073,35 @@ unsafe fn place_variant(
     step.discriminant = next;
 }
 
+// The other variants use count of the free values. first_tag is the first one that they use
+unsafe fn take_free_values(own_layout: &mut Layout, count: u64) {
+    // Valid values now, from start to end
+    let mask: u64 = if own_layout.free_size >= 8 {
+        0xffffffffffffffff
+    } else {
+        (1 << own_layout.free_size * 8) - 1
+    };
+    let start = own_layout.free_first + own_layout.free_count & mask;
+    let end = own_layout.free_first - 1 & mask;
+    let new_end = end + count & mask;
+    // 0 is used first if it is free
+    let mut is_before_start = false;
+    if start <= end {
+        is_before_start = if start <= mask - end {
+            count <= start
+        } else {
+            new_end >= 1 && new_end <= end
+        };
+    }
+    own_layout.free_count -= count;
+    if is_before_start {
+        own_layout.first_tag = start - count & mask;
+    } else {
+        own_layout.first_tag = own_layout.free_first;
+        own_layout.free_first = own_layout.free_first + count & mask;
+    }
+}
+
 // The largest variant keeps its place, and its free values say which other variant it
 // is. False if the other variants cannot be around these free values
 unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -> bool {
@@ -1138,31 +1167,7 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, t: u32, repr: &Repr) -
     own_layout.tag_size = own_layout.free_size;
     own_layout.tag_variant = first;
     own_layout.tag_count = count as u32;
-    // Valid values now, from start to end
-    let mask: u64 = if own_layout.free_size >= 8 {
-        0xffffffffffffffff
-    } else {
-        (1 << own_layout.free_size * 8) - 1
-    };
-    let start = own_layout.free_first + own_layout.free_count & mask;
-    let end = own_layout.free_first - 1 & mask;
-    let new_end = end + count & mask;
-    // 0 is used first if it is free
-    let mut is_before_start = false;
-    if start <= end {
-        is_before_start = if start <= mask - end {
-            count <= start
-        } else {
-            new_end >= 1 && new_end <= end
-        };
-    }
-    own_layout.free_count -= count;
-    if is_before_start {
-        own_layout.first_tag = start - count & mask;
-    } else {
-        own_layout.first_tag = own_layout.free_first;
-        own_layout.free_first = own_layout.free_first + count & mask;
-    }
+    take_free_values(own_layout, count);
     return true;
 }
 
