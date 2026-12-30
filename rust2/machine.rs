@@ -13,6 +13,13 @@
 
 // Bytes that a jump can go forward or back
 const LONGEST_JUMP: i64 = 0x100000;
+const LONGEST_BRANCH: i64 = 0x1000;
+// bnez a0, 8
+const BRANCH_OVER_JUMP: u32 = 0x51463;
+// addi zero, zero, 0
+const DO_NOTHING: u32 = ADDI;
+// A jump to a jump goes to the last target, but a loop without an end has no last one
+const JUMPS_FOLLOWED: u32 = 8;
 // From this count of Codes, a function uses jumps of two instructions, that go anywhere
 const LARGE_FUNCTION: usize = 8192;
 // Field of the rounding in a float instruction, 7 is the current one
@@ -62,6 +69,21 @@ unsafe fn text_place_of_instance(instance: u32) -> u32 {
 
 unsafe fn set_text_place_of_instance(instance: u32, value: u32) {
     *MADE_AT.add(instance as usize) = value;
+}
+
+// Where a jump to this Code arrives, if the code there is another jump
+unsafe fn last_jump_target(first_target: u32) -> u32 {
+    let mut target = first_target;
+    let mut followed: u32 = 0;
+    while followed < JUMPS_FOLLOWED {
+        let is_end = target as usize == INLINED_COUNT;
+        if is_end || instruction_with_number(target as usize).op != Op::Jump {
+            return target;
+        }
+        target = instruction_with_number(target as usize).target;
+        followed += 1;
+    }
+    return target;
 }
 
 // Write the distance in AUIPC and JALR, the two instructions of a call or of a long jump
@@ -335,16 +357,34 @@ impl Machine {
 
     // Write the distance in a jump, now that the place of its target is known
     unsafe fn end_code_jump(&self, jump: &Later32) {
-        let distance = *self.places.add(jump.to as usize) as i64 - jump.at as i64;
+        let at = jump.at as usize;
+        let target = last_jump_target(jump.to);
+        let distance = *self.places.add(target as usize) as i64 - at as i64;
         if self.has_long_jumps {
-            end_long_jump(jump.at as usize, distance);
+            end_long_jump(at, distance);
+            return;
+        }
+        let is_to_next_instruction = distance == 4;
+        if is_to_next_instruction {
+            *text_word(at) = DO_NOTHING;
+            return;
+        }
+        // JumpIfZero writes "bnez a0, over the jump" then the jump, that can go further than a
+        // branch. When the target is near, it becomes "beqz a0, target"
+        let is_after_branch = *text_word(at - 4) == BRANCH_OVER_JUMP;
+        let distance_of_branch = distance + 4;
+        let is_near_branch =
+            distance_of_branch >= 0 - LONGEST_BRANCH && distance_of_branch < LONGEST_BRANCH;
+        if is_after_branch && is_near_branch {
+            *text_word(at - 4) = BEQ | A0 << 15 | branch_bits(distance_of_branch);
+            *text_word(at) = DO_NOTHING;
             return;
         }
         let is_too_far = distance >= LONGEST_JUMP || distance < -LONGEST_JUMP;
         if is_too_far {
             stop_with_message(b"a function is too long");
         }
-        *text_word(jump.at as usize) |= jump_bits(distance);
+        *text_word(at) |= jump_bits(distance);
     }
 
     // The function of compiler_builtins with this name
