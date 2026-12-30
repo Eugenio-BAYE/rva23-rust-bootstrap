@@ -455,6 +455,11 @@ unsafe fn two(first: u8, second: u8) -> u64 {
     return first as u64 | (second as u64) << 8;
 }
 
+// The same symbol with a third character: =
+unsafe fn with_equal(symbol: u64) -> u64 {
+    return symbol | (b'=' as u64) << 16;
+}
+
 // If two characters make one symbol, like => or +=
 unsafe fn is_pair(first: u8, second: u8) -> bool {
     let is_arrow_of_match: bool = first == b'=' && second == b'>';
@@ -486,6 +491,56 @@ unsafe fn is_pair(first: u8, second: u8) -> bool {
     return first == second && (first == b'&' || first == b'|' || first == b'<' || first == b'>');
 }
 
+// b'c'
+unsafe fn read_character_token() {
+    POSITION = POSITION + 2;
+    KIND = CHARACTER;
+    VALUE = read_character() as u64;
+    if current() != b'\'' {
+        fail(b"' expected\0".as_ptr() as *mut u8);
+    }
+    POSITION = POSITION + 1;
+}
+
+// b"text"
+unsafe fn read_string() {
+    POSITION = POSITION + 2;
+    KIND = STRING;
+    VALUE = 0;
+    while current() != b'"' {
+        read_character();
+    }
+    POSITION = POSITION + 1;
+}
+
+unsafe fn read_word() {
+    KIND = WORD;
+    while is_word(current()) {
+        POSITION = POSITION + 1;
+    }
+    VALUE = name_number(SOURCE.add(TOKEN_START), POSITION - TOKEN_START);
+}
+
+// One, two or three characters
+unsafe fn read_symbol() {
+    let character: u8 = current();
+    KIND = SYMBOL;
+    VALUE = character as u64;
+    POSITION = POSITION + 1;
+    if !is_pair(character, current()) {
+        return;
+    }
+    VALUE = two(character, current());
+    POSITION = POSITION + 1;
+    let can_have_equal: bool =
+        VALUE == two(b'<', b'<') || VALUE == two(b'>', b'>') || VALUE == two(b'.', b'.');
+    let has_equal_after: bool = can_have_equal && current() == b'=';
+    if has_equal_after {
+        VALUE = with_equal(VALUE);
+        POSITION = POSITION + 1;
+    }
+}
+
 // Read the next token of the source: KIND, VALUE and SUFFIX describe it. A symbol of two
 // or three characters has the first one in the low byte of VALUE
 unsafe fn next() {
@@ -496,44 +551,15 @@ unsafe fn next() {
         KIND = END;
         VALUE = 0;
     } else if character == b'b' && after() == b'\'' {
-        POSITION = POSITION + 2;
-        KIND = CHARACTER;
-        VALUE = read_character() as u64;
-        if current() != b'\'' {
-            fail(b"' expected\0".as_ptr() as *mut u8);
-        }
-        POSITION = POSITION + 1;
+        read_character_token();
     } else if character == b'b' && after() == b'"' {
-        POSITION = POSITION + 2;
-        KIND = STRING;
-        VALUE = 0;
-        while current() != b'"' {
-            read_character();
-        }
-        POSITION = POSITION + 1;
+        read_string();
     } else if is_digit(character) {
         read_number();
     } else if is_word(character) {
-        KIND = WORD;
-        while is_word(current()) {
-            POSITION = POSITION + 1;
-        }
-        VALUE = name_number(SOURCE.add(TOKEN_START), POSITION - TOKEN_START);
+        read_word();
     } else {
-        KIND = SYMBOL;
-        VALUE = character as u64;
-        POSITION = POSITION + 1;
-        if is_pair(character, current()) {
-            VALUE = two(character, current());
-            POSITION = POSITION + 1;
-            let has_equal_after: bool =
-                (VALUE == two(b'<', b'<') || VALUE == two(b'>', b'>') || VALUE == two(b'.', b'.'))
-                    && current() == b'=';
-            if has_equal_after {
-                VALUE = VALUE | 0x3D0000; // '='
-                POSITION = POSITION + 1;
-            }
-        }
+        read_symbol();
     }
 }
 
@@ -545,6 +571,10 @@ unsafe fn rewind(position: usize) {
 
 unsafe fn is_symbol(character: u8) -> bool {
     return KIND == SYMBOL && VALUE == character as u64;
+}
+
+unsafe fn is_symbol_of_two(first: u8, second: u8) -> bool {
+    return KIND == SYMBOL && VALUE == two(first, second);
 }
 
 unsafe fn is_opening() -> bool {
@@ -577,7 +607,7 @@ unsafe fn accept_word(word: u64) -> bool {
 
 // The first & of &x or of &&x
 unsafe fn accept_and() -> bool {
-    let is_double_and: bool = KIND == SYMBOL && VALUE == two(b'&', b'&');
+    let is_double_and: bool = is_symbol_of_two(b'&', b'&');
     if is_double_and {
         rewind(TOKEN_START + 1);
         return true;
@@ -1029,11 +1059,80 @@ unsafe fn multiply(left: u64, right: u64) -> u64 {
 static mut TYPE_SIZE_MAX: u64 = 0x1000000;
 static mut TYPE_DEPTH: u64 = 0;
 
-// Compute the size and the alignment of a struct or an array
-unsafe fn measure(t: u64) {
+unsafe fn set_measure(t: u64, size: u64, align: u64) {
+    *TYPE_SIZE.add(t as usize) = size;
+    *TYPE_ALIGN.add(t as usize) = align;
+}
+
+unsafe fn measure_array(t: u64) {
+    let item: u64 = item_type(t);
+    let item_size: u64 = size_of(item);
+    let count: u64 = *TYPE_COUNT.add(t as usize);
+    // The first two conditions make sure that the multiplication does not overflow
+    let is_too_large: bool = item_size > TYPE_SIZE_MAX
+        || count > TYPE_SIZE_MAX
+        || multiply(item_size, count) > TYPE_SIZE_MAX;
+    if is_too_large {
+        fail(b"type too big\0".as_ptr() as *mut u8);
+    }
+    set_measure(t, multiply(item_size, count), align_of(item));
+}
+
+// An enum with data has the size of its largest variant
+unsafe fn measure_enum(t: u64) {
+    let mut size: u64 = 0;
+    let mut i: u64 = *TYPE_VARIANTS.add(t as usize);
+    let end: u64 = i + *TYPE_COUNT.add(t as usize);
+    while i < end {
+        let inside: u64 = *VARIANT_TYPE.add(i as usize);
+        let is_inside_larger: bool = inside != 0 && size_of(inside) > size;
+        if is_inside_larger {
+            size = size_of(inside);
+        }
+        i = i + 1;
+    }
+    set_measure(t, size, 8);
+}
+
+// The next place that is a multiple of align, a power of 2
+unsafe fn round_up(place: u64, align: u64) -> u64 {
+    return (place + align - 1) & 0 - align;
+}
+
+// Each field is at the first place that its alignment allows
+unsafe fn measure_struct(t: u64) {
     let mut size: u64 = 0;
     let mut align: u64 = 1;
-    if *TYPE_ALIGN.add(t as usize) != 0 {
+    let is_variant: bool = *TYPE_INSIDE.add(t as usize) == 1;
+    if is_variant {
+        // The number of the variant is before its fields
+        size = 8;
+        align = 8;
+    }
+    let mut i: u64 = *TYPE_FIELDS.add(t as usize);
+    let end: u64 = i + *TYPE_COUNT.add(t as usize);
+    while i < end {
+        let field: u64 = *FIELD_TYPE.add(i as usize);
+        let field_align: u64 = align_of(field);
+        if field_align > align {
+            align = field_align;
+        }
+        let place: u64 = round_up(size, field_align);
+        *FIELD_PLACE.add(i as usize) = place;
+        size = place + size_of(field);
+        i = i + 1;
+    }
+    size = round_up(size, align);
+    if size > TYPE_SIZE_MAX {
+        fail(b"type too big\0".as_ptr() as *mut u8);
+    }
+    set_measure(t, size, align);
+}
+
+// Compute the size and the alignment of a type that is not a number or an address
+unsafe fn measure(t: u64) {
+    let is_already_measured: bool = *TYPE_ALIGN.add(t as usize) != 0;
+    if is_already_measured {
         return;
     }
     TYPE_DEPTH = TYPE_DEPTH + 1;
@@ -1041,56 +1140,16 @@ unsafe fn measure(t: u64) {
         fail(b"type that contains itself\0".as_ptr() as *mut u8);
     }
     if is_array(t) {
-        align = align_of(item_type(t));
-        size = size_of(item_type(t));
-        let count: u64 = *TYPE_COUNT.add(t as usize);
-        let is_type_too_large: bool =
-            size > TYPE_SIZE_MAX || count > TYPE_SIZE_MAX || multiply(size, count) > TYPE_SIZE_MAX;
-        if is_type_too_large {
-            fail(b"type too big\0".as_ptr() as *mut u8);
-        }
-        size = multiply(size, count);
+        measure_array(t);
     } else if is_slice(t) {
-        align = 8;
-        size = 16;
+        // An address and a count
+        set_measure(t, 16, 8);
     } else if is_enum(t) {
-        let mut i: u64 = *TYPE_VARIANTS.add(t as usize);
-        let end: u64 = i + *TYPE_COUNT.add(t as usize);
-        align = 8;
-        while i < end {
-            let inside: u64 = *VARIANT_TYPE.add(i as usize);
-            let is_inside_larger: bool = inside != 0 && size_of(inside) > size;
-            if is_inside_larger {
-                size = size_of(inside);
-            }
-            i = i + 1;
-        }
+        measure_enum(t);
     } else {
-        if *TYPE_INSIDE.add(t as usize) == 1 {
-            size = 8;
-            align = 8;
-        }
-        let mut i: u64 = *TYPE_FIELDS.add(t as usize);
-        let end: u64 = i + *TYPE_COUNT.add(t as usize);
-        while i < end {
-            let field: u64 = *FIELD_TYPE.add(i as usize);
-            let field_align: u64 = align_of(field);
-            if field_align > align {
-                align = field_align;
-            }
-            size = (size + field_align - 1) & 0 - field_align;
-            *FIELD_PLACE.add(i as usize) = size;
-            size = size + size_of(field);
-            i = i + 1;
-        }
-        size = (size + align - 1) & 0 - align;
-        if size > TYPE_SIZE_MAX {
-            fail(b"type too big\0".as_ptr() as *mut u8);
-        }
+        measure_struct(t);
     }
     TYPE_DEPTH = TYPE_DEPTH - 1;
-    *TYPE_SIZE.add(t as usize) = size;
-    *TYPE_ALIGN.add(t as usize) = align;
 }
 
 unsafe fn size_of(t: u64) -> u64 {
@@ -1161,6 +1220,34 @@ unsafe fn accept_lifetimes() {
     expect(b'>');
 }
 
+// After *: const T or mut T
+unsafe fn raw_pointer_type() -> u64 {
+    if accept_word(W_CONST) {
+        return pointer_type(RAW_CONST, read_type());
+    }
+    if !accept_word(W_MUT) {
+        fail(b"mut expected\0".as_ptr() as *mut u8);
+    }
+    return pointer_to(read_type());
+}
+
+// After &: T, mut T, [T] or [T; 3]
+unsafe fn reference_type() -> u64 {
+    accept_lifetime();
+    let mut kind: u64 = REF;
+    if accept_word(W_MUT) {
+        kind = REF_MUT;
+    }
+    if !accept(b'[') {
+        return pointer_type(kind, read_type());
+    }
+    let item: u64 = read_type();
+    if accept(b']') {
+        return slice_type(kind, item);
+    }
+    return pointer_type(kind, array_end(item));
+}
+
 // u8, *mut T, &T, &[T], [T; 3], Self or the name of a struct or of an enum
 unsafe fn read_type() -> u64 {
     if accept(b'[') {
@@ -1177,28 +1264,10 @@ unsafe fn read_type() -> u64 {
         }
     }
     if accept(b'*') {
-        if accept_word(W_CONST) {
-            return pointer_type(RAW_CONST, read_type());
-        }
-        if !accept_word(W_MUT) {
-            fail(b"mut expected\0".as_ptr() as *mut u8);
-        }
-        return pointer_to(read_type());
+        return raw_pointer_type();
     }
     if accept_and() {
-        accept_lifetime();
-        let mut kind: u64 = REF;
-        if accept_word(W_MUT) {
-            kind = REF_MUT;
-        }
-        if !accept(b'[') {
-            return pointer_type(kind, read_type());
-        }
-        let item: u64 = read_type();
-        if accept(b']') {
-            return slice_type(kind, item);
-        }
-        return pointer_type(kind, array_end(item));
+        return reference_type();
     }
     let is_owner_name: bool = is_keyword(W_OWNER) && OWNER != 0;
     if is_owner_name {
@@ -1668,7 +1737,7 @@ unsafe fn path(t: u64) -> u64 {
 }
 
 unsafe fn is_path() -> bool {
-    return KIND == SYMBOL && VALUE == two(b':', b':');
+    return is_symbol_of_two(b':', b':');
 }
 
 // Name { field: value }, the fields can be in any order
@@ -2103,7 +2172,7 @@ unsafe fn index(t: u64) -> u64 {
 }
 
 unsafe fn is_range() -> bool {
-    return KIND == SYMBOL && VALUE == two(b'.', b'.');
+    return is_symbol_of_two(b'.', b'.');
 }
 
 unsafe fn range(item: u64) -> u64 {
@@ -3050,7 +3119,7 @@ unsafe fn match_value(want: u64) -> u64 {
             same_type(BOOL, expression(ANY_LEVEL, BOOL));
             emit_goto_if_false(other);
         }
-        let is_arrow_missing: bool = KIND != SYMBOL || VALUE != two(b'=', b'>');
+        let is_arrow_missing: bool = !is_symbol_of_two(b'=', b'>');
         if is_arrow_missing {
             fail(b"=> expected\0".as_ptr() as *mut u8);
         }
@@ -3232,7 +3301,7 @@ unsafe fn number_pattern(place: u64, offset: u64, t: u64, fail_label: usize) {
     same_type(t, unary(t));
     PLACE = IN_REGISTER;
     emit_pop(1);
-    let is_not_range: bool = KIND != SYMBOL || VALUE != (two(b'.', b'.') | 0x3D0000);
+    let is_not_range: bool = KIND != SYMBOL || VALUE != with_equal(two(b'.', b'.'));
     if is_not_range {
         emit_compare(two(b'=', b'='), t);
         emit_goto_if_false(fail_label);
@@ -3517,7 +3586,7 @@ unsafe fn function(step: u64) {
     }
     expect(b')');
     RESULT = UNIT;
-    let has_result: bool = KIND == SYMBOL && VALUE == two(b'-', b'>');
+    let has_result: bool = is_symbol_of_two(b'-', b'>');
     if has_result {
         next();
         RESULT = read_type();
