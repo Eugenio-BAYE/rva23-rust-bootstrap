@@ -150,6 +150,16 @@ It writes `hello 36`. The command for the program gives these options to `rustc`
 
 `runtime/instructions.rs` has these first instructions. They are numbers in a `static`, because Cranelift does not compile `asm!`. rust2 does not use this file: it writes the instructions itself.
 
+## rustc compiles rustc
+
+```
+JOBS=4 "$S/rustc/compile.sh" rustc
+```
+
+It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is the program `build/rustc_again`. The times of all the crates together are about 25 hours, and `rustc_borrowck` alone needs more than 2 hours. The last step, our linker, needs about 5 minutes and 4 GB of memory.
+
+`rustc` can use several threads for one crate: add `-Zthreads=8` at the end of `RUSTC`. With it, `rustc_ast` needs 3 minutes and not 8, and its files are the same byte by byte.
+
 ## How rustc starts a macro
 
 `rustc` normally loads a crate of macros with `dlopen`, then calls its functions. The two sides exchange blocks of bytes, without any address inside. So the macros can also be in another program, and `rustc/macro_programs.patch` does that:
@@ -166,7 +176,8 @@ If a macro panics, its program stops. Then `rustc` gives the normal error `proc 
 - The programs `threads`, `collections`, `boxed_functions`, `files` and `panic` of `tests/std/` give the same output with this `rustc` and with the official one.
 - After an error in a program, `rustc` writes the normal message, but it ends with the code 134 and not 1. It uses a panic to stop, and rust2 has no recovery after a panic.
 - The three kinds of procedural macros work. `tests/macros/` gives the same output with this `rustc` and with the official one.
-- `rustc` did not compile its own source completely yet.
+- `rustc` compiles its own source: 304 crates, then a new `rustc`. The new one gives the same `hello` as the first one, byte by byte, but it is 2 to 3 times slower.
+- The new `rustc` did not compile the 304 crates again yet. So it is not proved that it makes itself, byte by byte.
 - `asm!` with another instruction than these 9 stops with an error.
 - Nothing ran on real hardware, only in qemu.
 
