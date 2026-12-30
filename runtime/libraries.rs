@@ -38,13 +38,13 @@ pub struct FunctionPlace {
 // The file that contains a function: all the functions are in the program itself. Linux
 // gives its path with this link
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dladdr(_function: *const u8, place: *mut FunctionPlace) -> i32 {
+pub unsafe extern "C" fn dladdr(_function: *const u8, result_address: *mut FunctionPlace) -> i32 {
     let found = FunctionPlace {
         file: c"/proc/self/exe".as_ptr().cast(),
         start: null_mut(),
         name: null_mut(),
         address: null_mut(),
     };
-    unsafe { *place = found }
+    unsafe { *result_address = found }
     1
 }

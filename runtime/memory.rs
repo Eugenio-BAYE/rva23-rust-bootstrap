@@ -146,30 +146,34 @@ pub unsafe extern "C" fn calloc(count: usize, size: usize) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn posix_memalign(to: *mut *mut u8, align: usize, size: usize) -> i32 {
+pub unsafe extern "C" fn posix_memalign(
+    result_address: *mut *mut u8,
+    align: usize,
+    size: usize,
+) -> i32 {
     let address = unsafe { allocate(size, align.max(HEADER)) };
     if address.is_null() {
         return ERROR_NO_MEMORY;
     }
-    unsafe { *to = address }
+    unsafe { *result_address = address }
     0
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn realloc(old: *mut u8, size: usize) -> *mut u8 {
-    if old.is_null() {
+pub unsafe extern "C" fn realloc(old_address: *mut u8, size: usize) -> *mut u8 {
+    if old_address.is_null() {
         return unsafe { malloc(size) };
     }
-    let header = unsafe { header_of(old) };
-    let old_size = header.start + header.size - old as usize;
+    let header = unsafe { header_of(old_address) };
+    let old_size = header.start + header.size - old_address as usize;
     if size <= old_size {
-        return old;
+        return old_address;
     }
     let address = unsafe { malloc(size) };
     if !address.is_null() {
         unsafe {
-            address.copy_from_nonoverlapping(old, old_size);
-            free(old);
+            address.copy_from_nonoverlapping(old_address, old_size);
+            free(old_address);
         }
     }
     address

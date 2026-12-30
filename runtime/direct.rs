@@ -29,7 +29,9 @@ direct! {
     32: flock(file: i32, command: i32) -> i32;
     34: mkdirat(directory: i32, path: *const u8, rights: u32) -> i32;
     35: unlinkat(directory: i32, path: *const u8, flags: i32) -> i32;
-    37: linkat(from: i32, old: *const u8, to: i32, new: *const u8, flags: i32) -> i32;
+    37: linkat(
+        old_directory: i32, old_path: *const u8, new_directory: i32, new_path: *const u8, flags: i32
+    ) -> i32;
     46: ftruncate64(file: i32, size: i64) -> i32;
     49: chdir(path: *const u8) -> i32;
     51: chroot(path: *const u8) -> i32;
@@ -38,15 +40,17 @@ direct! {
     56: openat64(directory: i32, path: *const u8, flags: i32, rights: i64) -> i32;
     57: close(file: i32) -> i32;
     59: pipe2(files: *mut i32, flags: i32) -> i32;
-    62: lseek64(file: i32, distance: i64, from: i32) -> i64;
-    63: read(file: i32, to: *mut u8, size: usize) -> isize;
-    64: write(file: i32, from: *const u8, size: usize) -> isize;
+    62: lseek64(file: i32, distance: i64, start: i32) -> i64;
+    63: read(file: i32, result_address: *mut u8, size: usize) -> isize;
+    64: write(file: i32, data_address: *const u8, size: usize) -> isize;
     66: writev(file: i32, parts: *const u8, count: i32) -> isize;
-    71: sendfile64(to: i32, from: i32, start: *mut i64, size: usize) -> isize;
-    76: splice(from: i32, start: *mut i64, to: i32, to_start: *mut i64, size: usize, flags: u32) -> isize;
-    79: fstatat64(directory: i32, path: *const u8, to: *mut u8, flags: i32) -> i32;
-    80: fstat(file: i32, to: *mut u8) -> i32;
-    80: fstat64(file: i32, to: *mut u8) -> i32;
+    71: sendfile64(target_file: i32, source_file: i32, start: *mut i64, size: usize) -> isize;
+    76: splice(
+        source_file: i32, start: *mut i64, target_file: i32, target_start: *mut i64, size: usize, flags: u32
+    ) -> isize;
+    79: fstatat64(directory: i32, path: *const u8, result_address: *mut u8, flags: i32) -> i32;
+    80: fstat(file: i32, result_address: *mut u8) -> i32;
+    80: fstat64(file: i32, result_address: *mut u8) -> i32;
     82: fsync(file: i32) -> i32;
     83: fdatasync(file: i32) -> i32;
     88: utimensat(directory: i32, path: *const u8, times: *const u8, flags: i32) -> i32;
@@ -54,8 +58,8 @@ direct! {
 
 // Processes and time
 direct! {
-    95: waitid(kind: i32, process: u32, to: *mut u8, flags: i32, usage: *mut u8) -> i32;
-    113: clock_gettime(clock: i32, to: *mut u8) -> i32;
+    95: waitid(kind: i32, process: u32, result_address: *mut u8, flags: i32, usage: *mut u8) -> i32;
+    113: clock_gettime(clock: i32, result_address: *mut u8) -> i32;
     124: sched_yield() -> i32;
     129: kill(process: i32, signal: i32) -> i32;
     132: sigaltstack(stack: *const u8, old: *mut u8) -> i32;
@@ -66,7 +70,7 @@ direct! {
     159: setgroups(count: usize, groups: *const u32) -> i32;
     172: getpid() -> i32;
     260: wait4(process: i32, status: *mut i32, flags: i32, usage: *mut u8) -> i32;
-    278: getrandom(to: *mut u8, size: usize, flags: u32) -> isize;
+    278: getrandom(result_address: *mut u8, size: usize, flags: u32) -> isize;
 }
 
 // Sockets
@@ -79,7 +83,11 @@ direct! {
 // Memory
 direct! {
     215: munmap(address: *mut u8, size: usize) -> i32;
-    222: mmap(address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, from: i64) -> *mut u8;
-    222: mmap64(address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, from: i64) -> *mut u8;
+    222: mmap(
+        address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, file_position: i64
+    ) -> *mut u8;
+    222: mmap64(
+        address: *mut u8, size: usize, rights: i32, flags: i32, file: i32, file_position: i64
+    ) -> *mut u8;
     226: mprotect(address: *mut u8, size: usize, rights: i32) -> i32;
 }

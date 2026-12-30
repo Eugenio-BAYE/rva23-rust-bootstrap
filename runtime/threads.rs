@@ -134,14 +134,17 @@ pub unsafe extern "C" fn __errno_location() -> *mut i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pthread_key_create(to: *mut u32, at_end: Option<AtEnd>) -> i32 {
+pub unsafe extern "C" fn pthread_key_create(
+    result_address: *mut u32,
+    at_end: Option<AtEnd>,
+) -> i32 {
     let key = KEYS_COUNT.fetch_add(1, Ordering::Relaxed);
     if key >= KEYS_MAX {
         return ERROR_TRY_AGAIN;
     }
     unsafe {
         AT_END[key] = at_end;
-        *to = key as u32;
+        *result_address = key as u32;
     }
     0
 }
@@ -380,8 +383,12 @@ pub unsafe extern "C" fn pthread_attr_getguardsize(
 
 // The processors that this process can use, one bit for each
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sched_getaffinity(process: i32, size: usize, to: *mut u8) -> i32 {
-    let arguments = [process as u64, size as u64, to as u64, 0, 0, 0];
+pub unsafe extern "C" fn sched_getaffinity(
+    process: i32,
+    size: usize,
+    result_address: *mut u8,
+) -> i32 {
+    let arguments = [process as u64, size as u64, result_address as u64, 0, 0, 0];
     let result = unsafe { linux_result(linux(LINUX_GET_PROCESSORS, arguments)) };
     // Linux gives the number of bytes that it wrote
     if result < 0 { -1 } else { 0 }

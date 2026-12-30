@@ -107,12 +107,12 @@ pub unsafe extern "C" fn setenv(name: *const u8, value: *const u8, can_replace: 
     0
 }
 
-unsafe fn add_variable(count: usize, text: *mut u8) {
+unsafe fn add_variable(count: usize, name_and_value: *mut u8) {
     unsafe {
         // With the new one and the null at the end
         let list = malloc((count + 2) * size_of::<*mut u8>()) as *mut *mut u8;
         list.copy_from_nonoverlapping(environ, count);
-        *list.add(count) = text;
+        *list.add(count) = name_and_value;
         *list.add(count + 1) = core::ptr::null_mut();
         environ = list;
     }
@@ -318,15 +318,15 @@ pub unsafe extern "C" fn sigaction(
 
 // A set of signals has one bit for each signal, from signal 1
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sigemptyset(set: *mut [u64; 16]) -> i32 {
-    unsafe { *set = [0; 16] }
+pub unsafe extern "C" fn sigemptyset(signals: *mut [u64; 16]) -> i32 {
+    unsafe { *signals = [0; 16] }
     0
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sigaddset(set: *mut [u64; 16], signal: i32) -> i32 {
+pub unsafe extern "C" fn sigaddset(signals: *mut [u64; 16], signal: i32) -> i32 {
     let bit = signal as usize - 1;
-    unsafe { (*set)[bit / 64] |= 1 << (bit % 64) }
+    unsafe { (*signals)[bit / 64] |= 1 << (bit % 64) }
     0
 }
 

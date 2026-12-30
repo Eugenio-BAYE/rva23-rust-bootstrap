@@ -40,8 +40,8 @@ pub fn encode(line: &str) -> Option<u32> {
     Some(instruction)
 }
 
-fn add(to: u32, from: u32, distance: u32) -> u32 {
-    distance << 20 | from << 15 | to << 7 | 0x13
+fn add(to_register: u32, from_register: u32, distance: u32) -> u32 {
+    distance << 20 | from_register << 15 | to_register << 7 | 0x13
 }
 
 // Cranelift writes a7 for its own instructions, but x17 for the ones of a block
@@ -55,17 +55,17 @@ fn register(name: &str) -> Option<u32> {
 }
 
 // The 12 bits of a number like -16 or 0x10
-fn distance(text: &str) -> Option<u32> {
-    let number = match text.strip_prefix("0x") {
+fn distance(operand: &str) -> Option<u32> {
+    let number = match operand.strip_prefix("0x") {
         Some(digits) => i32::from_str_radix(digits, 16).ok()?,
-        None => text.parse().ok()?,
+        None => operand.parse().ok()?,
     };
     let has_place = (DISTANCE_MIN..=DISTANCE_MAX).contains(&number);
     has_place.then_some(number as u32 & 0xfff)
 }
 
 // 8(sp) is the place 8 bytes after the address in sp
-fn memory_place(text: &str) -> Option<(u32, u32)> {
-    let (number, base) = text.strip_suffix(')')?.split_once('(')?;
+fn memory_place(operand: &str) -> Option<(u32, u32)> {
+    let (number, base) = operand.strip_suffix(')')?.split_once('(')?;
     Some((register(base)?, distance(number)?))
 }

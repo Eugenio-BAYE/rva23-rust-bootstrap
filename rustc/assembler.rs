@@ -77,9 +77,9 @@ fn is_comment(line: &str) -> bool {
     matches!(end, Some((_, "")))
 }
 
-fn assemble(text: &str) -> Vec<Function> {
+fn assemble(source: &str) -> Vec<Function> {
     let mut functions: Vec<Function> = Vec::new();
-    for line in text.lines().map(str::trim) {
+    for line in source.lines().map(str::trim) {
         let name = line.split_whitespace().next().unwrap_or_default();
         let is_ignored = name.is_empty() || IGNORED.contains(&name) || is_comment(line);
         if is_ignored {

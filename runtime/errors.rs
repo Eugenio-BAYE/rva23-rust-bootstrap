@@ -157,7 +157,7 @@ fn unknown_error(error: i32) -> [u8; UNKNOWN_SIZE] {
 
 // Write the text of an error, then 0
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __xpg_strerror_r(error: i32, to: *mut u8, size: usize) -> i32 {
+pub unsafe extern "C" fn __xpg_strerror_r(error: i32, result_address: *mut u8, size: usize) -> i32 {
     let unknown = unknown_error(error);
     let known = TEXTS.iter().find(|(number, _)| *number == error);
     let text = match known {
@@ -168,8 +168,8 @@ pub unsafe extern "C" fn __xpg_strerror_r(error: i32, to: *mut u8, size: usize) 
         return ERROR_TOO_SMALL;
     }
     unsafe {
-        to.copy_from_nonoverlapping(text.as_ptr(), text.len());
-        *to.add(text.len()) = 0;
+        result_address.copy_from_nonoverlapping(text.as_ptr(), text.len());
+        *result_address.add(text.len()) = 0;
     }
     0
 }

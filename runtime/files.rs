@@ -100,18 +100,18 @@ pub unsafe extern "C" fn lchown(path: *const u8, user: u32, group: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn stat64(path: *const u8, to: *mut u8) -> i32 {
-    unsafe { here(LINUX_FSTATAT, path, to as u64, 0) as i32 }
+pub unsafe extern "C" fn stat64(path: *const u8, result_address: *mut u8) -> i32 {
+    unsafe { here(LINUX_FSTATAT, path, result_address as u64, 0) as i32 }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lstat64(path: *const u8, to: *mut u8) -> i32 {
-    unsafe { here(LINUX_FSTATAT, path, to as u64, NOT_BEHIND_LINK) as i32 }
+pub unsafe extern "C" fn lstat64(path: *const u8, result_address: *mut u8) -> i32 {
+    unsafe { here(LINUX_FSTATAT, path, result_address as u64, NOT_BEHIND_LINK) as i32 }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn readlink(path: *const u8, to: *mut u8, size: usize) -> isize {
-    unsafe { here(LINUX_READLINKAT, path, to as u64, size as u64) as isize }
+pub unsafe extern "C" fn readlink(path: *const u8, result_address: *mut u8, size: usize) -> isize {
+    unsafe { here(LINUX_READLINKAT, path, result_address as u64, size as u64) as isize }
 }
 
 #[unsafe(no_mangle)]
@@ -121,8 +121,8 @@ pub unsafe extern "C" fn futimens(file: i32, times: *const u8) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rename(from: *const u8, to: *const u8) -> i32 {
-    unsafe { here(LINUX_RENAMEAT2, from, HERE, to as u64) as i32 }
+pub unsafe extern "C" fn rename(old_path: *const u8, new_path: *const u8) -> i32 {
+    unsafe { here(LINUX_RENAMEAT2, old_path, HERE, new_path as u64) as i32 }
 }
 
 #[unsafe(no_mangle)]
@@ -151,8 +151,8 @@ pub unsafe extern "C" fn mkfifo(path: *const u8, rights: u32) -> i32 {
 
 // The first path is only a text, so it has no directory
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn symlink(text: *const u8, path: *const u8) -> i32 {
-    let arguments = [text as u64, HERE, path as u64, 0, 0, 0];
+pub unsafe extern "C" fn symlink(target_path: *const u8, path: *const u8) -> i32 {
+    let arguments = [target_path as u64, HERE, path as u64, 0, 0, 0];
     unsafe { linux_result(linux(LINUX_SYMLINKAT, arguments)) as i32 }
 }
 
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn fchmodat(directory: i32, path: *const u8, rights: u32, 
 
 // The path without links: Linux gives it for a file that is open
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
+pub unsafe extern "C" fn realpath(path: *const u8, result_address: *mut u8) -> *mut u8 {
     let file = unsafe { open64(path, ONLY_PATH, 0) };
     if file == -1 {
         return null_mut();
@@ -199,10 +199,10 @@ pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
     link[..start.len()].copy_from_slice(start);
     write_number(&mut link[start.len()..], file as u32);
     // The caller frees the result
-    let result = if to.is_null() {
+    let result = if result_address.is_null() {
         unsafe { malloc(PATH_MAX) }
     } else {
-        to
+        result_address
     };
     if result.is_null() {
         unsafe { close(file) };
@@ -211,7 +211,7 @@ pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
     let size = unsafe { readlink(link.as_ptr(), result, PATH_MAX - 1) };
     unsafe { close(file) };
     if size == -1 {
-        if to.is_null() {
+        if result_address.is_null() {
             unsafe { free(result) };
         }
         return null_mut();
@@ -221,25 +221,46 @@ pub unsafe extern "C" fn realpath(path: *const u8, to: *mut u8) -> *mut u8 {
 }
 
 // In decimal
-pub fn write_number(to: &mut [u8], number: u32) {
+pub fn write_number(digits: &mut [u8], number: u32) {
     let digits_count = number.checked_ilog10().unwrap_or(0) + 1;
     let mut rest = number;
     for place in (0..digits_count as usize).rev() {
-        to[place] = b'0' + (rest % 10) as u8;
+        digits[place] = b'0' + (rest % 10) as u8;
         rest /= 10;
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn recv(socket: i32, to: *mut u8, size: usize, flags: i32) -> isize {
-    let arguments = [socket as u64, to as u64, size as u64, flags as u64, 0, 0];
+pub unsafe extern "C" fn recv(
+    socket: i32,
+    result_address: *mut u8,
+    size: usize,
+    flags: i32,
+) -> isize {
+    let arguments = [
+        socket as u64,
+        result_address as u64,
+        size as u64,
+        flags as u64,
+        0,
+        0,
+    ];
     unsafe { linux_result(linux(LINUX_RECVFROM, arguments)) as isize }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn getcwd(to: *mut u8, size: usize) -> *mut u8 {
-    let result = unsafe { linux_result(linux(LINUX_GETCWD, [to as u64, size as u64, 0, 0, 0, 0])) };
-    if result == -1 { null_mut() } else { to }
+pub unsafe extern "C" fn getcwd(result_address: *mut u8, size: usize) -> *mut u8 {
+    let result = unsafe {
+        linux_result(linux(
+            LINUX_GETCWD,
+            [result_address as u64, size as u64, 0, 0, 0, 0],
+        ))
+    };
+    if result == -1 {
+        null_mut()
+    } else {
+        result_address
+    }
 }
 
 // A time below 0 waits without an end

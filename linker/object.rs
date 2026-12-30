@@ -85,28 +85,28 @@ pub struct Symbol {
     pub value: u64,
 }
 
-fn number<const SIZE: usize>(bytes: &[u8], at: usize) -> [u8; SIZE] {
-    match bytes.get(at..at + SIZE) {
+fn number<const SIZE: usize>(bytes: &[u8], position: usize) -> [u8; SIZE] {
+    match bytes.get(position..position + SIZE) {
         Some(found) => found.try_into().unwrap(),
         None => fail("an object file is not complete"),
     }
 }
 
-fn read_16(bytes: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(number(bytes, at))
+fn read_16(bytes: &[u8], position: usize) -> u16 {
+    u16::from_le_bytes(number(bytes, position))
 }
 
-fn read_32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(number(bytes, at))
+fn read_32(bytes: &[u8], position: usize) -> u32 {
+    u32::from_le_bytes(number(bytes, position))
 }
 
-fn read_64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(number(bytes, at))
+fn read_64(bytes: &[u8], position: usize) -> u64 {
+    u64::from_le_bytes(number(bytes, position))
 }
 
 // The text at this place, that ends with a 0
-fn read_text(bytes: &[u8], at: usize) -> String {
-    let rest = &bytes[at..];
+fn read_text(bytes: &[u8], position: usize) -> String {
+    let rest = &bytes[position..];
     let end = rest.iter().position(|&byte| byte == 0);
     String::from_utf8_lossy(&rest[..end.unwrap_or(rest.len())]).into_owned()
 }
@@ -122,16 +122,16 @@ struct Header {
     align: u64,
 }
 
-fn read_header(bytes: &[u8], at: usize) -> Header {
+fn read_header(bytes: &[u8], position: usize) -> Header {
     Header {
-        name: read_32(bytes, at) as usize,
-        kind: read_32(bytes, at + 4),
-        flags: read_64(bytes, at + 8),
-        start: read_64(bytes, at + 24) as usize,
-        size: read_64(bytes, at + 32) as usize,
-        link: read_32(bytes, at + 40) as usize,
-        target: read_32(bytes, at + 44) as usize,
-        align: read_64(bytes, at + 48),
+        name: read_32(bytes, position) as usize,
+        kind: read_32(bytes, position + 4),
+        flags: read_64(bytes, position + 8),
+        start: read_64(bytes, position + 24) as usize,
+        size: read_64(bytes, position + 32) as usize,
+        link: read_32(bytes, position + 40) as usize,
+        target: read_32(bytes, position + 44) as usize,
+        align: read_64(bytes, position + 48),
     }
 }
 
