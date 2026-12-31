@@ -20,23 +20,6 @@
 // The results for lower.rs are in tables by tree, like TREE_TYPES (type of each value)
 // and DEREFS (count of * that the source does not write)
 
-struct AnyLoop {
-    tree: u32,
-    label: u32,
-    // Type of the values after break, 0 if there is none
-    result: u32,
-    // Variable for the final type
-    cell: u32,
-    has_break: bool,
-}
-
-static mut LOOPS: *mut AnyLoop = 0 as *mut AnyLoop;
-static mut LOOPS_COUNT: usize = 0;
-
-unsafe fn loop_with_number<'a>(number: usize) -> &'a mut AnyLoop {
-    return &mut *LOOPS.add(number);
-}
-
 // The code after the last value is never run
 static mut IS_LOST: bool = false;
 
@@ -167,21 +150,6 @@ unsafe fn is_soft(value_tree: u32) -> bool {
         return is_soft(node.first);
     }
     return node.kind == Node::Literal || node.kind == Node::Closure;
-}
-
-unsafe fn float_suffix(text: &[u8]) -> u32 {
-    let mut i: usize = 1;
-    while i < text.len() {
-        if text[i] == b'f' {
-            let mut start = i;
-            while text[start - 1] == b'_' {
-                start -= 1;
-            }
-            return name_number(&text[i..]);
-        }
-        i += 1;
-    }
-    return 0;
 }
 
 unsafe fn type_or_extern(tree_id: u32) -> bool {
