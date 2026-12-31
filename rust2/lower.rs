@@ -63,6 +63,7 @@ struct Builder {
     result: u32,
     code: *mut Code,
     count: usize,
+    // First free byte of the frame now, and the highest one that the function had
     top: u32,
     highest: u32,
     // By tree of the variable: its place in the frame + 1
@@ -175,7 +176,10 @@ unsafe fn places_count(first: u32) -> u32 {
     let mut count: u32 = 0;
     let mut current = first;
     while current != 0 {
-        count += (tree(current).kind != Node::Range) as u32;
+        let is_rest = tree(current).kind == Node::Range;
+        if !is_rest {
+            count += 1;
+        }
         current = tree(current).next;
     }
     return count;
@@ -198,18 +202,19 @@ unsafe fn flag_of(type_id: u32) -> u8 {
 }
 
 unsafe fn is_simple_number(type_id: u32) -> bool {
-    return type_(type_id).kind == TypeKind::Primitive && type_(type_id).subject != K_STR
-        || type_(type_id).kind == TypeKind::Pointer
-        || type_(type_id).kind == TypeKind::FunctionPointer;
+    let type_info = type_(type_id);
+    let is_number = type_info.kind == TypeKind::Primitive && type_info.subject != K_STR;
+    let is_pointer = type_info.kind == TypeKind::Pointer;
+    return is_number || is_pointer || type_info.kind == TypeKind::FunctionPointer;
 }
 
 unsafe fn new_place(is_address: bool, frame_place: u32, type_id: u32) -> Slot {
     return Slot {
         is_address,
-        frame_place: frame_place,
+        frame_place,
         offset: 0,
         extra: NO_PLACE,
-        type_id: type_id,
+        type_id,
         path: 0,
         is_virtual: false,
     };
@@ -278,17 +283,17 @@ impl Builder {
         op: Op,
         size: u64,
         flag: u8,
-        left: u32,
-        second: u32,
-        third: u32,
+        target: u32,
+        source: u32,
+        other: u32,
     ) {
         *self.code.add(self.count) = Code {
             op,
             size: size as u8,
             flag,
-            target: left,
-            source: second,
-            other: third,
+            target,
+            source,
+            other,
         };
         self.count += 1;
     }
@@ -330,14 +335,9 @@ impl Builder {
     }
 
     unsafe fn write_number_at(&mut self, target_place: u32, value: u64, size: u64) {
-        self.emit_instruction(
-            Op::Number,
-            size,
-            0,
-            target_place,
-            value as u32,
-            (value >> 32) as u32,
-        );
+        let low_half = value as u32;
+        let high_half = (value >> 32) as u32;
+        self.emit_instruction(Op::Number, size, 0, target_place, low_half, high_half);
     }
 
     unsafe fn new_number(&mut self, number: u64) -> u32 {
@@ -354,15 +354,10 @@ impl Builder {
     }
 
     unsafe fn stop_here(&mut self, message: &[u8]) {
-        let text_place = message.as_ptr() as u64;
-        self.emit_instruction(
-            Op::Stop,
-            0,
-            0,
-            message.len() as u32,
-            text_place as u32,
-            (text_place >> 32) as u32,
-        );
+        let text_address = message.as_ptr() as u64;
+        let low_half = text_address as u32;
+        let high_half = (text_address >> 32) as u32;
+        self.emit_instruction(Op::Stop, 0, 0, message.len() as u32, low_half, high_half);
     }
 
     // Types
@@ -437,17 +432,14 @@ fn assign_name(place: usize) -> &'static [u8] {
 }
 
 unsafe fn size_type(size: u64) -> u32 {
-    return primitive_type(if size == 1 {
-        K_U8
-    } else if size == 2 {
-        K_U16
-    } else if size == 4 {
-        K_U32
-    } else if size == 8 {
-        K_U64
-    } else {
-        K_U128
-    });
+    let name = match size {
+        1 => K_U8,
+        2 => K_U16,
+        4 => K_U32,
+        8 => K_U64,
+        _ => K_U128,
+    };
+    return primitive_type(name);
 }
 
 // If one of the patterns of a list is ..
@@ -462,23 +454,25 @@ unsafe fn has_rest(first: u32) -> bool {
     return false;
 }
 
+// .. or name @ ..
 unsafe fn is_rest(pattern: u32) -> bool {
-    return tree(pattern).kind == Node::PatternRest
-        || tree(pattern).kind == Node::PatternName
-            && tree(tree(pattern).first).kind == Node::PatternRest;
+    let node = tree(pattern);
+    let is_named_rest =
+        node.kind == Node::PatternName && tree(node.first).kind == Node::PatternRest;
+    return node.kind == Node::PatternRest || is_named_rest;
 }
 
 // Without ..
 unsafe fn patterns_count(first: u32) -> u32 {
-    let mut index: u32 = 0;
+    let mut count: u32 = 0;
     let mut current = first;
     while current != 0 {
         if !is_rest(current) {
-            index += 1;
+            count += 1;
         }
         current = tree(current).next;
     }
-    return index;
+    return count;
 }
 
 // If a pattern takes a mutable reference
@@ -514,37 +508,32 @@ impl Builder {
     unsafe fn forget_roots(&mut self) {
         while self.used_roots_count > 0 {
             self.used_roots_count -= 1;
-            *self
-                .roots
-                .add(*self.used_roots.add(self.used_roots_count) as usize) = 0;
+            let used_root = *self.used_roots.add(self.used_roots_count);
+            *self.roots.add(used_root as usize) = 0;
         }
     }
 
-    // Copy the code, with the places of the labels, and the flags at their place
-    unsafe fn finish_code(&self, to: *mut Code, flags: u32) {
+    // Copy the code. A jump to a label becomes a jump to the place of the label, and the flags get
+    // their place in the frame, that is known only now: they are after all the variables
+    unsafe fn finish_code(&self, finished_code: *mut Code, flags_place: u32) {
         let mut i: usize = 0;
         while i < self.count {
-            let instruction = &mut *self.code.add(i);
-            let has_label = instruction.op == Op::Jump || instruction.op == Op::JumpIfZero;
-            if has_label {
-                instruction.target = *self.labels.add(instruction.target as usize);
+            let mut instruction = *self.code.add(i);
+            if is_jump(instruction.op) {
+                let label = instruction.target;
+                instruction.target = *self.labels.add(label as usize);
             }
             let sets_flag = instruction.op == Op::Number && instruction.target >= FLAG_START;
             if sets_flag {
-                instruction.target = instruction.target - FLAG_START + flags;
+                let flag_number = instruction.target - FLAG_START;
+                instruction.target = flags_place + flag_number;
             }
             let reads_flag = instruction.op == Op::JumpIfZero && instruction.source >= FLAG_START;
             if reads_flag {
-                instruction.source = instruction.source - FLAG_START + flags;
+                let flag_number = instruction.source - FLAG_START;
+                instruction.source = flags_place + flag_number;
             }
-            *to.add(i) = Code {
-                op: instruction.op,
-                size: instruction.size,
-                flag: instruction.flag,
-                target: instruction.target,
-                source: instruction.source,
-                other: instruction.other,
-            };
+            *finished_code.add(i) = instruction;
             i += 1;
         }
     }
@@ -619,22 +608,18 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
     };
 }
 
-// Make the intermediate code of an instance, once
+/// Makes the intermediate code of an instance.
+///
+/// It can start again inside itself: the code of a function needs the length of an array, so
+/// a constant runs, and this constant calls a function that has no code yet.
 unsafe fn make_code(number: u32) {
+    let old_making = MAKING;
+    let old_making_tree = MAKING_TREE;
     let instance_info = instance_with_number(number);
-    if LEVEL == WORKPLACES_MAX {
-        stop_with_message(b"too many constants inside each other");
-    }
-    if WORKPLACES[LEVEL] as u64 == 0 {
-        WORKPLACES[LEVEL] = reserve_large();
-    }
-    let work = WORKPLACES[LEVEL];
-    LEVEL += 1;
-    let making = MAKING;
-    let making_tree = MAKING_TREE;
     MAKING = number;
-    MAKING_TREE = instance_with_number(number).item;
-    let mut builder = new_builder(number, work);
+    MAKING_TREE = instance_info.item;
+    let mut builder = new_builder(number, next_workplace());
+
     builder.write_instance(instance_info.kind, instance_info.item);
     if builder.has_new_flag {
         // Now the parts that are moved are known from the start
@@ -644,55 +629,67 @@ unsafe fn make_code(number: u32) {
             stop_with_message(b"the code of a function changes");
         }
     }
-    builder.highest = round_up(builder.highest as u64, 8) as u32;
-    let flags = builder.highest;
-    builder.highest += builder.flags_count;
+    let flags_place = round_up(builder.highest as u64, 8) as u32;
     let code = ALL_CODE.add(ALL_CODE_COUNT);
-    builder.finish_code(code, flags);
+    builder.finish_code(code, flags_place);
     ALL_CODE_COUNT += builder.count;
     builder.forget_variables();
     builder.forget_roots();
+
     instance_info.code = code;
     instance_info.code_count = builder.count as u32;
-    instance_info.frame = builder.highest;
+    instance_info.frame = flags_place + builder.flags_count;
     instance_info.arguments_end = builder.arguments_end;
-    MAKING = making;
-    MAKING_TREE = making_tree;
+    MAKING = old_making;
+    MAKING_TREE = old_making_tree;
     LEVEL -= 1;
+}
+
+unsafe fn next_workplace() -> *mut u8 {
+    if LEVEL == WORKPLACES_MAX {
+        stop_with_message(b"too many constants inside each other");
+    }
+    if WORKPLACES[LEVEL] as u64 == 0 {
+        WORKPLACES[LEVEL] = reserve_large();
+    }
+    LEVEL += 1;
+    return WORKPLACES[LEVEL - 1];
 }
 
 impl Builder {
     // The code depends on the kind of the instance: a function of the source, or a
     // function that the compiler makes, like the drop of a type
     unsafe fn write_instance(&mut self, kind: u32, item: u32) {
-        if kind == VALUE {
-            if is_constant_item(item) {
-                need_types(item);
-                let type_id = value_type_of(self.instance);
-                self.result = self.reserve_for_type(type_id);
-                if is_foreign_static(item) {
-                    self.weak_value(item);
-                    return;
-                }
-                extend_life(constant_value(item));
-                self.write_value(constant_value(item), self.result);
-            } else {
-                self.result = self.reserve_for_type(value_type_of(self.instance));
-                if tree(item).kind == Node::Block {
-                    self.write_block(item, self.result, false);
-                } else {
-                    self.write_plain_value(item, self.result);
-                }
-            }
-            self.end_scope(0);
-        } else if kind == SHIM || kind == POINTER_SHIM {
-            self.shim_code(item, kind == POINTER_SHIM);
-        } else if kind == DROP {
-            self.drop_code(item);
-        } else {
-            self.write_function(kind);
+        match kind {
+            VALUE => self.write_constant(item),
+            SHIM => self.shim_code(item, false),
+            POINTER_SHIM => self.shim_code(item, true),
+            DROP => self.drop_code(item),
+            _ => self.write_function(kind),
         }
         self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
+    }
+
+    // The value of a constant or of a static, or a value in the middle of a function, like const { }
+    unsafe fn write_constant(&mut self, item: u32) {
+        let has_name = is_constant_item(item);
+        if has_name {
+            need_types(item);
+        }
+        self.result = self.reserve_for_type(value_type_of(self.instance));
+        if has_name && is_foreign_static(item) {
+            self.weak_value(item);
+            return;
+        }
+        if has_name {
+            extend_life(constant_value(item));
+            self.write_value(constant_value(item), self.result);
+        } else if tree(item).kind == Node::Block {
+            self.write_block(item, self.result, false);
+        } else {
+            self.write_plain_value(item, self.result);
+        }
+        self.end_scope(0);
     }
 
     unsafe fn weak_value(&mut self, item: u32) {
@@ -700,16 +697,9 @@ impl Builder {
         if found == 0 {
             self.write_number_at(self.result, 0, 8);
         } else {
-            self.emit_instruction(
-                Op::Function,
-                8,
-                0,
-                self.result,
-                instance(PLAIN, found, UNIT),
-                0,
-            );
+            let function = instance(PLAIN, found, UNIT);
+            self.emit_instruction(Op::Function, 8, 0, self.result, function, 0);
         }
-        self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
     }
 
     // The closure is called only once: it drops its own variables, the first one first
@@ -737,74 +727,86 @@ impl Builder {
         return path;
     }
 
-    // The start of the frame is the result, then the address of the captures for a
-    // closure, then the parameters. The variables are after them
+    /// Writes the code of a function or of a closure.
+    ///
+    /// The frame starts with what the caller gives or reads: the result, the address of the captures
+    /// for a closure, then the parameters. The variables are after them.
     unsafe fn write_function(&mut self, kind: u32) {
         need_types(self.item);
-        let result = self.result_type();
-        self.result = self.reserve_for_type(result);
-        // The arguments are after the result, and their patterns are read after them all
-        let mut first: u32 = 0;
-        let mut body: u32 = 0;
-        if self.closure == 0 {
-            first = first_parameter(self.item);
-            body = child(self.item, FUNCTION_BODY);
-        } else {
-            first = tree(child(self.closure, CLOSURE_PARAMETERS)).first;
-            body = child(self.closure, CLOSURE_BODY);
+        self.result = self.reserve_for_type(self.result_type());
+        if self.closure != 0 {
             if kind == CLOSURE {
                 self.captured = self.reserve_in_frame(8, 8);
             }
             self.note_captures();
         }
-        let start = begin_arguments();
-        let mut parameter = first;
-        let mut number: u32 = 0;
-        while parameter != 0 {
-            let type_id = if self.closure == 0 {
-                concrete(parameter_type(parameter, self.item), self.arguments)
-            } else {
-                type_part(type_part(self.closure_type(), SIGNATURE_PARAMETERS), number)
-            };
-            push_argument(self.reserve_for_type(type_id), type_id);
-            number += 1;
-            parameter = tree(parameter).next;
-        }
-        let needs_location = self.closure == 0 && is_tracked(self.item);
-        self.own_site = if needs_location {
-            self.reserve_in_frame(8, 8)
-        } else {
-            NO_PLACE
-        };
+        let first_argument = begin_arguments();
+        self.reserve_parameters();
         self.arguments_end = self.top;
         // It makes places in the frame, so it is after the arguments
         let is_called_once = self.closure != 0 && runs_only_once(self.closure);
         if is_called_once {
             self.own_captures();
         }
-        let mut i = start;
-        parameter = first;
+        self.bind_parameters(first_argument);
+        ARGUMENTS_COUNT = first_argument;
+        if self.closure == 0 {
+            self.keep_block(child(self.item, FUNCTION_BODY), self.result);
+        } else {
+            self.write_value(child(self.closure, CLOSURE_BODY), self.result);
+        }
+        self.end_scope(0);
+    }
+
+    unsafe fn first_parameter_tree(&self) -> u32 {
+        if self.closure == 0 {
+            return first_parameter(self.item);
+        }
+        return tree(child(self.closure, CLOSURE_PARAMETERS)).first;
+    }
+
+    unsafe fn type_of_parameter(&self, parameter: u32, number: u32) -> u32 {
+        if self.closure == 0 {
+            return concrete(parameter_type(parameter, self.item), self.arguments);
+        }
+        let parameters = type_part(self.closure_type(), SIGNATURE_PARAMETERS);
+        return type_part(parameters, number);
+    }
+
+    unsafe fn reserve_parameters(&mut self) {
+        let mut parameter = self.first_parameter_tree();
+        let mut number: u32 = 0;
         while parameter != 0 {
-            let place = new_place(false, ARGUMENTS[i], ARGUMENTS[i + 1]);
+            let type_id = self.type_of_parameter(parameter, number);
+            push_argument(self.reserve_for_type(type_id), type_id);
+            number += 1;
+            parameter = tree(parameter).next;
+        }
+        self.own_site = NO_PLACE;
+        let needs_location = self.closure == 0 && is_tracked(self.item);
+        if needs_location {
+            self.own_site = self.reserve_in_frame(8, 8);
+        }
+    }
+
+    // Give their values to the variables of the parameters. A parameter is a pattern: with
+    // (a, b): (u8, u8), there are two variables
+    unsafe fn bind_parameters(&mut self, first_argument: usize) {
+        let mut parameter = self.first_parameter_tree();
+        let mut i = first_argument;
+        while parameter != 0 {
+            let mut place = new_place(false, ARGUMENTS[i], ARGUMENTS[i + 1]);
             if tree(parameter).kind == Node::SelfParameter {
                 self.set_variable_place(parameter, place.frame_place);
                 self.drop_with_scope(parameter, &place, Role::Variable);
             } else {
-                let mut whole = new_place(false, place.frame_place, place.type_id);
-                whole.path = self.drop_with_scope(parameter, &place, Role::Variable);
-                self.write_pattern(tree(parameter).first, &whole, 0);
-                self.bind_pattern(tree(parameter).first, &whole);
+                place.path = self.drop_with_scope(parameter, &place, Role::Variable);
+                self.write_pattern(tree(parameter).first, &place, 0);
+                self.bind_pattern(tree(parameter).first, &place);
             }
             i += 2;
             parameter = tree(parameter).next;
         }
-        ARGUMENTS_COUNT = start;
-        if self.closure == 0 {
-            self.keep_block(body, self.result);
-        } else {
-            self.write_value(body, self.result);
-        }
-        self.end_scope(0);
     }
 }
 
