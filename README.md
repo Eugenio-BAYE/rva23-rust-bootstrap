@@ -36,7 +36,7 @@ The files of `rust2/` follow the path of a program:
 
 1. Text to tree: `lexer`, `parser`, `items`, `values`, `tree`.
 2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `outside`, `definitions`, `resolve`.
-3. Types: `types`, `traits`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`. For the size of each type: `layout`, `repr`, `field_order`, `enum_layout`.
+3. Types: `types`, `variables`, `same_types`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`. For the size of each type: `layout`, `repr`, `field_order`, `enum_layout`. For the traits: `traits`, `conditions`, `facts`, `impls`, `special_impls`, `bounds`, `compiler_traits`, `projections`, `signatures`, `hidden_types`.
 4. Intermediate code: `lower`, then the files `lower_*` for each kind of value. `lower_places` finds where a value is, and `lower_calls` makes the calls with `called_function`, `arguments` and `call_location`. `scopes`, `moved_values`, `extended_life` and `drops` are for the end of the values. `final_types`, `fields`, `shared_values`, `tables`, `format`, `dynamic_size` and the files `intrinsic*` help them. `code` lists the instructions, and `interpreter` runs them with `numbers`.
 5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine` and the files `machine_*`, `registers`, `riscv`, `elf`.
 
