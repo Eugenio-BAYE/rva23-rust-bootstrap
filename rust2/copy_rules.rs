@@ -84,8 +84,8 @@ impl Copier {
         return macro_with_number(code).owner;
     }
 
-    // What $name is in the current repetition, 0 if it is not a part of the rule
-    unsafe fn find(&self, name: u32) -> u32 {
+    // The part of the rule that has this name, 0 if there is none
+    unsafe fn find_part(&self, name: u32) -> u32 {
         let mut location_number = rule_with_number(self.rule).first;
         while location(location_number).place != Place::Finish {
             let is_found = location(location_number).place == Place::Part
@@ -99,7 +99,7 @@ impl Copier {
     }
 
     // What a part found in the current repetition
-    unsafe fn current(&self, location_number: u32) -> u32 {
+    unsafe fn found_now(&self, location_number: u32) -> u32 {
         let mut found_number = location(location_number).found;
         let mut level: usize = 0;
         while found(found_number).is_list && level < self.level {
@@ -138,10 +138,10 @@ impl Copier {
         while token_id < to {
             let mut part: u32 = 0;
             if is_name_of_part(token_id) {
-                part = self.find(token(token_id).value);
+                part = self.find_part(token(token_id).value);
             }
             if part != 0 {
-                let found_number = self.current(part);
+                let found_number = self.found_now(part);
                 if found(found_number).is_list {
                     return self.count(found_number);
                 }
@@ -154,7 +154,7 @@ impl Copier {
     // Write what a part like $a:expr found. Brackets that cannot be seen go around it, so
     // that $a * 2 with 1 + 1 is (1 + 1) * 2
     unsafe fn copy_found(&self, location_number: u32) {
-        let found_info = found(self.current(location_number));
+        let found_info = found(self.found_now(location_number));
         if found_info.is_list {
             fail_at_token(self.call as usize, b"a part of a macro needs $( )*");
         }
@@ -193,15 +193,14 @@ impl Copier {
         while token_id < end {
             if is_symbol(token_id, b'$') {
                 token_id += 1;
-                let part = self.find(token(token_id).value);
-                let found_token = token(found(self.current(part)).start as usize);
+                let part = self.find_part(token(token_id).value);
+                let found_token = token(found(self.found_now(part)).start as usize);
                 let is_name = found_token.kind == TokenKind::Name;
-                let text = if is_name {
-                    name_text(found_token.value)
+                if is_name {
+                    add_all_text(name_text(found_token.value));
                 } else {
-                    token_text(found_token)
-                };
-                add_all_text(text);
+                    add_all_text(token_text(found_token));
+                }
                 context = found_token.context;
             } else if token(token_id).kind == TokenKind::Name {
                 add_all_text(name_text(token(token_id).value));
@@ -248,14 +247,28 @@ impl Copier {
         if word == K_COUNT {
             let has_dollar = is_symbol(first, b'$');
             let name_place = if has_dollar { first + 1 } else { first };
-            let part = self.find(token(name_place).value);
-            add_number_token(self.count(self.current(part)) as u64);
+            let part = self.find_part(token(name_place).value);
+            add_number_token(self.count(self.found_now(part)) as u64);
             return;
         }
         if word != K_CONCAT {
             fail_at_token(open, b"unknown function in a macro");
         }
         self.join_names(open, first, end);
+    }
+
+    // $crate
+    unsafe fn add_crate_name(&self, crate_name: &Token) {
+        // Its place is not in a file: it is the number of the crate
+        add_token(Token {
+            kind: TokenKind::Name,
+            symbol: 0,
+            file: crate_name.file,
+            context: self.context(0),
+            start: crate_name.start,
+            end: self.own_crate(crate_name),
+            value: K_DOLLAR_CRATE,
+        });
     }
 
     // Write the right side of a rule, with what the parts found
@@ -281,21 +294,12 @@ impl Copier {
                 add_token_copy(token_id);
                 token_id += 2;
             } else if is_crate {
-                // Its place is not in a file: it is the number of the crate
-                add_token(Token {
-                    kind: TokenKind::Name,
-                    symbol: 0,
-                    file: next.file,
-                    context: self.context(0),
-                    start: next.start,
-                    end: self.own_crate(next),
-                    value: K_DOLLAR_CRATE,
-                });
+                self.add_crate_name(next);
                 token_id += 2;
             } else {
                 let mut location_number: u32 = 0;
                 if next.kind == TokenKind::Name {
-                    location_number = self.find(next.value);
+                    location_number = self.find_part(next.value);
                 }
                 if location_number != 0 {
                     self.copy_found(location_number);

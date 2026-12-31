@@ -138,11 +138,9 @@ impl Derive {
         return false;
     }
 
-    // impl<T: Clone> Clone for S<T> where ... {
-    unsafe fn emit_start(&self, path: &[u8], with_bounds: bool) {
-        let generics = child(self.item, ITEM_GENERICS);
-        emit(b"#[automatically_derived] impl <");
-        let mut parameter = tree(generics).first;
+    // T: Clone, const N: usize
+    unsafe fn emit_parameters(&self, with_bounds: bool) {
+        let mut parameter = tree(child(self.item, ITEM_GENERICS)).first;
         while parameter != 0 {
             let kind = tree(parameter).kind;
             emit_range(
@@ -162,14 +160,10 @@ impl Derive {
             emit(b",");
             parameter = tree(parameter).next;
         }
-        emit(b">");
-        if self.is_constant {
-            emit(b"const");
-        }
-        emit(path);
-        emit(b"for");
-        self.emit_type();
-        emit(b"where");
+    }
+
+    // What is after where: the conditions of the type, and the ones for its fields
+    unsafe fn emit_conditions(&self, with_bounds: bool) {
         // Without a where, this tree has no child
         let mut condition = tree(child(self.item, TYPE_WHERE)).first;
         while condition != 0 {
@@ -184,6 +178,21 @@ impl Derive {
                 variant_tree = self.next_variant(variant_tree);
             }
         }
+    }
+
+    // impl<T: Clone> Clone for S<T> where ... {
+    unsafe fn emit_start(&self, path: &[u8], with_bounds: bool) {
+        emit(b"#[automatically_derived] impl <");
+        self.emit_parameters(with_bounds);
+        emit(b">");
+        if self.is_constant {
+            emit(b"const");
+        }
+        emit(path);
+        emit(b"for");
+        self.emit_type();
+        emit(b"where");
+        self.emit_conditions(with_bounds);
         emit(b"{");
     }
 
