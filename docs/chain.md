@@ -6,7 +6,7 @@ This page follows one small program through each tool of the chain. The program 
 
 You need `qemu-riscv64` (it runs RISC-V programs on another processor) and a shell. Start at the root of the repository and work in a copy:
 
-```
+```sh
 mkdir -p /tmp/chain && cp seed seed.hex asm.hex riscv.txt elf.txt rust0.txt rust1.rs join.rs /tmp/chain && cd /tmp/chain
 q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
 ```
@@ -35,7 +35,7 @@ So there are three Rust compilers, from small to large: `rust0`, `rust1` and `ru
 
 `seed` is the only binary that starts the chain. It has 451 bytes, and `seed.hex` lists all of them with their meaning. seed reads two hexadecimal digits, writes one byte, and skips the comments. It also computes the distance of the jumps, as step 2 explains. seed can build itself:
 
-```
+```sh
 q ./seed seed_again seed.hex && cmp seed seed_again && echo same
 ```
 
@@ -55,13 +55,13 @@ These values are specific to this chain:
 
 seed does not compute the size of the file, so you must count the bytes. The program below has 24 bytes of code, and 120 + 24 = 144 = `0x90`. This command takes the header of seed and changes its size in the file, `C3 01` (451), and its size in memory:
 
-```
+```sh
 sed -n '/^7F 45/,/# alignment/p' seed.hex | sed 's/^C3 01/90 00/; s/^00 00 A0/90 00 00/' > header
 ```
 
 ### The program
 
-```
+```sh
 cat > code <<'END'
 13050000   # addi a0, zero, 0       the counter
 9307A002   # addi a5, zero, 42
@@ -93,7 +93,7 @@ The distance is -4, from the branch at `0x600084` to `0x600080`. The distance is
 
 ## Step 2: the labels of seed
 
-```
+```sh
 sed 's/^13051500/=loop\n&/; s/^E34EF5FE/6340F500 >loop/' code | cat header - > count1.hex
 q ./seed count1 count1.hex && cmp count0 count1 && echo same
 ```
@@ -106,7 +106,7 @@ q ./seed count1 count1.hex && cmp count0 count1 && echo same
 
 ## Step 3: asm, names for the instructions
 
-```
+```sh
 q ./seed asm asm.hex
 cat > count.txt <<'END'
 _start:
@@ -157,7 +157,7 @@ A number is decimal, hexadecimal with `0x`, or a character such as `'a'`. Other 
 
 `rust0.txt` is the longest program of the chain in assembly, with about 1,100 lines.
 
-```
+```sh
 q ./asm rust0 riscv.txt elf.txt rust0.txt
 cat > count.rs <<'END'
 fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
@@ -174,11 +174,11 @@ q ./asm count3 riscv.txt elf.txt count3.txt; q ./count3; echo $?
 
 The result is `42` again, but the file now has 4,258 bytes, not 144. The code starts at the byte 4,096, and step 5 explains why. rust0 does not try to make good code. It uses one rule for all values: put the result in `a0`, and save it on the stack if another value must be computed. rust0 writes text for asm, so you can read it. This is the code for `x < 42`, at the start of each loop turn:
 
-```
+```sh
 sed -n '/^0000:/,/^jal/p' count3.txt
 ```
 
-```
+```output
 0000:
 addi sp, s0, -0x0018
 ld a0, -0x0018(s0)
@@ -198,7 +198,7 @@ rust0 accepts only what `rust1.rs` needs: functions, `if`, `while`, integers, po
 
 ## Step 5: rust1, a compiler in Rust
 
-```
+```sh
 q ./rust0 rust1.rs rust1.txt
 q ./asm rust1_a riscv.txt elf.txt rust1.txt
 timeout 60 qemu-riscv64 ./rust1_a rust1.rs rust1_b
@@ -220,7 +220,7 @@ rust0 puts all the variables at the start of the file, and the code in the next 
 
 rust1 reads only one file, and `rust2` has 143. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
 
-```
+```sh
 timeout 60 qemu-riscv64 ./rust1_b join.rs join
 ```
 

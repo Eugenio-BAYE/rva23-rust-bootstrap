@@ -88,6 +88,10 @@ The two `rustc` have different instructions, because rust2 made one and Cranelif
 
 It writes the time of each step. Step 4 does not find an error that is before the machine code, because the processor and the interpreter use the same intermediate code.
 
+### The test of the documentation
+
+`python3 tests/docs.py` runs the commands of `chain.md` and `rust2.md` in their order, and compares the results with the ones on the pages. A command that uses `rustc` is an error. The test downloads the sources of Rust, as the page says. It does not run the commands of `rustc.md`, because they need several hours, and it does not check the RISC-V instructions that `rust2.md` shows.
+
 ### How to read the counts
 
 The comparison with `rustc` writes lines such as this one:
