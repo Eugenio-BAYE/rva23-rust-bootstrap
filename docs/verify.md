@@ -115,7 +115,7 @@ tests/library.sh values /tmp/chain/rust2 alloc
 
 ## Known limits
 
-- Only tested in qemu, never on a real RISC-V processor.
+- Most tests only run in qemu. On a real RISC-V processor, only the steps of `tests/hardware.sh` are tested, on one board: a Milk-V Jupiter 2.
 - The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
 - The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
 - rust0 knows a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of `rust1.rs`, and no two are equal. seed only knows the last 8 characters of a label.
