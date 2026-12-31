@@ -159,7 +159,7 @@ unsafe fn read_source(start: u32) {
         at: start as usize,
         open: 0,
     };
-    lexer.all_open();
+    lexer.add_tokens();
 }
 
 // Write the tokens of a small text. $crate is core

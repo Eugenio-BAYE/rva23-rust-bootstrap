@@ -104,50 +104,21 @@ fn rustc_name(kind: Node) -> &'static [u8] {
     }
 }
 
-// Line and column of a place, from 1. The places are given in any order, so the
-// start of each line is noted before
+// Where the lines of the file start
 static mut LINES: *mut u32 = 0 as *mut u32;
 static mut LINES_COUNT: usize = 0;
 
-unsafe fn find_lines(text: &[u8]) {
-    LINES_COUNT = 1;
-    *LINES = 0;
-    let mut i: usize = 0;
-    while i < text.len() {
-        if text[i] == b'\n' {
-            *LINES.add(LINES_COUNT) = i as u32 + 1;
-            LINES_COUNT += 1;
-        }
-        i += 1;
-    }
-}
-
+// Line and column of a place, from 1
 unsafe fn put_place(place: u32, text: &[u8]) {
-    let mut first: usize = 0;
-    let mut end = LINES_COUNT;
-    while end - first > 1 {
-        let middle = (first + end) / 2;
-        if *LINES.add(middle) <= place {
-            first = middle;
-        } else {
-            end = middle;
-        }
-    }
-    let mut column: u64 = 1;
-    let mut i = *LINES.add(first) as usize;
-    while i < place as usize {
-        // Only the first byte of a character counts
-        if text[i] & 0xC0 != 0x80 {
-            column += 1;
-        }
-        i += 1;
-    }
+    let line = line_with_place(LINES, LINES_COUNT, place);
+    let column = column_in_line(text, *LINES.add(line), place);
     put(b" ");
-    put_number(first as u64 + 1);
+    put_number(line as u64 + 1);
     put(b":");
     put_number(column);
 }
 
+// One line for this tree and for each tree inside
 unsafe fn put_parts(tree_id: u32, text: &[u8]) {
     let name = rustc_name(tree(tree_id).kind);
     if name.len() > 0 {
@@ -175,6 +146,6 @@ unsafe fn put_tree(tree_id: u32, file: u16) {
     if LINES as u64 == 0 {
         LINES = reserve_memory() as *mut u32;
     }
-    find_lines(text);
+    LINES_COUNT = find_line_starts(text, LINES);
     put_parts(tree_id, text);
 }

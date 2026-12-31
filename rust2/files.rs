@@ -59,17 +59,30 @@ unsafe fn fail_at_token(token_id: usize, message: &[u8]) {
     fail_at(token_info.file, token_info.start as usize, message);
 }
 
+const SHOWN_MAX: usize = 100;
+
+// The text from a place to the end of its line, without the end of a long line
+unsafe fn rest_of_line(text: &[u8], place: usize) -> &[u8] {
+    if place >= text.len() {
+        return b"";
+    }
+    let mut end = place;
+    while end < text.len() && end - place < SHOWN_MAX && text[end] != b'\n' {
+        end += 1;
+    }
+    return &text[place..end];
+}
+
 // Write an error with its place, and stop
 unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     let text = file_text(file);
     flush();
-    let call = if file == 0 {
-        call_of_made_text(place)
-    } else {
-        0
-    };
-    if call != 0 {
-        put_call(call);
+    if file == 0 {
+        // A macro made this text
+        let call = call_of_made_text(place);
+        if call != 0 {
+            put_call(call);
+        }
     }
     let path = file_with_number(file).path;
     put(text_of_path(path));
@@ -78,17 +91,7 @@ unsafe fn fail_at(file: u16, place: usize, message: &[u8]) {
     put(b": ");
     put(message);
     put(b"\n");
-    // The text there, without the end of a long line
-    let mut end = if place < text.len() {
-        place
-    } else {
-        text.len()
-    };
-    let start = end;
-    while end < text.len() && end - start < 100 && text[end] != b'\n' {
-        end += 1;
-    }
-    put(&text[start..end]);
+    put(rest_of_line(text, place));
     put(b"\n");
     write(2, &OUTPUT[..OUTPUT_SIZE]);
     exit(1);
@@ -99,41 +102,57 @@ unsafe fn line_of(file: u16, place: u32) -> u32 {
     let lines = FILE_LINES.add(file as usize);
     let count = FILE_LINES_COUNT.add(file as usize);
     if *count == 0 {
-        let text = file_text(file);
         *lines = LINE_STARTS.add(LINE_STARTS_COUNT);
-        *(*lines) = 0;
-        *count = 1;
-        let mut i: usize = 0;
-        while i < text.len() {
-            if text[i] == b'\n' {
-                *(*lines).add(*count as usize) = i as u32 + 1;
-                *count += 1;
-            }
-            i += 1;
-        }
+        *count = find_line_starts(file_text(file), *lines) as u32;
         LINE_STARTS_COUNT += *count as usize;
     }
-    // The last line that starts before the place
-    let mut first: u32 = 0;
-    let mut end = *count;
+    return line_with_place(*lines, *count as usize, place) as u32 + 1;
+}
+
+// Write the start of each line of a text. The result is the count of lines
+unsafe fn find_line_starts(text: &[u8], starts: *mut u32) -> usize {
+    *starts = 0;
+    let mut count: usize = 1;
+    let mut i: usize = 0;
+    while i < text.len() {
+        if text[i] == b'\n' {
+            *starts.add(count) = i as u32 + 1;
+            count += 1;
+        }
+        i += 1;
+    }
+    return count;
+}
+
+// The last line that starts at this place or before, from 0. Each step removes half of the lines
+unsafe fn line_with_place(starts: *mut u32, count: usize, place: u32) -> usize {
+    let mut first: usize = 0;
+    let mut end = count;
     while end - first > 1 {
         let middle = (first + end) / 2;
-        if *(*lines).add(middle as usize) <= place {
+        if *starts.add(middle) <= place {
             first = middle;
         } else {
             end = middle;
         }
     }
-    return first + 1;
+    return first;
 }
 
 // Column of a place in its line, in characters from 1
 unsafe fn column_of(file: u16, place: u32, line: u32) -> u64 {
-    let text = file_text(file);
-    let mut i = *(*FILE_LINES.add(file as usize)).add(line as usize - 1) as usize;
+    let lines = *FILE_LINES.add(file as usize);
+    let line_start = *lines.add(line as usize - 1);
+    return column_in_line(file_text(file), line_start, place);
+}
+
+unsafe fn column_in_line(text: &[u8], line_start: u32, place: u32) -> u64 {
     let mut column: u64 = 1;
+    let mut i = line_start as usize;
     while i < place as usize {
-        if text[i] & 0xc0 != 0x80 {
+        // Only the first byte of a character counts. The other ones are 10xxxxxx
+        let is_first_byte = text[i] & 0xC0 != 0x80;
+        if is_first_byte {
             column += 1;
         }
         i += 1;
