@@ -65,6 +65,18 @@ rust2 made by rust1 and rust2 made by rust2 have different instructions, but the
 
 The two `rustc` have different instructions, because rust2 made one and Cranelift made the other. They gave the same 36 files for the library, and the same `hello`. An error of rust2 or Cranelift that changes these files in only one of the two is therefore visible. The parts of `rustc` that this work does not use are not tested. The second `rustc` did not compile `rustc` again, so this does not prove that it makes itself.
 
+### The test for a real processor
+
+`tests/hardware.sh` runs on a RISC-V computer with RVA23. It does not use qemu or `rustc`, so it has fewer comparisons than `tests/run.sh`:
+
+1. It builds the chain from `seed` to rust2.
+2. It runs the 120 small programs with a known result.
+3. rust2 builds itself, with the same comparison as above.
+4. It runs `tests/programs/` with the processor and with the interpreter of rust2. The results must be the same.
+5. It runs a program with `std` and 8 threads.
+
+It writes the time of each step. Step 4 does not find an error that is before the machine code, because the processor and the interpreter use the same intermediate code.
+
 ### How to read the counts
 
 The comparison with `rustc` writes lines such as this one:
