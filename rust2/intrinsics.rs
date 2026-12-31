@@ -281,11 +281,11 @@ impl Builder {
 
     // catch_unwind(function, data, _): a panic stops the program, so there is nothing to catch
     unsafe fn call_without_catch(&mut self, start: usize, target_place: u32) {
-        let callee = new_place(false, ARGUMENTS[start], ARGUMENTS[start + 1]);
-        let data = ARGUMENTS[start + 2];
-        let data_type = ARGUMENTS[start + 3];
-        ARGUMENTS_COUNT = start;
-        push_argument(data, data_type);
+        let function = argument_at(start);
+        let data = argument_at(start + 1);
+        let callee = new_place(false, function.place, function.type_id);
+        forget_arguments(start);
+        push_argument(data.place, data.type_id);
         let nothing = self.reserve_in_frame(0, 1);
         self.call_place(&callee, start, nothing, UNIT);
         self.write_number_at(target_place, 0, 1);
@@ -343,10 +343,10 @@ impl Builder {
         result: u32,
     ) {
         let name = tree_name(function);
-        let count = (ARGUMENTS_COUNT - start) / 2;
-        let first = if count > 0 { ARGUMENTS[start] } else { 0 };
-        let second = if count > 1 { ARGUMENTS[start + 2] } else { 0 };
-        let third = if count > 2 { ARGUMENTS[start + 4] } else { 0 };
+        let end = ARGUMENTS_COUNT;
+        let first = place_of_argument(start);
+        let second = place_of_argument(start + 1);
+        let third = place_of_argument(start + 2);
         let type_id = if type_(arguments).count > 0 {
             type_part(arguments, FIRST_ARGUMENT)
         } else {
@@ -360,7 +360,7 @@ impl Builder {
             self.call_without_catch(start, target_place);
             return;
         }
-        ARGUMENTS_COUNT = start;
+        forget_arguments(start);
         let operation = operation_of(name);
         if operation != NO_OPERATION {
             self.integer_operation(operation, type_id, first, second, target_place);
@@ -397,7 +397,7 @@ impl Builder {
         let has_body = tree(child(function, FUNCTION_BODY)).kind == Node::Block;
         if has_body {
             // The arguments are still there
-            ARGUMENTS_COUNT = start + count * 2;
+            ARGUMENTS_COUNT = end;
             self.call_instance(
                 instance(PLAIN, function, arguments),
                 start,
@@ -411,21 +411,22 @@ impl Builder {
 
     // const_eval_select((a, b), in_constant, in_program)
     unsafe fn select_code(&mut self, start: usize, target_place: u32, result: u32) {
-        let tuple = ARGUMENTS[start];
-        let tuple_type = ARGUMENTS[start + 1];
-        let constant = new_place(false, ARGUMENTS[start + 2], ARGUMENTS[start + 3]);
-        let normal_one = new_place(false, ARGUMENTS[start + 4], ARGUMENTS[start + 5]);
-        ARGUMENTS_COUNT = start;
+        let tuple = argument_at(start);
+        let in_constant = argument_at(start + 1);
+        let in_program = argument_at(start + 2);
+        let constant = new_place(false, in_constant.place, in_constant.type_id);
+        let normal_one = new_place(false, in_program.place, in_program.type_id);
+        forget_arguments(start);
         let constant_answer_place = self.reserve_in_frame(1, 1);
         let other = self.new_label();
         let end = self.new_label();
         self.emit_instruction(Op::IsConstant, 1, 0, constant_answer_place, 0, 0);
         self.jump_if_zero(constant_answer_place, other);
-        self.push_tuple(tuple, tuple_type);
+        self.push_tuple(tuple.place, tuple.type_id);
         self.call_place(&constant, start, target_place, result);
         self.write_jump(end);
         self.place_label(other);
-        self.push_tuple(tuple, tuple_type);
+        self.push_tuple(tuple.place, tuple.type_id);
         self.call_place(&normal_one, start, target_place, result);
         self.place_label(end);
     }

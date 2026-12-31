@@ -408,14 +408,14 @@ impl Builder {
     }
 
     unsafe fn drop_owned(&mut self, i: usize) {
-        let operator = &*self.owned.add(i);
+        let owned_value = &*self.owned.add(i);
         let slot = Slot {
-            is_address: operator.is_address,
-            frame_place: operator.frame_place,
-            offset: operator.offset,
+            is_address: owned_value.is_address,
+            frame_place: owned_value.frame_place,
+            offset: owned_value.offset,
             extra: NO_PLACE,
-            type_id: operator.type_id,
-            path: operator.path,
+            type_id: owned_value.type_id,
+            path: owned_value.path,
             is_virtual: false,
         };
         self.drop_tracked(&slot);

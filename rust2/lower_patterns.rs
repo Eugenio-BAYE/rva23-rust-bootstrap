@@ -286,15 +286,7 @@ impl Builder {
     // Test a pattern and give a value to its variables. It always matches if other is 0
     unsafe fn write_pattern(&mut self, pattern: u32, given: &Slot, other: u32) {
         let node = tree(pattern);
-        let mut place = Slot {
-            is_address: given.is_address,
-            frame_place: given.frame_place,
-            offset: given.offset,
-            extra: given.extra,
-            type_id: given.type_id,
-            path: given.path,
-            is_virtual: given.is_virtual,
-        };
+        let mut place = *given;
         let mut derefs = derefs_count_of(pattern);
         let is_mut = derefs > 0 && pattern_mode(pattern) == BY_MUT;
         while derefs > 0 {

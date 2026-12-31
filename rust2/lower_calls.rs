@@ -113,15 +113,14 @@ impl Builder {
             let mut i = start;
             let mut index: u32 = 0;
             while i < ARGUMENTS_COUNT {
-                self.write_copy(
-                    target_place + field_offset(result, variant, index) as u32,
-                    ARGUMENTS[i],
-                    layout_of(ARGUMENTS[i + 1]).size,
-                );
+                let argument = argument_at(i);
+                let field_place = target_place + field_offset(result, variant, index) as u32;
+                let size = layout_of(argument.type_id).size;
+                self.write_copy(field_place, argument.place, size);
                 index += 1;
-                i += 2;
+                i += 1;
             }
-            ARGUMENTS_COUNT = start;
+            forget_arguments(start);
             self.set_variant(target_place, result, variant);
             return;
         }
@@ -138,14 +137,14 @@ impl Builder {
             INTRINSIC => self.intrinsic(function, arguments, start, target_place, result),
             FUNCTION_TRAIT => self.call_function_trait(start, target_place, result),
             CLONE => {
-                let slot = new_place(true, ARGUMENTS[start], result);
-                ARGUMENTS_COUNT = start;
+                let slot = new_place(true, argument_at(start).place, result);
+                forget_arguments(start);
                 self.write_clone(&slot, target_place);
             }
             FOREIGN => self.call_foreign(function, start, target_place, result),
             SAME_ADDRESS => {
-                ARGUMENTS_COUNT = start;
-                self.write_copy(target_place, ARGUMENTS[start], 8);
+                forget_arguments(start);
+                self.write_copy(target_place, argument_at(start).place, 8);
             }
             _ => self.call_table(type_id, start, target_place, result),
         }
@@ -154,24 +153,25 @@ impl Builder {
     // In C, open(path, flags, ...) can have more arguments. The Rust function with the code
     // has all of them, as numbers of 64 bits. The ones that the call does not give are 0
     unsafe fn fix_arguments(&mut self, declared: u32, found: u32, start: usize) {
-        let mut i = start + (parameters_of(declared) as usize - 1) * 2;
-        let end = start + parameters_of(found) as usize * 2;
+        let declared_count = parameters_of(declared) as usize - 1;
+        let mut i = start + declared_count;
+        let end = start + parameters_of(found) as usize;
         while i < end {
             let number = self.reserve_in_frame(8, 8);
             if i < ARGUMENTS_COUNT {
+                let argument = argument_at(i);
                 self.write_cast(
-                    ARGUMENTS[i],
-                    ARGUMENTS[i + 1],
+                    argument.place,
+                    argument.type_id,
                     number,
                     primitive_type(K_I64),
                 );
             } else {
                 self.write_number_at(number, 0, 8);
-                ARGUMENTS_COUNT += 2;
+                ARGUMENTS_COUNT += 1;
             }
-            ARGUMENTS[i] = number;
-            ARGUMENTS[i + 1] = primitive_type(K_I64);
-            i += 2;
+            set_argument(i, number, primitive_type(K_I64));
+            i += 1;
         }
     }
 
@@ -200,18 +200,19 @@ impl Builder {
 
     // The place of the arguments from start, in 8 bytes each
     unsafe fn arguments_side_by_side(&mut self, start: usize) -> u32 {
-        let numbers = self.reserve_in_frame((ARGUMENTS_COUNT - start) as u64 * 4, 8);
+        let numbers = self.reserve_in_frame((ARGUMENTS_COUNT - start) as u64 * 8, 8);
         let mut target_place = numbers;
         let mut i = start;
         while i < ARGUMENTS_COUNT {
-            let size = layout_of(ARGUMENTS[i + 1]).size;
+            let argument = argument_at(i);
+            let size = layout_of(argument.type_id).size;
             if size <= 8 {
-                self.write_copy(target_place, ARGUMENTS[i], size);
+                self.write_copy(target_place, argument.place, size);
             }
             target_place += 8;
-            i += 2;
+            i += 1;
         }
-        ARGUMENTS_COUNT = start;
+        forget_arguments(start);
         return numbers;
     }
 
@@ -251,17 +252,15 @@ impl Builder {
 
     // f.call((a, b)): the arguments are self, or its address, and a tuple
     unsafe fn call_function_trait(&mut self, start: usize, target_place: u32, result: u32) {
-        let own = ARGUMENTS[start];
-        let own_type = ARGUMENTS[start + 1];
-        let tuple = ARGUMENTS[start + 2];
-        let tuple_type = ARGUMENTS[start + 3];
-        ARGUMENTS_COUNT = start;
-        let callee = new_place(false, own, own_type);
-        self.push_tuple(tuple, tuple_type);
+        let own = argument_at(start);
+        let tuple = argument_at(start + 1);
+        forget_arguments(start);
+        let callee = new_place(false, own.place, own.type_id);
+        self.push_tuple(tuple.place, tuple.type_id);
         self.call_place(&callee, start, target_place, result);
         // call_once takes the value
-        let is_callee_left =
-            type_(own_type).kind != TypeKind::Closure || !runs_only_once(type_(own_type).subject);
+        let is_callee_left = type_(own.type_id).kind != TypeKind::Closure
+            || !runs_only_once(type_(own.type_id).subject);
         if is_callee_left {
             self.drop_place(&callee);
         }
@@ -269,15 +268,7 @@ impl Builder {
 
     // Call a value: a function, a pointer or a closure, maybe behind references
     unsafe fn call_place(&mut self, callee: &Slot, start: usize, target_place: u32, result: u32) {
-        let mut slot = Slot {
-            is_address: callee.is_address,
-            frame_place: callee.frame_place,
-            offset: callee.offset,
-            extra: callee.extra,
-            type_id: callee.type_id,
-            path: callee.path,
-            is_virtual: callee.is_virtual,
-        };
+        let mut slot = *callee;
         while type_(slot.type_id).kind == TypeKind::Reference || is_box(type_(slot.type_id)) {
             slot = self.pointed_place(&slot, false);
         }
@@ -302,14 +293,13 @@ impl Builder {
             }
             // The address of the closure is the first argument
             push_argument(0, 0);
-            let mut i = ARGUMENTS_COUNT - 2;
+            let mut i = ARGUMENTS_COUNT - 1;
             while i > start {
-                ARGUMENTS[i] = ARGUMENTS[i - 2];
-                ARGUMENTS[i + 1] = ARGUMENTS[i - 1];
-                i -= 2;
+                let argument = argument_at(i - 1);
+                set_argument(i, argument.place, argument.type_id);
+                i -= 1;
             }
-            ARGUMENTS[start] = frame_place;
-            ARGUMENTS[start + 1] = primitive_type(K_USIZE);
+            set_argument(start, frame_place, primitive_type(K_USIZE));
             let closure_instance = instance(
                 CLOSURE,
                 type_(slot.type_id).subject,
@@ -336,31 +326,21 @@ impl Builder {
         let first = STACK_COUNT;
         let mut i = start;
         while i < ARGUMENTS_COUNT {
-            push_type(ARGUMENTS[i + 1]);
-            i += 2;
+            push_type(argument_at(i).type_id);
+            i += 1;
         }
         let tuple = new_type(TypeKind::Tuple, 0, 0, first);
         let all = self.reserve_for_type(tuple);
         let mut index: u32 = 0;
-        while (index as usize) < (ARGUMENTS_COUNT - start) / 2 {
-            let from = start + index as usize * 2;
-            self.write_copy(
-                all + field_offset(tuple, 0, index) as u32,
-                ARGUMENTS[from],
-                layout_of(ARGUMENTS[from + 1]).size,
-            );
+        while (index as usize) < ARGUMENTS_COUNT - start {
+            let argument = argument_at(start + index as usize);
+            let field_place = all + field_offset(tuple, 0, index) as u32;
+            let size = layout_of(argument.type_id).size;
+            self.write_copy(field_place, argument.place, size);
             index += 1;
         }
-        ARGUMENTS_COUNT = start;
-        let mut slot = Slot {
-            is_address: callee.is_address,
-            frame_place: callee.frame_place,
-            offset: callee.offset,
-            extra: callee.extra,
-            type_id: callee.type_id,
-            path: callee.path,
-            is_virtual: callee.is_virtual,
-        };
+        forget_arguments(start);
+        let mut slot = *callee;
         loop {
             let trait_use_id = trait_use_of(core_item(b"ops", b"FnMut"), slot.type_id, tuple);
             if solve(trait_use_id) == YES {

@@ -18,6 +18,7 @@
 const NO_PLACE: u32 = 0xffffffff;
 
 // Where a value is
+#[derive(Clone, Copy)]
 struct Slot {
     // The place in the frame has the address of the value, or the value itself
     is_address: bool,
@@ -46,7 +47,6 @@ struct Exit {
 }
 
 const LARGEST_FRAME: u64 = 0x40000000;
-const ARGUMENTS_MAX: usize = 4096;
 
 struct Builder {
     // End of the result and of the arguments in the frame
@@ -118,6 +118,7 @@ static mut ALL_CODE_COUNT: usize = 0;
 
 unsafe fn init_lower() {
     init_code();
+    init_arguments();
     init_inline();
     init_shorten();
     init_layout();
@@ -225,52 +226,6 @@ unsafe fn slot_at(whole: &Slot, offset: u32, type_id: u32) -> Slot {
     let mut slot = new_place(whole.is_address, whole.frame_place, type_id);
     slot.offset = whole.offset + offset;
     return slot;
-}
-
-unsafe fn begin_arguments() -> usize {
-    return ARGUMENTS_COUNT;
-}
-
-// Arguments of the calls that are in progress
-static mut ARGUMENTS: [u32; ARGUMENTS_MAX] = [0; ARGUMENTS_MAX];
-static mut ARGUMENTS_COUNT: usize = 0;
-
-unsafe fn push_argument(frame_place: u32, type_id: u32) {
-    if ARGUMENTS_COUNT + 2 > ARGUMENTS_MAX {
-        stop_with_message(b"too many arguments");
-    }
-    ARGUMENTS[ARGUMENTS_COUNT] = frame_place;
-    ARGUMENTS[ARGUMENTS_COUNT + 1] = type_id;
-    ARGUMENTS_COUNT += 2;
-}
-
-// The arguments from start, after the result, for a call
-unsafe fn pass(start: usize, target_place: u32, result: u32) -> u32 {
-    let first = PASSED_COUNT;
-    add_passed(target_place, result);
-    let mut i = start;
-    while i < ARGUMENTS_COUNT {
-        add_passed(ARGUMENTS[i], ARGUMENTS[i + 1]);
-        i += 2;
-    }
-    *passed_with_number(PASSED_COUNT as usize) = Passed {
-        place: 0,
-        size: 0,
-        align: 0,
-    };
-    PASSED_COUNT += 1;
-    ARGUMENTS_COUNT = start;
-    return first;
-}
-
-unsafe fn add_passed(place: u32, type_id: u32) {
-    let own_layout = layout_of(type_id);
-    *passed_with_number(PASSED_COUNT as usize) = Passed {
-        place,
-        size: own_layout.size as u32,
-        align: own_layout.align as u32,
-    };
-    PASSED_COUNT += 1;
 }
 
 unsafe fn tuple_type(start: usize) -> u32 {
@@ -749,7 +704,7 @@ impl Builder {
             self.own_captures();
         }
         self.bind_parameters(first_argument);
-        ARGUMENTS_COUNT = first_argument;
+        forget_arguments(first_argument);
         if self.closure == 0 {
             self.keep_block(child(self.item, FUNCTION_BODY), self.result);
         } else {
@@ -795,7 +750,8 @@ impl Builder {
         let mut parameter = self.first_parameter_tree();
         let mut i = first_argument;
         while parameter != 0 {
-            let mut place = new_place(false, ARGUMENTS[i], ARGUMENTS[i + 1]);
+            let argument = argument_at(i);
+            let mut place = new_place(false, argument.place, argument.type_id);
             if tree(parameter).kind == Node::SelfParameter {
                 self.set_variable_place(parameter, place.frame_place);
                 self.drop_with_scope(parameter, &place, Role::Variable);
@@ -804,7 +760,7 @@ impl Builder {
                 self.write_pattern(tree(parameter).first, &place, 0);
                 self.bind_pattern(tree(parameter).first, &place);
             }
-            i += 2;
+            i += 1;
             parameter = tree(parameter).next;
         }
     }

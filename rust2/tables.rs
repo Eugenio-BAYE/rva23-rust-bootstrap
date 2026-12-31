@@ -267,7 +267,7 @@ impl Builder {
             i += 1;
         }
         let trait_use_id = new_type(TypeKind::TraitUse, tree(owner).other, 0, first);
-        let own = ARGUMENTS[start];
+        let own = argument_at(start).place;
         let own_type = type_part(type_id, USE_SELF);
         let table_at = self.find_table(own + 8, main_trait(own_type, own_type), trait_use_id);
         let function = self.reserve_in_frame(8, 8);
@@ -276,7 +276,8 @@ impl Builder {
             TABLE_FUNCTIONS + function_number(owner, callee, 0),
             function,
         );
-        ARGUMENTS[start + 1] = primitive_type(K_USIZE);
+        // After the address of the value, there was its table, that the function does not want
+        set_argument(start, own, primitive_type(K_USIZE));
         let passed = pass(start, target_place, result);
         self.emit_instruction(Op::CallPointer, 0, 0, function, passed, 0);
     }
@@ -301,12 +302,12 @@ impl Builder {
             let part_size = layout_of(type_part(tuple_type, i)).size;
             self.write_copy(
                 tuple + field_offset(tuple_type, 0, i) as u32,
-                ARGUMENTS[start + i as usize * 2],
+                argument_at(start + i as usize).place,
                 part_size,
             );
             i += 1;
         }
-        ARGUMENTS_COUNT = start;
+        forget_arguments(start);
         let frame_place = self.reserve_in_frame(16, 8);
         self.write_address(slot, frame_place);
         let is_consumed = definition(type_(trait_use_id).subject).name == K_FNONCE;
@@ -346,10 +347,11 @@ impl Builder {
         }
         self.arguments_end = self.top;
         if is_pointer {
-            let slot = new_place(true, ARGUMENTS[start], ARGUMENTS[start + 1]);
+            let argument = argument_at(start);
+            let slot = new_place(true, argument.place, argument.type_id);
             let own = self.reserve_for_type(slot.type_id);
             self.write_load(&slot, own);
-            ARGUMENTS[start] = own;
+            set_argument(start, own, argument.type_id);
         }
         self.call_function(type_id, start, target_place, result);
     }
