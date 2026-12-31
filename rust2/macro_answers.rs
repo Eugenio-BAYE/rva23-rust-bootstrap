@@ -20,6 +20,7 @@ struct MadeText {
 static mut MADE_TEXTS: *mut MadeText = 0 as *mut MadeText;
 static mut MADE_TEXTS_COUNT: usize = 0;
 
+// A macro often gives back a token of its call without a change
 unsafe fn is_same_token(place: u32, kind: u32, text: &[u8]) -> bool {
     let has_no_place = place == PLACE_CALL || place == PLACE_INSIDE;
     if has_no_place {
@@ -32,11 +33,10 @@ unsafe fn is_same_token(place: u32, kind: u32, text: &[u8]) -> bool {
         return false;
     }
     let token_info = token(place as usize);
-    return if is_name {
-        same_text(name_text(token_info.value), text)
-    } else {
-        same_text(token_text(token_info), text)
-    };
+    if is_name {
+        return same_text(name_text(token_info.value), text);
+    }
+    return same_text(token_text(token_info), text);
 }
 
 // Add one token of an answer to TOKENS
@@ -48,11 +48,10 @@ unsafe fn add_answer_token(call: u32, context_inside: u32) {
     let first = TOKENS_COUNT;
     let is_hidden_bracket = (kind == SENT_OPEN || kind == SENT_CLOSE) && text.len() == 0;
     if is_hidden_bracket {
-        let bracket = if kind == SENT_OPEN {
-            TokenKind::Open
-        } else {
-            TokenKind::Close
-        };
+        let mut bracket = TokenKind::Open;
+        if kind == SENT_CLOSE {
+            bracket = TokenKind::Close;
+        }
         add_source_token(bracket, 0, 0);
         token(first).end = 0;
     } else if is_same_token(place, kind, text) {
@@ -79,13 +78,7 @@ unsafe fn add_new_tokens(kind: u32, text: &[u8]) {
         write_source(b"r#");
     }
     write_source(text);
-    let mut lexer = Lexer {
-        file: 0,
-        text: file_text(0),
-        at: start,
-        open: 0,
-    };
-    lexer.all_open();
+    read_source(start as u32);
     if kind != SENT_JOINED_SYMBOL {
         write_source(b" ");
     }
@@ -106,14 +99,8 @@ unsafe fn new_context(code: u32, call: u32) -> u32 {
 unsafe fn answer_tokens(link: u64) {
     let text = answer_text();
     let first = TOKENS_COUNT;
-    let start = write_source(text) as usize;
-    let mut lexer = Lexer {
-        file: 0,
-        text: file_text(0),
-        at: start,
-        open: 0,
-    };
-    lexer.all_open();
+    let start = write_source(text);
+    read_source(start);
     write_source(b" ");
     let end = TOKENS_COUNT;
     finish_tokens(first);
@@ -130,7 +117,11 @@ unsafe fn answer_tokens(link: u64) {
 unsafe fn answer_place(link: u64, call: u32) {
     let place = answer_number();
     let has_no_place = place == PLACE_CALL || place == PLACE_INSIDE;
-    let token_info = first_call(if has_no_place { call } else { place });
+    let mut token_id = place;
+    if has_no_place {
+        token_id = call;
+    }
+    let token_info = first_call(token_id);
     let line = line_of(token_info.file, token_info.start);
     start_message();
     send_number(line);
@@ -169,7 +160,7 @@ unsafe fn start_call(meaning: u32, lists: u32, module: u32) {
 // The lines env NAME=text of the crate that calls, if the last call was from another one: a
 // macro reads them like the variables of its process
 unsafe fn send_variables(program: &mut Crate, caller: u32) {
-    let start = MESSAGE_SIZE;
+    let count_place = MESSAGE_SIZE;
     send_number(0);
     if program.last_caller == caller {
         return;
@@ -187,11 +178,13 @@ unsafe fn send_variables(program: &mut Crate, caller: u32) {
         }
         i += 1;
     }
-    write_number_at(start, count);
+    write_number_at(count_place, count);
 }
 
-// Send the call that is written, answer the questions, and add the tokens of the result.
-// The result is the first one
+/// Sends the call that is written, and adds the tokens of the answer. The result is the first one.
+///
+/// Before its answer, the macro program can ask questions. For example ASK_TOKENS comes with the
+/// text `a + 1`, and rust2 sends back the three tokens `a`, `+` and `1`.
 unsafe fn finish_call(meaning: u32, call: u32) -> usize {
     let code = definition(meaning).code;
     let link = crate_(macro_with_number(code).owner).link;
@@ -202,14 +195,19 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
             write(2, b": ");
             call_fail(call, b"this macro has stopped");
         }
-        let word = answer_number();
-        match word {
+        let question = answer_number();
+        match question {
             RESULT => break,
             ASK_TOKENS => answer_tokens(link),
             ASK_PLACE => answer_place(link, call),
             _ => stop_with_message(b"unknown message from a macro program"),
         }
     }
+    return add_answer(code, call);
+}
+
+// Add the tokens of the result. The result is the first one
+unsafe fn add_answer(code: u32, call: u32) -> usize {
     let context_inside = new_context(code, call);
     let start = (*FILES).size;
     let first = TOKENS_COUNT;

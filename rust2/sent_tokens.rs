@@ -66,7 +66,8 @@ unsafe fn is_hidden_bracket_without_other(token_id: usize, from: usize, to: usiz
     return other < from || other >= to;
 }
 
-// The result is the count of tokens
+// Send the tokens between two places. The result is their count, like for the other functions
+// that send a part
 unsafe fn send_part(from: usize, to: usize) -> u32 {
     let mut count: u32 = 0;
     let mut token_id = from;
@@ -133,10 +134,10 @@ unsafe fn send_bracket(kind: u32, symbol: &[u8], place: usize) -> u32 {
 
 // A list of tokens: their count, then the tokens
 unsafe fn send_list(from: usize, to: usize) {
-    let start = MESSAGE_SIZE;
+    let count_place = MESSAGE_SIZE;
     send_number(0);
     let count = send_part(from, to);
-    write_number_at(start, count);
+    write_number_at(count_place, count);
 }
 
 // The attributes of an item, a field or a variant, without the ones that rust2 has used
@@ -165,24 +166,22 @@ unsafe fn send_attribute(attribute: u32) -> u32 {
     let is_found_by_rule = before.kind == TokenKind::Open && before.symbol == 0;
     let has_brackets = is_whole || is_found_by_rule;
     // The one of a cfg_attr ends before a comma
-    let end = if has_brackets {
-        before.value as usize
-    } else {
-        tree(attribute).token_end as usize
-    };
-    // It starts with # and [
-    let comments = if is_whole {
-        send_docs_before(first - 2)
-    } else {
-        0
-    };
-    // Macros of rustc read the column of #
-    let hash = if is_whole { first - 2 } else { first };
-    return comments
-        + send_symbol(b"#", hash)
-        + send_bracket(SENT_OPEN, b"[", first)
-        + send_part(first, end)
-        + send_bracket(SENT_CLOSE, b"]", first);
+    let mut end = tree(attribute).token_end as usize;
+    if has_brackets {
+        end = before.value as usize;
+    }
+    let mut count: u32 = 0;
+    let mut hash = first;
+    if is_whole {
+        // It starts with # and [. Macros of rustc read the column of #
+        hash = first - 2;
+        count += send_docs_before(hash);
+    }
+    count += send_symbol(b"#", hash);
+    count += send_bracket(SENT_OPEN, b"[", first);
+    count += send_part(first, end);
+    count += send_bracket(SENT_CLOSE, b"]", first);
+    return count;
 }
 
 // The fields or the variants between two brackets, without the ones whose cfg is false
@@ -191,11 +190,14 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
     let mut count = send_part(open, open + 1);
     let mut member = first;
     while member != 0 {
-        count += send_attributes(member) + send_docs_before(first_token(member));
-        count += send_type(member) + send_symbol(b",", close);
+        count += send_attributes(member);
+        count += send_docs_before(first_token(member));
+        count += send_type(member);
+        count += send_symbol(b",", close);
         member = tree(member).next;
     }
-    return count + send_part(close, close + 1);
+    count += send_part(close, close + 1);
+    return count;
 }
 
 // The token before from is a hidden bracket, closed at to or before
@@ -236,6 +238,7 @@ unsafe fn send_type(tree_id: u32) -> u32 {
     let from = first_token(tree_id);
     let to = token_after(tree_id);
     let mut open: usize = 0;
+    // The first field or variant, and the bracket before it
     let mut first: u32 = 0;
     if tree(tree_id).kind == Node::Enum {
         open = token(tree(tree_id).token_end as usize - 1).value as usize;
@@ -249,7 +252,10 @@ unsafe fn send_type(tree_id: u32) -> u32 {
         return send_part(from, to);
     }
     let close = token(open).value as usize;
-    return send_part(from, open) + send_members(open, first) + send_part(close + 1, to);
+    let mut count = send_part(from, open);
+    count += send_members(open, first);
+    count += send_part(close + 1, to);
+    return count;
 }
 
 // Also derive, because the item is read again

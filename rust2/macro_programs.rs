@@ -16,6 +16,9 @@ const SIGNAL_CHILD: u64 = 17;
 const LINK_OF_PROGRAM: u64 = 0;
 const FAILED_START: u64 = 127;
 
+// Place that is always free at the end of a message, for the numbers
+const FREE_SIZE: usize = 64;
+
 // The two ends of the link
 struct Link {
     here: i32,
@@ -76,7 +79,8 @@ unsafe fn send_number(number: u32) {
 
 unsafe fn send_text(text: &[u8]) {
     send_number(text.len() as u32);
-    if MESSAGE_SIZE + text.len() + 64 > SMALL_TABLE_SIZE as usize {
+    let is_full = MESSAGE_SIZE + text.len() + FREE_SIZE > SMALL_TABLE_SIZE as usize;
+    if is_full {
         stop_with_message(b"too many tokens for a macro program");
     }
     copy_memory(
@@ -100,6 +104,7 @@ unsafe fn write_number_at(place: usize, number: u32) {
     MESSAGE_SIZE = end;
 }
 
+// Write the size at the start, and send the message to the program
 unsafe fn finish_message(link: u64) {
     write_number_at(0, MESSAGE_SIZE as u32 - 4);
     let mut done: usize = 0;
@@ -139,16 +144,17 @@ unsafe fn read_message(link: u64) -> bool {
     return read_bytes(link, answer_number() as usize);
 }
 
+// The next number of the message that was read
 unsafe fn answer_number() -> u32 {
     if ANSWER_AT + 4 > ANSWER_SIZE {
         stop_with_message(b"message of a macro program too short");
     }
     let at = ANSWER.add(ANSWER_AT);
     ANSWER_AT += 4;
-    return *at as u32
-        | (*at.add(1) as u32) << 8
-        | (*at.add(2) as u32) << 16
-        | (*at.add(3) as u32) << 24;
+    return (*at as u32)
+        | ((*at.add(1) as u32) << 8)
+        | ((*at.add(2) as u32) << 16)
+        | ((*at.add(3) as u32) << 24);
 }
 
 unsafe fn answer_text<'a>() -> &'a [u8] {

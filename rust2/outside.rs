@@ -78,11 +78,12 @@ unsafe fn expand_outside_derive(item: u32, path: u32, module: u32) -> bool {
         call_fail(call, b"this macro is not for derive");
     }
     start_call(meaning, 1, module);
-    let start = MESSAGE_SIZE;
+    let count_place = MESSAGE_SIZE;
     send_number(0);
-    let comments = send_attributes(item) + send_docs_before(first_token(item));
-    let count = comments + send_type(item);
-    write_number_at(start, count);
+    let mut count = send_attributes(item);
+    count += send_docs_before(first_token(item));
+    count += send_type(item);
+    write_number_at(count_place, count);
     let first = finish_call(meaning, call);
     read_items_of(first, module, edition, meaning);
     return true;
@@ -112,19 +113,27 @@ unsafe fn is_helper(derive: u32, name: u32) -> bool {
     return false;
 }
 
+// If one of the names in #[derive(A, B)] reads the attribute with this name
+unsafe fn has_derive_with_helper(attribute: u32, name: u32) -> bool {
+    let open = derive_place(attribute) + 1;
+    let close = token(open).value as usize;
+    let mut token_id = open;
+    while token_id < close {
+        if is_helper(token(token_id).value, name) {
+            return true;
+        }
+        token_id += 1;
+    }
+    return false;
+}
+
 // If a derive before this attribute reads it
 unsafe fn is_read_by_derive(item: u32, attribute: u32, name: u32) -> bool {
     let mut before = attributes_of(item);
     while before != attribute {
-        if derive_name(before) == K_DERIVE {
-            let open = derive_place(before) + 1;
-            let mut token_id = open;
-            while token_id < token(open).value as usize {
-                if is_helper(token(token_id).value, name) {
-                    return true;
-                }
-                token_id += 1;
-            }
+        let is_read = derive_name(before) == K_DERIVE && has_derive_with_helper(before, name);
+        if is_read {
+            return true;
         }
         before = tree(before).next;
     }
@@ -163,6 +172,28 @@ unsafe fn remove_attribute(item: u32, attribute: u32) {
     tree(before).next = next;
 }
 
+// The whole item, with the attributes that are left
+unsafe fn send_item(item: u32) {
+    let count_place = MESSAGE_SIZE;
+    send_number(0);
+    let from = tree(item).token as usize;
+    let to = tree(item).token_end as usize;
+    let mut count = send_all_attributes(item);
+    count += send_docs_before(from);
+    count += send_part(from, to);
+    write_number_at(count_place, count);
+}
+
+// Put the items whose tokens start at first in the place of an item
+unsafe fn replace_item(item: u32, first: usize, edition: u32) {
+    let mut parser = new_parser(first, edition);
+    let file = parser.read_file();
+    tree(item).kind = Node::Items;
+    set_attributes(item, 0);
+    tree(item).first = tree(file).first;
+    tree(item).last = tree(file).last;
+}
+
 // #[name] or #[name(...)]: the result replaces the item. False if the name has no meaning yet
 unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bool {
     let path = attribute_path(attribute);
@@ -182,18 +213,8 @@ unsafe fn expand_outside_attribute(item: u32, attribute: u32, module: u32) -> bo
         send_number(0);
     }
     remove_attribute(item, attribute);
-    let start = MESSAGE_SIZE;
-    send_number(0);
-    let from = tree(item).token as usize;
-    let comments = send_all_attributes(item) + send_docs_before(from);
-    let count = comments + send_part(from, tree(item).token_end as usize);
-    write_number_at(start, count);
+    send_item(item);
     let first = finish_call(meaning, call);
-    let mut parser = new_parser(first, call_edition(call));
-    let file = parser.read_file();
-    tree(item).kind = Node::Items;
-    set_attributes(item, 0);
-    tree(item).first = tree(file).first;
-    tree(item).last = tree(file).last;
+    replace_item(item, first, call_edition(call));
     return true;
 }
