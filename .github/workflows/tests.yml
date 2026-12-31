@@ -31,6 +31,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user llvm lld binutils-riscv64-linux-gnu
       - run: tests/first_tools.sh
 
+  docs:
+    name: commands of the documentation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # qemu-user-binfmt: rust2 starts the procedural macros itself, as RISC-V programs
+      - name: Install qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
+      - run: python3 tests/docs.py
+
   chain:
     name: ${{ matrix.part }}
     runs-on: ubuntu-26.04

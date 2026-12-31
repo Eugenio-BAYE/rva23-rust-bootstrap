@@ -6,7 +6,7 @@ rust2 is the last compiler written for this project. After it comes the real `ru
 
 First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, at the root of the repository:
 
-```
+```sh
 S=$PWD; cd /tmp/chain
 q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
 q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,files,literal,tree,parser,operators,parse_paths,parse_types,parse_generics,values,patterns,statements,block_values,items,function_items,type_items,crates,definitions,find_names,imports,rules,macro_parts,match_rules,copy_rules,new_tokens,builtin,attributes,derive,derive_impls,expand,module_files,collect_items,expand_values,macro_operands,outside,macro_programs,sent_tokens,macro_answers,macro_crates,resolve,visible_names,resolve_patterns,format_names,types,generics,written_types,dyn_types,trait_names,type_constants,traits,variables,hidden_types,same_types,conditions,facts,impls,special_impls,bounds,compiler_traits,projections,signatures,infer,core_items,members,tree_types,waits,type_changes,wanted_signatures,type_errors,item_variables,struct_fields,infer_values,infer_assign,infer_literals,infer_blocks,infer_branches,infer_operators,infer_fields,infer_calls,infer_closures,infer_paths,find_members,infer_methods,infer_patterns,captures,captured_places,layout,repr,field_order,enum_layout,code,numbers,interpreter,wide,float,float_literals,final_types,shared_values,called_function,call_location,fields,arguments,lower,lower_places,lower_values,lower_assign,lower_operators,lower_branches,lower_blocks,lower_try,lower_casts,lower_patterns,lower_calls,extended_life,moved_values,scopes,drops,tables,format,intrinsics,intrinsic_names,intrinsic_numbers,intrinsic_memory,dynamic_size,riscv,registers,inline,shorten,temporaries,machine,machine_wide,machine_floats,machine_functions,elf,dump,dump_shapes,dump_names,dump_types,dump_tokens,main}.rs
@@ -17,7 +17,7 @@ rust1 reads only one file, so `join` first puts the 143 files together. rust1 ne
 
 ## The example
 
-```
+```sh
 cat > area.rs <<'END'
 #![no_std]
 
@@ -59,7 +59,7 @@ A trait is a list of functions that a type promises to have, and an `impl` gives
 
 A program is not one file for rust2. It needs `core`, the part of the Rust library that works without an operating system. `core` is about 176,000 lines of real source with its comments, and rust2 reads it each time, in about five seconds. These sources come from the Rust project. The archive contains only source files, no binaries:
 
-```
+```sh
 curl -O https://static.rust-lang.org/dist/rust-src-1.100.0.tar.xz
 echo "107afa7819b500c573b21a160b08f1a20bc2dfd99550717e1ffbbdb09da7ec6e  rust-src-1.100.0.tar.xz" | sha256sum -c
 tar xf rust-src-1.100.0.tar.xz
@@ -67,7 +67,7 @@ tar xf rust-src-1.100.0.tar.xz
 
 Every machine uses the same sources, but some parts have a condition, such as `#[cfg(target_pointer_width = "64")]`: "only if an address has 64 bits". So rust2 needs the list of what is true for the target machine:
 
-```
+```sh
 cat > options.txt << 'END'
 option fmt_debug=full
 option panic=unwind
@@ -165,7 +165,7 @@ This list is the output of `rustc` 1.100.0 for `rustc --target riscv64a23-unknow
 
 A text file says where everything is:
 
-```
+```sh
 library=$PWD/rust-src-1.100.0/rust-src/lib/rustlib/src/rust/library
 {
     cat options.txt
@@ -183,13 +183,13 @@ The result is `42`: 4 × 4 + 2 × 13.
 
 `lexer.rs` cuts the text in tokens: words, numbers and symbols.
 
-```
+```sh
 qemu-riscv64 ./rust2 tokens area.rs
 ```
 
 This is `struct Square(u64);` in the output:
 
-```
+```output
 n 12 18 737472756374        struct
 n 19 25 537175617265        Square
 ( 25 26
@@ -204,13 +204,13 @@ Each line has the kind (`n` is a name, `s` a symbol), the first byte, the byte a
 
 `parser.rs`, `items.rs` and `values.rs` read the tokens and build a tree: each part contains its smaller parts.
 
-```
+```sh
 qemu-riscv64 ./rust2 tree 2021 area.rs
 ```
 
 This is `a.area() + b.area()`, at line 23:
 
-```
+```output
 Expr Binary 23:5 23:24          the +
 Expr MethodCall 23:5 23:13      a.area()
 Expr Path 23:5 23:6             a
@@ -232,13 +232,13 @@ A tree is not a pointer in rust2. It is a number, the place of the tree in one l
 
 `infer.rs` and the files next to it give a type to each value.
 
-```
+```sh
 qemu-riscv64 ./rust2 values area.txt
 ```
 
 These lines are in the output. The two numbers are the first byte and the byte after the last one in the file:
 
-```
+```output
 area.rs 329 333    fn area<A>
 area.rs 327 335    u64
 area.rs 327 328    A
@@ -255,7 +255,7 @@ area.rs 429 430    u64
 
 `captures.rs` finds what each closure keeps from the function around it. This function gives a closure that is used after the function ends:
 
-```
+```rust
 fn adder(counter: &Counter) -> impl Fn(u64) -> u64 + '_ {
     |number| add(counter, number)
 }
@@ -325,7 +325,7 @@ Some lines are `.insn`: this `objdump` command does not know the vector instruct
 
 `std` is the full library: files, threads, `println!`, `HashMap`. To speak to Linux, it calls the functions of the C library, such as `write` or `malloc`. This chain has no C, so `runtime/` has these functions, written in Rust. rust2 connects a call to the function with the same name.
 
-```
+```sh
 cat > hello.rs << 'END'
 fn main() {
     let sum: u32 = std::thread::spawn(|| (1..=4).sum()).join().unwrap();
@@ -358,7 +358,7 @@ A procedural macro is a Rust function that reads tokens and gives other tokens. 
 
 rust2 cannot run the code of the crate that it reads. So a crate of macros is built first, as a program:
 
-```
+```sh
 cat > shapes.rs << 'END'
 use proc_macro::{TokenStream, TokenTree};
 
@@ -379,7 +379,7 @@ timeout 100 qemu-riscv64 ./rust2 build shapes.txt shapes
 
 Then a line `macros name=program` gives this program to rust2. It takes the place of a crate:
 
-```
+```sh
 cat > circle.rs << 'END'
 #[derive(shapes::Name)]
 struct Circle;

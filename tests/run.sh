@@ -135,7 +135,8 @@ build_rust2() {
     IFS=, read -ra files < <(grep -oE '\{memory,[^}]*\}' "$root/docs/rust2.md" | tr -d '{}')
     files=("${files[@]/#/$root/rust2/}")
     run ./join rust2.rs "${files[@]/%/.rs}"
-    check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
+    # This takes 5 seconds on a recent computer, and more than 10 on a slow one
+    check "rust1 compiles rust2" timeout 60 qemu-riscv64 ./rust1 rust2.rs rust2
 }
 
 test_syntax() {

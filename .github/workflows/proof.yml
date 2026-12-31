@@ -1,0 +1,82 @@
+# Copyright (C) 2026 Eugenio BAYE
+#
+# The proof that rustc makes itself: tests/proof.sh, which needs many hours. GitHub stops a job
+# after 6 hours, so several jobs do it one after the other. Each one continues with the files that
+# the one before saved. Start it by hand, from the page Actions.
+name: proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof
+
+jobs:
+  proof:
+    name: turn ${{ matrix.turn }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    strategy:
+      # One job at a time, in this order. If one fails, the next ones do not start
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        turn: [1, 2, 3, 4, 5]
+    env:
+      # The same directory in each job, because rustc writes it in its files
+      PROOF: ${{ github.workspace }}/proof
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # qemu-user-binfmt: rust2 and rustc start the procedural macros themselves
+      - name: Install qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt patch
+      - name: Get the files of the turn before
+        if: matrix.turn > 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: saved
+      - name: Unpack them
+        if: matrix.turn > 1
+        run: |
+          mkdir "$PROOF"
+          tar xf saved/files.tar.zst -C "$PROOF"
+          rm saved/files.tar.zst
+      - name: Continue the proof
+        id: proof
+        run: |
+          if [ -e "$PROOF/done/same_rustc" ]; then echo "finished before"; exit; fi
+          # The rest of the 6 hours is to save the files
+          result=0
+          JOBS=$(nproc) timeout 310m tests/proof.sh "$PROOF" || result=$?
+          stopped_by_timeout=124
+          [ $result = 0 ] || [ $result = $stopped_by_timeout ] || exit $result
+          echo "must_save=yes" >> "$GITHUB_OUTPUT"
+      - name: Pack the files
+        if: steps.proof.outputs.must_save == 'yes'
+        run: |
+          df -h .
+          rm -rf "$PROOF/sources"
+          mkdir -p saved
+          tar --zstd -cf saved/files.tar.zst -C "$PROOF" .
+          ls -lh saved
+      - name: Save them for the next turn
+        if: steps.proof.outputs.must_save == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: saved/files.tar.zst
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: The proof must be finished at the last turn
+        if: matrix.turn == 5
+        run: test -e "$PROOF/done/same_rustc"
