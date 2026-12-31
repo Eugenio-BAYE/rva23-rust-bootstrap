@@ -40,7 +40,7 @@ unsafe fn variants_summary(type_id: u32, repr: &Repr) -> VariantsSummary {
     let item = type_tree(type_id);
     // The signs are changed for an order without signs
     let flip: u64 = if is_unsigned_repr(repr) { 0 } else { 1 << 63 };
-    let mut step = VariantsSummary {
+    let mut summary = VariantsSummary {
         count: 0,
         real_count: 0,
         real_variant: 0,
@@ -52,29 +52,30 @@ unsafe fn variants_summary(type_id: u32, repr: &Repr) -> VariantsSummary {
     let mut next: u64 = 0;
     let mut variant_tree = first_variant(item);
     while variant_tree != 0 {
-        step.align = higher_of(step.align, variant_align(variant_tree, type_id));
+        summary.align = higher_of(summary.align, variant_align(variant_tree, type_id));
         next = discriminant_of(variant_tree, item, next);
         if !is_absent(variant_tree, type_id) {
-            step.real_count += 1;
-            step.real_variant = step.count;
+            summary.real_count += 1;
+            summary.real_variant = summary.count;
         }
         let can_exist = repr.is_c || !is_void_variant(variant_tree, type_id);
         if can_exist {
-            step.is_void = false;
-            step.lowest = lower_of(step.lowest, next ^ flip);
-            step.highest = higher_of(step.highest, next ^ flip);
+            summary.is_void = false;
+            summary.lowest = lower_of(summary.lowest, next ^ flip);
+            summary.highest = higher_of(summary.highest, next ^ flip);
         }
         next += 1;
-        step.count += 1;
+        summary.count += 1;
         variant_tree = tree(variant_tree).next;
     }
-    if step.lowest > step.highest {
-        step.lowest = flip;
-        step.highest = flip;
+    let has_no_variant = summary.lowest > summary.highest;
+    if has_no_variant {
+        summary.lowest = flip;
+        summary.highest = flip;
     }
-    step.lowest = step.lowest ^ flip;
-    step.highest = step.highest ^ flip;
-    return step;
+    summary.lowest = summary.lowest ^ flip;
+    summary.highest = summary.highest ^ flip;
+    return summary;
 }
 
 unsafe fn variant_align(variant_tree: u32, type_id: u32) -> u64 {
@@ -91,44 +92,46 @@ unsafe fn variant_align(variant_tree: u32, type_id: u32) -> u64 {
     return align;
 }
 
-// Two layouts are tried, and the smaller one stays. The first one has no tag: it uses the
-// values that a field cannot have, like the address 0 for None in Option<&T>. The second
-// one has a tag before the fields
+/// Chooses the layout of an enum: the smaller of two.
+///
+/// The first one has no tag. It uses the values that a field cannot have: in `Option<&u8>`, the
+/// address 0 is `None`. The second one has a tag before the fields: `Option<u8>` takes 2 bytes.
 unsafe fn enum_layout(own_layout: &mut Layout, type_id: u32, repr: &Repr) {
-    let step = variants_summary(type_id, repr);
+    let summary = variants_summary(type_id, repr);
     let list = first_variant(type_tree(type_id));
-    own_layout.count = step.count;
+    own_layout.count = summary.count;
     own_layout.shapes = SHAPES_COUNT + 1;
-    own_layout.is_void = step.is_void;
-    if step.count == 0 {
+    own_layout.is_void = summary.is_void;
+    if summary.count == 0 {
         return;
     }
     let is_normal = repr.integer == 0 && !repr.is_c;
-    let has_one_variant = is_normal && step.real_count < 2;
+    let has_one_variant = is_normal && summary.real_count < 2;
     if has_one_variant {
-        own_layout.data_variant = step.real_variant;
+        own_layout.data_variant = summary.real_variant;
         one_variant_layout(own_layout, list, type_id, repr);
-        own_layout.is_void = step.is_void;
+        own_layout.is_void = summary.is_void;
         return;
     }
-    // Both layouts are tried, the first one again if it is better
+    // The shapes of a layout stay in SHAPES, so each try starts at the same place, and the first
+    // layout is made again if it is better
     let shapes = SHAPES_COUNT;
     let fields = FIELDS_COUNT;
-    let has_free = is_normal && step.count > 1 && free_layout(own_layout, list, type_id, repr);
+    let has_free = is_normal && summary.count > 1 && free_layout(own_layout, list, type_id, repr);
     let free_size = own_layout.size;
     let free_count = own_layout.free.count;
     SHAPES_COUNT = shapes;
     FIELDS_COUNT = fields;
-    tag_layout(own_layout, list, type_id, repr, &step);
-    let is_tag_better = own_layout.size < free_size
-        || own_layout.size == free_size && own_layout.free.count >= free_count;
+    tag_layout(own_layout, list, type_id, repr, &summary);
+    let is_as_good = own_layout.size == free_size && own_layout.free.count >= free_count;
+    let is_tag_better = own_layout.size < free_size || is_as_good;
     let is_free_layout_better = has_free && !is_tag_better;
     if is_free_layout_better {
         SHAPES_COUNT = shapes;
         FIELDS_COUNT = fields;
         free_layout(own_layout, list, type_id, repr);
     }
-    own_layout.is_void = step.is_void;
+    own_layout.is_void = summary.is_void;
 }
 
 // The other variants have no place, but their fields have one
@@ -145,31 +148,33 @@ unsafe fn one_variant_layout(own_layout: &mut Layout, list: u32, type_id: u32, r
     }
 }
 
-unsafe fn smallest_tag(repr: &Repr, statement: &VariantsSummary) -> u64 {
+unsafe fn smallest_tag(repr: &Repr, summary: &VariantsSummary) -> u64 {
     if repr.integer != 0 {
         return primitive_size(repr.integer);
     }
     if repr.is_c {
         return 4;
     }
-    let is_never_negative = is_unsigned_repr(repr) || (statement.lowest as i64) >= 0;
+    let is_never_negative = is_unsigned_repr(repr) || (summary.lowest as i64) >= 0;
     if is_never_negative {
-        return number_size(statement.highest);
+        return number_size(summary.highest);
     }
-    return number_size(higher_of(!statement.lowest * 2, statement.highest * 2));
+    // One bit more, for the sign
+    return number_size(higher_of(!summary.lowest * 2, summary.highest * 2));
 }
 
-// A number before the fields says which variant it is
+// The layout with a tag: a number before the fields says which variant it is
 unsafe fn tag_layout(
     own_layout: &mut Layout,
     list: u32,
     type_id: u32,
     repr: &Repr,
-    statement: &VariantsSummary,
+    summary: &VariantsSummary,
 ) {
-    let mut tag = smallest_tag(repr, statement);
-    let used = if repr.is_c {
-        higher_of(tag, statement.align)
+    let mut tag = smallest_tag(repr, summary);
+    // In C, all the variants start at the same place
+    let start_of_fields = if repr.is_c {
+        higher_of(tag, summary.align)
     } else {
         tag
     };
@@ -180,7 +185,7 @@ unsafe fn tag_layout(
     own_layout.align = 1;
     let mut variant_tree = list;
     while variant_tree != 0 {
-        let placed = place_variant(own_layout, variant_tree, type_id, used, 0, repr);
+        let placed = place_variant(own_layout, variant_tree, type_id, start_of_fields, 0, repr);
         first_align = lower_of(first_align, placed.first_align);
         own_layout.size = higher_of(own_layout.size, placed.size);
         own_layout.align = higher_of(own_layout.align, placed.align);
@@ -196,25 +201,25 @@ unsafe fn tag_layout(
     own_layout.tag_size = tag;
     own_layout.free.count = 0;
     if tag <= 8 {
-        set_valid(own_layout, tag, statement.lowest, statement.highest);
+        set_valid(own_layout, tag, summary.lowest, summary.highest);
         return;
     }
-    own_layout.free.size = tag;
-    own_layout.free.offset = 0;
-    own_layout.free.first = statement.highest + 1;
-    own_layout.free.count = statement.lowest - statement.highest - 1;
+    own_layout.free = FreeValues {
+        offset: 0,
+        size: tag,
+        first: summary.highest + 1,
+        count: summary.lowest - summary.highest - 1,
+    };
 }
 
+// If one of its fields can have no value
 unsafe fn is_void_variant(variant_tree: u32, type_id: u32) -> bool {
     let start = STACK_COUNT;
     push_field_types(child(variant_tree, VARIANT_FIELDS), type_id);
     let mut answer = false;
     let mut i = start;
     while i < STACK_COUNT {
-        let is_part_void = layout_of(*STACK.add(i)).is_void;
-        if is_part_void {
-            answer = true;
-        }
+        answer |= layout_of(*STACK.add(i)).is_void;
         i += 1;
     }
     STACK_COUNT = start;
@@ -231,82 +236,78 @@ unsafe fn is_absent(variant_tree: u32, type_id: u32) -> bool {
     let mut answer = true;
     let mut i = start;
     while i < STACK_COUNT {
-        let has_part_size = layout_of(*STACK.add(i)).size != 0;
-        if has_part_size {
-            answer = false;
-        }
+        answer &= layout_of(*STACK.add(i)).size == 0;
         i += 1;
     }
     STACK_COUNT = start;
     return answer;
 }
 
-// The fields are after the tag, and all of them go forward by some bytes
+// The fields start after the tag, and all of them go forward by some bytes
 unsafe fn place_variant(
     own_layout: &mut Layout,
     variant_tree: u32,
     type_id: u32,
-    used: u64,
+    tag_size: u64,
     forward: u64,
     repr: &Repr,
 ) -> Placed {
     let start = STACK_COUNT;
     push_field_types(child(variant_tree, VARIANT_FIELDS), type_id);
     add_shape(0);
-    let mut placed = place_fields(own_layout, start, used, repr, false);
+    let mut placed = place_fields(own_layout, start, tag_size, repr, false);
     placed.align = higher_of(placed.align, repr.align);
     placed.size = round_up(placed.size, placed.align);
-    let step = shape_with_number(SHAPES_COUNT);
-    let mut i: usize = 0;
-    while i < step.count as usize {
-        *FIELD_OFFSETS.add(step.fields as usize + i) += forward;
+    let shape = shape_with_number(SHAPES_COUNT);
+    let mut i: u32 = 0;
+    while i < shape.count {
+        *FIELD_OFFSETS.add((shape.fields + i) as usize) += forward;
         i += 1;
     }
-    let mut next: u64 = 0;
-    let mut one = first_variant(type_tree(type_id));
-    loop {
-        next = discriminant_of(one, type_tree(type_id), next);
-        if one == variant_tree {
-            break;
-        }
-        next += 1;
-        one = tree(one).next;
-    }
-    step.discriminant = next;
+    shape.discriminant = discriminant_in_enum(variant_tree, type_tree(type_id));
     return placed;
+}
+
+// Without a number in the source, the discriminant is the one of the variant before + 1
+unsafe fn discriminant_in_enum(variant_tree: u32, item: u32) -> u64 {
+    let mut current = first_variant(item);
+    let mut discriminant = discriminant_of(current, item, 0);
+    while current != variant_tree {
+        current = tree(current).next;
+        discriminant = discriminant_of(current, item, discriminant + 1);
+    }
+    return discriminant;
 }
 
 // The other variants use count of the free values. first_tag is the first one that they use
 unsafe fn take_free_values(own_layout: &mut Layout, count: u64) {
-    // Valid values now, from start to end
-    let mask: u64 = if own_layout.free.size >= 8 {
-        0xffffffffffffffff
-    } else {
-        (1 << own_layout.free.size * 8) - 1
-    };
-    let start = own_layout.free.first + own_layout.free.count & mask;
-    let end = own_layout.free.first - 1 & mask;
-    let new_end = end + count & mask;
-    // 0 is used first if it is free
-    let mut is_before_start = false;
-    if start <= end {
-        is_before_start = if start <= mask - end {
-            count <= start
+    let largest = largest_number(own_layout.free.size);
+    let first_valid = (own_layout.free.first + own_layout.free.count) & largest;
+    let last_valid = (own_layout.free.first - 1) & largest;
+    // The free values just before the valid ones, or just after. This is the choice of rustc: 0 is
+    // used first if it is free
+    let mut takes_values_before = false;
+    let is_one_range = first_valid <= last_valid;
+    if is_one_range {
+        let is_near_zero = first_valid <= largest - last_valid;
+        if is_near_zero {
+            takes_values_before = count <= first_valid;
         } else {
-            new_end >= 1 && new_end <= end
-        };
+            let new_last = (last_valid + count) & largest;
+            takes_values_before = 1 <= new_last && new_last <= last_valid;
+        }
     }
     own_layout.free.count -= count;
-    if is_before_start {
-        own_layout.first_tag = start - count & mask;
+    if takes_values_before {
+        own_layout.first_tag = (first_valid - count) & largest;
     } else {
         own_layout.first_tag = own_layout.free.first;
-        own_layout.free.first = own_layout.free.first + count & mask;
+        own_layout.free.first = (own_layout.free.first + count) & largest;
     }
 }
 
-// Place the variants again, but the small ones after the free values if they would cover them.
-// data is the number of the largest one. False if the size is not enough
+// Place the variants again. The small ones go after the free values if they would cover them. data
+// is the number of the largest variant. False if there is not enough space
 unsafe fn place_around_free_values(
     own_layout: &mut Layout,
     list: u32,
@@ -324,9 +325,10 @@ unsafe fn place_around_free_values(
             if forward + placed.size > own_layout.size {
                 return false;
             }
+            // Forget the first try
+            FIELDS_COUNT -= shape_with_number(SHAPES_COUNT).count;
             SHAPES_COUNT -= 1;
-            FIELDS_COUNT -= shape_with_number(SHAPES_COUNT + 1).count;
-            place_variant(own_layout, variant_tree, type_id, 0, forward, repr);
+            place_variant(own_layout, variant_tree, type_id, NO_TAG, forward, repr);
         }
         index += 1;
         variant_tree = tree(variant_tree).next;
@@ -334,61 +336,86 @@ unsafe fn place_around_free_values(
     return true;
 }
 
-// The largest variant keeps its place, and its free values say which other variant it
-// is. False if the other variants cannot be around these free values
-unsafe fn free_layout(own_layout: &mut Layout, list: u32, type_id: u32, repr: &Repr) -> bool {
+// Find the largest variant, and give its size and its free values to the enum. Gives its number
+unsafe fn use_largest_variant(
+    own_layout: &mut Layout,
+    list: u32,
+    type_id: u32,
+    repr: &Repr,
+) -> u32 {
     let shapes = SHAPES_COUNT;
     let fields = FIELDS_COUNT;
-    let mut data: u32 = 0;
-    let mut index: u32 = 0;
+    let mut largest: u32 = 0;
     let mut align: u64 = 1;
-    own_layout.size = 0;
+    let mut number: u32 = 0;
     let mut variant_tree = list;
+    own_layout.size = 0;
     while variant_tree != 0 {
         let placed = place_variant(own_layout, variant_tree, type_id, NO_TAG, 0, repr);
         align = higher_of(align, placed.align);
         if placed.size >= own_layout.size {
-            data = index;
+            largest = number;
             use_placed(own_layout, &placed);
         }
-        index += 1;
+        number += 1;
         variant_tree = tree(variant_tree).next;
-    }
-    SHAPES_COUNT = shapes;
-    FIELDS_COUNT = fields;
-    let mut first = NO_VARIANT;
-    let mut last: u32 = 0;
-    index = 0;
-    variant_tree = list;
-    while variant_tree != 0 {
-        let is_other_variant = index != data && !is_absent(variant_tree, type_id);
-        if is_other_variant {
-            if first == NO_VARIANT {
-                first = index;
-            }
-            last = index;
-        }
-        index += 1;
-        variant_tree = tree(variant_tree).next;
-    }
-    let count = (last - first + 1) as u64;
-    if count > own_layout.free.count {
-        return false;
     }
     own_layout.align = align;
     own_layout.size = round_up(own_layout.size, align);
+    SHAPES_COUNT = shapes;
+    FIELDS_COUNT = fields;
+    return largest;
+}
+
+// The numbers of the variants that need a free value, from first to last
+struct OtherVariants {
+    first: u32,
+    last: u32,
+}
+
+unsafe fn other_variants(list: u32, data: u32, type_id: u32) -> OtherVariants {
+    let mut others = OtherVariants {
+        first: NO_VARIANT,
+        last: 0,
+    };
+    let mut number: u32 = 0;
+    let mut variant_tree = list;
+    while variant_tree != 0 {
+        let needs_value = number != data && !is_absent(variant_tree, type_id);
+        if needs_value {
+            if others.first == NO_VARIANT {
+                others.first = number;
+            }
+            others.last = number;
+        }
+        number += 1;
+        variant_tree = tree(variant_tree).next;
+    }
+    return others;
+}
+
+// The layout without a tag: the largest variant keeps its place, and its free values say which
+// other variant it is. False if this is not possible
+unsafe fn free_layout(own_layout: &mut Layout, list: u32, type_id: u32, repr: &Repr) -> bool {
+    let data = use_largest_variant(own_layout, list, type_id, repr);
+    let others = other_variants(list, data, type_id);
+    let count = (others.last - others.first + 1) as u64;
+    if count > own_layout.free.count {
+        return false;
+    }
     if !place_around_free_values(own_layout, list, data, type_id, repr) {
         return false;
     }
     own_layout.data_variant = data;
     own_layout.tag_offset = own_layout.free.offset;
     own_layout.tag_size = own_layout.free.size;
-    own_layout.tag_variant = first;
+    own_layout.tag_variant = others.first;
     own_layout.tag_count = count as u32;
     take_free_values(own_layout, count);
     return true;
 }
 
+// The number that the source gives to a variant, or next if there is none
 unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
     let written = child(variant_tree, VARIANT_NUMBER);
     if tree(written).kind == Node::Nothing {
