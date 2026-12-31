@@ -224,8 +224,6 @@ impl Machine {
     // The high half can be too large when the high halves are added, or when the 1 of the low
     // half is added
     unsafe fn put_wide_unsigned_add_overflow(&self) {
-        // TO DELETE: nothing reads a7 after this
-        move_register(A7, A1);
         put_instruction_with_registers(ADD, A0, A0, A2);
         put_instruction_with_registers(SLTU, A4, A0, A2);
         put_instruction_with_registers(ADD, A1, A1, A3);
