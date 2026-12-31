@@ -1,8 +1,17 @@
 // Copyright (C) 2026 Eugenio BAYE
 
-// format_args!: make a core::fmt::Arguments. Its template and its flags are explained in
-// core/src/fmt/mod.rs
+// format_args!("{} {:>4}", a, b): make a core::fmt::Arguments
+//
+// It has a list of Argument (the address of a value, and the function that writes it) and a
+// template, the text in the form that core reads. core/src/fmt/mod.rs explains the template. Here
+// it is:
+//
+//     0xC8, 0: write the argument 0
+//     1, b" ": a text of 1 byte
+//     0xCB, flags, 4, 1: write the argument 1, with the flags for > and the width 4
+//     0: the end
 
+// Flags of a placeholder
 const PLUS_BIT: u32 = 0x200000;
 const MINUS_BIT: u32 = 0x400000;
 const OTHER_BIT: u32 = 0x800000;
@@ -10,15 +19,35 @@ const ZERO_BIT: u32 = 0x1000000;
 const LOWER_HEX_BIT: u32 = 0x2000000;
 const UPPER_HEX_BIT: u32 = 0x4000000;
 const WIDTH_BIT: u32 = 0x8000000;
-const EVERY_PIECE: u32 = 0xC0;
-const HAS_INDEX: u32 = 8;
-// A longer piece has its size in 2 bytes after this byte
-const LONG_PIECE: usize = 128;
-const LONGEST_PIECE: usize = 65535;
+const PRECISION_BIT: u32 = 0x10000000;
 const ALIGN_RIGHT: u32 = 0x20000000;
 const ALIGN_CENTER: u32 = 0x40000000;
-const PRECISION_BIT: u32 = 0x10000000;
 const NO_ALIGN: u32 = 0x60000000;
+
+// The byte of a placeholder in the template: these two bits, and what follows
+const IS_PLACEHOLDER: u32 = 0xC0;
+const HAS_FLAGS: u32 = 1;
+const HAS_WIDTH: u32 = 2;
+const HAS_PRECISION: u32 = 4;
+const HAS_INDEX: u32 = 8;
+const IS_WIDTH_VALUE: u32 = 16;
+const IS_PRECISION_VALUE: u32 = 32;
+
+// A longer piece of text has its size in 2 bytes after this byte
+const LONG_PIECE: usize = 128;
+const LONGEST_PIECE: usize = 65535;
+// Between the template and the copy of a piece, for the sizes that end_piece adds
+const FREE_BYTES: usize = 16;
+// The template of {} is longer than its text, and end_piece needs memory for its copy
+const TEMPLATE_BYTES_FOR_ONE: u64 = 20;
+const TEMPLATE_BYTES_MORE: u64 = 64;
+// A placeholder can have a value, a width and a precision
+const MOST_ARGUMENTS: u64 = 3;
+const TEMPLATE_END: u32 = 0;
+// In UTF-8, the bytes after the first one of a character are 10xxxxxx
+const UTF8_KIND: u8 = 0xC0;
+const UTF8_NEXT_BYTE: u8 = 0x80;
+
 const NO_COUNT: u32 = 0xffffffff;
 // Not a byte of the text, where even \0 is possible
 const PLACEHOLDER: u32 = 0x100;
@@ -53,8 +82,8 @@ struct Template {
     addresses: u32,
     list: u32,
     count: u32,
-    kind: u32,
-    size: u32,
+    argument_type: u32,
+    argument_size: u32,
 }
 
 unsafe fn new_format<'a>(tree_id: u32) -> Format<'a> {
@@ -97,8 +126,8 @@ fn align_flag(character: u8) -> u32 {
 }
 
 impl Format<'_> {
-    // The character here, 0 after the end
-    fn now(&self) -> u8 {
+    // 0 after the end
+    fn current_byte(&self) -> u8 {
         return if self.at < self.text.len() {
             self.text[self.at]
         } else {
@@ -107,7 +136,7 @@ impl Format<'_> {
     }
 
     fn accept(&mut self, character: u8) -> bool {
-        if self.now() != character {
+        if self.current_byte() != character {
             return false;
         }
         self.at += 1;
@@ -118,24 +147,25 @@ impl Format<'_> {
         return self.at >= self.text.len();
     }
 
-    // The next byte, PLACEHOLDER after a { that starts one
-    fn character(&mut self) -> u32 {
-        let found_character = self.now();
+    // The next byte of the text, or PLACEHOLDER after a { that starts one. {{ is the character {
+    fn next_text_byte(&mut self) -> u32 {
+        let byte = self.current_byte();
         self.at += 1;
-        let starts_placeholder = found_character == b'{' && !self.accept(b'{');
+        let starts_placeholder = byte == b'{' && !self.accept(b'{');
         if starts_placeholder {
             return PLACEHOLDER;
         }
-        if found_character == b'}' {
+        if byte == b'}' {
+            // The second } of }}
             self.at += 1;
         }
-        return found_character as u32;
+        return byte as u32;
     }
 
     fn number(&mut self) -> u32 {
         let mut value: u32 = 0;
-        while is_digit(self.now()) {
-            value = value * 10 + (self.now() - b'0') as u32;
+        while is_digit(self.current_byte()) {
+            value = value * 10 + (self.current_byte() - b'0') as u32;
             self.at += 1;
         }
         return value;
@@ -158,11 +188,11 @@ impl Format<'_> {
 
     // Name or number of a value, NO_COUNT if there is none
     unsafe fn read_value(&mut self) -> u32 {
-        if is_digit(self.now()) {
+        if is_digit(self.current_byte()) {
             return self.number();
         }
         let start = self.at;
-        while is_in_name(self.now()) {
+        while is_in_name(self.current_byte()) {
             self.at += 1;
         }
         if self.at == start {
@@ -191,15 +221,15 @@ impl Format<'_> {
             self.at += 1;
             return number;
         }
-        return if is_digit(self.now()) {
+        return if is_digit(self.current_byte()) {
             self.number()
         } else {
             NO_COUNT
         };
     }
 
-    // After {
-    unsafe fn placeholder(&mut self) {
+    // What is after {, up to }
+    unsafe fn read_placeholder(&mut self) {
         self.value = self.read_value();
         self.flags = NO_ALIGN;
         self.fill = b' ' as u32;
@@ -209,7 +239,7 @@ impl Format<'_> {
         self.is_precision_value = false;
         self.function = b"new_display";
         if self.accept(b':') {
-            self.options();
+            self.read_options();
         }
         while self.accept(b' ') {}
         if !self.accept(b'}') {
@@ -221,7 +251,7 @@ impl Format<'_> {
     }
 
     // [[fill]align][+|-][#][0][width][.precision][type]
-    unsafe fn options(&mut self) {
+    unsafe fn read_options(&mut self) {
         if self.is_end() {
             return;
         }
@@ -232,8 +262,9 @@ impl Format<'_> {
             self.fill = character.value;
             self.at = character.end;
         }
-        if align_flag(self.now()) != NO_ALIGN {
-            self.flags = align_flag(self.now());
+        let align = align_flag(self.current_byte());
+        if align != NO_ALIGN {
+            self.flags = align;
             self.at += 1;
         }
         if self.accept(b'+') {
@@ -245,7 +276,7 @@ impl Format<'_> {
         if self.accept(b'#') {
             self.flags |= OTHER_BIT;
         }
-        // 0$ is the value 0
+        // In {:0$}, 0 is not a flag: the width is the value 0
         let is_value = self.at + 1 < self.text.len() && self.text[self.at + 1] == b'$';
         let fills_with_zeros = !is_value && self.accept(b'0');
         if fills_with_zeros {
@@ -257,26 +288,37 @@ impl Format<'_> {
             self.flags |= WIDTH_BIT;
         }
         if self.accept(b'.') {
-            if self.accept(b'*') {
-                self.is_precision_value = true;
-                self.precision = self.next_value();
-            } else {
-                self.is_precision_value = self.is_named_count();
-                self.precision = self.read_count();
-            }
-            if self.precision != NO_COUNT {
-                self.flags |= PRECISION_BIT;
-            }
+            self.read_precision();
         }
-        let start = self.at;
-        while self.now() != b'}' && self.now() != b' ' && self.now() != 0 {
-            self.at += 1;
-        }
-        self.read_type(start);
+        self.read_type();
     }
 
-    // The word after : in {:?} or {:x} chooses the function that writes the value
-    unsafe fn read_type(&mut self, start: usize) {
+    // .5 or .name$, or .* for the next value
+    unsafe fn read_precision(&mut self) {
+        if self.accept(b'*') {
+            self.is_precision_value = true;
+            self.precision = self.next_value();
+        } else {
+            self.is_precision_value = self.is_named_count();
+            self.precision = self.read_count();
+        }
+        if self.precision != NO_COUNT {
+            self.flags |= PRECISION_BIT;
+        }
+    }
+
+    fn skip_word(&mut self) {
+        let mut byte = self.current_byte();
+        while byte != b'}' && byte != b' ' && byte != 0 {
+            self.at += 1;
+            byte = self.current_byte();
+        }
+    }
+
+    // The last word, in {:?} or {:x}, chooses the function that writes the value
+    unsafe fn read_type(&mut self) {
+        let start = self.at;
+        self.skip_word();
         let word = &self.text[start..self.at];
         if word.len() == 0 {
             return;
@@ -307,19 +349,17 @@ impl Format<'_> {
         }
     }
 
-    // If the value n is a width or a precision. Reads all the text
+    // If a value is the width or the precision of a placeholder. Reads all the text
     unsafe fn is_count(&mut self, number: u32) -> bool {
         let mut found = false;
         self.at = 0;
         self.next = 0;
         while self.at < self.text.len() {
-            if self.character() == PLACEHOLDER {
-                self.placeholder();
-                let is_used = self.is_width_value && self.width == number
-                    || self.is_precision_value && self.precision == number;
-                if is_used {
-                    found = true;
-                }
+            if self.next_text_byte() == PLACEHOLDER {
+                self.read_placeholder();
+                let is_width = self.is_width_value && self.width == number;
+                let is_precision = self.is_precision_value && self.precision == number;
+                found |= is_width || is_precision;
             }
         }
         return found;
@@ -327,38 +367,44 @@ impl Format<'_> {
 }
 
 impl Template {
-    unsafe fn put(&mut self, byte: u32, size: usize) {
-        write_number(self.text.add(self.length), byte as u64, size as u64);
+    unsafe fn put(&mut self, number: u32, size: usize) {
+        write_number(self.text.add(self.length), number as u64, size as u64);
         self.length += size;
     }
 
-    // Write the size before each piece of the text
+    // The text since the last placeholder is written without its size. Write it again, in pieces,
+    // with the size before each piece
     unsafe fn end_piece(&mut self) {
         let mut left = self.length - self.piece;
-        let copy = self.text.add(self.length + 16);
+        let mut copy = self.text.add(self.length + FREE_BYTES);
         copy_bytes(copy, self.text.add(self.piece), left as u64);
         self.length = self.piece;
-        let mut from: usize = 0;
         while left > 0 {
-            let mut size = left;
-            if size > LONGEST_PIECE {
-                size = LONGEST_PIECE;
-                while *copy.add(from + size) & 0xC0 == 0x80 {
-                    size -= 1;
-                }
-            }
+            let size = size_of_piece(copy, left);
             if size < LONG_PIECE {
                 self.put(size as u32, 1);
             } else {
                 self.put(LONG_PIECE as u32, 1);
                 self.put(size as u32, 2);
             }
-            copy_bytes(self.text.add(self.length), copy.add(from), size as u64);
+            copy_bytes(self.text.add(self.length), copy, size as u64);
             self.length += size;
-            from += size;
+            copy = copy.add(size);
             left -= size;
         }
     }
+}
+
+// A piece cannot end inside a character
+unsafe fn size_of_piece(text: *mut u8, left: usize) -> usize {
+    if left <= LONGEST_PIECE {
+        return left;
+    }
+    let mut size = LONGEST_PIECE;
+    while *text.add(size) & UTF8_KIND == UTF8_NEXT_BYTE {
+        size -= 1;
+    }
+    return size;
 }
 
 // Type in a module of a module of core
@@ -392,122 +438,130 @@ unsafe fn core_method(name: &[u8]) -> u32 {
     return 0;
 }
 
+// The count of {, that is enough even if some are {{
+fn most_placeholders(text: &[u8]) -> u64 {
+    let mut count: u64 = 0;
+    let mut i: usize = 0;
+    while i < text.len() {
+        count += (text[i] == b'{') as u64;
+        i += 1;
+    }
+    return count;
+}
+
 impl Builder {
-    // format_args!("{} {:>4}", a, b): make the arguments (address and function of each
-    // value) and the template, the form in which core reads the text
     unsafe fn write_format(&mut self, value_tree: u32, target_place: u32) {
         let values = tree(tree(value_tree).first).next;
-        let addresses = self.reserve_in_frame(patterns_count(values) as u64 * 8, 8);
-        let mut index: u32 = 0;
-        let mut current = values;
-        while current != 0 {
-            let slot = self.changed_place(format_value(current), false);
-            let frame_place = self.reserve_in_frame(16, 8);
-            self.write_address(&slot, frame_place);
-            self.write_copy(addresses + index * 8, frame_place, 8);
-            index += 1;
-            current = tree(current).next;
-        }
-        let type_id = simple_type(TypeKind::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
-        let size = layout_of(type_id).size;
+        let addresses = self.write_addresses_of_values(values);
+        let argument_type =
+            simple_type(TypeKind::Named, core_type_in(b"fmt", b"rt", b"Argument"), 0);
+        let argument_size = layout_of(argument_type).size;
         let mut format = new_format(value_tree);
-        let mut placeholders: u64 = 0;
-        let mut i: usize = 0;
-        while i < format.text.len() {
-            if format.text[i] == b'{' {
-                placeholders += 1;
-            }
-            i += 1;
-        }
-        // The value, the width and the precision
-        let list = self.reserve_in_frame(size * placeholders * 3, 8);
-        let text = new_memory(format.text.len() as u64 * 20 + 64, 1);
+        let list_size = argument_size * most_placeholders(format.text) * MOST_ARGUMENTS;
+        let list = self.reserve_in_frame(list_size, 8);
+        let template_size = format.text.len() as u64 * TEMPLATE_BYTES_FOR_ONE + TEMPLATE_BYTES_MORE;
         let mut template = Template {
-            text,
+            text: new_memory(template_size, 1),
             length: 0,
             piece: 0,
             addresses,
             list,
             count: 0,
-            kind: type_id,
-            size: size as u32,
+            argument_type,
+            argument_size: argument_size as u32,
         };
-        while format.at < format.text.len() {
-            let letter = format.character();
-            if letter != PLACEHOLDER {
-                template.put(letter, 1);
-            } else {
-                format.placeholder();
-                self.write_placeholder(&format, &mut template);
-            }
-        }
-        // format_args_nl
-        if tree(value_tree).flags & FLAG_STAR != 0 {
-            template.put(b'\n' as u32, 1);
-        }
+        self.write_template(&mut format, &mut template);
         let result = self.type_before_changes(value_tree);
-        let args = place_of_field(target_place, result, 0, 1);
+        let text_place = place_of_field(target_place, result, 0, 0);
+        let list_place = place_of_field(target_place, result, 0, 1);
         if template.count == 0 {
-            // Only a text, with its size
-            self.write_number_at(args, (template.length as u64) << 1 | 1, 8);
+            // Only a text: its size is in place of the address of the list, with a 1 after it
+            let size_and_one = ((template.length as u64) << 1) | 1;
+            self.write_number_at(list_place, size_and_one, 8);
         } else {
             template.end_piece();
-            template.put(0, 1);
-            self.emit_instruction(
-                Op::Address,
-                8,
-                0,
-                args,
-                list,
-                (size * placeholders * 3) as u32,
-            );
+            template.put(TEMPLATE_END, 1);
+            self.emit_instruction(Op::Address, 8, 0, list_place, list, list_size as u32);
         }
-        self.memory_address(place_of_field(target_place, result, 0, 0), text as u64);
+        self.memory_address(text_place, template.text as u64);
+    }
+
+    // Write the addresses of the values side by side. Gives their place in the frame
+    unsafe fn write_addresses_of_values(&mut self, values: u32) -> u32 {
+        let addresses = self.reserve_in_frame(patterns_count(values) as u64 * 8, 8);
+        let mut address_place = addresses;
+        let mut current = values;
+        while current != 0 {
+            let slot = self.changed_place(format_value(current), false);
+            // The address can have a length or a table after it, that is not needed
+            let whole_address = self.reserve_in_frame(16, 8);
+            self.write_address(&slot, whole_address);
+            self.write_copy(address_place, whole_address, 8);
+            address_place += 8;
+            current = tree(current).next;
+        }
+        return addresses;
+    }
+
+    unsafe fn write_template(&mut self, format: &mut Format, template: &mut Template) {
+        while !format.is_end() {
+            let byte = format.next_text_byte();
+            if byte == PLACEHOLDER {
+                format.read_placeholder();
+                self.write_placeholder(format, template);
+            } else {
+                template.put(byte, 1);
+            }
+        }
+        let is_format_args_nl = tree(format.tree).flags & FLAG_STAR != 0;
+        if is_format_args_nl {
+            template.put(b'\n' as u32, 1);
+        }
     }
 
     // Write one { } in the template: a byte that says what follows, then the flags, the
     // width, the precision and the number of the argument
     unsafe fn write_placeholder(&mut self, format: &Format, template: &mut Template) {
         template.end_piece();
-        let has_flags = format.flags != NO_ALIGN || format.fill != b' ' as u32;
-        let has_width = format.width != NO_COUNT;
-        let has_precision = format.precision != NO_COUNT;
-        let width = if format.is_width_value {
-            self.format_argument(format.tree, template, format.width, b"from_usize")
-        } else {
-            format.width
-        };
-        let precision = if format.is_precision_value {
-            self.format_argument(format.tree, template, format.precision, b"from_usize")
-        } else {
-            format.precision
-        };
-        let index = self.format_argument(format.tree, template, format.value, format.function);
+        let mut width = format.width;
+        let mut precision = format.precision;
         // The index is always written
-        template.put(
-            EVERY_PIECE
-                | HAS_INDEX
-                | has_flags as u32
-                | (has_width as u32) << 1
-                | (has_precision as u32) << 2
-                | (format.is_width_value as u32) << 4
-                | (format.is_precision_value as u32) << 5,
-            1,
-        );
+        let mut what_follows = IS_PLACEHOLDER | HAS_INDEX;
+        let has_flags = format.flags != NO_ALIGN || format.fill != b' ' as u32;
+        if has_flags {
+            what_follows |= HAS_FLAGS;
+        }
+        if format.width != NO_COUNT {
+            what_follows |= HAS_WIDTH;
+        }
+        if format.precision != NO_COUNT {
+            what_follows |= HAS_PRECISION;
+        }
+        if format.is_width_value {
+            what_follows |= IS_WIDTH_VALUE;
+            width = self.format_argument(format.tree, template, format.width, b"from_usize");
+        }
+        if format.is_precision_value {
+            what_follows |= IS_PRECISION_VALUE;
+            precision =
+                self.format_argument(format.tree, template, format.precision, b"from_usize");
+        }
+        let index = self.format_argument(format.tree, template, format.value, format.function);
+        template.put(what_follows, 1);
         if has_flags {
             template.put(format.flags | format.fill, 4);
         }
-        if has_width {
+        if format.width != NO_COUNT {
             template.put(width, 2);
         }
-        if has_precision {
+        if format.precision != NO_COUNT {
             template.put(precision, 2);
         }
         template.put(index, 2);
         template.piece = template.length;
     }
 
-    // Add an Argument for the value n, and give its place in the list
+    // Add an Argument for a value, and give its place in the list
     unsafe fn format_argument(
         &mut self,
         tree_id: u32,
@@ -515,25 +569,22 @@ impl Builder {
         number: u32,
         function: &[u8],
     ) -> u32 {
+        // The first child is the text
         let value = child(tree_id, number + 1);
         let type_id = self.type_after_changes(format_value(value));
         let start = begin_arguments();
-        push_argument(
-            template.addresses + number * 8,
-            type_of(TypeKind::Reference, 0, type_id),
-        );
+        let address_place = template.addresses + number * 8;
+        push_argument(address_place, type_of(TypeKind::Reference, 0, type_id));
         let first = STACK_COUNT;
-        if !same_text(function, b"from_usize") {
+        let is_generic = !same_text(function, b"from_usize");
+        if is_generic {
             push_type(type_id);
         }
         let method = new_type(TypeKind::FunctionItem, core_method(function), 0, first);
-        self.call_function(
-            method,
-            start,
-            template.list + template.count * template.size,
-            template.kind,
-        );
+        let index = template.count;
+        let argument_place = template.list + index * template.argument_size;
+        self.call_function(method, start, argument_place, template.argument_type);
         template.count += 1;
-        return template.count - 1;
+        return index;
     }
 }
