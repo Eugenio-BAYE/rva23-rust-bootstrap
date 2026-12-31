@@ -301,7 +301,7 @@ impl Builder {
         while i < type_(tuple_type).count {
             let part_size = layout_of(type_part(tuple_type, i)).size;
             self.write_copy(
-                tuple + field_offset(tuple_type, 0, i) as u32,
+                place_of_field(tuple, tuple_type, 0, i),
                 argument_at(start + i as usize).place,
                 part_size,
             );

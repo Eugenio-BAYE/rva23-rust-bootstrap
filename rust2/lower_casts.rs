@@ -27,9 +27,7 @@ impl Builder {
             }
             return;
         }
-        let are_addresses = (type_info.kind == TypeKind::Reference
-            || type_info.kind == TypeKind::Pointer)
-            && (other_info.kind == TypeKind::Reference || other_info.kind == TypeKind::Pointer);
+        let are_addresses = is_address(type_info) && is_address(other_info);
         if are_addresses {
             self.write_copy(target_place, source_place, 8);
             self.change_extra(
@@ -49,9 +47,9 @@ impl Builder {
             let mut i: u32 = 0;
             while i < count {
                 self.write_changed_value(
-                    source_place + field_offset(old_type, 0, i) as u32,
+                    place_of_field(source_place, old_type, 0, i),
                     type_of_variant_field(old_type, 0, i),
-                    target_place + field_offset(new_type, 0, i) as u32,
+                    place_of_field(target_place, new_type, 0, i),
                     type_of_variant_field(new_type, 0, i),
                 );
                 i += 1;
@@ -189,10 +187,8 @@ impl Builder {
         }
         let size = layout_of(old_type).size;
         let new_size = layout_of(new_type).size;
-        let is_pointer =
-            type_info.kind == TypeKind::Reference || type_info.kind == TypeKind::Pointer;
-        let is_pointer_change = is_pointer
-            && (other_info.kind == TypeKind::Reference || other_info.kind == TypeKind::Pointer);
+        let is_pointer = is_address(type_info);
+        let is_pointer_change = is_pointer && is_address(other_info);
         if is_pointer_change {
             self.write_copy(
                 target_place,

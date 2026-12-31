@@ -136,7 +136,7 @@ impl Builder {
         let mut number: u32 = 0;
         while i < ARGUMENTS_COUNT {
             let argument = argument_at(i);
-            let field_place = whole_place + field_offset(type_id, variant, number) as u32;
+            let field_place = place_of_field(whole_place, type_id, variant, number);
             let size = layout_of(argument.type_id).size;
             self.write_copy(field_place, argument.place, size);
             number += 1;
@@ -227,7 +227,7 @@ impl Builder {
         let mut i: u32 = 0;
         while i < count {
             let part = self.field_place(slot, 0, i);
-            let part_target = target_place + field_offset(slot.type_id, 0, i) as u32;
+            let part_target = place_of_field(target_place, slot.type_id, 0, i);
             self.call_clone(&part, part_target);
             i += 1;
         }

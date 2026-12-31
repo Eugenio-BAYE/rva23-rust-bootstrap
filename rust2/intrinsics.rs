@@ -461,13 +461,13 @@ impl Builder {
             let both = self.reserve_in_frame(size * 2, size);
             self.write_copy(both, second, size);
             self.write_copy(both + size as u32, third, size);
-            let old = target_place + field_offset(result, 0, 0) as u32;
+            let old = place_of_field(target_place, result, 0, 0);
             self.emit_instruction(Op::CompareExchange, size, 0, old, first, both);
             self.emit_instruction(
                 Op::Equal,
                 size,
                 0,
-                target_place + field_offset(result, 0, 1) as u32,
+                place_of_field(target_place, result, 0, 1),
                 old,
                 both,
             );
@@ -852,8 +852,8 @@ impl Builder {
         }
         let size = layout_of(type_id).size;
         let flag = flag_of(type_id);
-        let number = target_place + field_offset(result, 0, 0) as u32;
-        let overflow_answer_place = target_place + field_offset(result, 0, 1) as u32;
+        let number = place_of_field(target_place, result, 0, 0);
+        let overflow_answer_place = place_of_field(target_place, result, 0, 1);
         self.emit_instruction(operation, size, flag, number, first, second);
         self.emit_instruction(overflow, size, flag, overflow_answer_place, first, second);
     }

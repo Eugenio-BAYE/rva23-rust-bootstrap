@@ -353,20 +353,20 @@ impl Builder {
         let has_first = tree(first).kind != Node::Nothing;
         let mark = self.owned_count;
         if has_first {
-            let frame_place = target_place + field_offset(type_id, 0, 0) as u32;
+            let frame_place = place_of_field(target_place, type_id, 0, 0);
             self.write_value(first, frame_place);
             self.drop_part_with_scope(first, frame_place, last);
         }
         if tree(last).kind != Node::Nothing {
             self.write_value(
                 last,
-                target_place + field_offset(type_id, 0, has_first as u32) as u32,
+                place_of_field(target_place, type_id, 0, has_first as u32),
             );
         }
         self.forget_parts(mark);
         // RangeInclusive also says if it is finished
         if shape_of(type_id, 0).count == 3 {
-            self.write_number_at(target_place + field_offset(type_id, 0, 2) as u32, 0, 1);
+            self.write_number_at(place_of_field(target_place, type_id, 0, 2), 0, 1);
         }
     }
 
@@ -418,7 +418,7 @@ impl Builder {
         let mut field = tree(fields).first;
         let mut number: u32 = 0;
         while field != 0 {
-            let frame_place = target_place + field_offset(type_id, variant, number) as u32;
+            let frame_place = place_of_field(target_place, type_id, variant, number);
             let is_missing = !has_field_value(value_tree, fields, field);
             let comes_from_base = is_missing && has_base;
             if comes_from_base {
@@ -460,7 +460,7 @@ impl Builder {
         while field != 0 {
             if tree(field).kind == Node::StructField {
                 let number = field_place_number(fields, tree(field).value);
-                let frame_place = target_place + field_offset(type_id, variant, number) as u32;
+                let frame_place = place_of_field(target_place, type_id, variant, number);
                 self.write_value(tree(field).first, frame_place);
                 self.drop_part_with_scope(tree(field).first, frame_place, tree(field).next);
             }
@@ -495,7 +495,7 @@ impl Builder {
         while capture_number != 0 {
             let capture = capture_with_number(capture_number);
             let source = self.capture_source(capture);
-            let frame_place = target_place + field_offset(type_id, 0, i) as u32;
+            let frame_place = place_of_field(target_place, type_id, 0, i);
             if capture.mode == BY_COPY {
                 self.write_load(&source, frame_place);
                 self.move_out(&source);

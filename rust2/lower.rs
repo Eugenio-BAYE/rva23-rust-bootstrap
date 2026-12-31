@@ -240,6 +240,11 @@ unsafe fn slot_at(whole: &Slot, offset: u32, type_id: u32) -> Slot {
     return slot;
 }
 
+// The place of a field in the frame, when the whole value is in the frame too
+unsafe fn place_of_field(whole_place: u32, type_id: u32, variant: u32, number: u32) -> u32 {
+    return whole_place + field_offset(type_id, variant, number) as u32;
+}
+
 unsafe fn tuple_type(start: usize) -> u32 {
     return new_type(TypeKind::Tuple, 0, 0, start);
 }
@@ -784,7 +789,7 @@ impl Builder {
         let mut i: u32 = 0;
         while i < count {
             push_argument(
-                tuple + field_offset(tuple_type, 0, i) as u32,
+                place_of_field(tuple, tuple_type, 0, i),
                 type_part(tuple_type, i),
             );
             i += 1;

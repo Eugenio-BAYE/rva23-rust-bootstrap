@@ -446,7 +446,7 @@ impl Builder {
             template.put(b'\n' as u32, 1);
         }
         let result = self.type_before_changes(value_tree);
-        let args = target_place + field_offset(result, 0, 1) as u32;
+        let args = place_of_field(target_place, result, 0, 1);
         if template.count == 0 {
             // Only a text, with its size
             self.write_number_at(args, (template.length as u64) << 1 | 1, 8);
@@ -462,10 +462,7 @@ impl Builder {
                 (size * placeholders * 3) as u32,
             );
         }
-        self.memory_address(
-            target_place + field_offset(result, 0, 0) as u32,
-            text as u64,
-        );
+        self.memory_address(place_of_field(target_place, result, 0, 0), text as u64);
     }
 
     // Write one { } in the template: a byte that says what follows, then the flags, the
