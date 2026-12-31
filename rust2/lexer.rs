@@ -29,6 +29,7 @@ enum TokenKind {
     End,
 }
 
+#[derive(Clone, Copy)]
 struct Token {
     kind: TokenKind,
     // The character of a symbol or of a bracket, 0 for the others. Brackets with 0
@@ -136,6 +137,12 @@ unsafe fn put_call(call: u32) {
     let line = line_in_text(file_text(token_info.file), token_info.start as usize);
     put_number(line);
     put(b"\n");
+}
+
+// Stop, and show the line of this token
+unsafe fn fail_at_token(token_id: usize, message: &[u8]) {
+    let token_info = token(token_id);
+    fail_at(token_info.file, token_info.start as usize, message);
 }
 
 // Write an error with its place, and stop

@@ -66,7 +66,7 @@ unsafe fn token_value<'a>(token_info: &Token) -> &'a [u8] {
         }
         _ => {}
     }
-    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+    return text_since(start);
 }
 
 unsafe fn add_number(number: u64, size: u32) {

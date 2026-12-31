@@ -235,7 +235,7 @@ unsafe fn answer_text<'a>() -> &'a [u8] {
 unsafe fn answer_name() -> u32 {
     let start = TEXTS_SIZE;
     add_all_text(answer_text());
-    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    return name_number(text_since(start));
 }
 
 // Send tokens
@@ -965,7 +965,7 @@ unsafe fn emit_macro(item: u32) {
         FUNCTION_MACRO
     };
     emit(b"(");
-    add_number_token(kind as u64, 0);
+    add_number_token(kind as u64);
     emit(b",");
     add_text_token(TokenKind::Text, name_text(name));
     emit(b", &[");

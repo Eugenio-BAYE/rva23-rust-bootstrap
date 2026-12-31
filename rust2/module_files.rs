@@ -15,7 +15,7 @@ unsafe fn file_folder(path: *mut u8) -> u32 {
     let start = TEXTS_SIZE;
     add_all_text(bytes(path, size - 3));
     add_text(b'/');
-    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    return name_number(text_since(start));
 }
 
 // Size of a/b/ in a/b/c.rs
@@ -99,7 +99,7 @@ unsafe fn inside_folder(item: u32, module: u32) -> u32 {
         add_all_text(tree_name(item));
     }
     add_text(b'/');
-    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    return name_number(text_since(start));
 }
 
 // Add attributes after the ones of a tree

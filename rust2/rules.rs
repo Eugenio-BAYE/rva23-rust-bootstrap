@@ -94,13 +94,13 @@ const THREE_CHARACTERS: u32 = 0x10000;
 // Count of tokens of the operator or of the token at a place
 unsafe fn token_size(token_id: usize) -> usize {
     let operator = operator_of(TOKENS.add(token_id));
-    return if operator >= THREE_CHARACTERS {
-        3
-    } else if operator >= TWO_CHARACTERS {
-        2
-    } else {
-        1
-    };
+    if operator >= THREE_CHARACTERS {
+        return 3;
+    }
+    if operator >= TWO_CHARACTERS {
+        return 2;
+    }
+    return 1;
 }
 
 unsafe fn is_symbol(token_id: usize, character: u8) -> bool {
@@ -123,38 +123,23 @@ unsafe fn is_named_part(token_id: usize) -> bool {
         && token(token_id + 3).kind == TokenKind::Name;
 }
 
-// Change the left side of a rule to a list of locations: a token, a part, the start or the
-// end of a repetition. match_rule moves through this list
+/// Changes the left side of a rule to a list of locations, that `match_rule` follows.
+///
+/// `($a:expr, $($b:ident)*)` becomes: part a, token `,`, start of a repetition, part b, end of the
+/// repetition.
 unsafe fn compile_pattern(from: usize, to: usize) {
     let mut token_id = from;
     while token_id < to {
         let opens_repetition = is_symbol(token_id, b'$') && is_open(token_id + 1, b'(');
         if opens_repetition {
-            let close = token(token_id + 1).value as usize;
-            let mut operator = close + 1;
-            let start = add_location(Place::Repeat, 0, 0, 0);
-            if !is_repeat_operator(operator) {
-                location(start).token = operator as u32;
-                operator += token_size(operator);
-            }
-            compile_pattern(token_id + 2, close);
-            let end = add_location(Place::Again, location(start).token, 0, start);
-            location(start).other = end + 1;
-            location(start).operator = token(operator).symbol;
-            token_id = operator + 1;
+            token_id = compile_repetition(token_id + 1);
         } else if is_named_part(token_id) {
-            add_location(
-                Place::Part,
-                0,
-                token(token_id + 1).value,
-                token(token_id + 3).value,
-            );
+            let name = token(token_id + 1).value;
+            let kind = token(token_id + 3).value;
+            add_location(Place::Part, 0, name, kind);
             token_id += 4;
         } else {
-            let is_part = token(token_id).symbol == 0
-                && (token(token_id).kind == TokenKind::Open
-                    || token(token_id).kind == TokenKind::Close);
-            let is_compared = !is_part && token(token_id).kind != TokenKind::Doc;
+            let is_compared = !is_part_bracket(token_id) && token(token_id).kind != TokenKind::Doc;
             if is_compared {
                 add_location(Place::Token, token_id as u32, 0, 0);
             }
@@ -163,6 +148,31 @@ unsafe fn compile_pattern(from: usize, to: usize) {
     }
 }
 
+// $( ),* where open is the bracket. The result is the token after the operator
+unsafe fn compile_repetition(open: usize) -> usize {
+    let close = token(open).value as usize;
+    let mut operator = close + 1;
+    let start = add_location(Place::Repeat, 0, 0, 0);
+    let has_separator = !is_repeat_operator(operator);
+    if has_separator {
+        location(start).token = operator as u32;
+        operator += token_size(operator);
+    }
+    compile_pattern(open + 1, close);
+    let end = add_location(Place::Again, location(start).token, 0, start);
+    location(start).other = end + 1;
+    location(start).operator = token(operator).symbol;
+    return operator + 1;
+}
+
+// A bracket that cannot be seen, around a part like $a:expr of another macro
+unsafe fn is_part_bracket(token_id: usize) -> bool {
+    let kind = token(token_id).kind;
+    let is_bracket = kind == TokenKind::Open || kind == TokenKind::Close;
+    return is_bracket && token(token_id).symbol == 0;
+}
+
+// Add a rule to a macro, after the rule last. Its left side is between from and to
 unsafe fn add_rule(macro_number: u32, last: u32, from: usize, to: usize, body: usize) -> u32 {
     RULES_COUNT += 1;
     let rule = RULES_COUNT;
@@ -212,7 +222,7 @@ unsafe fn compile_macro(macro_number: u32) {
             open = token(at).value as usize + 1;
         }
         let close = token(open).value as usize;
-        // =>
+        // After =>
         let body = close + 3;
         last = add_rule(macro_number, last, open + 1, close, body);
         rule_with_number(last).word = word;
@@ -232,8 +242,16 @@ unsafe fn add_all_text(text: &[u8]) {
     }
 }
 
-// open is the bracket of the call. The result is the first new token
-// The word is K_DERIVE for #[derive(name)], and 0 for name!()
+// The text that was written in TEXTS after this place
+unsafe fn text_since<'a>(start: usize) -> &'a [u8] {
+    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+}
+
+/// Replaces a call of a macro that has rules. The result is the first new token.
+///
+/// `open` is the bracket of the call. `word` is K_DERIVE for `#[derive(name)]`, and 0 for
+/// `name!()`.
+/// The first rule that fits the tokens of the call gives the body to copy.
 unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
     let macro_info = macro_with_number(code);
     if macro_info.first_rule == 0 {
@@ -251,33 +269,34 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
     let edition = crate_(macro_info.owner).edition;
     let mut rule = macro_info.first_rule;
     while rule != 0 {
-        if rule_with_number(rule).word != word {
-            rule = rule_with_number(rule).next;
-            continue;
+        let rule_info = rule_with_number(rule);
+        let mut last_event: u32 = 0;
+        if rule_info.word == word {
+            last_event = match_rule(rule, from, to, edition);
         }
-        let last = match_rule(rule, from, to, edition);
-        if last != 0 {
-            read_events(rule, last);
-            let first = TOKENS_COUNT;
-            let body = rule_with_number(rule).body as usize;
-            let mut copier = Copier {
-                code,
-                rule,
-                call,
-                first_context: CONTEXTS_COUNT + 1,
-                turns: [0; 32],
-                level: 0,
-            };
-            copier.copy(body + 1, token(body).value as usize);
-            finish_tokens(first);
-            return first;
+        if last_event != 0 {
+            read_events(rule, last_event);
+            return copy_body(code, rule, call);
         }
-        rule = rule_with_number(rule).next;
+        rule = rule_info.next;
     }
-    fail_at(
-        token(call as usize).file,
-        token(call as usize).start as usize,
-        b"no rule of the macro for this call",
-    );
+    fail_at_token(call as usize, b"no rule of the macro for this call");
     return 0;
+}
+
+// Write the right side of a rule. The result is the first new token
+unsafe fn copy_body(code: u32, rule: u32, call: u32) -> usize {
+    let first = TOKENS_COUNT;
+    let body = rule_with_number(rule).body as usize;
+    let mut copier = Copier {
+        code,
+        rule,
+        call,
+        first_context: CONTEXTS_COUNT + 1,
+        turns: [0; 32],
+        level: 0,
+    };
+    copier.copy(body + 1, token(body).value as usize);
+    finish_tokens(first);
+    return first;
 }

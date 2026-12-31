@@ -26,6 +26,7 @@ static mut THREADS_NEXT: *mut Thread = 0 as *mut Thread;
 static mut THREADS_NEXT_COUNT: usize = 0;
 
 // What the threads found at one token of the call
+#[derive(Clone, Copy)]
 struct Turn {
     // Number of the parts, like $a:expr, that can start here, and the last one of them
     waiting: usize,
@@ -34,6 +35,13 @@ struct Turn {
     // Last event of a rule that is complete, 0 if there is none
     finished: u32,
 }
+
+const NEW_TURN: Turn = Turn {
+    waiting: 0,
+    part: 0,
+    part_event: 0,
+    finished: 0,
+};
 
 impl Turn {
     // Move one thread
@@ -118,21 +126,21 @@ unsafe fn add_thread_next(location_number: u32, event: u32) {
     THREADS_NEXT_COUNT += 1;
 }
 
-unsafe fn same_token(left: usize, second: usize) -> bool {
-    let token_info = token(left);
+unsafe fn same_token(first: usize, second: usize) -> bool {
+    let first_info = token(first);
     let second_info = token(second);
     let is_other_kind =
-        token_info.kind != second_info.kind || token_info.symbol != second_info.symbol;
+        first_info.kind != second_info.kind || first_info.symbol != second_info.symbol;
     if is_other_kind {
         return false;
     }
-    return match token_info.kind {
-        TokenKind::Symbol => operator_of(TOKENS.add(left)) == operator_of(TOKENS.add(second)),
+    return match first_info.kind {
+        TokenKind::Symbol => operator_of(TOKENS.add(first)) == operator_of(TOKENS.add(second)),
         TokenKind::Name | TokenKind::RawName | TokenKind::Lifetime => {
-            token_info.value == second_info.value
+            first_info.value == second_info.value
         }
         TokenKind::Open | TokenKind::Close | TokenKind::End => true,
-        _ => same_text(token_text(token_info), token_text(second_info)),
+        _ => same_text(token_text(first_info), token_text(second_info)),
     };
 }
 
@@ -154,7 +162,10 @@ unsafe fn repeat_again(location_number: u32, event: u32, is_separator_here: bool
     }
 }
 
-// Try one rule on the tokens of a call. The result is its last event, or 0
+/// Tries one rule on the tokens of a call. The result is its last event, or 0 if it does not fit.
+///
+/// For `($($a:ident),*)` and the call `(x, y)`: `x` is a part, `,` can only start the repetition
+/// again, `y` is a part, and at the end only the thread that stops the repetition is complete.
 unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     EVENTS_COUNT = 0;
     // The first event is not used, so that 0 is a failure
@@ -164,19 +175,13 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
     let mut token_id = from;
     loop {
         THREADS_NEXT_COUNT = 0;
-        let mut turn = Turn {
-            waiting: 0,
-            part: 0,
-            part_event: 0,
-            finished: 0,
-        };
+        let mut turn = NEW_TURN;
         // The list grows during the loop
         let mut i: usize = 0;
         while i < THREADS_COUNT {
-            let location_number = (*THREADS.add(i)).location;
-            let event = (*THREADS.add(i)).event;
+            let thread = &*THREADS.add(i);
+            turn.follow(thread.location, thread.event, token_id, to, edition);
             i += 1;
-            turn.follow(location_number, event, token_id, to, edition);
         }
         if token_id == to {
             return turn.finished;
@@ -185,25 +190,22 @@ unsafe fn match_rule(rule: u32, from: usize, to: usize, edition: u32) -> u32 {
         if has_no_match {
             return 0;
         }
-        let is_only_one = turn.waiting == 1 && THREADS_NEXT_COUNT == 0;
-        if is_only_one {
-            let end = part_end(token_id, location(turn.part).other, edition);
-            THREADS_COUNT = 0;
-            let event = add_event(turn.part_event, turn.part, token_id as u32, end as u32);
-            add_thread(turn.part + 1, event);
-            token_id = end;
-        } else if turn.waiting == 0 {
+        if turn.waiting == 0 {
             token_id += token_size(token_id);
             let threads = THREADS;
             THREADS = THREADS_NEXT;
             THREADS_NEXT = threads;
             THREADS_COUNT = THREADS_NEXT_COUNT;
-        } else {
-            fail_at(
-                token(token_id).file,
-                token(token_id).start as usize,
-                b"the rule of this macro is not clear",
-            );
+            continue;
         }
+        let is_only_one = turn.waiting == 1 && THREADS_NEXT_COUNT == 0;
+        if !is_only_one {
+            fail_at_token(token_id, b"the rule of this macro is not clear");
+        }
+        let end = part_end(token_id, location(turn.part).other, edition);
+        let event = add_event(turn.part_event, turn.part, token_id as u32, end as u32);
+        THREADS_COUNT = 0;
+        add_thread(turn.part + 1, event);
+        token_id = end;
     }
 }

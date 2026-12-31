@@ -2,21 +2,8 @@
 
 // The tokens that the macros write
 
-unsafe fn copy_token(token_id: usize) -> Token {
-    let token_info = token(token_id);
-    return Token {
-        kind: token_info.kind,
-        symbol: token_info.symbol,
-        file: token_info.file,
-        context: token_info.context,
-        start: token_info.start,
-        end: token_info.end,
-        value: token_info.value,
-    };
-}
-
 unsafe fn add_token_copy(token_id: usize) {
-    add_token(copy_token(token_id));
+    add_token(*token(token_id));
 }
 
 unsafe fn add_part_bracket(kind: TokenKind, part: u32, is_seen: bool) {
@@ -51,14 +38,15 @@ unsafe fn finish_tokens(first: usize) {
         }
         token_id += 1;
     }
-    let token_info = token(TOKENS_COUNT - 1);
-    let file = if TOKENS_COUNT > first {
-        token_info.file
-    } else {
-        0
-    };
-    let is_after_symbol = TOKENS_COUNT > first && token_info.symbol != 0;
-    let place = if is_after_symbol { token_info.end } else { 0 };
+    let mut file: u16 = 0;
+    let mut place: u32 = 0;
+    if TOKENS_COUNT > first {
+        let last = token(TOKENS_COUNT - 1);
+        file = last.file;
+        if last.symbol != 0 {
+            place = last.end;
+        }
+    }
     add_token(Token {
         kind: TokenKind::End,
         symbol: 0,
@@ -95,31 +83,25 @@ unsafe fn copy_with_docs(from: usize, to: usize) {
 unsafe fn emit_doc(comment: &[u8]) {
     let is_inside = comment[2] == b'!';
     let is_block = comment[1] == b'*';
-    let end = if is_block {
-        comment.len() - 2
-    } else {
-        comment.len()
-    };
+    let mut end = comment.len();
+    if is_block {
+        end -= 2;
+    }
     let text = &comment[3..end];
     let hashes = longest_hashes(text) + 1;
-    let first = write_source(if is_inside {
+    let attribute: &[u8] = if is_inside {
         b"#![doc = r"
     } else {
         b"#[doc = r"
-    });
+    };
+    let first = write_source(attribute);
     write_hashes(hashes);
     write_source(b"\"");
     write_source(text);
     write_source(b"\"");
     write_hashes(hashes);
     write_source(b"] ");
-    let mut lexer = Lexer {
-        file: 0,
-        text: file_text(0),
-        at: first as usize,
-        open: 0,
-    };
-    lexer.all_open();
+    read_source(first);
 }
 
 unsafe fn write_hashes(count: usize) {
@@ -144,6 +126,7 @@ fn longest_hashes(text: &[u8]) -> usize {
     return longest;
 }
 
+// Add to the text of file 0, which has all the source that rust2 writes. The result is its place
 unsafe fn write_source(text: &[u8]) -> u32 {
     let file_info = &mut *FILES;
     let start = file_info.size;
@@ -168,10 +151,8 @@ unsafe fn add_source_token(kind: TokenKind, start: u32, value: u32) {
     });
 }
 
-// Tokens of a small text. $crate is core
-unsafe fn emit(text: &[u8]) {
-    let first = TOKENS_COUNT;
-    let start = write_source(text);
+// Make the tokens of what write_source wrote after this place
+unsafe fn read_source(start: u32) {
     let mut lexer = Lexer {
         file: 0,
         text: file_text(0),
@@ -179,12 +160,19 @@ unsafe fn emit(text: &[u8]) {
         open: 0,
     };
     lexer.all_open();
+}
+
+// Write the tokens of a small text. $crate is core
+unsafe fn emit(text: &[u8]) {
+    let first = TOKENS_COUNT;
+    let start = write_source(text);
+    read_source(start);
     // So that two texts never touch
     write_source(b" ");
     let mut to = first;
     let mut token_id = first;
     while token_id < TOKENS_COUNT {
-        *TOKENS.add(to) = copy_token(token_id);
+        *TOKENS.add(to) = *token(token_id);
         let is_crate_name = is_symbol(token_id, b'$') && token_id + 1 < TOKENS_COUNT;
         if is_crate_name {
             *TOKENS.add(to) = crate_token(find_crate(K_CORE));
@@ -210,12 +198,11 @@ unsafe fn crate_token(owner: u32) -> Token {
 
 unsafe fn emit_name(name: u32) {
     let start = write_source(name_text(name));
-    let kind = if name > LAST_RESERVED {
-        TokenKind::Name
-    } else {
+    let mut kind = TokenKind::Name;
+    if name <= LAST_RESERVED {
         // A field like r#type
-        TokenKind::RawName
-    };
+        kind = TokenKind::RawName;
+    }
     add_source_token(kind, start, name);
     write_source(b" ");
 }
@@ -224,7 +211,7 @@ unsafe fn emit_crate(owner: u32) {
     add_token(crate_token(owner));
 }
 
-unsafe fn add_number_token(number: u64, call: u32) {
+unsafe fn add_number_token(number: u64) {
     let mut digits: [u8; 20] = [0; 20];
     let mut at: usize = 20;
     let mut rest = number;
@@ -243,11 +230,12 @@ unsafe fn add_number_token(number: u64, call: u32) {
 
 // "text" or b"text"
 unsafe fn add_text_token(kind: TokenKind, text: &[u8]) {
-    let start = write_source(if kind == TokenKind::Text {
+    let quote: &[u8] = if kind == TokenKind::Text {
         b"\""
     } else {
         b"b\""
-    });
+    };
+    let start = write_source(quote);
     let digits = b"0123456789ABCDEF";
     let mut i: usize = 0;
     while i < text.len() {

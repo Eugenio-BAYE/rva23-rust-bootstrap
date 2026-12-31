@@ -29,6 +29,14 @@ struct Context {
 static mut CONTEXTS: *mut Context = 0 as *mut Context;
 static mut CONTEXTS_COUNT: u32 = 0;
 
+// $name, or name in ${count(name)}
+unsafe fn is_name_of_part(token_id: usize) -> bool {
+    let is_after_dollar = is_symbol(token_id - 1, b'$');
+    let is_in_function =
+        is_open(token_id - 1, b'(') && is_open(token_id - 3, b'{') && is_symbol(token_id - 4, b'$');
+    return token(token_id).kind == TokenKind::Name && (is_after_dollar || is_in_function);
+}
+
 struct Copier {
     code: u32,
     rule: u32,
@@ -40,7 +48,12 @@ struct Copier {
     level: usize,
 }
 
+const LEVELS_MAX: usize = 32;
+// Nothing in $( ) says how many times it is repeated
+const NO_REPETITION: u32 = !0;
+
 impl Copier {
+    // The context of this call for a name that had the context parent in the body
     unsafe fn context(&self, parent: u32) -> u32 {
         let mut new_context = CONTEXTS_COUNT;
         while new_context >= self.first_context {
@@ -85,63 +98,57 @@ impl Copier {
         return 0;
     }
 
+    // What a part found in the current repetition
     unsafe fn current(&self, location_number: u32) -> u32 {
-        let mut location_info = location(location_number).found;
+        let mut found_number = location(location_number).found;
         let mut level: usize = 0;
-        while found(location_info).is_list && level < self.level {
-            let mut found_number = self.turns[level];
-            location_info = found(location_info).first;
-            while found_number > 0 && location_info != 0 {
-                location_info = found(location_info).next;
-                found_number -= 1;
+        while found(found_number).is_list && level < self.level {
+            let mut turns_left = self.turns[level];
+            found_number = found(found_number).first;
+            while turns_left > 0 && found_number != 0 {
+                found_number = found(found_number).next;
+                turns_left -= 1;
             }
-            if location_info == 0 {
-                fail_at(
-                    token(self.call as usize).file,
-                    token(self.call as usize).start as usize,
+            if found_number == 0 {
+                fail_at_token(
+                    self.call as usize,
                     b"repetitions of a macro with different sizes",
                 );
             }
             level += 1;
         }
-        return location_info;
+        return found_number;
     }
 
-    unsafe fn count(&self, found_number: u32) -> u32 {
-        let mut index: u32 = 0;
-        let mut part_found = found(found_number).first;
-        while part_found != 0 {
-            index += 1;
-            part_found = found(part_found).next;
+    // How many times a list was repeated
+    unsafe fn count(&self, list: u32) -> u32 {
+        let mut count: u32 = 0;
+        let mut one = found(list).first;
+        while one != 0 {
+            count += 1;
+            one = found(one).next;
         }
-        return index;
+        return count;
     }
 
-    // Count of repetitions of $( ), from the lists that are used inside. !0 if
-    // there is none
+    // Count of repetitions of $( ), from the lists that are used inside.
+    // NO_REPETITION if there is none
     unsafe fn turns_count(&self, from: usize, to: usize) -> u32 {
         let mut token_id = from;
         while token_id < to {
-            // $name, or a name in ${ }
-            let is_part_name = token(token_id).kind == TokenKind::Name
-                && (is_symbol(token_id - 1, b'$')
-                    || is_open(token_id - 1, b'(')
-                        && is_open(token_id - 3, b'{')
-                        && is_symbol(token_id - 4, b'$'));
-            let location_number = if is_part_name {
-                self.find(token(token_id).value)
-            } else {
-                0
-            };
-            if location_number != 0 {
-                let found_number = self.current(location_number);
+            let mut part: u32 = 0;
+            if is_name_of_part(token_id) {
+                part = self.find(token(token_id).value);
+            }
+            if part != 0 {
+                let found_number = self.current(part);
                 if found(found_number).is_list {
                     return self.count(found_number);
                 }
             }
             token_id += 1;
         }
-        return !0;
+        return NO_REPETITION;
     }
 
     // Write what a part like $a:expr found. Brackets that cannot be seen go around it, so
@@ -149,11 +156,7 @@ impl Copier {
     unsafe fn copy_found(&self, location_number: u32) {
         let found_info = found(self.current(location_number));
         if found_info.is_list {
-            fail_at(
-                token(self.call as usize).file,
-                token(self.call as usize).start as usize,
-                b"a part of a macro needs $( )*",
-            );
+            fail_at_token(self.call as usize, b"a part of a macro needs $( )*");
         }
         let mut part = location(location_number).other;
         if part == K_EXPR_2021 {
@@ -190,16 +193,16 @@ impl Copier {
         while token_id < end {
             if is_symbol(token_id, b'$') {
                 token_id += 1;
-                let found_number = self.current(self.find(token(token_id).value));
-                let token_info = token(found(found_number).start as usize);
-                let is_name = token_info.kind == TokenKind::Name;
+                let part = self.find(token(token_id).value);
+                let found_token = token(found(self.current(part)).start as usize);
+                let is_name = found_token.kind == TokenKind::Name;
                 let text = if is_name {
-                    name_text(token_info.value)
+                    name_text(found_token.value)
                 } else {
-                    token_text(token_info)
+                    token_text(found_token)
                 };
                 add_all_text(text);
-                context = token_info.context;
+                context = found_token.context;
             } else if token(token_id).kind == TokenKind::Name {
                 add_all_text(name_text(token(token_id).value));
             } else if token(token_id).kind == TokenKind::Text {
@@ -207,7 +210,7 @@ impl Copier {
             }
             token_id += 1;
         }
-        let name = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        let name = name_number(text_since(start));
         let token_info = token(open);
         add_token(Token {
             kind: TokenKind::Name,
@@ -237,28 +240,20 @@ impl Copier {
                 level -= removed_levels as usize;
             }
             if word == K_INDEX {
-                add_number_token(self.turns[level] as u64, self.call);
+                add_number_token(self.turns[level] as u64);
                 return;
             }
-            fail_at(
-                token(open).file,
-                token(open).start as usize,
-                b"${len()} is not possible for now",
-            );
+            fail_at_token(open, b"${len()} is not possible for now");
         }
         if word == K_COUNT {
             let has_dollar = is_symbol(first, b'$');
-            let token_id = if has_dollar { first + 1 } else { first };
-            let found_number = self.current(self.find(token(token_id).value));
-            add_number_token(self.count(found_number) as u64, self.call);
+            let name_place = if has_dollar { first + 1 } else { first };
+            let part = self.find(token(name_place).value);
+            add_number_token(self.count(self.current(part)) as u64);
             return;
         }
         if word != K_CONCAT {
-            fail_at(
-                token(open).file,
-                token(open).start as usize,
-                b"unknown function in a macro",
-            );
+            fail_at_token(open, b"unknown function in a macro");
         }
         self.join_names(open, first, end);
     }
@@ -298,11 +293,10 @@ impl Copier {
                 });
                 token_id += 2;
             } else {
-                let location_number = if next.kind == TokenKind::Name {
-                    self.find(next.value)
-                } else {
-                    0
-                };
+                let mut location_number: u32 = 0;
+                if next.kind == TokenKind::Name {
+                    location_number = self.find(next.value);
+                }
                 if location_number != 0 {
                     self.copy_found(location_number);
                     token_id += 2;
@@ -314,7 +308,7 @@ impl Copier {
         }
     }
 
-    // The result is the token after the operator
+    // $( ),* where open is the bracket. The result is the token after the operator
     unsafe fn copy_repeat(&mut self, open: usize) -> usize {
         let close = token(open).value as usize;
         let mut operator = close + 1;
@@ -324,8 +318,8 @@ impl Copier {
             operator += token_size(operator);
         }
         let count = self.turns_count(open + 1, close);
-        if count == !0 {
-            // For a macro inside
+        if count == NO_REPETITION {
+            // It is for a macro that this macro writes: copy it as it is
             add_token_copy(open - 1);
             self.copy(open, open + 1);
             self.copy(open + 1, close);
@@ -333,7 +327,7 @@ impl Copier {
             return operator + 1;
         }
         let level = self.level;
-        if level == 32 {
+        if level == LEVELS_MAX {
             stop_with_message(b"too many levels in a macro");
         }
         let mut index: u32 = 0;
@@ -383,7 +377,8 @@ unsafe fn add_found(location_number: u32, is_list: bool, start: u32, end: u32) -
     return new_found;
 }
 
-// Start or end of a repetition, for a part that is inside
+// Start or end of a repetition, for a part that is inside. has_turn is false if it is
+// repeated 0 times
 unsafe fn read_repeat(part_number: u32, is_start: bool, has_turn: bool) {
     let part = location(part_number);
     if !is_start {
@@ -396,6 +391,21 @@ unsafe fn read_repeat(part_number: u32, is_start: bool, has_turn: bool) {
     }
 }
 
+// The events are a list from the last one. After this, before is the next event. The result is the
+// first event
+unsafe fn reverse_events(last: u32) -> u32 {
+    let mut event = last;
+    let mut after: u32 = 0;
+    while event != 0 {
+        let event_info = event_with_number(event);
+        let before = event_info.before;
+        event_info.before = after;
+        after = event;
+        event = before;
+    }
+    return after;
+}
+
 // From the events to what each part found
 unsafe fn read_events(rule: u32, last: u32) {
     FOUNDS_COUNT = 0;
@@ -406,17 +416,7 @@ unsafe fn read_events(rule: u32, last: u32) {
         location(location_number).current = 0;
         location_number += 1;
     }
-    // Turn the list, to have the first event first
-    let mut event = last;
-    let mut after: u32 = 0;
-    while event != 0 {
-        let event_info = event_with_number(event);
-        let before = event_info.before;
-        event_info.before = after;
-        after = event;
-        event = before;
-    }
-    event = after;
+    let mut event = reverse_events(last);
     while event != 0 {
         let event_info = event_with_number(event);
         event = event_info.before;
@@ -430,11 +430,10 @@ unsafe fn read_events(rule: u32, last: u32) {
         }
         // All the parts between the start and the end of the repetition
         let is_start = place.place == Place::Repeat;
-        let mut part_number = if is_start {
-            event_info.location
-        } else {
-            place.other
-        };
+        let mut part_number = place.other;
+        if is_start {
+            part_number = event_info.location;
+        }
         let end = location(part_number).other;
         while part_number < end {
             if location(part_number).place == Place::Part {

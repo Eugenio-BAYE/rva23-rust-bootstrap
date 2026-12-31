@@ -219,7 +219,7 @@ unsafe fn text_value<'a>(kind: TokenKind, text: &[u8]) -> &'a [u8] {
     if kind == TokenKind::CText {
         add_text(0);
     }
-    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+    return text_since(start);
 }
 
 // Value of the token "text"

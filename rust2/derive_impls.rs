@@ -15,7 +15,7 @@ unsafe fn emit_many(first: &[u8], count: u32) {
     let start = write_source(first);
     let before = TOKENS_COUNT;
     // A name with a number, like a0
-    add_number_token(count as u64, 0);
+    add_number_token(count as u64);
     TOKENS_COUNT = before;
     // Without the space that add_number_token writes
     let end = (*FILES).size as u32 - 1;
@@ -86,7 +86,7 @@ unsafe fn emit_field_name(variant_tree: u32, field: u32, number: u32) {
     if tree(variant_fields(variant_tree)).flags & FLAG_BRACE != 0 {
         emit_name(tree(field).value);
     } else {
-        add_number_token(number as u64, 0);
+        add_number_token(number as u64);
     }
 }
 

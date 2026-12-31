@@ -44,7 +44,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
         }
         token_id += 1;
     }
-    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+    return text_since(start);
 }
 
 // Token of the source where the first of the calls is
@@ -80,7 +80,7 @@ unsafe fn add_integer_text(text: &[u8], call: u32) {
     if number_info.high != 0 {
         call_fail(call, b"number too large for concat!()");
     }
-    add_number_token(number_info.low, call);
+    add_number_token(number_info.low);
     TOKENS_COUNT -= 1;
     let last_text = token_text(token(TOKENS_COUNT));
     add_all_text(last_text);
@@ -134,7 +134,7 @@ unsafe fn text_argument<'a>(open: usize, module: u32, call: u32) -> &'a [u8] {
     expand_tree(value_tree, module);
     let start = TEXTS_SIZE;
     add_literal_text(value_tree, call);
-    return bytes(TEXTS.add(start), TEXTS_SIZE - start);
+    return text_since(start);
 }
 
 unsafe fn call_edition(call: u32) -> u32 {
@@ -195,7 +195,7 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
         let start = TEXTS_SIZE;
         add_all_text(b"assertion failed: ");
         tokens_text(open + 1, end);
-        add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        add_text_token(TokenKind::Text, text_since(start));
         emit(b")");
     }
     emit(b"}");
@@ -257,7 +257,7 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_MODULE_PATH => {
             let start = TEXTS_SIZE;
             add_module_path(module);
-            add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+            add_text_token(TokenKind::Text, text_since(start));
         }
         K_INCLUDE_STR | K_INCLUDE_BYTES => expand_included_text(code, open, call, module),
         K_ENV | K_OPTION_ENV => expand_env(code, open, call, module),
@@ -295,7 +295,7 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
             break;
         }
     }
-    add_text_token(TokenKind::Text, bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    add_text_token(TokenKind::Text, text_since(start));
 }
 
 // The last place of a file where the lines were counted. The next one is often after it
@@ -340,7 +340,7 @@ unsafe fn expand_position(code: u32, call: u32) {
     } else {
         counted.column
     };
-    add_number_token(number + 1, call);
+    add_number_token(number + 1);
 }
 
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {

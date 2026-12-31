@@ -193,7 +193,7 @@ unsafe fn find_symbol(function: u32) -> u32 {
     let start = TEXTS_SIZE;
     add_texts(b"__rdl_", 0);
     add_texts(text, start_of_name.len());
-    let default_name = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+    let default_name = name_number(text_since(start));
     TEXTS_SIZE = start;
     return tree_of_symbol(default_name);
 }
