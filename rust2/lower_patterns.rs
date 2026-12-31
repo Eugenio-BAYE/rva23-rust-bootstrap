@@ -330,29 +330,25 @@ impl Builder {
             }
             self.move_matched(place);
             if variable == pattern {
-                let own = new_place(
-                    false,
-                    *self.variables.add(pattern as usize) - 1,
-                    place.type_id,
-                );
+                let own = new_place(false, self.place_of_variable(pattern), place.type_id);
                 self.drop_with_scope(pattern, &own, Role::Variable);
             }
             return;
         }
-        let mut frame_place = *self.variables.add(variable as usize);
-        let is_own_variable = frame_place == 0 || variable == pattern && !self.has_variables;
+        let mut frame_place = self.place_of_variable(variable);
+        let is_own_variable = frame_place == NO_PLACE || variable == pattern && !self.has_variables;
         if is_own_variable {
             let type_id = self.concrete_type(type_of_variable(variable));
-            frame_place = self.reserve_for_type(type_id) + 1;
-            self.set_variable_place(variable, frame_place - 1);
+            frame_place = self.reserve_for_type(type_id);
+            self.set_variable_place(variable, frame_place);
         }
         if tree(node.first).kind != Node::Nothing {
             self.write_pattern(node.first, place, other);
         }
         if borrow != 0 {
-            self.write_address(place, frame_place - 1);
+            self.write_address(place, frame_place);
         } else {
-            self.write_load(place, frame_place - 1);
+            self.write_load(place, frame_place);
         }
     }
 
@@ -363,11 +359,11 @@ impl Builder {
             self.make_variables(first, false);
         }
         let must_note_side = has_side_to_drop(place);
-        let mut side_place = *self.variables.add(pattern as usize);
-        let needs_place = must_note_side && (side_place == 0 || !self.has_variables);
+        let mut side_place = self.place_of_variable(pattern);
+        let needs_place = must_note_side && (side_place == NO_PLACE || !self.has_variables);
         if needs_place {
-            side_place = self.reserve_in_frame(4, 4) + 1;
-            self.set_variable_place(pattern, side_place - 1);
+            side_place = self.reserve_in_frame(4, 4);
+            self.set_variable_place(pattern, side_place);
         }
         let chosen = side_to_test(pattern);
         let done = self.new_label();
@@ -381,7 +377,7 @@ impl Builder {
                 let next = if is_last { other } else { self.new_label() };
                 self.write_pattern(current, place, next);
                 if must_note_side {
-                    self.write_number_at(side_place - 1, number as u64, 4);
+                    self.write_number_at(side_place, number as u64, 4);
                 }
                 if !is_last {
                     self.write_jump(done);
@@ -401,7 +397,7 @@ impl Builder {
             return;
         }
         let outside = self.matched;
-        let side = *self.variables.add(pattern as usize) - 1;
+        let side = self.place_of_variable(pattern);
         let mut number: u64 = 1;
         let mut current = first;
         while current != 0 {
@@ -640,7 +636,7 @@ impl Builder {
             index += 1;
         }
         let type_id = self.concrete_type(type_of_variable(pattern));
-        let own = new_place(false, *self.variables.add(pattern as usize) - 1, type_id);
+        let own = new_place(false, self.place_of_variable(pattern), type_id);
         self.drop_with_scope(pattern, &own, Role::Variable);
     }
 

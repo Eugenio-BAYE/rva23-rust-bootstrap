@@ -1386,7 +1386,7 @@ impl Builder {
         }
         if tree(pattern).kind == Node::PatternOr {
             // write_or_pattern gives a new place to the number of the side that matched
-            *self.variables.add(pattern as usize) = 0;
+            self.forget_place(pattern);
         }
         let mut current = tree(pattern).first;
         while current != 0 {

@@ -167,11 +167,23 @@ impl Builder {
         while self.used_count > 0 {
             self.used_count -= 1;
             let variable = *self.used.add(self.used_count);
-            *self.variables.add(variable as usize) = 0;
+            self.forget_place(variable);
         }
     }
 
     // The table has the place + 1, because 0 is for a variable without a place
+    unsafe fn place_of_variable(&self, variable: u32) -> u32 {
+        let written_place = *self.variables.add(variable as usize);
+        if written_place == 0 {
+            return NO_PLACE;
+        }
+        return written_place - 1;
+    }
+
+    unsafe fn forget_place(&self, variable: u32) {
+        *self.variables.add(variable as usize) = 0;
+    }
+
     unsafe fn set_variable_place(&mut self, variable: u32, frame_place: u32) {
         *self.variables.add(variable as usize) = frame_place + 1;
         *self.used.add(self.used_count) = variable;
@@ -179,11 +191,10 @@ impl Builder {
     }
 
     unsafe fn variable_place(&mut self, variable: u32) -> Slot {
-        let written_place = *self.variables.add(variable as usize);
+        let frame_place = self.place_of_variable(variable);
         let type_id = self.concrete_type(type_of_variable(variable));
-        let has_place = written_place != 0;
-        if has_place {
-            let mut slot = new_place(false, written_place - 1, type_id);
+        if frame_place != NO_PLACE {
+            let mut slot = new_place(false, frame_place, type_id);
             if needs_drop(type_id) {
                 slot.path = *self.roots.add(variable as usize);
             }
