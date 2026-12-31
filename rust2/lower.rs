@@ -221,6 +221,17 @@ unsafe fn new_place(is_address: bool, frame_place: u32, type_id: u32) -> Slot {
     };
 }
 
+// The value that a pointer in the frame shows. After the address, the pointer has the length of a
+// slice or the table of a dyn
+unsafe fn place_behind_pointer(pointer_place: u32, type_id: u32) -> Slot {
+    let mut slot = new_place(true, pointer_place, type_id);
+    let has_extra = extra_of(type_id) != THIN;
+    if has_extra {
+        slot.extra = pointer_place + 8;
+    }
+    return slot;
+}
+
 // The part of another place at this offset, with its own type
 unsafe fn slot_at(whole: &Slot, offset: u32, type_id: u32) -> Slot {
     let mut slot = new_place(whole.is_address, whole.frame_place, type_id);
@@ -625,7 +636,7 @@ impl Builder {
         self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
     }
 
-    // The value of a constant or of a static, or a value in the middle of a function, like const { }
+    // The value of a constant or of a static, or a value inside a function, like const { }
     unsafe fn write_constant(&mut self, item: u32) {
         let has_name = is_constant_item(item);
         if has_name {
@@ -684,8 +695,8 @@ impl Builder {
 
     /// Writes the code of a function or of a closure.
     ///
-    /// The frame starts with what the caller gives or reads: the result, the address of the captures
-    /// for a closure, then the parameters. The variables are after them.
+    /// The frame starts with what the caller gives or reads: the result, the address of the
+    /// captures for a closure, then the parameters. The variables are after them.
     unsafe fn write_function(&mut self, kind: u32) {
         need_types(self.item);
         self.result = self.reserve_for_type(self.result_type());
