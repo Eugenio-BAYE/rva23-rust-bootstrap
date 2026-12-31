@@ -134,8 +134,7 @@ impl Builder {
     unsafe fn pointed_place(&mut self, slot: &Slot, is_mut: bool) -> Slot {
         let type_info = type_(slot.type_id);
         let is_box = is_box(type_info);
-        let has_address =
-            type_info.kind == TypeKind::Reference || type_info.kind == TypeKind::Pointer || is_box;
+        let has_address = is_address(type_info) || is_box;
         if has_address {
             return self.behind_address(slot, is_box);
         }

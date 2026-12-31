@@ -308,8 +308,7 @@ unsafe fn find_steps(value_tree: u32, from: u32, to: u32) -> bool {
     }
     let type_info = type_(from_type);
     let other_info = type_(to_type);
-    let is_reference =
-        other_info.kind == TypeKind::Reference || other_info.kind == TypeKind::Pointer;
+    let is_reference = is_address(other_info);
     let changes_reference = type_info.kind != TypeKind::Reference
         || !is_reference
         || type_info.subject < other_info.subject;
@@ -812,10 +811,11 @@ unsafe fn can_become(from: u32, to: u32) -> bool {
         return make_types_equal(from_type, to_type);
     }
     let before = TRAIL_COUNT;
-    let can_be_pointer = (from_info.kind == TypeKind::Reference
-        || from_info.kind == TypeKind::Pointer && to_info.kind == TypeKind::Pointer)
-        && (to_info.kind == TypeKind::Reference || to_info.kind == TypeKind::Pointer)
-        && (from_info.subject != 0 || to_info.subject == 0);
+    // A pointer never becomes a reference
+    let are_pointers = from_info.kind == TypeKind::Pointer && to_info.kind == TypeKind::Pointer;
+    let has_right_kind = from_info.kind == TypeKind::Reference || are_pointers;
+    let can_be_pointer =
+        has_right_kind && is_address(to_info) && (from_info.subject != 0 || to_info.subject == 0);
     if can_be_pointer {
         return can_pointer_become(from_type, to_type);
     }

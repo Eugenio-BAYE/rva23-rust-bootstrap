@@ -308,6 +308,10 @@ unsafe fn is_constructor(type_info: &Type) -> bool {
     return type_info.kind == TypeKind::FunctionItem && type_info.detail == CONSTRUCTOR;
 }
 
+fn is_address(type_info: &Type) -> bool {
+    return type_info.kind == TypeKind::Reference || type_info.kind == TypeKind::Pointer;
+}
+
 unsafe fn is_box(type_info: &Type) -> bool {
     return type_info.kind == TypeKind::Named && is_box_type(type_info.subject);
 }

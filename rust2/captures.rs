@@ -483,7 +483,7 @@ unsafe fn use_new(value_tree: u32, mode: u32) {
 // mode is what is done with *value, after count derefs that give type_id
 unsafe fn use_deref(value_tree: u32, type_id: u32, count: u32, mode: u32) {
     let type_info = type_(type_id);
-    let is_pointer = type_info.kind == TypeKind::Reference || type_info.kind == TypeKind::Pointer;
+    let is_pointer = is_address(type_info);
     let is_function_call = !is_pointer && !(is_box(type_info));
     if is_function_call {
         // A function gives the reference
