@@ -34,6 +34,7 @@ struct Slot {
 }
 
 // Loop or block with a label, that break and continue can leave
+#[derive(Clone, Copy)]
 struct Exit {
     tree: u32,
     label: u32,
@@ -41,7 +42,7 @@ struct Exit {
     next: u32,
     end: u32,
     // Where the value of break goes
-    to: u32,
+    target_place: u32,
     // Count of the owned values outside
     mark: usize,
 }

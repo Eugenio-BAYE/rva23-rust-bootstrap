@@ -95,9 +95,7 @@ impl Builder {
             Node::Literal => self.write_literal(value_tree, target_place),
             Node::ValuePath => self.write_path(value_tree, target_place),
             Node::FieldValue | Node::TupleField | Node::Index => {
-                let slot = self.place(value_tree, false);
-                self.write_load(&slot, target_place);
-                self.move_out(&slot);
+                self.write_value_of_place(value_tree, target_place);
             }
             Node::Unary => self.write_unary(value_tree, target_place),
             Node::Binary => self.write_binary(value_tree, target_place),
@@ -149,8 +147,8 @@ impl Builder {
             Node::Break => self.write_break(value_tree),
             Node::Continue => {
                 let exit = self.find_exit(node.value);
-                self.leave_scopes((*self.exits.add(exit)).mark);
-                self.write_jump((*self.exits.add(exit)).next);
+                self.leave_scopes(exit.mark);
+                self.write_jump(exit.next);
             }
             Node::Try => self.try_code(value_tree, target_place),
             Node::Yeet => self.write_yeet(value_tree),
@@ -163,6 +161,13 @@ impl Builder {
             Node::AnyPlace => {}
             _ => self.fail(value_tree, b"this value is not done"),
         }
+    }
+
+    // The value of a variable, a field or an item of an array. It moves if its type is not Copy
+    unsafe fn write_value_of_place(&mut self, value_tree: u32, target_place: u32) {
+        let slot = self.place(value_tree, false);
+        self.write_load(&slot, target_place);
+        self.move_out(&slot);
     }
 
     unsafe fn write_list_value(&mut self, value_tree: u32, target_place: u32) {
@@ -266,9 +271,7 @@ impl Builder {
         let path_tree = tree(tree(value_tree).first);
         let has_a_place = is_variable_path(path_tree) || is_path_to(path_tree, Def::Static);
         if has_a_place {
-            let from = self.place(value_tree, false);
-            self.write_load(&from, target_place);
-            self.move_out(&from);
+            self.write_value_of_place(value_tree, target_place);
             return;
         }
         if is_parameter_path(path_tree) {

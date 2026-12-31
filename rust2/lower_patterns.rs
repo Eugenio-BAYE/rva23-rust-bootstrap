@@ -115,8 +115,7 @@ unsafe fn condition_has_let(condition: u32) -> bool {
     if node.kind == Node::Paren {
         return condition_has_let(node.first);
     }
-    let is_and = node.kind == Node::Binary && node.value == operator_made_of(b'&', b'&', 0);
-    return is_and
+    return is_and(node)
         && (condition_has_let(node.first) || condition_has_let(child(condition, RIGHT_VALUE)));
 }
 
