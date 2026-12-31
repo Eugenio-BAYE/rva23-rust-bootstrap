@@ -8,25 +8,19 @@ static mut IN_VALUE: bool = false;
 // By tree of an impl: its type, 0 if it is not known now
 static mut IMPL_TYPES: *mut u32 = 0 as *mut u32;
 
-// The type that is written in a tree
+// The type that is written in a tree. item is the item where the tree is
 unsafe fn type_from(tree_id: u32, item: u32) -> u32 {
     let node = tree(tree_id);
     let start = STACK_COUNT;
     match node.kind {
         Node::TypePath => return path_type(node.first, item),
         Node::TypeReference => {
-            return type_of(
-                TypeKind::Reference,
-                node.flags & FLAG_MUT,
-                type_from(child(tree_id, REFERENCE_TARGET), item),
-            )
+            let target_type = type_from(child(tree_id, REFERENCE_TARGET), item);
+            return type_of(TypeKind::Reference, node.flags & FLAG_MUT, target_type);
         }
         Node::TypePointer => {
-            return type_of(
-                TypeKind::Pointer,
-                node.flags & FLAG_MUT,
-                type_from(node.first, item),
-            )
+            let target_type = type_from(node.first, item);
+            return type_of(TypeKind::Pointer, node.flags & FLAG_MUT, target_type);
         }
         Node::TypeSlice => return type_of(TypeKind::Slice, 0, type_from(node.first, item)),
         Node::TypeArray => {
@@ -51,16 +45,15 @@ unsafe fn type_from(tree_id: u32, item: u32) -> u32 {
                 parameter = tree(parameter).next;
             }
             push_type(result_from(tree(parameters).next, item));
-            return new_type(
-                TypeKind::FunctionPointer,
-                node.flags & FLAG_UNSAFE,
-                abi_name(tree_id),
-                start,
-            );
+            let is_unsafe = node.flags & FLAG_UNSAFE;
+            let abi = abi_name(tree_id);
+            return new_type(TypeKind::FunctionPointer, is_unsafe, abi, start);
         }
         Node::TypeNever => return NEVER,
         Node::TypeImpl => {
-            if node.value != 0 {
+            // In the parameters of a function, it is one more parameter
+            let is_parameter = node.value != 0;
+            if is_parameter {
                 return simple_type(TypeKind::Parameter, node.value - 1, K_IMPL);
             }
             node.other = item;
@@ -84,11 +77,10 @@ unsafe fn push_types(first: u32, item: u32) {
 }
 
 unsafe fn result_from(tree_id: u32, item: u32) -> u32 {
-    return if tree(tree_id).kind == Node::Nothing {
-        UNIT
-    } else {
-        type_from(tree_id, item)
-    };
+    if tree(tree_id).kind == Node::Nothing {
+        return UNIT;
+    }
+    return type_from(tree_id, item);
 }
 
 // Name of the text after extern, 0 for Rust
@@ -102,11 +94,10 @@ unsafe fn abi_name(tree_id: u32) -> u32 {
     }
     let text = token_text(token(node.other as usize));
     let name = name_number(&text[1..text.len() - 1]);
-    return if name == name_number(b"Rust") {
-        0
-    } else {
-        name
-    };
+    if name == name_number(b"Rust") {
+        return 0;
+    }
+    return name;
 }
 
 fn is_type(kind: Node) -> bool {
@@ -115,11 +106,10 @@ fn is_type(kind: Node) -> bool {
 
 // wanted_type is the type of the parameter, if it is a constant and if it is known
 unsafe fn argument_from(tree_id: u32, item: u32, wanted_type: u32) -> u32 {
-    return if is_type(tree(tree_id).kind) {
-        type_from(tree_id, item)
-    } else {
-        constant_from(tree_id, item, wanted_type)
-    };
+    if is_type(tree(tree_id).kind) {
+        return type_from(tree_id, item);
+    }
+    return constant_from(tree_id, item, wanted_type);
 }
 
 // Push the arguments of a segment for the parameters of an item, without the ones
@@ -132,20 +122,23 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
     }
     let list = tree(segment).first;
     if tree(list).kind == Node::ParenArguments {
-        // Fn(A, B)
-        let types = STACK_COUNT;
+        // Fn(A, B) has one argument, the tuple (A, B)
+        let tuple_start = STACK_COUNT;
         if tree(list).flags & FLAG_REST == 0 {
             let first_type = tree(tree(list).first).first;
             push_types(first_type, item);
         }
-        push_type(new_type(TypeKind::Tuple, 0, 0, types));
+        push_type(new_type(TypeKind::Tuple, 0, 0, tuple_start));
         return;
     }
     let is_written = tree(list).kind == Node::GenericArguments;
     // The arguments are types, also in a value
-    let in_value = IN_VALUE;
-    IN_VALUE = in_value && !is_written;
-    let mut argument = if is_written { tree(list).first } else { 0 };
+    let was_in_value = IN_VALUE;
+    IN_VALUE = was_in_value && !is_written;
+    let mut argument: u32 = 0;
+    if is_written {
+        argument = tree(list).first;
+    }
     let mut parameter = tree(generics).first;
     while parameter != 0 {
         if tree(parameter).kind != Node::LifetimeParameter {
@@ -163,7 +156,7 @@ unsafe fn push_arguments(target: u32, segment: u32, start: usize, without_self: 
         }
         parameter = tree(parameter).next;
     }
-    IN_VALUE = in_value;
+    IN_VALUE = was_in_value;
 }
 
 // The type usize of const N: usize, 0 for a parameter that is a type
@@ -181,14 +174,15 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
         return UNKNOWN;
     }
     let end = STACK_COUNT;
-    let known = if tree(parameter).kind == Node::ConstParameter {
+    let default_type = if tree(parameter).kind == Node::ConstParameter {
         constant_from(tree_id, target, constant_parameter_type(parameter, target))
     } else {
         type_from(tree_id, target)
     };
-    if type_(known).has & HAS_PARAMETER == 0 {
-        return known;
+    if type_(default_type).has & HAS_PARAMETER == 0 {
+        return default_type;
     }
+    // It uses the arguments before it, like in struct S<A, B = Vec<A>>
     if without_self {
         push_type(UNKNOWN);
     }
@@ -198,33 +192,33 @@ unsafe fn default_argument(target: u32, parameter: u32, start: usize, without_se
         i += 1;
     }
     let arguments = new_type(TypeKind::Tuple, 0, 0, end);
-    return replace_parameters(known, arguments);
+    return replace_parameters(default_type, arguments);
 }
 
 // <T as Trait>::Name
 unsafe fn qualified_type(path_tree: u32, item: u32) -> u32 {
     let base = type_from(tree(path_tree).first, item);
-    let segment = tree(path_tree).last;
-    let mut after = tree(segment).first;
-    let mut own_name = tree(path_tree).value;
-    if own_name == 0 {
-        return named_types(base, after, item);
+    let last = tree(path_tree).last;
+    let mut segment = tree(last).first;
+    // Count of the segments of the trait, 0 for <T>::Name
+    let mut left = tree(path_tree).value;
+    if left == 0 {
+        return named_types(base, segment, item);
     }
-    while own_name > 1 {
-        after = tree(after).next;
-        own_name -= 1;
+    while left > 1 {
+        segment = tree(segment).next;
+        left -= 1;
     }
     // The last segment of the trait has its arguments
     let start = STACK_COUNT;
-    let name = tree(after).next;
-    let parent = definition(tree(segment).other).parent;
-    let tree_id = definition(parent).tree;
+    let name = tree(segment).next;
+    let meaning = tree(last).other;
+    let trait_tree = definition(definition(meaning).parent).tree;
     push_type(base);
-    push_arguments(tree_id, after, start, false, item);
-    let item_tree = definition(tree(segment).other).tree;
-    push_arguments(item_tree, name, start, false, item);
-    let first = new_type(TypeKind::Projection, tree(segment).other, 0, start);
-    return named_types(first, tree(name).next, item);
+    push_arguments(trait_tree, segment, start, false, item);
+    push_arguments(definition(meaning).tree, name, start, false, item);
+    let type_id = new_type(TypeKind::Projection, meaning, 0, start);
+    return named_types(type_id, tree(name).next, item);
 }
 
 // The last step that belongs to the item of the path. The steps after it are names inside a type
@@ -245,31 +239,38 @@ unsafe fn path_type(path_tree: u32, item: u32) -> u32 {
     }
     let node = tree(path_tree);
     let last = last_type_step(path_tree);
-    let mut base = UNKNOWN;
-    let mut after = tree(last).next;
+    let name = tree(last).next;
     if node.value == MEANS_PARAMETER {
-        let generics = tree(node.other);
-        base = simple_type(TypeKind::Parameter, generics.other, generics.value);
-    } else if node.value == MEANS_SELF {
-        base = self_type(node.other);
-        let is_self_in_trait_impl = after != 0 && tree(node.other).kind == Node::Impl;
-        if is_self_in_trait_impl {
-            // Self::Name in the impl of a trait
-            let trait_use_id = impl_trait(node.other);
-            let meaning = if trait_use_id == 0 {
-                0
-            } else {
-                trait_name(type_(trait_use_id).subject, tree(after).value)
-            };
-            if meaning != 0 {
-                base = projection(climb(trait_use_id, meaning), meaning, after, item);
-                after = tree(after).next;
+        return named_types(parameter_as_type(node.other), name, item);
+    }
+    if node.value == MEANS_SELF {
+        let base = self_type(node.other);
+        let is_name_in_impl = name != 0 && tree(node.other).kind == Node::Impl;
+        if is_name_in_impl {
+            let type_id = name_in_impl(node.other, name, item);
+            if type_id != 0 {
+                return named_types(type_id, tree(name).next, item);
             }
         }
-    } else if node.value == MEANS_DEFINITION {
-        base = definition_type(node.other, last, item);
+        return named_types(base, name, item);
     }
-    return named_types(base, after, item);
+    if node.value == MEANS_DEFINITION {
+        return named_types(definition_type(node.other, last, item), name, item);
+    }
+    return UNKNOWN;
+}
+
+// Self::Name in the impl of a trait, 0 if the trait does not have this name
+unsafe fn name_in_impl(impl_tree: u32, name: u32, item: u32) -> u32 {
+    let trait_use_id = impl_trait(impl_tree);
+    if trait_use_id == 0 {
+        return 0;
+    }
+    let meaning = trait_name(type_(trait_use_id).subject, tree(name).value);
+    if meaning == 0 {
+        return 0;
+    }
+    return projection(climb(trait_use_id, meaning), meaning, name, item);
 }
 
 unsafe fn impl_type(tree_id: u32) -> u32 {
@@ -286,8 +287,7 @@ unsafe fn self_type(tree_id: u32) -> u32 {
     if kind == Node::Impl {
         return impl_type(tree_id);
     }
-    let is_in_trait = kind == Node::Trait || kind == Node::TraitAlias;
-    if is_in_trait {
+    if has_self_parameter(tree_id) {
         return simple_type(TypeKind::Parameter, 0, K_SELF_TYPE);
     }
     return own_type(tree(tree_id).other);
@@ -302,6 +302,7 @@ unsafe fn impl_trait(tree_id: u32) -> u32 {
     return trait_use(tree(name).first, impl_type(tree_id), tree_id);
 }
 
+// The type that a name means, with the arguments of its segment
 unsafe fn definition_type(meaning: u32, segment: u32, item: u32) -> u32 {
     let info = definition(meaning);
     let start = STACK_COUNT;
@@ -317,8 +318,7 @@ unsafe fn definition_type(meaning: u32, segment: u32, item: u32) -> u32 {
             let arguments = new_type(TypeKind::Tuple, 0, 0, start);
             return replace_parameters(aliased_type(info.tree), arguments);
         }
-        // Trait without dyn
-        Def::Trait | Def::TraitAlias => return UNKNOWN,
+        // Also a trait without dyn
         _ => return UNKNOWN,
     }
 }
@@ -354,19 +354,17 @@ unsafe fn self_parameter_type(parameter: u32, item: u32) -> u32 {
         return type_from(written, item);
     }
     let type_id = self_type(outside_item(item));
-    return if node.flags & FLAG_REF != 0 {
-        type_of(TypeKind::Reference, node.flags & FLAG_MUT, type_id)
-    } else {
-        type_id
-    };
+    if node.flags & FLAG_REF != 0 {
+        return type_of(TypeKind::Reference, node.flags & FLAG_MUT, type_id);
+    }
+    return type_id;
 }
 
 unsafe fn parameter_type(parameter: u32, item: u32) -> u32 {
-    return if tree(parameter).kind == Node::SelfParameter {
-        self_parameter_type(parameter, item)
-    } else {
-        type_from(child(parameter, PARAMETER_TYPE), item)
-    };
+    if tree(parameter).kind == Node::SelfParameter {
+        return self_parameter_type(parameter, item);
+    }
+    return type_from(child(parameter, PARAMETER_TYPE), item);
 }
 
 // A in const NAME: A, in static NAME: A, or in the field name: A

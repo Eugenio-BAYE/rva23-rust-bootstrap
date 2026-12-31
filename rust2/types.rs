@@ -4,7 +4,7 @@
 // Lifetimes are not kept: rust2 only reads programs that rustc accepts
 //
 // A type is a kind, two numbers (subject and detail), and a list of parts that are also types. The
-// comments of Is give their meaning for each kind. Example: &mut [u8] is a Reference
+// comments of TypeKind give their meaning for each kind. Example: &mut [u8] is a Reference
 // with subject = 1 (mut). Its only part is a Slice, and the only part of the Slice is the
 // Primitive whose subject is the name u8.
 //
@@ -72,7 +72,7 @@ struct Type {
     has: u32,
 }
 
-// Number of a part in its type, for type_part(t, n)
+// Number of a part in its type, for type_part(type_id, number)
 
 // Of Reference, Pointer, Slice, Array and Pattern
 const INSIDE_TYPE: u32 = 0;
@@ -100,10 +100,15 @@ const UNKNOWN: u32 = 1;
 const NEVER: u32 = 2;
 const UNIT: u32 = 3;
 
+// To find a type again, each type is in one of these lists
 const TYPE_LISTS: usize = 0x1000000;
+// Odd numbers without a pattern in their bits, so that a multiplication mixes the bits
+const FIRST_MIX: u64 = 0x9E3779B97F4A7C15;
+const SECOND_MIX: u64 = 0xBF58476D1CE4E5B9;
 
 static mut KNOWN_TYPES: *mut Type = 0 as *mut Type;
 static mut TYPES_COUNT: u32 = 0;
+// First type of each list
 static mut TYPE_FIRST: *mut u32 = 0 as *mut u32;
 static mut PARTS: *mut u32 = 0 as *mut u32;
 static mut PARTS_COUNT: u32 = 0;
@@ -166,50 +171,49 @@ unsafe fn push_type(type_id: u32) {
 // The list where a type is, from what it is and its parts
 unsafe fn type_list(
     type_kind: TypeKind,
-    number: u32,
-    second: u32,
+    subject: u32,
+    detail: u32,
     parts: *mut u32,
     count: u32,
 ) -> *mut u32 {
-    let mut hash =
-        (type_kind as u32 as u64 * 31 + number as u64) * 0x9E3779B97F4A7C15 ^ second as u64;
+    let kind_and_subject = (type_kind as u32 as u64 * 31) + subject as u64;
+    let mut hash = (kind_and_subject * FIRST_MIX) ^ detail as u64;
     // Without this, all the first parameters of the items would be in one list, with any name
-    hash = (hash ^ hash >> 29) * 0xBF58476D1CE4E5B9;
+    hash = (hash ^ (hash >> 29)) * SECOND_MIX;
     let mut i: usize = 0;
     while i < count as usize {
-        hash = (hash ^ hash >> 29 ^ *parts.add(i) as u64) * 0xBF58476D1CE4E5B9;
+        let part = *parts.add(i) as u64;
+        hash = (hash ^ (hash >> 29) ^ part) * SECOND_MIX;
         i += 1;
     }
-    return TYPE_FIRST.add((hash >> 32) as usize % TYPE_LISTS);
+    let list_number = (hash >> 32) as usize % TYPE_LISTS;
+    return TYPE_FIRST.add(list_number);
 }
 
-// The parts are on STACK from start, and they are removed
-unsafe fn new_type(type_kind: TypeKind, number: u32, second: u32, start: usize) -> u32 {
+/// Gives the number of a type, with a new number if the type does not exist yet.
+///
+/// For `(u8, u16)`: push the types `u8` and `u16` on STACK, then call this function with
+/// `TypeKind::Tuple` and the place of `u8` on STACK. The parts are removed from STACK.
+unsafe fn new_type(type_kind: TypeKind, subject: u32, detail: u32, start: usize) -> u32 {
     let count = (STACK_COUNT - start) as u32;
-    let list = type_list(type_kind, number, second, STACK.add(start), count);
+    let list = type_list(type_kind, subject, detail, STACK.add(start), count);
     STACK_COUNT = start;
-    let mut type_id = *list;
-    while type_id != 0 {
-        let type_info = type_(type_id);
+    let mut known_type = *list;
+    while known_type != 0 {
+        let type_info = type_(known_type);
         let is_same = type_info.kind == type_kind
-            && type_info.subject == number
-            && type_info.detail == second
+            && type_info.subject == subject
+            && type_info.detail == detail
             && type_info.count == count
             && same_parts(type_info.first, start, count);
         if is_same {
-            return type_id;
+            return known_type;
         }
-        type_id = type_info.next;
+        known_type = type_info.next;
     }
-    let mut has: u32 = match type_kind {
-        TypeKind::Parameter => HAS_PARAMETER,
-        TypeKind::Variable => HAS_VARIABLE,
-        TypeKind::Projection => HAS_PROJECTION,
-        TypeKind::Opaque | TypeKind::Computation => HAS_HIDDEN,
-        _ => 0,
-    };
-    type_id = free_type(count);
+    let type_id = free_type(count);
     let first = type_(type_id).first;
+    let mut has = own_has(type_kind);
     let mut i: usize = 0;
     while i < count as usize {
         let part_type = *STACK.add(start + i);
@@ -219,8 +223,8 @@ unsafe fn new_type(type_kind: TypeKind, number: u32, second: u32, start: usize) 
     }
     *type_(type_id) = Type {
         kind: type_kind,
-        subject: number,
-        detail: second,
+        subject,
+        detail,
         first,
         count,
         next: *list,
@@ -232,6 +236,17 @@ unsafe fn new_type(type_kind: TypeKind, number: u32, second: u32, start: usize) 
         DRAFTS_COUNT += 1;
     }
     return type_id;
+}
+
+// HAS_... for the type itself, without its parts
+fn own_has(type_kind: TypeKind) -> u32 {
+    return match type_kind {
+        TypeKind::Parameter => HAS_PARAMETER,
+        TypeKind::Variable => HAS_VARIABLE,
+        TypeKind::Projection => HAS_PROJECTION,
+        TypeKind::Opaque | TypeKind::Computation => HAS_HIDDEN,
+        _ => 0,
+    };
 }
 
 // The types with variables are only for the inference of one item. Then other types can take
@@ -256,6 +271,7 @@ unsafe fn free_type(count: u32) -> u32 {
     return TYPES_COUNT;
 }
 
+// At the end of the inference of an item
 unsafe fn free_drafts() {
     while DRAFTS_COUNT > 0 {
         DRAFTS_COUNT -= 1;
@@ -285,6 +301,7 @@ unsafe fn remove_from_list(type_id: u32) {
     *place = type_info.next;
 }
 
+// If the parts from first in PARTS are the ones from start on STACK
 unsafe fn same_parts(first: u32, start: usize, count: u32) -> bool {
     let mut i: usize = 0;
     while i < count as usize {
@@ -316,15 +333,16 @@ unsafe fn is_box(type_info: &Type) -> bool {
     return type_info.kind == TypeKind::Named && is_box_type(type_info.subject);
 }
 
-unsafe fn simple_type(type_kind: TypeKind, left: u32, second: u32) -> u32 {
-    return new_type(type_kind, left, second, STACK_COUNT);
+// A type without parts
+unsafe fn simple_type(type_kind: TypeKind, subject: u32, detail: u32) -> u32 {
+    return new_type(type_kind, subject, detail, STACK_COUNT);
 }
 
 // A type with one part
-unsafe fn type_of(type_kind: TypeKind, left: u32, inside: u32) -> u32 {
+unsafe fn type_of(type_kind: TypeKind, subject: u32, inside: u32) -> u32 {
     let start = STACK_COUNT;
     push_type(inside);
-    return new_type(type_kind, left, 0, start);
+    return new_type(type_kind, subject, 0, start);
 }
 
 unsafe fn primitive_type(name: u32) -> u32 {

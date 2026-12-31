@@ -26,29 +26,28 @@ unsafe fn item_generics(item: u32) -> u32 {
         return item_generics(tree(item).rest);
     }
     let can_have_generics = item != 0 && has_generics(tree(item).kind);
-    return if can_have_generics {
-        child(item, ITEM_GENERICS)
-    } else {
-        0
-    };
+    if can_have_generics {
+        return child(item, ITEM_GENERICS);
+    }
+    return 0;
 }
 
+// The impl or the trait around an item, or 0
 unsafe fn outside_item(item: u32) -> u32 {
     let generics = item_generics(item);
-    return if generics == 0 {
-        0
-    } else {
-        tree(generics).other
-    };
+    if generics == 0 {
+        return 0;
+    }
+    return tree(generics).other;
 }
 
+// With the parameters of the item around
 unsafe fn parameters_count(item: u32) -> u32 {
     let generics = item_generics(item);
-    return if generics == 0 {
-        0
-    } else {
-        tree(generics).rest
-    };
+    if generics == 0 {
+        return 0;
+    }
+    return tree(generics).rest;
 }
 
 // Value of a constant or of a static, default value of a field, or 0
@@ -60,11 +59,10 @@ unsafe fn constant_value(tree_id: u32) -> u32 {
         _ => return 0,
     };
     let value_tree = child(tree_id, place);
-    return if tree(value_tree).kind == Node::Nothing {
-        0
-    } else {
-        value_tree
-    };
+    if tree(value_tree).kind == Node::Nothing {
+        return 0;
+    }
+    return value_tree;
 }
 
 // Write in each field of a type which type has it
@@ -83,65 +81,70 @@ unsafe fn link_fields(tree_id: u32, item: u32) {
     }
 }
 
-// owner is the impl or the trait of the item t, or 0. impl_around is the closest one,
-// also when t is inside a function
+// A trait or a trait alias has one more parameter before the others: Self
+unsafe fn has_self_parameter(item: u32) -> bool {
+    return tree(item).kind == Node::Trait || tree(item).kind == Node::TraitAlias;
+}
+
+// Give a number to the parameters of all the items in a tree, and fill the lists IMPL_TREES,
+// FUNCTIONS and CONSTANTS. owner is the impl or the trait of the item, or 0. impl_around is the
+// closest one, also when the item is inside a function
 unsafe fn number_items(tree_id: u32, owner: u32, impl_around: u32) {
     let kind = tree(tree_id).kind;
-    let mut inside: u32 = 0;
-    let mut closest = impl_around;
+    let mut owner_inside: u32 = 0;
+    let mut impl_inside = impl_around;
+    let has_own_items = kind == Node::Impl || kind == Node::Trait;
+    if has_own_items {
+        owner_inside = tree_id;
+        impl_inside = tree_id;
+    }
+    if kind == Node::Items {
+        // What a macro made is still in the same impl
+        owner_inside = owner;
+    }
     if has_generics(kind) {
         number_parameters(tree_id, owner);
-        let has_own_items = kind == Node::Impl || kind == Node::Trait;
-        if has_own_items {
-            inside = tree_id;
-            closest = tree_id;
-        }
-        if kind == Node::Trait {
-            add_members(tree_id, tree_id);
-        }
-        let is_type = kind == Node::Struct || kind == Node::Union || kind == Node::Enum;
-        if is_type {
-            link_fields(tree_id, tree_id);
-        }
-        if kind == Node::Impl {
-            *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = tree_id;
-            IMPL_TREES_COUNT += 1;
-        }
-        let has_body =
-            kind == Node::Function && tree(child(tree_id, FUNCTION_BODY)).kind == Node::Block;
-        if has_body {
-            *FUNCTIONS.add(FUNCTIONS_COUNT as usize) = tree_id;
-            FUNCTIONS_COUNT += 1;
-        }
+        add_item(tree_id);
     }
     if constant_value(tree_id) != 0 {
         *CONSTANTS.add(CONSTANTS_COUNT as usize) = tree_id;
         CONSTANTS_COUNT += 1;
     }
-    if kind == Node::Items {
-        inside = owner;
-    }
-    let block_module = if kind == Node::Block {
-        tree(tree_id).other
-    } else {
-        0
-    };
-    if block_module != 0 {
-        definition(block_module).impl_around = impl_around;
+    // A block with items is a module, whose definition is in other
+    let is_module = kind == Node::Block && tree(tree_id).other != 0;
+    if is_module {
+        definition(tree(tree_id).other).impl_around = impl_around;
     }
     let mut current = tree(tree_id).first;
     while current != 0 {
-        number_items(current, inside, closest);
+        number_items(current, owner_inside, impl_inside);
         current = tree(current).next;
+    }
+}
+
+unsafe fn add_item(item: u32) {
+    match tree(item).kind {
+        Node::Trait => add_members(item, item),
+        Node::Struct | Node::Union | Node::Enum => link_fields(item, item),
+        Node::Impl => {
+            *IMPL_TREES.add(IMPL_TREES_COUNT as usize) = item;
+            IMPL_TREES_COUNT += 1;
+        }
+        Node::Function => {
+            let has_body = tree(child(item, FUNCTION_BODY)).kind == Node::Block;
+            if has_body {
+                *FUNCTIONS.add(FUNCTIONS_COUNT as usize) = item;
+                FUNCTIONS_COUNT += 1;
+            }
+        }
+        _ => {}
     }
 }
 
 unsafe fn number_parameters(item: u32, owner: u32) {
     let generics = child(item, ITEM_GENERICS);
     let mut number = parameters_count(owner);
-    // Self
-    let has_self = tree(item).kind == Node::Trait || tree(item).kind == Node::TraitAlias;
-    if has_self {
+    if has_self_parameter(item) {
         number += 1;
     }
     tree(generics).other = owner;
@@ -155,14 +158,14 @@ unsafe fn number_parameters(item: u32, owner: u32) {
         parameter = tree(parameter).next;
     }
     if tree(item).kind == Node::Function {
-        number = number_impl(child(item, FUNCTION_PARAMETERS), number);
+        number = number_impl_parameters(child(item, FUNCTION_PARAMETERS), number);
     }
     tree(generics).rest = number;
 }
 
 // impl Trait in the parameters of a function is one more parameter. The value of
 // the TypeImpl is its place + 1
-unsafe fn number_impl(tree_id: u32, first: u32) -> u32 {
+unsafe fn number_impl_parameters(tree_id: u32, first: u32) -> u32 {
     let mut number = first;
     if tree(tree_id).kind == Node::TypeImpl {
         number += 1;
@@ -170,7 +173,7 @@ unsafe fn number_impl(tree_id: u32, first: u32) -> u32 {
     }
     let mut current = tree(tree_id).first;
     while current != 0 {
-        number = number_impl(current, number);
+        number = number_impl_parameters(current, number);
         current = tree(current).next;
     }
     return number;
@@ -178,11 +181,8 @@ unsafe fn number_impl(tree_id: u32, first: u32) -> u32 {
 
 // The type T, for the parameter T in the source
 unsafe fn parameter_as_type(parameter: u32) -> u32 {
-    return simple_type(
-        TypeKind::Parameter,
-        tree(parameter).other,
-        tree(parameter).value,
-    );
+    let node = tree(parameter);
+    return simple_type(TypeKind::Parameter, node.other, node.value);
 }
 
 // The parameters themselves, as arguments
@@ -192,9 +192,7 @@ unsafe fn push_own_parameters(item: u32) {
         return;
     }
     push_own_parameters(tree(generics).other);
-    let kind = tree(item).kind;
-    let has_self = kind == Node::Trait || kind == Node::TraitAlias;
-    if has_self {
+    if has_self_parameter(item) {
         push_type(simple_type(TypeKind::Parameter, 0, K_SELF_TYPE));
     }
     let mut parameter = tree(generics).first;
@@ -204,7 +202,7 @@ unsafe fn push_own_parameters(item: u32) {
         }
         parameter = tree(parameter).next;
     }
-    if kind == Node::Function {
+    if tree(item).kind == Node::Function {
         push_impl_parameters(child(item, FUNCTION_PARAMETERS));
     }
 }
@@ -235,7 +233,7 @@ unsafe fn own_type(meaning: u32) -> u32 {
     return new_type(TypeKind::Named, meaning, 0, start);
 }
 
-// If a type has the parameter with this number, that replace would change
+// If replace_parameters would change the parameter with this number in a type
 unsafe fn uses_parameter(type_id: u32, number: u32) -> bool {
     if type_(type_id).has & HAS_PARAMETER == 0 {
         return false;
@@ -253,19 +251,21 @@ unsafe fn uses_parameter(type_id: u32, number: u32) -> bool {
     return false;
 }
 
-// Replace the parameters: the one of place n is the part n of arguments
+/// Replaces the parameters by the parts of `arguments`.
+///
+/// `Vec<T>` with the arguments `(u8)` becomes `Vec<u8>`, if `T` is the first parameter.
 unsafe fn replace_parameters(type_id: u32, arguments: u32) -> u32 {
     if type_(type_id).has & HAS_PARAMETER == 0 {
         return type_id;
     }
     let type_kind = type_(type_id).kind;
-    let old = type_(type_id).subject;
+    let subject = type_(type_id).subject;
     if type_kind == TypeKind::Parameter {
-        return if old < type_(arguments).count {
-            type_part(arguments, old)
-        } else {
-            type_id
-        };
+        let has_argument = subject < type_(arguments).count;
+        if has_argument {
+            return type_part(arguments, subject);
+        }
+        return type_id;
     }
     let start = STACK_COUNT;
     let mut i: u32 = 0;
@@ -273,5 +273,5 @@ unsafe fn replace_parameters(type_id: u32, arguments: u32) -> u32 {
         push_type(replace_parameters(type_part(type_id, i), arguments));
         i += 1;
     }
-    return new_type(type_kind, old, type_(type_id).detail, start);
+    return new_type(type_kind, subject, type_(type_id).detail, start);
 }

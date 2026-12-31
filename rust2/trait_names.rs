@@ -104,7 +104,7 @@ unsafe fn use_of_trait(trait_tree: u32, arguments: u32) -> u32 {
     return new_type(TypeKind::TraitUse, tree(trait_tree).other, 0, start);
 }
 
-// From the use of a trait, find the trait that defines d
+// From the use of a trait, find the one that defines a name: from T: Ord, a name of Eq is in T: Eq
 unsafe fn climb(trait_use_id: u32, meaning: u32) -> u32 {
     let wanted = definition(meaning).parent;
     if type_(trait_use_id).subject == wanted {
@@ -131,19 +131,16 @@ unsafe fn climb_bounds(bounds: u32, trait_use_id: u32, meaning: u32) -> u32 {
             path != 0 && trait_name(tree(path).other, definition(meaning).name) == meaning;
         if is_bound_of_trait {
             let tree_id = definition(type_(trait_use_id).subject).tree;
-            let next = trait_use(
-                path,
-                simple_type(TypeKind::Parameter, 0, K_SELF_TYPE),
-                tree_id,
-            );
-            return climb(replace_parameters(next, trait_use_id), meaning);
+            let self_type = simple_type(TypeKind::Parameter, 0, K_SELF_TYPE);
+            let bound_use = trait_use(path, self_type, tree_id);
+            return climb(replace_parameters(bound_use, trait_use_id), meaning);
         }
         bound = tree(bound).next;
     }
     return 0;
 }
 
-// The trait that gives the type Name of t, from the bounds that are true in an item
+// The trait that gives the name in T::Name, from the bounds that are true in an item
 unsafe fn find_bound(type_id: u32, name: u32, item: u32) -> u32 {
     let type_kind = type_(type_id).kind;
     let mut owner = item;
@@ -225,36 +222,16 @@ unsafe fn where_bound(clause: u32, type_id: u32, name: u32, item: u32) -> u32 {
     return 0;
 }
 
-// Find a trait with this name in the bounds of t: Name in T::Name comes from T: Trait
+// The same, only from the bounds that are written in this item
 unsafe fn item_bound(type_id: u32, name: u32, item: u32) -> u32 {
     let generics = item_generics(item);
     if generics == 0 {
         return 0;
     }
-    let kind = tree(item).kind;
     if type_(type_id).kind == TypeKind::Parameter {
-        let is_self_in_trait = kind == Node::Trait && type_(type_id).subject == 0;
-        if is_self_in_trait {
-            let meaning = trait_name(tree(item).other, name);
-            if meaning != 0 {
-                let start = STACK_COUNT;
-                push_own_parameters(item);
-                return climb(
-                    new_type(TypeKind::TraitUse, tree(item).other, 0, start),
-                    meaning,
-                );
-            }
-        }
-        let trait_use_id = generics_bound(generics, type_id, name, item);
+        let trait_use_id = parameter_bound(generics, type_id, name, item);
         if trait_use_id != 0 {
             return trait_use_id;
-        }
-        let is_impl_argument = kind == Node::Function && type_(type_id).detail == K_IMPL;
-        if is_impl_argument {
-            let trait_use_id = impl_bound(child(item, FUNCTION_PARAMETERS), type_id, name, item);
-            if trait_use_id != 0 {
-                return trait_use_id;
-            }
         }
     }
     let mut clause = tree(item).first;
@@ -270,6 +247,31 @@ unsafe fn item_bound(type_id: u32, name: u32, item: u32) -> u32 {
     return 0;
 }
 
+unsafe fn parameter_bound(generics: u32, type_id: u32, name: u32, item: u32) -> u32 {
+    let kind = tree(item).kind;
+    let is_self_in_trait = kind == Node::Trait && type_(type_id).subject == 0;
+    if is_self_in_trait {
+        let own_trait = tree(item).other;
+        let meaning = trait_name(own_trait, name);
+        if meaning != 0 {
+            let start = STACK_COUNT;
+            push_own_parameters(item);
+            let own_use = new_type(TypeKind::TraitUse, own_trait, 0, start);
+            return climb(own_use, meaning);
+        }
+    }
+    let trait_use_id = generics_bound(generics, type_id, name, item);
+    if trait_use_id != 0 {
+        return trait_use_id;
+    }
+    let is_impl_parameter = kind == Node::Function && type_(type_id).detail == K_IMPL;
+    if is_impl_parameter {
+        return impl_bound(child(item, FUNCTION_PARAMETERS), type_id, name, item);
+    }
+    return 0;
+}
+
+// In f(a: impl Bounds)
 unsafe fn impl_bound(tree_id: u32, wanted: u32, name: u32, item: u32) -> u32 {
     let is_wanted =
         tree(tree_id).kind == Node::TypeImpl && tree(tree_id).value == type_(wanted).subject + 1;
@@ -287,31 +289,29 @@ unsafe fn impl_bound(tree_id: u32, wanted: u32, name: u32, item: u32) -> u32 {
     return 0;
 }
 
-// If the type in a Where can be t. To know T::A, the bounds of T are needed, and it
-// must not start again with T::A
-unsafe fn can_be(tree_type: u32, type_id: u32) -> bool {
-    if tree(tree_type).kind != Node::TypePath {
-        return type_(type_id).kind != TypeKind::Parameter
-            && type_(type_id).kind != TypeKind::Projection
-            && is_type(tree(tree_type).kind);
+// If the type in "where Type: Bounds" can be this one, only from its tree. To know T::A, the
+// bounds of T are needed, and the search must not start again with T::A
+unsafe fn can_be(bounded_tree: u32, type_id: u32) -> bool {
+    let type_info = type_(type_id);
+    let is_parameter = type_info.kind == TypeKind::Parameter;
+    let is_projection = type_info.kind == TypeKind::Projection;
+    if tree(bounded_tree).kind != Node::TypePath {
+        return !is_parameter && !is_projection && is_type(tree(bounded_tree).kind);
     }
-    let path = tree(tree_type).first;
-    let is_long = tree(path).kind == Node::QualifiedPath || tree(path).rest > 0;
-    let meaning = tree(path).other;
+    let path = tree(tree(bounded_tree).first);
+    let is_qualified = path.kind == Node::QualifiedPath;
+    // T::A, not T
+    let is_long = is_qualified || path.rest > 0;
     let is_named_type = !is_long
-        && (is_path_to(tree(path), Def::Struct)
-            || is_path_to(tree(path), Def::Enum)
-            || is_path_to(tree(path), Def::Union));
+        && (is_path_to(path, Def::Struct)
+            || is_path_to(path, Def::Enum)
+            || is_path_to(path, Def::Union));
     if is_named_type {
-        return type_(type_id).kind == TypeKind::Named && type_(type_id).subject == meaning;
+        return type_info.kind == TypeKind::Named && type_info.subject == path.other;
     }
-    if type_(type_id).kind == TypeKind::Parameter {
-        return !is_long;
+    let are_both_names = is_projection && is_long;
+    if are_both_names {
+        return is_qualified || tree(path.last).value == definition(type_info.subject).name;
     }
-    let is_short = type_(type_id).kind != TypeKind::Projection || !is_long;
-    if is_short {
-        return !is_long;
-    }
-    return tree(tree(path).last).value == definition(type_(type_id).subject).name
-        || tree(path).kind == Node::QualifiedPath;
+    return !is_long;
 }

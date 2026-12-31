@@ -14,7 +14,7 @@ unsafe fn number_type(low: u64) -> u32 {
     return simple_type(TypeKind::Number, low as u32, (low >> 32) as u32);
 }
 
-// If the upper 64 bits of a u128 or an i128 are not 0, they are a part of the type
+// If the upper 64 bits of a u128 or of an i128 are not 0, they are a part of the type
 unsafe fn wide_number(low: u64, high: u64) -> u32 {
     if high == 0 {
         return number_type(low);
@@ -28,10 +28,13 @@ unsafe fn wide_number(low: u64, high: u64) -> u32 {
 unsafe fn negative_number(value: u64, size: u64) -> u32 {
     let low = 0 - value;
     if size < 8 {
-        return number_type(low & (1 << size * 8) - 1);
+        return number_type(low & largest_number(size));
     }
     let has_upper_bits = size == 16 && value != 0;
-    return wide_number(low, if has_upper_bits { !0 } else { 0 });
+    if has_upper_bits {
+        return wide_number(low, ALL_BITS);
+    }
+    return number_type(low);
 }
 
 // 0 if this operator is not done here, or if the result depends on the size of the numbers
@@ -43,19 +46,19 @@ unsafe fn computed_number(operator: u32, left: u64, right: u64) -> u32 {
     if operator == operator_made_of(b'+', 0, 0) {
         return number_type(left + right);
     }
+    if operator == operator_made_of(b'*', 0, 0) {
+        return number_type(left * right);
+    }
     let is_positive_difference = operator == operator_made_of(b'-', 0, 0) && left >= right;
     if is_positive_difference {
         return number_type(left - right);
     }
-    if operator == operator_made_of(b'*', 0, 0) {
-        return number_type(left * right);
-    }
-    let is_division = operator == operator_made_of(b'/', 0, 0) && right != 0;
-    if is_division {
+    let is_possible_division = operator == operator_made_of(b'/', 0, 0) && right != 0;
+    if is_possible_division {
         return number_type(left / right);
     }
-    let is_shift_left = operator == operator_made_of(b'<', b'<', 0) && right < 32;
-    if is_shift_left {
+    let is_short_shift = operator == operator_made_of(b'<', b'<', 0) && right < 32;
+    if is_short_shift {
         return number_type(left << right);
     }
     return 0;
@@ -79,19 +82,19 @@ unsafe fn size_of_call(call: u32, item: u32) -> u64 {
         return 0;
     }
     let type_id = type_from(tree(arguments).first, item);
-    return if type_(type_id).kind == TypeKind::Primitive {
-        primitive_size(type_(type_id).subject)
-    } else {
-        0
-    };
+    if type_(type_id).kind == TypeKind::Primitive {
+        return primitive_size(type_(type_id).subject);
+    }
+    return 0;
 }
 
 // If a number that is not negative stays the same after "as" with this type
 unsafe fn fits_everywhere(constant: u32, cast_type: u32, item: u32) -> bool {
     let to_type = type_from(cast_type, item);
-    let has_large_type =
+    let is_large_type =
         type_(to_type).kind == TypeKind::Primitive && primitive_size(type_(to_type).subject) >= 8;
-    return is_short_number(constant) && number_value(constant) <= LARGEST_I8 || has_large_type;
+    let is_small_number = is_short_number(constant) && number_value(constant) <= LARGEST_I8;
+    return is_small_number || is_large_type;
 }
 
 // The result of an operator between two constants, 0 if it is not known now
@@ -103,11 +106,9 @@ unsafe fn constant_operation(value_tree: u32, item: u32, wanted_type: u32) -> u3
     if !are_numbers {
         return 0;
     }
-    return computed_number(
-        node.value,
-        number_value(left_value),
-        number_value(right_value),
-    );
+    let left = number_value(left_value);
+    let right = number_value(right_value);
+    return computed_number(node.value, left, right);
 }
 
 // A constant in a type. wanted_type is its type, 0 if nothing says it
@@ -179,6 +180,7 @@ unsafe fn constant_from(value_tree: u32, item: u32, wanted_type: u32) -> u32 {
         Node::TypeInfer | Node::AnyPlace => return UNKNOWN,
         _ => {}
     }
+    // It is computed later
     let start = STACK_COUNT;
     push_own_parameters(item);
     set_item_of_value(value_tree, item);
@@ -187,7 +189,9 @@ unsafe fn constant_from(value_tree: u32, item: u32, wanted_type: u32) -> u32 {
 }
 
 unsafe fn number_value(type_id: u32) -> u64 {
-    return type_(type_id).subject as u64 | (type_(type_id).detail as u64) << 32;
+    let low_half = type_(type_id).subject as u64;
+    let high_half = type_(type_id).detail as u64;
+    return low_half | (high_half << 32);
 }
 
 // A number whose upper 64 bits are 0
@@ -195,10 +199,10 @@ unsafe fn is_short_number(type_id: u32) -> bool {
     return type_(type_id).kind == TypeKind::Number && type_(type_id).count == 0;
 }
 
+// The upper 64 bits of a number
 unsafe fn upper_value(type_id: u32) -> u64 {
-    return if type_(type_id).count == 0 {
-        0
-    } else {
-        number_value(type_part(type_id, UPPER_NUMBER))
-    };
+    if type_(type_id).count == 0 {
+        return 0;
+    }
+    return number_value(type_part(type_id, UPPER_NUMBER));
 }
