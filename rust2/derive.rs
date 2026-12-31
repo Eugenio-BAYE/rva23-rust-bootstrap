@@ -22,7 +22,7 @@ fn derive_path(name: u32) -> &'static [u8] {
     }
 }
 
-// Items whose tokens start at first
+// Read the items that rust2 wrote. Their tokens start at first
 unsafe fn read_items(first: usize, module: u32) {
     finish_tokens(first);
     read_items_of(first, module, 2021, 0);
@@ -34,11 +34,9 @@ unsafe fn read_items_of(first: usize, module: u32, edition: u32, made_by: u32) {
     let file = parser.read_file();
     tree(file).other = made_by;
     collect_items(file, module);
-    *DERIVED.add(DERIVED_COUNT) = Later {
-        item: file,
-        module,
-        scope: 0,
-    };
+    let mut later = new_later(file, module);
+    later.scope = 0;
+    *DERIVED.add(DERIVED_COUNT) = later;
     DERIVED_COUNT += 1;
 }
 
@@ -127,22 +125,18 @@ unsafe fn add_outside_derive(item: u32, module: u32, path: u32) {
 // The last name of the path in #[derive(Clone)] or #[::core::prelude::v1::derive(Clone)]
 unsafe fn derive_place(attribute: u32) -> usize {
     let mut place = tree(attribute).other as usize;
-    loop {
-        let is_in_path = is_symbol(place, b':') || is_symbol(place + 1, b':');
-        if !is_in_path {
-            return place;
-        }
+    while is_symbol(place, b':') || is_symbol(place + 1, b':') {
         place += 1;
     }
+    return place;
 }
 
 unsafe fn derive_name(attribute: u32) -> u32 {
     let last = token(derive_place(attribute));
-    return if last.kind == TokenKind::Name {
-        last.value
-    } else {
-        0
-    };
+    if last.kind == TokenKind::Name {
+        return last.value;
+    }
+    return 0;
 }
 
 unsafe fn expand_derives(item: u32, module: u32) {

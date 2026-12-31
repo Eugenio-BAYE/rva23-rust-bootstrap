@@ -2,21 +2,14 @@
 
 // The macros that are not made of rules: panic!(), concat!(), cfg!(), env!()...
 
-// Like rustc: a . b is a.b
+// If stringify!() writes a space between two tokens. Like rustc: a . b is a.b
 fn needs_space(left: &Token, right: &Token) -> bool {
-    let is_before_name = left.symbol == b'.' && right.kind != TokenKind::Symbol;
-    if is_before_name {
-        return false;
-    }
-    let is_after_sign = (right.symbol == b',' || right.symbol == b';' || right.symbol == b'.')
-        && left.kind != TokenKind::Symbol;
-    if is_after_sign {
-        return false;
-    }
-    return left.symbol != b'('
-        && left.symbol != b'['
-        && right.symbol != b')'
-        && right.symbol != b']';
+    let is_field = left.symbol == b'.' && right.kind != TokenKind::Symbol;
+    let is_end_sign = right.symbol == b',' || right.symbol == b';' || right.symbol == b'.';
+    let is_sign_after_name = is_end_sign && left.kind != TokenKind::Symbol;
+    let is_after_open = left.symbol == b'(' || left.symbol == b'[';
+    let is_before_close = right.symbol == b')' || right.symbol == b']';
+    return !is_field && !is_sign_after_name && !is_after_open && !is_before_close;
 }
 
 // Tokens of a part of the source, as a text
@@ -25,26 +18,31 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     let mut before: usize = 0;
     let mut token_id = from;
     while token_id < to {
-        let token_info = token(token_id);
-        let is_part = token_info.symbol == 0
-            && (token_info.kind == TokenKind::Open || token_info.kind == TokenKind::Close);
-        if !is_part {
-            let was_separated = before != 0
-                && (token(before).file != token_info.file || token(before).end != token_info.start)
-                && needs_space(token(before), token_info);
-            if was_separated {
-                add_text(b' ');
-            }
-            add_all_text(if token_info.kind == TokenKind::Name {
-                name_text(token_info.value)
-            } else {
-                token_text(token_info)
-            });
-            before = token_id;
+        if is_part_bracket(token_id) {
+            token_id += 1;
+            continue;
         }
+        let token_info = token(token_id);
+        let has_space = before != 0
+            && !are_touching(token(before), token_info)
+            && needs_space(token(before), token_info);
+        if has_space {
+            add_text(b' ');
+        }
+        if token_info.kind == TokenKind::Name {
+            add_all_text(name_text(token_info.value));
+        } else {
+            add_all_text(token_text(token_info));
+        }
+        before = token_id;
         token_id += 1;
     }
     return text_since(start);
+}
+
+// If nothing is between two tokens in the source
+fn are_touching(left: &Token, right: &Token) -> bool {
+    return left.file == right.file && left.end == right.start;
 }
 
 // Token of the source where the first of the calls is
@@ -158,30 +156,32 @@ unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
     emit_crate(owner);
     emit(b"::panic::");
     let is_new = call_edition(call) >= 2021;
-    emit(if is_panic {
-        if is_new {
+    if is_panic {
+        emit(if is_new {
             b"panic_2021!"
         } else {
             b"panic_2015!"
-        }
-    } else if is_new {
-        b"unreachable_2021!"
+        });
     } else {
-        b"unreachable_2015!"
-    });
+        emit(if is_new {
+            b"unreachable_2021!"
+        } else {
+            b"unreachable_2015!"
+        });
+    }
 }
 
 // assert!(a, "text") becomes if !a { panic!("text") }
 unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
     let close = token(open).value as usize;
-    let end = part_end(open + 1, K_EXPR, call_edition(call));
-    let mut message = end;
+    let condition_end = part_end(open + 1, K_EXPR, call_edition(call));
+    let mut message = condition_end;
     if is_symbol(message, b',') {
         message += 1;
     }
     emit(b"if !");
     add_part_bracket(TokenKind::Open, K_EXPR, true);
-    copy_tokens(open + 1, end);
+    copy_tokens(open + 1, condition_end);
     add_part_bracket(TokenKind::Close, K_EXPR, true);
     emit(b"{");
     if message < close {
@@ -194,7 +194,7 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
         emit(b"::panicking::panic(");
         let start = TEXTS_SIZE;
         add_all_text(b"assertion failed: ");
-        tokens_text(open + 1, end);
+        tokens_text(open + 1, condition_end);
         add_text_token(TokenKind::Text, text_since(start));
         emit(b")");
     }
@@ -205,11 +205,8 @@ unsafe fn emit_assert(owner: u32, open: usize, call: u32) {
 unsafe fn emit_select(open: usize, owner: u32, call: u32) {
     let mut parser = new_parser(open + 1, call_edition(call));
     while parser.token_ahead(0).kind != TokenKind::Close {
-        let is_true = if parser.accept_word(K__) {
-            true
-        } else {
-            parser.read_cfg_condition(owner)
-        };
+        // _ is always true
+        let is_true = parser.accept_word(K__) || parser.read_cfg_condition(owner);
         parser.expect_operator(operator_made_of(b'=', b'>', 0));
         let start = parser.at;
         if parser.next_is(b'{') {
@@ -230,7 +227,7 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
     }
 }
 
-// The new tokens are from first to the end. False if the call has a tree of its own
+// Write the tokens that a macro gives. False if the call has a tree of its own, like asm!()
 unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool {
     let macro_info = macro_with_number(code);
     let close = token(open).value as usize;
@@ -278,15 +275,17 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
     let start = TEXTS_SIZE;
     while parser.token_ahead(0).kind != TokenKind::Close {
         let value_tree = parser.read_value();
-        // The macros inside also use TEXTS
-        let before = TEXTS_SIZE;
+        let end = TEXTS_SIZE;
         expand_tree(value_tree, module);
-        if TEXTS_SIZE != before {
-            let text = TEXTS_SIZE;
-            add_all_text(bytes(TEXTS.add(start), before - start));
+        let has_text_after = TEXTS_SIZE != end;
+        if has_text_after {
+            // The macros inside also use TEXTS: write the text again after theirs, then move it
+            // back
+            let copy = TEXTS_SIZE;
+            add_all_text(bytes(TEXTS.add(start), end - start));
             add_literal_text(value_tree, call);
-            let size = TEXTS_SIZE - text;
-            copy_memory(TEXTS.add(start), TEXTS.add(text), size);
+            let size = TEXTS_SIZE - copy;
+            copy_memory(TEXTS.add(start), TEXTS.add(copy), size);
             TEXTS_SIZE = start + size;
         } else {
             add_literal_text(value_tree, call);
@@ -299,6 +298,7 @@ unsafe fn expand_concat(open: usize, call: u32, module: u32) {
 }
 
 // The last place of a file where the lines were counted. The next one is often after it
+#[derive(Clone, Copy)]
 struct Counted {
     at: usize,
     // From 0
@@ -306,17 +306,19 @@ struct Counted {
     column: u64,
 }
 
+const START_OF_FILE: Counted = Counted {
+    at: 0,
+    line: 0,
+    column: 0,
+};
+
 // By file
 static mut COUNTED: *mut Counted = 0 as *mut Counted;
 
 unsafe fn count_lines<'a>(file: u16, place: usize) -> &'a Counted {
     let counted = &mut *COUNTED.add(file as usize);
     if counted.at > place {
-        *counted = Counted {
-            at: 0,
-            line: 0,
-            column: 0,
-        };
+        *counted = START_OF_FILE;
     }
     let text = file_text(file);
     while counted.at < place {
@@ -346,8 +348,8 @@ unsafe fn expand_position(code: u32, call: u32) {
 unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
     let macro_info = macro_with_number(code);
     let place = first_call(call);
-    let given = text_argument(open, module, call);
-    let text = read_file(path_near(place.file, given));
+    let path = text_argument(open, module, call);
+    let text = read_file(path_near(place.file, path));
     let kind = if macro_info.builtin == K_INCLUDE_STR {
         TokenKind::Text
     } else {
@@ -360,32 +362,29 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
 // program
 unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
     let macro_info = macro_with_number(code);
-    let given = text_argument(open, module, call);
-    let step = find_setting(Subject::Env, definition(module).owner, name_number(given));
-    let is_option = macro_info.builtin == K_OPTION_ENV;
-    if is_option {
-        emit_crate(macro_info.owner);
-        emit(if step == 0 {
-            b"::option::Option::None::<&'static str>"
-        } else {
-            b"::option::Option::Some"
-        });
+    let name = text_argument(open, module, call);
+    let number = find_setting(Subject::Env, definition(module).owner, name_number(name));
+    let is_known = number != 0;
+    let mut value: &[u8] = b"";
+    if is_known {
+        value = name_text(setting_with_number(number - 1).value);
     }
-    let is_missing = step == 0 && !is_option;
-    if is_missing {
-        call_fail(call, b"unknown name in env!()");
-    }
-    if step != 0 {
-        if is_option {
-            emit(b"(");
+    if macro_info.builtin == K_ENV {
+        if !is_known {
+            call_fail(call, b"unknown name in env!()");
         }
-        let setting = setting_with_number(step - 1);
-        let setting_value = name_text(setting.value);
-        add_text_token(TokenKind::Text, setting_value);
-        if is_option {
-            emit(b")");
-        }
+        add_text_token(TokenKind::Text, value);
+        return;
     }
+    emit_crate(macro_info.owner);
+    if !is_known {
+        emit(b"::option::Option::None::<&'static str>");
+        return;
+    }
+    emit(b"::option::Option::Some");
+    emit(b"(");
+    add_text_token(TokenKind::Text, value);
+    emit(b")");
 }
 
 unsafe fn copy_memory(to: *mut u8, from: *mut u8, size: usize) {

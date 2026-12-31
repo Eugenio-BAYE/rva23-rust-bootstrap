@@ -11,12 +11,12 @@ struct Derive {
     is_constant: bool,
 }
 
-unsafe fn emit_many(first: &[u8], count: u32) {
-    let start = write_source(first);
-    let before = TOKENS_COUNT;
-    // A name with a number, like a0
-    add_number_token(count as u64);
-    TOKENS_COUNT = before;
+// A name with a number, like x0
+unsafe fn emit_numbered_name(letter: &[u8], number: u32) {
+    let start = write_source(letter);
+    let tokens_before = TOKENS_COUNT;
+    add_number_token(number as u64);
+    TOKENS_COUNT = tokens_before;
     // Without the space that add_number_token writes
     let end = (*FILES).size as u32 - 1;
     let text = &file_text(0)[start as usize..end as usize];
@@ -44,8 +44,8 @@ unsafe fn emit_range(from: usize, to: usize) {
     while token_id < to {
         let token_info = token(token_id);
         let is_bracket = token_info.kind == TokenKind::Open || token_info.kind == TokenKind::Close;
-        let is_kept =
-            !is_bracket || token_info.value as usize >= from && (token_info.value as usize) < to;
+        let pair = token_info.value as usize;
+        let is_kept = !is_bracket || from <= pair && pair < to;
         if is_kept {
             add_token_copy(token_id);
         }
@@ -56,8 +56,7 @@ unsafe fn emit_range(from: usize, to: usize) {
 // The token = in T = u8, or the end of a parameter that has no default value
 unsafe fn end_before_default(parameter: u32) -> usize {
     let default = tree(parameter).last;
-    let has_no_default =
-        tree(parameter).kind == Node::LifetimeParameter || tree(default).kind == Node::Nothing;
+    let has_no_default = tree(parameter).kind == Node::LifetimeParameter || !is_written(default);
     if has_no_default {
         return tree(parameter).token_end as usize;
     }
@@ -152,7 +151,7 @@ impl Derive {
             );
             let is_type_with_bounds = kind == Node::TypeParameter && with_bounds;
             if is_type_with_bounds {
-                let has_no_bound = tree(tree(parameter).first).kind == Node::Nothing;
+                let has_no_bound = !is_written(tree(parameter).first);
                 emit(if has_no_bound { b":" } else { b"+" });
                 emit(derive_path(self.name));
             }
@@ -166,25 +165,19 @@ impl Derive {
         emit(path);
         emit(b"for");
         self.emit_type();
-        let condition = child(self.item, TYPE_WHERE);
         emit(b"where");
-        if tree(condition).kind != Node::Nothing {
-            let mut current = tree(condition).first;
-            while current != 0 {
-                emit_tree(current);
-                emit(b",");
-                current = tree(current).next;
-            }
+        // Without a where, this tree has no child
+        let mut condition = tree(child(self.item, TYPE_WHERE)).first;
+        while condition != 0 {
+            emit_tree(condition);
+            emit(b",");
+            condition = tree(condition).next;
         }
         if with_bounds {
-            if tree(self.item).kind == Node::Enum {
-                let mut variant_tree = child(self.item, FIRST_VARIANT);
-                while variant_tree != 0 {
-                    self.emit_field_bounds(child(variant_tree, VARIANT_FIELDS));
-                    variant_tree = tree(variant_tree).next;
-                }
-            } else {
-                self.emit_field_bounds(child(self.item, STRUCT_FIELDS));
+            let mut variant_tree = self.first_variant();
+            while variant_tree != 0 {
+                self.emit_field_bounds(variant_fields(variant_tree));
+                variant_tree = self.next_variant(variant_tree);
             }
         }
         emit(b"{");
@@ -216,7 +209,7 @@ impl Derive {
         while field != 0 {
             emit_field_name(variant_tree, field, index);
             emit(if self.is_packed { b":" } else { b": ref" });
-            emit_many(letter, index);
+            emit_numbered_name(letter, index);
             emit(b",");
             field = tree(field).next;
             index += 1;
@@ -236,28 +229,27 @@ impl Derive {
     // x0 is a reference to the field, except in a packed struct
     unsafe fn emit_field(&self, letter: &[u8], field_number: u32) {
         if !self.is_packed {
-            emit_many(letter, field_number);
+            emit_numbered_name(letter, field_number);
             return;
         }
         emit(b"(&");
-        emit_many(letter, field_number);
+        emit_numbered_name(letter, field_number);
         emit(b")");
     }
 
+    // A struct is read like an enum with one variant, which is the struct itself
     unsafe fn first_variant(&self) -> u32 {
-        return if tree(self.item).kind == Node::Enum {
-            child(self.item, FIRST_VARIANT)
-        } else {
-            self.item
-        };
+        if tree(self.item).kind == Node::Enum {
+            return child(self.item, FIRST_VARIANT);
+        }
+        return self.item;
     }
 
     unsafe fn next_variant(&self, variant_tree: u32) -> u32 {
-        return if variant_tree == self.item {
-            0
-        } else {
-            tree(variant_tree).next
-        };
+        if variant_tree == self.item {
+            return 0;
+        }
+        return tree(variant_tree).next;
     }
 
     // False for enum Color { Red, Green }
@@ -272,7 +264,7 @@ impl Derive {
         return false;
     }
 
-    unsafe fn has_many(&self) -> bool {
+    unsafe fn has_many_variants(&self) -> bool {
         let first = self.first_variant();
         return first != 0 && self.next_variant(first) != 0;
     }
@@ -284,7 +276,7 @@ impl Derive {
             emit(b"*self }");
             return;
         }
-        if self.has_many() && !self.has_fields() {
+        if self.has_many_variants() && !self.has_fields() {
             // Only a number: no need to look for the variant. *self needs Copy
             emit(b"unsafe { $crate::ptr::read(self) } }");
             return;
@@ -312,6 +304,7 @@ impl Derive {
         emit(b"} }");
     }
 
+    // Name { a: Default::default(), .. }. The .. is for the fields like a: u8 = 1
     unsafe fn emit_default(&self) {
         emit(b"#[inline] fn default() -> Self {");
         let mut variant_tree = self.first_variant();
@@ -322,11 +315,8 @@ impl Derive {
             variant_tree = self.next_variant(variant_tree);
         }
         if variant_tree == 0 {
-            fail_at(
-                tree_file(self.item),
-                tree(self.item).start as usize,
-                b"no default variant",
-            );
+            let place = tree(self.item).start as usize;
+            fail_at(tree_file(self.item), place, b"no default variant");
         }
         self.emit_variant(variant_tree);
         emit(b"{");
@@ -388,9 +378,10 @@ impl Derive {
         emit(b"} }");
     }
 
+    // The number of the variant, then each field
     unsafe fn emit_hash(&self) {
         emit(b"fn hash<__H: $crate::hash::Hasher>(&self, state: &mut __H) {");
-        if self.has_many() {
+        if self.has_many_variants() {
             emit(
                 b"$crate::hash::Hash::hash(&$crate::intrinsics::discriminant_value(self), state);",
             );
@@ -419,9 +410,11 @@ impl Derive {
         emit(b"} }");
     }
 
+    // Compare one field. For Ord, the next fields are inside this match
     unsafe fn emit_field_compare(&self, index: u32) {
         let is_partial = self.name == K_DERIVE_PARTIAL_ORD;
         if self.name == K_DERIVE_PARTIAL_EQ {
+            // *x0 == *y0 &&
             emit(b"*");
             self.emit_field(b"x", index);
             emit(b"== *");
@@ -464,7 +457,7 @@ impl Derive {
         } else {
             b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering {"
         });
-        let has_many = self.has_many();
+        let has_many = self.has_many_variants();
         let only_has_names = has_many && !self.has_fields();
         if is_equal && has_many {
             emit(b"$crate::intrinsics::discriminant_value(self) == $crate::intrinsics::discriminant_value(other)");
@@ -524,7 +517,7 @@ impl Derive {
             index -= 1;
         }
         emit(b",");
-        if self.has_many() {
+        if self.has_many_variants() {
             emit(if is_equal { b"_ => false" } else { b"_ =>" });
             if !is_equal {
                 self.emit_discriminant_compare();
@@ -542,6 +535,7 @@ impl Derive {
         });
     }
 
+    // Write the impl, and read it like the other items
     unsafe fn add(&self) {
         let first = TOKENS_COUNT;
         if self.name == K_DERIVE_PARTIAL_EQ {

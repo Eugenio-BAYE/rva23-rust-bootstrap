@@ -3,27 +3,26 @@
 // The attributes: #[cfg(unix)], #[derive(Clone)], #[inline]. An item with a cfg that is false is
 // removed
 
-// unsafe(no_mangle) is no_mangle
-unsafe fn meta_place(left: u32) -> usize {
-    let token_id = tree(left).other as usize;
-    let is_unsafe_list = token(token_id).kind == TokenKind::Name
+// The token of the name. The name of unsafe(no_mangle) is no_mangle
+unsafe fn meta_place(attribute: u32) -> usize {
+    let token_id = tree(attribute).other as usize;
+    let is_in_unsafe = token(token_id).kind == TokenKind::Name
         && token(token_id).value == K_UNSAFE
         && token(token_id + 1).kind == TokenKind::Open;
-    return if is_unsafe_list {
-        token_id + 2
-    } else {
-        token_id
-    };
+    if is_in_unsafe {
+        return token_id + 2;
+    }
+    return token_id;
 }
 
-unsafe fn meta_name(left: u32) -> u32 {
-    let token_id = tree(left).other as usize;
-    // rustc_diagnostic::x has no meaning here
+// The name of an attribute, 0 for a path like rustc_diagnostic::x
+unsafe fn meta_name(attribute: u32) -> u32 {
+    let token_id = tree(attribute).other as usize;
     let is_long_path = is_symbol(token_id + 1, b':') && is_symbol(token_id + 2, b':');
     if is_long_path {
         return 0;
     }
-    return token(meta_place(left)).value;
+    return token(meta_place(attribute)).value;
 }
 
 // The token after the name of an attribute, 0 if the tree does not have it
@@ -72,32 +71,34 @@ unsafe fn is_enabled(tree_id: u32, owner: u32) -> bool {
         }
         let open = tree(attribute).other as usize + 1;
         let name = meta_name(attribute);
-        let has_condition = name == K_CFG && is_open(open, b'(');
-        if has_condition {
-            let mut parser = new_parser(open + 1, 2021);
-            if !parser.read_cfg_condition(owner) {
-                return false;
-            }
-        }
         let is_for_tests = name == K_TEST || name == K_BENCH || name == K_TEST_CASE;
-        if is_for_tests {
+        let is_removed = is_for_tests || is_false_cfg(name, open, owner);
+        if is_removed {
             return false;
         }
         let after = tree(attribute).next;
-        if name == K_CFG_ATTR {
-            let first = attributes_of_cfg_attr(open, owner, after);
-            if before == 0 {
-                set_attributes(tree_id, first);
-            } else {
-                tree(before).next = first;
-            }
-            attribute = first;
+        if name != K_CFG_ATTR {
+            before = attribute;
+            attribute = after;
             continue;
         }
-        before = attribute;
-        attribute = after;
+        attribute = attributes_of_cfg_attr(open, owner, after);
+        if before == 0 {
+            set_attributes(tree_id, attribute);
+        } else {
+            tree(before).next = attribute;
+        }
     }
     return true;
+}
+
+unsafe fn is_false_cfg(name: u32, open: usize, owner: u32) -> bool {
+    let has_condition = name == K_CFG && is_open(open, b'(');
+    if !has_condition {
+        return false;
+    }
+    let mut parser = new_parser(open + 1, 2021);
+    return !parser.read_cfg_condition(owner);
 }
 
 impl Parser {
@@ -118,7 +119,6 @@ impl Parser {
             if !self.accept_operator(operator_made_of(b'=', 0, 0)) {
                 return has_option(owner, name, 0);
             }
-            let start = TEXTS_SIZE;
             let text = text_value(TokenKind::Text, token_text(self.token_ahead(0)));
             let value = name_number(text);
             self.go_to_next_token();
@@ -129,13 +129,13 @@ impl Parser {
             return true;
         }
         self.go_to_next_token();
-        let mut all = true;
-        let mut any = false;
+        let mut are_all_true = true;
+        let mut is_one_true = false;
         while !self.next_is(b')') {
             if self.read_cfg_condition(owner) {
-                any = true;
+                is_one_true = true;
             } else {
-                all = false;
+                are_all_true = false;
             }
             if !self.accept(b',') {
                 break;
@@ -143,9 +143,9 @@ impl Parser {
         }
         self.expect(b')');
         return match name {
-            K_ALL => all,
-            K_ANY => any,
-            K_NOT => !any,
+            K_ALL => are_all_true,
+            K_ANY => is_one_true,
+            K_NOT => !is_one_true,
             _ => {
                 self.fail(b"unknown cfg");
                 false
@@ -156,8 +156,9 @@ impl Parser {
     // The inside of an attribute: path, path = value or path( )
     unsafe fn read_meta(&mut self) -> u32 {
         let attribute = self.start_tree(Node::Attribute);
-        let is_group = self.is_word(K_UNSAFE);
-        if is_group {
+        // unsafe(no_mangle)
+        let is_in_unsafe = self.is_word(K_UNSAFE);
+        if is_in_unsafe {
             self.go_to_next_token();
             self.expect(b'(');
         }
@@ -168,7 +169,7 @@ impl Parser {
         } else if self.accept_operator(operator_made_of(b'=', 0, 0)) {
             self.read_value();
         }
-        if is_group {
+        if is_in_unsafe {
             self.expect(b')');
         }
         return self.finish_tree(attribute);
