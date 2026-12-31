@@ -20,6 +20,12 @@ unsafe fn last_value(block_tree: u32) -> u32 {
     return last;
 }
 
+// If the pattern of a let is only the name of a variable
+unsafe fn is_plain_name(pattern: u32) -> bool {
+    return tree(pattern).kind == Node::PatternName
+        && tree(tree(pattern).first).kind == Node::Nothing;
+}
+
 unsafe fn is_super_let(statement: u32) -> bool {
     return tree(statement).kind == Node::Let && tree(statement).flags & FLAG_SUPER != 0;
 }
@@ -35,6 +41,7 @@ impl Builder {
         self.write_any_block(block, target_place, keeps_temporary(block));
     }
 
+    // The type of a block can change too, like the one of any value
     unsafe fn write_any_block(&mut self, block: u32, target_place: u32, keeps: bool) {
         let is_plain_block = changed_type_of(block) == 0 && borrow_type_of(block) == 0;
         if is_plain_block {
@@ -44,31 +51,28 @@ impl Builder {
         let type_id = self.type_before_changes(block);
         let source_place = self.reserve_for_type(type_id);
         self.write_block(block, source_place, keeps);
-        let mut last = type_id;
-        let mut frame_place = source_place;
+        let mut current_type = type_id;
+        let mut current_place = source_place;
         if borrow_type_of(block) != 0 {
-            let mut inside = new_place(false, source_place, type_id);
-            let mut derefs = derefs_count_of(block);
-            while derefs > 0 {
-                inside = self.pointed_place(&inside, false);
-                derefs -= 1;
-            }
-            last = self.concrete_type(borrow_type_of(block));
-            frame_place = self.reserve_for_type(last);
-            self.write_address(&inside, frame_place);
+            let slot = new_place(false, source_place, type_id);
+            let inside = self.follow_derefs(&slot, derefs_count_of(block), false);
+            current_type = self.concrete_type(borrow_type_of(block));
+            current_place = self.reserve_for_type(current_type);
+            self.write_address(&inside, current_place);
         }
         if changed_type_of(block) != 0 {
             let new_type = self.concrete_type(changed_type_of(block));
-            self.write_changed_value(frame_place, last, target_place, new_type);
+            self.write_changed_value(current_place, current_type, target_place, new_type);
         } else {
-            self.write_copy(target_place, frame_place, layout_of(last).size);
+            let size = layout_of(current_type).size;
+            self.write_copy(target_place, current_place, size);
         }
     }
 
     // With keeps, the temporaries of the last value live as long as the ones around the block
     unsafe fn write_block(&mut self, block_tree: u32, target_place: u32, keeps: bool) {
-        // They live longer than the block, so they are before its scope
-        let first = self.super_lets(block_tree);
+        // The variables of super let live longer than the block, so they are before its scope
+        let first = self.write_super_lets(block_tree);
         let top = self.top;
         let mark = self.owned_count;
         let outside = self.enter_scope();
@@ -106,15 +110,13 @@ impl Builder {
 
     // The super let at the start of a block: pin!(v) is { super let p = v; &mut p }, and p
     // lives as long as the value of the block. Returns the next statement
-    unsafe fn super_lets(&mut self, block_tree: u32) -> u32 {
+    unsafe fn write_super_lets(&mut self, block_tree: u32) -> u32 {
         let mut statement = tree(block_tree).first;
         while is_super_let(statement) {
-            let path = tree(statement).first;
+            let variable = tree(statement).first;
             let value_tree = child(statement, LET_VALUE);
-            let is_only_a_name = tree(path).kind == Node::PatternName
-                && tree(tree(path).first).kind == Node::Nothing
-                && tree(value_tree).kind != Node::Nothing;
-            if !is_only_a_name {
+            let is_done = is_plain_name(variable) && tree(value_tree).kind != Node::Nothing;
+            if !is_done {
                 self.stop_here(b"super let with a pattern is not done");
                 return 0;
             }
@@ -124,12 +126,12 @@ impl Builder {
             let frame_place = self.reserve_for_type(type_id);
             self.write_value(value_tree, frame_place);
             let is_in_let = has_extended_life(block_tree);
-            set_has_extended_life(path, is_in_let);
+            set_has_extended_life(variable, is_in_let);
             if !is_in_let {
                 self.end_with_statement(mark);
             }
-            self.set_variable_place(path, frame_place);
-            self.temporary_place(path, frame_place, type_id);
+            self.set_variable_place(variable, frame_place);
+            self.temporary_place(variable, frame_place, type_id);
             statement = tree(statement).next;
         }
         return statement;
@@ -143,12 +145,12 @@ impl Builder {
             return;
         }
         if kind == Node::Let {
-            let kept = self.kept_top;
-            let extended = self.depths.extended;
+            let old_top = self.kept_top;
+            let old_depth = self.depths.extended;
             self.depths.extended = self.depths.variables;
             self.write_let(statement);
-            self.depths.extended = extended;
-            self.kept_top = kept;
+            self.depths.extended = old_depth;
+            self.kept_top = old_top;
             return;
         }
         let has_value = kind == Node::StatementSemicolon || kind == Node::StatementValue;
@@ -167,51 +169,61 @@ impl Builder {
     }
 
     unsafe fn write_let(&mut self, statement: u32) {
-        let path = tree(statement).first;
+        let pattern = tree(statement).first;
         let value_tree = child(statement, LET_VALUE);
-        let other = child(statement, LET_ELSE);
+        let else_block = child(statement, LET_ELSE);
         let mark = self.owned_count;
-        if tree(value_tree).kind == Node::Nothing {
-            self.make_variables(path, true);
+        let has_no_value = tree(value_tree).kind == Node::Nothing;
+        if has_no_value {
+            self.make_variables(pattern, true);
             return;
         }
         extend_life(value_tree);
-        let is_only_a_name = tree(path).kind == Node::PatternName
-            && borrow_type_of(path) == 0
-            && tree(tree(path).first).kind == Node::Nothing;
-        if is_only_a_name {
-            let type_id = self.type_after_changes(value_tree);
-            let frame_place = self.reserve_for_type(type_id);
-            self.write_value(value_tree, frame_place);
-            self.set_variable_place(path, frame_place);
-            let place = new_place(false, frame_place, type_id);
-            self.drop_with_scope(path, &place, Role::Variable);
+        let takes_whole_value = is_plain_name(pattern) && borrow_type_of(pattern) == 0;
+        if takes_whole_value {
+            self.write_simple_let(pattern, value_tree);
             self.end_temporary(mark);
             return;
         }
-        if has_reference(path) {
+        if has_reference(pattern) {
             extend_place(value_tree);
         }
-        let place = self.changed_place(value_tree, pattern_changes(path));
-        if tree(other).kind == Node::Nothing {
-            self.write_pattern(path, &place, 0);
+        let slot = self.changed_place(value_tree, pattern_changes(pattern));
+        let has_else = tree(else_block).kind != Node::Nothing;
+        if has_else {
+            self.write_let_else(pattern, &slot, else_block, mark);
         } else {
-            let wrong = self.new_label();
-            let good = self.new_label();
-            self.write_pattern(path, &place, wrong);
-            self.write_jump(good);
-            self.place_label(wrong);
-            self.drop_from(mark);
-            self.mark_as_absent(mark);
-            let nothing = self.reserve_in_frame(0, 1);
-            self.write_block_value(other, nothing);
-            self.place_label(good);
+            self.write_pattern(pattern, &slot, ALWAYS_MATCHES);
         }
-        self.bind_pattern(path, &place);
+        self.bind_pattern(pattern, &slot);
         self.end_temporary(mark);
     }
 
-    // Give a place to the variables of a pattern
+    // let x = v: the value is computed at the place of x, so there is no copy
+    unsafe fn write_simple_let(&mut self, variable: u32, value_tree: u32) {
+        let type_id = self.type_after_changes(value_tree);
+        let frame_place = self.reserve_for_type(type_id);
+        self.write_value(value_tree, frame_place);
+        self.set_variable_place(variable, frame_place);
+        let slot = new_place(false, frame_place, type_id);
+        self.drop_with_scope(variable, &slot, Role::Variable);
+    }
+
+    // let Some(x) = v else { return }: the block after else never goes on to the next statement
+    unsafe fn write_let_else(&mut self, pattern: u32, slot: &Slot, else_block: u32, mark: usize) {
+        let wrong = self.new_label();
+        let good = self.new_label();
+        self.write_pattern(pattern, slot, wrong);
+        self.write_jump(good);
+        self.place_label(wrong);
+        self.drop_from(mark);
+        self.mark_as_absent(mark);
+        let nothing = self.reserve_in_frame(0, 1);
+        self.write_block_value(else_block, nothing);
+        self.place_label(good);
+    }
+
+    // Give a place to the variables of a pattern. With is_empty, they have no value yet: let x;
     unsafe fn make_variables(&mut self, pattern: u32, is_empty: bool) {
         let is_first_use =
             tree(pattern).kind == Node::PatternName && tree(pattern).other == pattern;
