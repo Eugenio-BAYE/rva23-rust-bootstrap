@@ -6,7 +6,7 @@
 //
 // The same name can mean many things: in "let a = 1; { let a = 2; f(a) }", the a of the
 // call is the second one. The names that can be seen at a place of a function are in a
-// list, RIBS, and the search starts from the last one. A name that is not there is
+// list, VISIBLE_NAMES, and the search starts from the last one. A name that is not there is
 // searched in the module, then in the crates
 
 // They are not an enum because they are in the value of a tree
@@ -150,14 +150,14 @@ impl Resolver {
         let first_space = if rest == 0 { space } else { TYPES };
         let mut meaning: u32 = 0;
         if self.can_be_local(path) {
-            let rib = self.find_rib(name, tree(first).token, first_space);
-            if rib != 0 {
-                let rib_info = rib_with_number(rib - 1);
-                if rib_info.kind != RibKind::Block {
-                    set_meaning(path, meaning_of_rib(rib_info), rib_info.tree, rest);
+            let visible_number = self.find_visible_name(name, tree(first).token, first_space);
+            if visible_number != 0 {
+                let visible = visible_name(visible_number - 1);
+                if visible.kind != VisibleKind::Block {
+                    set_meaning(path, meaning_of_visible(visible), visible.tree, rest);
                     return true;
                 }
-                meaning = bound_definition(find_binding(rib_info.tree, first_space, name));
+                meaning = bound_definition(find_binding(visible.tree, first_space, name));
             }
         }
         if meaning == 0 {
@@ -277,13 +277,18 @@ impl Resolver {
             let kind = tree(current).kind;
             if kind == Node::TypeParameter {
                 let name_token = tree(current).token;
-                add_rib(RibKind::TypeName, tree(current).value, name_token, current);
+                add_visible_name(
+                    VisibleKind::TypeName,
+                    tree(current).value,
+                    name_token,
+                    current,
+                );
             }
             if kind == Node::ConstParameter {
                 // The name is after const
                 let name_token = tree(current).token + 1;
-                add_rib(
-                    RibKind::ConstantName,
+                add_visible_name(
+                    VisibleKind::ConstantName,
                     tree(current).value,
                     name_token,
                     current,
@@ -296,21 +301,21 @@ impl Resolver {
 
     unsafe fn resolve_block(&mut self, block_tree: u32) {
         tree(block_tree).rest = self.module;
-        let ribs = RIBS_COUNT;
+        let names_count = VISIBLE_NAMES_COUNT;
         let module = self.module;
         if tree(block_tree).other != 0 {
             self.module = tree(block_tree).other;
-            add_rib(RibKind::Block, 0, 0, self.module);
+            add_visible_name(VisibleKind::Block, 0, 0, self.module);
         }
         self.resolve_children(block_tree);
         self.module = module;
-        RIBS_COUNT = ribs;
+        VISIBLE_NAMES_COUNT = names_count;
     }
 
     unsafe fn resolve_item(&mut self, item_tree: u32) {
-        let ribs = RIBS_COUNT;
+        let names_count = VISIBLE_NAMES_COUNT;
         let outside = self.self_tree;
-        add_rib(RibKind::Item, 0, 0, 0);
+        add_visible_name(VisibleKind::Item, 0, 0, 0);
         match tree(item_tree).kind {
             Node::Struct | Node::Union | Node::Enum => {
                 self.self_tree = item_tree;
@@ -327,11 +332,11 @@ impl Resolver {
             }
             Node::Module => {
                 // A module in a function does not see the function
-                let start = RIBS_START;
-                RIBS_START = RIBS_COUNT;
+                let start = VISIBLE_NAMES_START;
+                VISIBLE_NAMES_START = VISIBLE_NAMES_COUNT;
                 let binding = find_binding(self.module, TYPES, tree(item_tree).value);
                 resolve_items(tree(item_tree).first, bound_definition(binding));
-                RIBS_START = start;
+                VISIBLE_NAMES_START = start;
             }
             Node::Use | Node::ExternCrate | Node::MacroRules | Node::Macro => {}
             _ => {
@@ -340,7 +345,7 @@ impl Resolver {
             }
         }
         self.self_tree = outside;
-        RIBS_COUNT = ribs;
+        VISIBLE_NAMES_COUNT = names_count;
     }
 
     // An item of an impl, a trait or an extern block
@@ -353,9 +358,9 @@ impl Resolver {
                 current = tree(current).next;
             }
         } else if is_item(kind) {
-            let ribs = RIBS_COUNT;
+            let names_count = VISIBLE_NAMES_COUNT;
             self.resolve_item_children(item);
-            RIBS_COUNT = ribs;
+            VISIBLE_NAMES_COUNT = names_count;
         } else {
             self.resolve_tree(item);
         }
@@ -387,7 +392,7 @@ impl Resolver {
             self.resolve_item(tree_id);
             return;
         }
-        let ribs = RIBS_COUNT;
+        let names_count = VISIBLE_NAMES_COUNT;
         let first = tree(tree_id).first;
         match kind {
             Node::ValuePath => {
@@ -412,7 +417,7 @@ impl Resolver {
             Node::TraitBound => {
                 self.resolve_generics(first);
                 self.resolve_path(tree(first).next, TYPES);
-                RIBS_COUNT = ribs;
+                VISIBLE_NAMES_COUNT = names_count;
             }
             Node::Generics => self.resolve_generics(tree_id),
             Node::Predicate
@@ -422,7 +427,7 @@ impl Resolver {
             | Node::Match
             | Node::Closure => {
                 self.resolve_children(tree_id);
-                RIBS_COUNT = ribs;
+                VISIBLE_NAMES_COUNT = names_count;
             }
             Node::Block => self.resolve_block(tree_id),
             Node::Let => {
@@ -430,39 +435,39 @@ impl Resolver {
                 self.resolve_tree(child(tree_id, LET_TYPE));
                 self.resolve_tree(child(tree_id, LET_VALUE));
                 self.resolve_tree(child(tree_id, LET_ELSE));
-                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_pattern(first, VISIBLE_NAMES_COUNT);
             }
             Node::LetCondition => {
                 self.resolve_tree(child(tree_id, LET_CONDITION_VALUE));
-                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_pattern(first, VISIBLE_NAMES_COUNT);
             }
             Node::If => {
                 self.resolve_tree(first);
                 self.resolve_tree(child(tree_id, IF_BLOCK));
-                RIBS_COUNT = ribs;
+                VISIBLE_NAMES_COUNT = names_count;
                 self.resolve_tree(child(tree_id, IF_ELSE));
             }
             Node::For => {
                 self.resolve_tree(child(tree_id, FOR_VALUE));
-                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_pattern(first, VISIBLE_NAMES_COUNT);
                 self.resolve_tree(child(tree_id, FOR_BLOCK));
-                RIBS_COUNT = ribs;
+                VISIBLE_NAMES_COUNT = names_count;
             }
             Node::Arm => {
-                self.resolve_pattern(first, RIBS_COUNT);
+                self.resolve_pattern(first, VISIBLE_NAMES_COUNT);
                 self.resolve_tree(child(tree_id, ARM_CONDITION));
                 self.resolve_tree(child(tree_id, ARM_VALUE));
-                RIBS_COUNT = ribs;
+                VISIBLE_NAMES_COUNT = names_count;
             }
             Node::Parameters => self.resolve_parameters(tree_id),
             Node::SelfParameter => {
                 self.resolve_children(tree_id);
-                add_rib(RibKind::Variable, K_SELF, self_token(tree_id), tree_id);
+                add_visible_name(VisibleKind::Variable, K_SELF, self_token(tree_id), tree_id);
             }
             Node::TypePattern => {
                 self.resolve_tree(first);
-                self.resolve_pattern(child(tree_id, TYPE_PATTERN), RIBS_COUNT);
-                RIBS_COUNT = ribs;
+                self.resolve_pattern(child(tree_id, TYPE_PATTERN), VISIBLE_NAMES_COUNT);
+                VISIBLE_NAMES_COUNT = names_count;
             }
             Node::FormatArguments => self.resolve_format(tree_id),
             _ => self.resolve_children(tree_id),
@@ -470,7 +475,7 @@ impl Resolver {
     }
 
     unsafe fn resolve_parameters(&mut self, tree_id: u32) {
-        let first = RIBS_COUNT;
+        let first = VISIBLE_NAMES_COUNT;
         let mut parameter = tree(tree_id).first;
         while parameter != 0 {
             if tree(parameter).kind == Node::Parameter {

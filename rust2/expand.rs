@@ -351,7 +351,7 @@ unsafe fn init_expand() {
     init_infer();
     UNNAMED = reserve_memory() as *mut u32;
     DERIVED = reserve_memory() as *mut Later;
-    RIBS = reserve_memory() as *mut Rib;
+    VISIBLE_NAMES = reserve_memory() as *mut VisibleName;
     *FILES = File {
         path: b"code made by rust2\0".as_ptr() as *mut u8,
         text: reserve_memory(),

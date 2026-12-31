@@ -17,7 +17,7 @@ unsafe fn make_constant_pattern(pattern: u32, meaning: u32) {
 }
 
 impl Resolver {
-    // The variables of a pattern. first is the first rib of the whole pattern: in
+    // The variables of a pattern. first is the first visible name of the whole pattern: in
     // A(x) | B(x), there is one variable
     unsafe fn resolve_pattern(&mut self, pattern_tree: u32, first: usize) {
         match tree(pattern_tree).kind {
@@ -68,22 +68,22 @@ impl Resolver {
             return;
         }
         node.other = pattern;
-        add_rib(RibKind::Variable, name, node.token, pattern);
+        add_visible_name(VisibleKind::Variable, name, node.token, pattern);
         self.resolve_pattern(inside, first);
     }
 
-    // The same name in another part of a | b, 0 if there is none. first is the first rib of the
+    // The same name in another part of a | b, 0 if there is none. first is the start of the
     // pattern
     unsafe fn find_variable_from(&self, first: usize, name: u32, token_id: u32) -> u32 {
         let context = token(token_id as usize).context;
         let mut i = first;
-        while i < RIBS_COUNT {
-            let rib_info = rib_with_number(i);
-            let is_same_variable = rib_info.kind == RibKind::Variable
-                && rib_info.name == name
-                && rib_info.context == context;
+        while i < VISIBLE_NAMES_COUNT {
+            let visible = visible_name(i);
+            let is_same_variable = visible.kind == VisibleKind::Variable
+                && visible.name == name
+                && visible.context == context;
             if is_same_variable {
-                return rib_info.tree;
+                return visible.tree;
             }
             i += 1;
         }
@@ -92,11 +92,12 @@ impl Resolver {
 
     // In a pattern, a name can be a constant, or a struct or variant without fields
     unsafe fn find_constant(&self, name: u32, token_id: u32) -> u32 {
-        let rib = self.find_rib(name, token_id, VALUES);
+        let visible_number = self.find_visible_name(name, token_id, VALUES);
         let mut meaning: u32 = 0;
-        let is_in_block = rib != 0 && rib_with_number(rib - 1).kind == RibKind::Block;
+        let is_in_block =
+            visible_number != 0 && visible_name(visible_number - 1).kind == VisibleKind::Block;
         if is_in_block {
-            let block = rib_with_number(rib - 1).tree;
+            let block = visible_name(visible_number - 1).tree;
             meaning = bound_definition(find_binding(block, VALUES, name));
         } else {
             let steps = STEPS_COUNT;
