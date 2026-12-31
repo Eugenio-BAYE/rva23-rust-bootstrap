@@ -37,8 +37,8 @@ The files of `rust2/` follow the path of a program:
 1. Text to tree: `lexer`, `parser`, `items`, `values`, `tree`.
 2. Macros and names: `expand`, `rules`, `builtin`, `derive`, `outside`, `definitions`, `resolve`.
 3. Types: `types`, `traits`, `infer`, `infer_values`, `infer_calls`, `infer_patterns`, `captures`, `layout`.
-4. Intermediate code: `lower`, `lower_places`, `lower_values`, `lower_patterns`, `lower_calls`, `drops`, `tables`, `format`, `intrinsics`, `code`.
-5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine`, `registers`, `riscv`, `elf`.
+4. Intermediate code: `lower`, then the files `lower_*` for each kind of value. `lower_places` finds where a value is, and `lower_calls` makes the calls with `called_function`, `arguments` and `call_location`. `scopes`, `moved_values`, `extended_life` and `drops` are for the end of the values. `final_types`, `fields`, `shared_values`, `tables`, `format` and `intrinsics` help them. `code` lists the instructions, and `interpreter` runs them with `numbers`.
+5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine` and the files `machine_*`, `registers`, `riscv`, `elf`.
 
 `runtime/` is a C library written in Rust, for the programs that use `std`.
 
