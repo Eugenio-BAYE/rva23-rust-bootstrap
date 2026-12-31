@@ -22,7 +22,7 @@ To run only one part, give its name first:
 | `tests/run.sh std` | rust2: programs with `std`, procedural macros, and the linker |
 | `tests/run.sh library` | rust2: the sources of `core` and `alloc`, and the test where rust2 builds itself |
 
-Each part first builds the chain from `seed`.
+Each part first builds the chain from `seed`. GitHub runs the four parts and `tests/first_tools.sh` for each pull request: see `.github/workflows/tests.yml`.
 
 `rustc` is not part of the chain. The tests only use it to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
 
