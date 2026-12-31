@@ -156,11 +156,6 @@ fn store_instruction(size: u64) -> u32 {
     };
 }
 
-// source has the low 32 bits of the number, and other the high ones
-fn number_in_two_halves(instruction: &Code) -> u64 {
-    return (instruction.source as u64) | ((instruction.other as u64) << 32);
-}
-
 fn size_bits(size: u64) -> u32 {
     return match size {
         1 => 0,
@@ -328,6 +323,19 @@ unsafe fn load_address(to_register: u32, address: u64) {
 }
 
 impl Machine {
+    unsafe fn place_of_code(&self, number: usize) -> u32 {
+        return *self.places.add(number);
+    }
+
+    unsafe fn first_place_of_code(&self, number: usize) -> u32 {
+        return *self.first_places.add(number);
+    }
+
+    // The RISC-V instructions of this Code start here
+    unsafe fn note_place_of_code(&self, number: usize) {
+        *self.places.add(number) = CODE_SIZE as u32;
+    }
+
     // Distance of a place from sp
     fn distance_from_sp(&self, place: u32) -> i64 {
         if place < self.arguments_end {
@@ -526,9 +534,9 @@ impl Machine {
         if self.first_places as u64 == 0 {
             return LONGEST_DISTANCE;
         }
-        let place = *self.first_places.add(target as usize) as i64;
-        let start = *self.first_places.add(self.current) as i64;
-        let end = *self.first_places.add(self.current + 1) as i64;
+        let place = self.first_place_of_code(target as usize) as i64;
+        let start = self.first_place_of_code(self.current) as i64;
+        let end = self.first_place_of_code(self.current + 1) as i64;
         return if place > start {
             place - start
         } else {
@@ -553,11 +561,11 @@ impl Machine {
             if is_jump_target(self.current) {
                 note_arrival();
             }
-            *self.places.add(self.current) = CODE_SIZE as u32;
+            self.note_place_of_code(self.current);
             let instruction = instruction_with_number(self.current);
             if self.is_for_next_jump(instruction) {
                 self.current += 1;
-                *self.places.add(self.current) = CODE_SIZE as u32;
+                self.note_place_of_code(self.current);
                 let target = instruction_with_number(self.current).target;
                 self.put_comparison_and_jump(instruction, target);
             } else {
@@ -565,7 +573,7 @@ impl Machine {
             }
             self.current += 1;
         }
-        *self.places.add(count) = CODE_SIZE as u32;
+        self.note_place_of_code(count);
     }
 
     unsafe fn note_unfinished_jump(&mut self, target: u32) {
@@ -579,8 +587,9 @@ impl Machine {
     unsafe fn put_jump(&mut self, first_target: u32) {
         let target = last_jump_target(first_target);
         let is_second_time = self.first_places as u64 != 0;
+        let next = self.current + 1;
         let is_to_next = is_second_time
-            && *self.first_places.add(target as usize) == *self.first_places.add(self.current + 1);
+            && self.first_place_of_code(target as usize) == self.first_place_of_code(next);
         if is_to_next {
             return;
         }
@@ -617,7 +626,8 @@ impl Machine {
     // Write the distance in a jump, now that the place of its target is known
     unsafe fn finish_function_jump(&self, jump: &UnfinishedJump) {
         let jump_place = jump.jump_place as usize;
-        let distance = *self.places.add(jump.target as usize) as i64 - jump_place as i64;
+        let target_place = self.place_of_code(jump.target as usize);
+        let distance = target_place as i64 - jump_place as i64;
         let operation = *instruction_at(jump_place) & OPERATION_BITS;
         if operation == AUIPC {
             finish_long_jump(jump_place, distance);

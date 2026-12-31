@@ -252,7 +252,16 @@ unsafe fn add_function(code: *mut Code, count: u32, part: FramePart, depth: u32)
     NEW_PLACES_COUNT -= count as usize + 1;
 }
 
-// new_places gets the new place of each instruction, then the place after the last one
+unsafe fn new_place_in(new_places: *mut u32, number: u32) -> u32 {
+    return *new_places.add(number as usize);
+}
+
+unsafe fn set_new_place(new_places: *mut u32, number: u32, place: usize) {
+    *new_places.add(number as usize) = place as u32;
+}
+
+// new_places gets the new place of each instruction, then the place after the last one. The jumps
+// need it: if 3 instructions replace instruction 1, a jump to 2 must become a jump to 4
 unsafe fn add_instructions(
     code: *mut Code,
     count: u32,
@@ -262,7 +271,7 @@ unsafe fn add_instructions(
 ) {
     let mut i: u32 = 0;
     while i < count {
-        *new_places.add(i as usize) = INLINED_COUNT as u32;
+        set_new_place(new_places, i, INLINED_COUNT);
         let instruction = &*code.add(i as usize);
         // After its last instruction, a small function continues in the code of its caller
         let is_useless_return = depth != 0 && instruction.op == Op::Return && i + 1 == count;
@@ -275,19 +284,19 @@ unsafe fn add_instructions(
         }
         i += 1;
     }
-    *new_places.add(count as usize) = INLINED_COUNT as u32;
+    set_new_place(new_places, count, INLINED_COUNT);
 }
 
 // The jumps go to the new places. In a small function, a return becomes a jump to its end
 unsafe fn change_jump_targets(code: *mut Code, count: u32, depth: u32, new_places: *mut u32) {
-    let end_of_function = *new_places.add(count as usize);
+    let end_of_function = new_place_in(new_places, count);
     let mut i: u32 = 0;
     while i < count {
         let original = &*code.add(i as usize);
-        let new_place = *new_places.add(i as usize);
+        let new_place = new_place_in(new_places, i);
         let is_early_return = depth != 0 && original.op == Op::Return && i + 1 != count;
         if is_jump(original.op) {
-            let new_target = *new_places.add(original.target as usize);
+            let new_target = new_place_in(new_places, original.target);
             instruction_with_number(new_place as usize).target = new_target;
         } else if is_early_return {
             let new_jump = instruction_with_number(new_place as usize);

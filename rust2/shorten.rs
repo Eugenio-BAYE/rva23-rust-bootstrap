@@ -78,6 +78,10 @@ unsafe fn block_starting_at(place: usize) -> usize {
     return *BLOCK_STARTING_AT.add(place) as usize;
 }
 
+unsafe fn set_is_jump_target(place: usize, is_true: bool) {
+    *IS_JUMP_TARGET.add(place) = is_true as u8;
+}
+
 unsafe fn is_jump_target(place: usize) -> bool {
     return *IS_JUMP_TARGET.add(place) != 0;
 }
@@ -91,6 +95,10 @@ struct KnownCopy {
 
 static mut KNOWN_COPIES: *mut KnownCopy = 0 as *mut KnownCopy;
 static mut COPIES_COUNT: usize = 0;
+
+unsafe fn known_copy<'a>(number: usize) -> &'a mut KnownCopy {
+    return &mut *KNOWN_COPIES.add(number);
+}
 
 unsafe fn init_shorten() {
     BLOCKS = reserve_memory() as *mut u32;
@@ -141,6 +149,14 @@ fn word_mask(bytes: Bytes, index: u32) -> u64 {
     return from_first_bit & up_to_end;
 }
 
+unsafe fn clear_set(set: *mut u64) {
+    let mut i: usize = 0;
+    while i < USED_WORDS {
+        *set.add(i) = 0;
+        i += 1;
+    }
+}
+
 unsafe fn add_bytes(set: *mut u64, bytes: Bytes) {
     if is_register_place(bytes.start) {
         return;
@@ -178,14 +194,14 @@ unsafe fn is_private(bytes: Bytes) -> bool {
 unsafe fn mark_jump_targets() {
     let mut i: usize = 0;
     while i <= INLINED_COUNT {
-        *IS_JUMP_TARGET.add(i) = 0;
+        set_is_jump_target(i, false);
         i += 1;
     }
     i = 0;
     while i < INLINED_COUNT {
         let instruction = instruction_with_number(i);
         if is_jump(instruction.op) {
-            *IS_JUMP_TARGET.add(instruction.target as usize) = 1;
+            set_is_jump_target(instruction.target as usize, true);
         }
         i += 1;
     }
@@ -331,12 +347,8 @@ unsafe fn find_blocks() {
 }
 
 unsafe fn find_bytes_with_address() {
+    clear_set(BYTES_WITH_ADDRESS);
     let mut i: usize = 0;
-    while i < USED_WORDS {
-        *BYTES_WITH_ADDRESS.add(i) = 0;
-        i += 1;
-    }
-    i = 0;
     while i < INLINED_COUNT {
         let instruction = instruction_with_number(i);
         if instruction.op == Op::Address {
@@ -355,7 +367,7 @@ unsafe fn find_bytes_with_address() {
 unsafe fn first_value(bytes: Bytes) -> u32 {
     let mut i: usize = 0;
     while i < COPIES_COUNT {
-        let copy = &*KNOWN_COPIES.add(i);
+        let copy = known_copy(i);
         let is_copied = bytes.size != 0 && is_in_bytes(bytes, copy.target);
         if is_copied {
             let distance_from_start = bytes.start - copy.target.start;
@@ -371,11 +383,11 @@ unsafe fn forget_copies(bytes: Bytes) {
     let mut kept_count: usize = 0;
     let mut i: usize = 0;
     while i < COPIES_COUNT {
-        let copy = *KNOWN_COPIES.add(i);
+        let copy = *known_copy(i);
         let is_still_true =
             !have_common_bytes(copy.target, bytes) && !have_common_bytes(copy.source, bytes);
         if is_still_true {
-            *KNOWN_COPIES.add(kept_count) = copy;
+            *known_copy(kept_count) = copy;
             kept_count += 1;
         }
         i += 1;
@@ -391,7 +403,7 @@ unsafe fn remember_copy(instruction: &Code) {
         && is_private(target)
         && is_private(source);
     if is_useful {
-        *KNOWN_COPIES.add(COPIES_COUNT) = KnownCopy { target, source };
+        *known_copy(COPIES_COUNT) = KnownCopy { target, source };
         COPIES_COUNT += 1;
     }
 }
@@ -482,11 +494,7 @@ unsafe fn add_set(set: *mut u64, added_set: *mut u64) {
 
 // BYTES_STILL_READ at the end of a block: what the blocks after it can read
 unsafe fn find_bytes_read_after_block(block: usize) {
-    let mut i: usize = 0;
-    while i < USED_WORDS {
-        *BYTES_STILL_READ.add(i) = 0;
-        i += 1;
-    }
+    clear_set(BYTES_STILL_READ);
     let end = first_instruction_of_block(block + 1) as usize;
     let last = instruction_with_number(end - 1);
     if is_jump(last.op) {
@@ -763,25 +771,33 @@ unsafe fn remove_unread_values() {
     }
 }
 
+unsafe fn new_instruction_place(place: usize) -> u32 {
+    return *NEW_INSTRUCTION_PLACES.add(place);
+}
+
+unsafe fn set_new_instruction_place(place: usize, new_place: usize) {
+    *NEW_INSTRUCTION_PLACES.add(place) = new_place as u32;
+}
+
 // Close the holes, and change the targets of the jumps
 unsafe fn close_holes() {
     let mut kept_count: usize = 0;
     let mut i: usize = 0;
     while i < INLINED_COUNT {
-        *NEW_INSTRUCTION_PLACES.add(i) = kept_count as u32;
+        set_new_instruction_place(i, kept_count);
         if !is_instruction_removed(i) {
             *instruction_with_number(kept_count) = *instruction_with_number(i);
             kept_count += 1;
         }
         i += 1;
     }
-    *NEW_INSTRUCTION_PLACES.add(INLINED_COUNT) = kept_count as u32;
+    set_new_instruction_place(INLINED_COUNT, kept_count);
     INLINED_COUNT = kept_count;
     i = 0;
     while i < kept_count {
         let instruction = instruction_with_number(i);
         if is_jump(instruction.op) {
-            instruction.target = *NEW_INSTRUCTION_PLACES.add(instruction.target as usize);
+            instruction.target = new_instruction_place(instruction.target as usize);
         }
         i += 1;
     }

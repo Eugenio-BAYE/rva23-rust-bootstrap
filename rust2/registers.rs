@@ -28,6 +28,10 @@ const NO_REGISTER: u32 = 32;
 static mut KNOWN_PLACES: *mut KnownPlace = 0 as *mut KnownPlace;
 static mut KNOWN_PLACES_COUNT: usize = 0;
 
+unsafe fn known_place<'a>(number: usize) -> &'a mut KnownPlace {
+    return &mut *KNOWN_PLACES.add(number);
+}
+
 // The number in each register is equal to its last bytes, without a sign or with a sign: how many
 // bytes. For 200 it is 1 without a sign, and 2 with a sign
 static mut UNSIGNED_SIZE: [u8; 32] = [8; 32];
@@ -109,8 +113,8 @@ unsafe fn note_arrival() {
 // The last known place takes its position in the list
 unsafe fn forget_known_place(i: usize) {
     KNOWN_PLACES_COUNT -= 1;
-    let last = &*KNOWN_PLACES.add(KNOWN_PLACES_COUNT);
-    *KNOWN_PLACES.add(i) = KnownPlace {
+    let last = known_place(KNOWN_PLACES_COUNT);
+    *known_place(i) = KnownPlace {
         register: last.register,
         distance: last.distance,
         load: last.load,
@@ -121,7 +125,7 @@ unsafe fn forget_register(register: u32) {
     let mut i = KNOWN_PLACES_COUNT;
     while i > 0 {
         i -= 1;
-        if (*KNOWN_PLACES.add(i)).register == register {
+        if known_place(i).register == register {
             forget_known_place(i);
         }
     }
@@ -133,7 +137,7 @@ unsafe fn forget_bytes(distance: i64, size: i64) {
     let mut i = KNOWN_PLACES_COUNT;
     while i > 0 {
         i -= 1;
-        let known = &*KNOWN_PLACES.add(i);
+        let known = known_place(i);
         let end = distance + size;
         let known_end = known.distance + access_size(known.load);
         let is_touched = known.distance < end && distance < known_end;
@@ -149,7 +153,7 @@ unsafe fn remember_place(register: u32, distance: i64, load: u32) {
     if KNOWN_PLACES_COUNT == KNOWN_PLACES_MAX {
         return;
     }
-    *KNOWN_PLACES.add(KNOWN_PLACES_COUNT) = KnownPlace {
+    *known_place(KNOWN_PLACES_COUNT) = KnownPlace {
         register,
         distance,
         load,
@@ -161,7 +165,7 @@ unsafe fn register_with_place(distance: i64, load: u32, wanted_register: u32) ->
     let mut found = NO_REGISTER;
     let mut i: usize = 0;
     while i < KNOWN_PLACES_COUNT {
-        let known = &*KNOWN_PLACES.add(i);
+        let known = known_place(i);
         let is_same_load = known.distance == distance && known.load == load;
         if is_same_load {
             if known.register == wanted_register {
@@ -239,7 +243,7 @@ unsafe fn note_move(to_register: u32, from_register: u32) {
     let count = KNOWN_PLACES_COUNT;
     let mut i: usize = 0;
     while i < count {
-        let known = &*KNOWN_PLACES.add(i);
+        let known = known_place(i);
         if known.register == from_register {
             remember_place(to_register, known.distance, known.load);
         }

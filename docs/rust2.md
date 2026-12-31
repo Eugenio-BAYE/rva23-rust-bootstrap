@@ -9,7 +9,7 @@ First do the steps of `chain.md`. They give `rust1_b` in `/tmp/chain`. Then, at 
 ```
 S=$PWD; cd /tmp/chain
 q() { timeout 60 qemu-riscv64 -cpu rv64i,c=true "$@"; }
-q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,registers,inline,shorten,temporaries,machine,machine_wide,machine_floats,machine_functions,elf,dump,main}.rs
+q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,literal,tree,parser,values,items,crates,definitions,rules,builtin,derive,expand,outside,resolve,types,traits,infer,infer_values,infer_calls,infer_patterns,captures,layout,code,numbers,interpreter,wide,float,lower,lower_places,lower_values,lower_patterns,lower_calls,drops,tables,format,intrinsics,riscv,registers,inline,shorten,temporaries,machine,machine_wide,machine_floats,machine_functions,elf,dump,main}.rs
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
@@ -274,7 +274,7 @@ Two other jobs are done here:
 - `layout.rs` computes the size of each type and the place of its fields, with the same rules as `rustc`.
 - `drops.rs` decides where each value ends, and calls its `Drop` code there. The order has many rules. Most of the bugs that random programs found were in this file.
 
-The same intermediate code can run in an interpreter, with `rust2 run`, for a program that has a function `test`. rust2 needs it to compute the constants of a program. The tests also use it to compare the two results.
+The same intermediate code can run in an interpreter (`interpreter.rs`), with `rust2 run`, for a program that has a function `test`. rust2 needs it to compute the constants of a program. The tests also use it to compare the two results.
 
 ## Step 6: RISC-V
 
