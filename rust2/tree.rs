@@ -385,3 +385,13 @@ unsafe fn children_count(tree_id: u32) -> u32 {
     }
     return count;
 }
+
+unsafe fn child(tree_id: u32, number: u32) -> u32 {
+    let mut current = tree(tree_id).first;
+    let mut i = number;
+    while i > 0 {
+        current = tree(current).next;
+        i -= 1;
+    }
+    return current;
+}
