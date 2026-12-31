@@ -95,8 +95,8 @@ unsafe fn last_jump_target(first_target: u32) -> u32 {
 // Write the distance in AUIPC and JALR, the two instructions of a call or of a long jump
 unsafe fn end_long_jump(at: usize, distance: i64) {
     let low = (distance << 52) >> 52;
-    *text_word(at) |= (distance - low) as u32 & HIGH_20;
-    *text_word(at + 4) |= (low as u32) << 20;
+    *instruction_at(at) |= (distance - low) as u32 & HIGH_20;
+    *instruction_at(at + 4) |= (low as u32) << 20;
 }
 
 // Functions that are written by hand
@@ -115,10 +115,10 @@ unsafe fn need(instance: u32) {
 }
 
 unsafe fn call_place(at: usize) {
-    let distance = at as i64 - TEXT_SIZE as i64;
+    let distance = at as i64 - CODE_SIZE as i64;
     let low = (distance << 52) >> 52;
-    put_instruction(AUIPC | RA << 7 | (distance - low) as u32 & HIGH_20);
-    put_number_instruction(JALR, RA, RA, low);
+    put_instruction_bits(AUIPC | RA << 7 | (distance - low) as u32 & HIGH_20);
+    put_instruction_with_number(JALR, RA, RA, low);
 }
 
 fn load_of(size: u64, is_signed: bool) -> u32 {
@@ -180,13 +180,13 @@ unsafe fn copy_near(to_register: u32, to_at: i64, from_register: u32, from_at: i
         } else {
             1
         };
-        put_number_instruction(
+        put_instruction_with_number(
             load_of(one, false),
             A0,
             from_register,
             from_at + done as i64,
         );
-        put_s(store_of(one), A0, to_register, to_at + done as i64);
+        put_store(store_of(one), A0, to_register, to_at + done as i64);
         done += one;
     }
 }
@@ -194,18 +194,18 @@ unsafe fn copy_near(to_register: u32, to_at: i64, from_register: u32, from_at: i
 // The new value a7, from the old one a6 and the argument a2
 unsafe fn atomic_change(change: u8) {
     match change {
-        FETCH_ADD => put_register_instruction(ADD, A7, A6, A2),
-        FETCH_AND => put_register_instruction(AND, A7, A6, A2),
-        FETCH_OR => put_register_instruction(OR, A7, A6, A2),
-        FETCH_XOR => put_register_instruction(XOR, A7, A6, A2),
+        FETCH_ADD => put_instruction_with_registers(ADD, A7, A6, A2),
+        FETCH_AND => put_instruction_with_registers(AND, A7, A6, A2),
+        FETCH_OR => put_instruction_with_registers(OR, A7, A6, A2),
+        FETCH_XOR => put_instruction_with_registers(XOR, A7, A6, A2),
         FETCH_NAND => {
-            put_register_instruction(AND, A7, A6, A2);
-            put_number_instruction(XORI, A7, A7, -1);
+            put_instruction_with_registers(AND, A7, A6, A2);
+            put_instruction_with_number(XORI, A7, A7, -1);
         }
-        FETCH_MAX => put_register_instruction(MAX, A7, A6, A2),
-        FETCH_MIN => put_register_instruction(MIN, A7, A6, A2),
-        FETCH_UMAX => put_register_instruction(MAXU, A7, A6, A2),
-        FETCH_UMIN => put_register_instruction(MINU, A7, A6, A2),
+        FETCH_MAX => put_instruction_with_registers(MAX, A7, A6, A2),
+        FETCH_MIN => put_instruction_with_registers(MIN, A7, A6, A2),
+        FETCH_UMAX => put_instruction_with_registers(MAXU, A7, A6, A2),
+        FETCH_UMIN => put_instruction_with_registers(MINU, A7, A6, A2),
         _ => move_register(A7, A2),
     }
 }
@@ -218,42 +218,47 @@ unsafe fn binary_code(instruction: &Code, result: u32, left: u32, right: u32) {
     let less = if is_signed { SLT } else { SLTU };
     match instruction.op {
         // The result is then an i32 with its sign, for registers.rs
-        Op::Add if is_i32 => put_register_instruction(ADDW, result, left, right),
-        Op::Sub if is_i32 => put_register_instruction(SUBW, result, left, right),
-        Op::Mul if is_i32 => put_register_instruction(MULW, result, left, right),
-        Op::Add => put_register_instruction(ADD, result, left, right),
-        Op::Sub => put_register_instruction(SUB, result, left, right),
-        Op::Mul => put_register_instruction(MUL, result, left, right),
+        Op::Add if is_i32 => put_instruction_with_registers(ADDW, result, left, right),
+        Op::Sub if is_i32 => put_instruction_with_registers(SUBW, result, left, right),
+        Op::Mul if is_i32 => put_instruction_with_registers(MULW, result, left, right),
+        Op::Add => put_instruction_with_registers(ADD, result, left, right),
+        Op::Sub => put_instruction_with_registers(SUB, result, left, right),
+        Op::Mul => put_instruction_with_registers(MUL, result, left, right),
         Op::Div => {
-            put_register_instruction(if is_signed { DIV } else { DIVU }, result, left, right)
+            put_instruction_with_registers(if is_signed { DIV } else { DIVU }, result, left, right)
         }
         Op::Rem => {
-            put_register_instruction(if is_signed { REM } else { REMU }, result, left, right)
+            put_instruction_with_registers(if is_signed { REM } else { REMU }, result, left, right)
         }
-        Op::And => put_register_instruction(AND, result, left, right),
-        Op::Or => put_register_instruction(OR, result, left, right),
-        Op::Xor => put_register_instruction(XOR, result, left, right),
+        Op::And => put_instruction_with_registers(AND, result, left, right),
+        Op::Or => put_instruction_with_registers(OR, result, left, right),
+        Op::Xor => put_instruction_with_registers(XOR, result, left, right),
         Op::ShiftLeft => {
             let distance = shift_distance(right, instruction.size as i64);
-            put_register_instruction(SLL, result, left, distance);
+            put_instruction_with_registers(SLL, result, left, distance);
         }
         Op::ShiftRight => {
             let distance = shift_distance(right, instruction.size as i64);
-            put_register_instruction(if is_signed { SRA } else { SRL }, result, left, distance);
+            put_instruction_with_registers(
+                if is_signed { SRA } else { SRL },
+                result,
+                left,
+                distance,
+            );
         }
         Op::Equal => {
-            put_register_instruction(XOR, result, left, right);
-            put_number_instruction(SLTIU, result, result, 1);
+            put_instruction_with_registers(XOR, result, left, right);
+            put_instruction_with_number(SLTIU, result, result, 1);
         }
         Op::NotEqual => {
-            put_register_instruction(XOR, result, left, right);
-            put_register_instruction(SLTU, result, ZERO, result);
+            put_instruction_with_registers(XOR, result, left, right);
+            put_instruction_with_registers(SLTU, result, ZERO, result);
         }
-        Op::Less => put_register_instruction(less, result, left, right),
+        Op::Less => put_instruction_with_registers(less, result, left, right),
         _ => {
             // left <= right is not right < left
-            put_register_instruction(less, result, right, left);
-            put_number_instruction(XORI, result, result, 1);
+            put_instruction_with_registers(less, result, right, left);
+            put_instruction_with_number(XORI, result, result, 1);
         }
     }
 }
@@ -263,7 +268,7 @@ unsafe fn shift_distance(register: u32, size: i64) -> u32 {
     if size == 8 {
         return register;
     }
-    put_number_instruction(ANDI, A1, register, size * 8 - 1);
+    put_instruction_with_number(ANDI, A1, register, size * 8 - 1);
     return A1;
 }
 
@@ -280,12 +285,12 @@ unsafe fn make_longer(register: u32, size: u64, is_signed: bool) {
         return;
     }
     match size {
-        1 if is_signed => put_number_instruction(SEXT_B, register, register, 0),
-        2 if is_signed => put_number_instruction(SEXT_H, register, register, 0),
-        4 if is_signed => put_number_instruction(ADDIW, register, register, 0),
-        1 => put_number_instruction(ANDI, register, register, 255),
-        2 => put_register_instruction(ZEXT_H, register, register, ZERO),
-        _ => put_register_instruction(ADD_UW, register, register, ZERO),
+        1 if is_signed => put_instruction_with_number(SEXT_B, register, register, 0),
+        2 if is_signed => put_instruction_with_number(SEXT_H, register, register, 0),
+        4 if is_signed => put_instruction_with_number(ADDIW, register, register, 0),
+        1 => put_instruction_with_number(ANDI, register, register, 255),
+        2 => put_instruction_with_registers(ZEXT_H, register, register, ZERO),
+        _ => put_instruction_with_registers(ADD_UW, register, register, ZERO),
     }
     let size = size as u8;
     if is_signed {
@@ -298,15 +303,15 @@ unsafe fn make_longer(register: u32, size: u64, is_signed: bool) {
 // An address of the program. AUIPC starts from the place of the instruction, so an address needs
 // two instructions and not four
 unsafe fn load_address(to_register: u32, address: u64) {
-    let here = PROGRAM_START + TEXT_PLACE + TEXT_SIZE as u64;
+    let here = PROGRAM_START + TEXT_PLACE + CODE_SIZE as u64;
     let distance = address as i64 - here as i64;
     if distance >= LONGEST_DISTANCE || distance < 0 - LONGEST_DISTANCE {
-        load_number(to_register, address);
+        load_number(to_register, address as i64);
         return;
     }
     let low = (distance << 52) >> 52;
-    put_instruction(AUIPC | to_register << 7 | (distance - low) as u32 & HIGH_20);
-    put_number_instruction(ADDI, to_register, to_register, low);
+    put_instruction_bits(AUIPC | to_register << 7 | (distance - low) as u32 & HIGH_20);
+    put_instruction_with_number(ADDI, to_register, to_register, low);
 }
 
 impl Machine {
@@ -319,30 +324,30 @@ impl Machine {
     }
 
     unsafe fn put_address(&self, to_register: u32, sp_distance: i64) {
-        if is_near(sp_distance) {
-            put_number_instruction(ADDI, to_register, SP, sp_distance);
+        if fits_in_instruction(sp_distance) {
+            put_instruction_with_number(ADDI, to_register, SP, sp_distance);
             return;
         }
-        load_number(to_register, sp_distance as u64);
-        put_register_instruction(ADD, to_register, to_register, SP);
+        load_number(to_register, sp_distance);
+        put_instruction_with_registers(ADD, to_register, to_register, SP);
     }
 
     unsafe fn read_with(&self, code: u32, to_register: u32, sp_distance: i64) {
-        if is_near(sp_distance) {
-            put_number_instruction(code, to_register, SP, sp_distance);
+        if fits_in_instruction(sp_distance) {
+            put_instruction_with_number(code, to_register, SP, sp_distance);
             return;
         }
         self.put_address(T6, sp_distance);
-        put_number_instruction(code, to_register, T6, 0);
+        put_instruction_with_number(code, to_register, T6, 0);
     }
 
     unsafe fn write_with(&self, code: u32, from_register: u32, sp_distance: i64) {
-        if is_near(sp_distance) {
-            put_s(code, from_register, SP, sp_distance);
+        if fits_in_instruction(sp_distance) {
+            put_store(code, from_register, SP, sp_distance);
             return;
         }
         self.put_address(T6, sp_distance);
-        put_s(code, from_register, T6, 0);
+        put_store(code, from_register, T6, 0);
     }
 
     unsafe fn read_from_frame(&self, to_register: u32, place: u32, size: u64, is_signed: bool) {
@@ -419,7 +424,7 @@ impl Machine {
             // The registers of the bases are SP, A3 or A4
             self.add_far(A0, to_register, to_at);
             self.add_far(A1, from_register, from_at);
-            load_number(A2, size);
+            load_number(A2, size as i64);
             call_place(COPY_AT);
             return;
         }
@@ -427,12 +432,12 @@ impl Machine {
         let mut source = from_register;
         let mut target_place = to_at;
         let mut source_place = from_at;
-        if !is_near(target_place + 64) {
+        if !fits_in_instruction(target_place + 64) {
             self.add_far(T5, to_register, target_place);
             target = T5;
             target_place = 0;
         }
-        if !is_near(source_place + 64) {
+        if !fits_in_instruction(source_place + 64) {
             self.add_far(T6, from_register, source_place);
             source = T6;
             source_place = 0;
@@ -441,23 +446,23 @@ impl Machine {
     }
 
     unsafe fn add_far(&self, to_register: u32, base: u32, number: i64) {
-        if is_near(number) {
-            put_number_instruction(ADDI, to_register, base, number);
+        if fits_in_instruction(number) {
+            put_instruction_with_number(ADDI, to_register, base, number);
             return;
         }
-        load_number(to_register, number as u64);
-        put_register_instruction(ADD, to_register, to_register, base);
+        load_number(to_register, number);
+        put_instruction_with_registers(ADD, to_register, to_register, base);
     }
 
     unsafe fn write_call(&self, instance: u32) {
         need(instance);
         *CALLS_LATER.add(CALLS_LATER_COUNT) = Later32 {
-            at: TEXT_SIZE as u32,
+            at: CODE_SIZE as u32,
             to: instance,
         };
         CALLS_LATER_COUNT += 1;
-        put_instruction(AUIPC | RA << 7);
-        put_number_instruction(JALR, RA, RA, 0);
+        put_instruction_bits(AUIPC | RA << 7);
+        put_instruction_with_number(JALR, RA, RA, 0);
     }
 
     unsafe fn call_with(&self, instruction: &Code) {
@@ -481,7 +486,7 @@ impl Machine {
             self.write_call(instruction.target);
         } else {
             self.read_from_frame(T6, instruction.target, 8, false);
-            put_number_instruction(JALR, RA, T6, 0);
+            put_instruction_with_number(JALR, RA, T6, 0);
         }
         self.copy_any(
             SP,
@@ -512,11 +517,11 @@ impl Machine {
         note_arrival();
         self.jumps_count = 0;
         let frame = self.frame as i64;
-        if is_near(0 - frame) {
-            put_number_instruction(ADDI, SP, SP, 0 - frame);
+        if fits_in_instruction(0 - frame) {
+            put_instruction_with_number(ADDI, SP, SP, 0 - frame);
         } else {
-            load_number(T6, self.frame);
-            put_register_instruction(SUB, SP, SP, T6);
+            load_number(T6, self.frame as i64);
+            put_instruction_with_registers(SUB, SP, SP, T6);
         }
         self.write_with(SD, RA, frame - 8);
         self.current = 0;
@@ -524,11 +529,11 @@ impl Machine {
             if is_jump_target(self.current) {
                 note_arrival();
             }
-            *self.places.add(self.current) = TEXT_SIZE as u32;
+            *self.places.add(self.current) = CODE_SIZE as u32;
             let instruction = instruction_with_number(self.current);
             if self.is_for_next_jump(instruction) {
                 self.current += 1;
-                *self.places.add(self.current) = TEXT_SIZE as u32;
+                *self.places.add(self.current) = CODE_SIZE as u32;
                 let target = instruction_with_number(self.current).target;
                 self.compare_and_jump(instruction, target);
             } else {
@@ -536,12 +541,12 @@ impl Machine {
             }
             self.current += 1;
         }
-        *self.places.add(count) = TEXT_SIZE as u32;
+        *self.places.add(count) = CODE_SIZE as u32;
     }
 
     unsafe fn finish_later(&mut self, target: u32) {
         *JUMPS.add(self.jumps_count) = Later32 {
-            at: TEXT_SIZE as u32,
+            at: CODE_SIZE as u32,
             to: target,
         };
         self.jumps_count += 1;
@@ -562,10 +567,10 @@ impl Machine {
         let distance = self.longest_distance(target);
         self.finish_later(target);
         if distance < LONGEST_JUMP {
-            put_instruction(JAL);
+            put_instruction_bits(JAL);
         } else {
-            put_instruction(AUIPC | T6 << 7);
-            put_number_instruction(JALR, ZERO, T6, 0);
+            put_instruction_bits(AUIPC | T6 << 7);
+            put_instruction_with_number(JALR, ZERO, T6, 0);
         }
     }
 
@@ -575,13 +580,13 @@ impl Machine {
         let target = last_jump_target(first_target);
         if self.longest_distance(target) < LONGEST_BRANCH {
             self.finish_later(target);
-            branch(code ^ OPPOSITE, left, right, 0);
+            branch(code ^ OPPOSITE, left, right, UNKNOWN_PLACE);
             return;
         }
-        let over = branch(code, left, right, 0);
+        let over = branch(code, left, right, UNKNOWN_PLACE);
         IS_LEAVING = true;
         self.write_jump_to(target);
-        end_branch(over);
+        finish_branch(over);
         IS_LEAVING = false;
     }
 
@@ -589,7 +594,7 @@ impl Machine {
     unsafe fn end_code_jump(&self, jump: &Later32) {
         let at = jump.at as usize;
         let distance = *self.places.add(jump.to as usize) as i64 - at as i64;
-        let operation = *text_word(at) & OPERATION_BITS;
+        let operation = *instruction_at(at) & OPERATION_BITS;
         if operation == AUIPC {
             end_long_jump(at, distance);
             return;
@@ -603,7 +608,7 @@ impl Machine {
         if distance >= longest || distance < 0 - longest {
             stop_with_message(b"a jump is too long");
         }
-        *text_word(at) |= if is_branch {
+        *instruction_at(at) |= if is_branch {
             branch_bits(distance)
         } else {
             jump_bits(distance)
@@ -654,8 +659,8 @@ impl Machine {
         let memory = new_memory(size as u64 + 1, 1);
         copy_bytes(memory, text, size as u64);
         *memory.add(size) = b'\n';
-        load_number(A1, memory as u64);
-        load_number(A2, size as u64 + 1);
+        load_number(A1, memory as i64);
+        load_number(A2, size as i64 + 1);
         call_place(STOP_AT);
     }
 
@@ -678,7 +683,7 @@ impl Machine {
                 let distance = instruction.other as i64;
                 let base = self.register_with_value(A0, instruction.source, 8, false);
                 // For a far distance, add_far writes in the result before it reads the base
-                let result = if is_near(distance) {
+                let result = if fits_in_instruction(distance) {
                     self.register_for_result(A1, instruction.target)
                 } else {
                     A1
@@ -730,7 +735,7 @@ impl Machine {
             Op::NewThread => self.new_thread_code(instruction),
             Op::ThreadPointer => self.write_in_frame(TP, instruction.target, 8),
             Op::Atomic | Op::CompareExchange => self.atomic_code(instruction),
-            Op::Fence => put_instruction(FENCE),
+            Op::Fence => put_instruction_bits(FENCE),
             Op::Return => self.return_code(),
             Op::Stop => self.stop_with(
                 (instruction.source as u64 | (instruction.other as u64) << 32) as *mut u8,
@@ -776,7 +781,7 @@ impl Machine {
         let base = self.register_with_value(A3, instruction.source, 8, false);
         if is_register_place(instruction.target) {
             let value = register_of_place(instruction.target);
-            put_number_instruction(load_of(size, false), value, base, 0);
+            put_instruction_with_number(load_of(size, false), value, base, 0);
             return;
         }
         self.copy_any(SP, self.distance_from_sp(instruction.target), base, 0, size);
@@ -789,7 +794,7 @@ impl Machine {
             // address before
             let value = self.register_with_value(A0, instruction.source, size, false);
             let base = self.register_with_value(A3, instruction.target, 8, false);
-            put_s(store_of(size), value, base, 0);
+            put_store(store_of(size), value, base, 0);
             return;
         }
         let base = self.register_with_value(A3, instruction.target, 8, false);
@@ -807,7 +812,7 @@ impl Machine {
             } else {
                 with_sign(number, size)
             };
-            load_number(from, used_number);
+            load_number(from, used_number as i64);
         }
         self.keep_value(from, instruction.target, size);
         if size == 16 {
@@ -822,7 +827,7 @@ impl Machine {
             self.read_from_frame(A0 + i, instruction.source + 8 + i * 8, 8, false);
             i += 1;
         }
-        put_instruction(ECALL);
+        put_instruction_bits(ECALL);
         self.write_in_frame(A0, instruction.target, 8);
     }
 
@@ -836,23 +841,23 @@ impl Machine {
             self.read_from_frame(A0 + i, instruction.source + 8 + i * 8, 8, false);
             i += 1;
         }
-        put_number_instruction(ADDI, A7, ZERO, LINUX_CLONE as i64);
-        put_instruction(ECALL);
-        let first_thread = branch(BNE, A0, ZERO, 0);
-        put_number_instruction(JALR, RA, T6, 0);
-        end_branch(first_thread);
+        put_instruction_with_number(ADDI, A7, ZERO, LINUX_CLONE as i64);
+        put_instruction_bits(ECALL);
+        let first_thread = branch(BNE, A0, ZERO, UNKNOWN_PLACE);
+        put_instruction_with_number(JALR, RA, T6, 0);
+        finish_branch(first_thread);
         self.write_in_frame(A0, instruction.target, 8);
     }
 
     unsafe fn return_code(&mut self) {
         self.read_with(LD, RA, self.frame as i64 - 8);
-        if is_near(self.frame as i64) {
-            put_number_instruction(ADDI, SP, SP, self.frame as i64);
+        if fits_in_instruction(self.frame as i64) {
+            put_instruction_with_number(ADDI, SP, SP, self.frame as i64);
         } else {
-            load_number(T6, self.frame);
-            put_register_instruction(ADD, SP, SP, T6);
+            load_number(T6, self.frame as i64);
+            put_instruction_with_registers(ADD, SP, SP, T6);
         }
-        put_number_instruction(JALR, ZERO, RA, 0);
+        put_instruction_with_number(JALR, ZERO, RA, 0);
     }
 
     unsafe fn compute_code(&mut self, instruction: &Code) {
@@ -893,61 +898,61 @@ impl Machine {
         } else {
             MUL
         };
-        put_register_instruction(code, A2, A0, A1);
+        put_instruction_with_registers(code, A2, A0, A1);
         if size < 8 {
             // The whole result is there. Is it the same after a cut?
             let shift = 64 - size as i64 * 8;
-            put_number_instruction(SLLI, A3, A2, shift);
-            put_number_instruction(if is_signed { SRAI } else { SRLI }, A3, A3, shift);
-            put_register_instruction(XOR, A2, A2, A3);
-            put_register_instruction(SLTU, A2, ZERO, A2);
+            put_instruction_with_number(SLLI, A3, A2, shift);
+            put_instruction_with_number(if is_signed { SRAI } else { SRLI }, A3, A3, shift);
+            put_instruction_with_registers(XOR, A2, A2, A3);
+            put_instruction_with_registers(SLTU, A2, ZERO, A2);
             return;
         }
         if op == Op::MulOverflow {
-            put_register_instruction(if is_signed { MULH } else { MULHU }, A3, A0, A1);
+            put_instruction_with_registers(if is_signed { MULH } else { MULHU }, A3, A0, A1);
             if is_signed {
-                put_number_instruction(SRAI, A2, A2, 63);
-                put_register_instruction(XOR, A3, A3, A2);
+                put_instruction_with_number(SRAI, A2, A2, 63);
+                put_instruction_with_registers(XOR, A3, A3, A2);
             }
-            put_register_instruction(SLTU, A2, ZERO, A3);
+            put_instruction_with_registers(SLTU, A2, ZERO, A3);
             return;
         }
         if !is_signed {
             if op == Op::AddOverflow {
-                put_register_instruction(SLTU, A2, A2, A0);
+                put_instruction_with_registers(SLTU, A2, A2, A0);
             } else {
-                put_register_instruction(SLTU, A2, A0, A1);
+                put_instruction_with_registers(SLTU, A2, A0, A1);
             }
             return;
         }
         if op == Op::AddOverflow {
-            put_register_instruction(SLT, A3, A2, A0);
+            put_instruction_with_registers(SLT, A3, A2, A0);
         } else {
-            put_register_instruction(SLT, A3, A0, A2);
+            put_instruction_with_registers(SLT, A3, A0, A2);
         }
-        put_register_instruction(SLT, A4, A1, ZERO);
-        put_register_instruction(XOR, A2, A3, A4);
+        put_instruction_with_registers(SLT, A4, A1, ZERO);
+        put_instruction_with_registers(XOR, A2, A3, A4);
     }
 
     unsafe fn unary_code(&self, op: Op, target_place: u32, source_place: u32, size: u64) {
         let bits = size as i64 * 8;
         self.read_value(A0, source_place, size, false);
         match op {
-            Op::Not => put_number_instruction(XORI, A0, A0, -1),
-            Op::Negate => put_register_instruction(SUB, A0, ZERO, A0),
-            Op::CountOnes => put_instruction(CPOP | A0 << 7 | A0 << 15),
+            Op::Not => put_instruction_with_number(XORI, A0, A0, -1),
+            Op::Negate => put_instruction_with_registers(SUB, A0, ZERO, A0),
+            Op::CountOnes => put_instruction_bits(CPOP | A0 << 7 | A0 << 15),
             Op::LeadingZeros => {
-                put_instruction(CLZ | A0 << 7 | A0 << 15);
-                put_number_instruction(ADDI, A0, A0, bits - 64);
+                put_instruction_bits(CLZ | A0 << 7 | A0 << 15);
+                put_instruction_with_number(ADDI, A0, A0, bits - 64);
             }
             Op::TrailingZeros => self.trailing_zeros(bits),
             Op::SwapBytes => {
-                put_instruction(REV8 | A0 << 7 | A0 << 15);
-                put_number_instruction(SRLI, A0, A0, 64 - bits);
+                put_instruction_bits(REV8 | A0 << 7 | A0 << 15);
+                put_instruction_with_number(SRLI, A0, A0, 64 - bits);
             }
             _ => {
                 self.reverse_register(A0);
-                put_number_instruction(SRLI, A0, A0, 64 - bits);
+                put_instruction_with_number(SRLI, A0, A0, 64 - bits);
             }
         }
         let is_count = op == Op::CountOnes || op == Op::LeadingZeros || op == Op::TrailingZeros;
@@ -957,28 +962,28 @@ impl Machine {
     // A bit after the number stops the count
     unsafe fn trailing_zeros(&self, bits: i64) {
         if bits < 64 {
-            put_number_instruction(ADDI, A1, ZERO, 1);
-            put_number_instruction(SLLI, A1, A1, bits);
-            put_register_instruction(OR, A0, A0, A1);
+            put_instruction_with_number(ADDI, A1, ZERO, 1);
+            put_instruction_with_number(SLLI, A1, A1, bits);
+            put_instruction_with_registers(OR, A0, A0, A1);
         }
-        put_instruction(CTZ | A0 << 7 | A0 << 15);
+        put_instruction_bits(CTZ | A0 << 7 | A0 << 15);
     }
 
     // Uses a4 to a6
     unsafe fn reverse_register(&self, register: u32) {
-        put_instruction(REV8 | register << 7 | register << 15);
+        put_instruction_bits(REV8 | register << 7 | register << 15);
         self.swap_halves(register, 0x0f0f0f0f0f0f0f0f, 4);
         self.swap_halves(register, 0x3333333333333333, 2);
         self.swap_halves(register, 0x5555555555555555, 1);
     }
 
     unsafe fn swap_halves(&self, register: u32, mask: u64, number: i64) {
-        load_number(A4, mask);
-        put_number_instruction(SRLI, A5, register, number);
-        put_register_instruction(AND, A5, A5, A4);
-        put_register_instruction(AND, A6, register, A4);
-        put_number_instruction(SLLI, A6, A6, number);
-        put_register_instruction(OR, register, A5, A6);
+        load_number(A4, mask as i64);
+        put_instruction_with_number(SRLI, A5, register, number);
+        put_instruction_with_registers(AND, A5, A5, A4);
+        put_instruction_with_registers(AND, A6, register, A4);
+        put_instruction_with_number(SLLI, A6, A6, number);
+        put_instruction_with_registers(OR, register, A5, A6);
     }
 
     // 128 bits: a0 a1 = a0 a1 op a2 a3
@@ -997,31 +1002,31 @@ impl Machine {
         self.read_pair(A0, instruction.source);
         match instruction.op {
             Op::Not => {
-                put_number_instruction(XORI, A0, A0, -1);
-                put_number_instruction(XORI, A1, A1, -1);
+                put_instruction_with_number(XORI, A0, A0, -1);
+                put_instruction_with_number(XORI, A1, A1, -1);
             }
             Op::Negate => {
-                put_register_instruction(SLTU, A2, ZERO, A0);
-                put_register_instruction(SUB, A0, ZERO, A0);
-                put_register_instruction(SUB, A1, ZERO, A1);
-                put_register_instruction(SUB, A1, A1, A2);
+                put_instruction_with_registers(SLTU, A2, ZERO, A0);
+                put_instruction_with_registers(SUB, A0, ZERO, A0);
+                put_instruction_with_registers(SUB, A1, ZERO, A1);
+                put_instruction_with_registers(SUB, A1, A1, A2);
             }
             Op::SwapBytes | Op::ReverseBits => {
                 if instruction.op == Op::ReverseBits {
                     self.reverse_register(A0);
                     self.reverse_register(A1);
                 } else {
-                    put_instruction(REV8 | A0 << 7 | A0 << 15);
-                    put_instruction(REV8 | A1 << 7 | A1 << 15);
+                    put_instruction_bits(REV8 | A0 << 7 | A0 << 15);
+                    put_instruction_bits(REV8 | A1 << 7 | A1 << 15);
                 }
                 self.write_in_frame(A1, instruction.target, 8);
                 self.write_in_frame(A0, instruction.target + 8, 8);
                 return;
             }
             Op::CountOnes => {
-                put_instruction(CPOP | A0 << 7 | A0 << 15);
-                put_instruction(CPOP | A1 << 7 | A1 << 15);
-                put_register_instruction(ADD, A0, A0, A1);
+                put_instruction_bits(CPOP | A0 << 7 | A0 << 15);
+                put_instruction_bits(CPOP | A1 << 7 | A1 << 15);
+                put_instruction_with_registers(ADD, A0, A0, A1);
                 self.write_in_frame(A0, instruction.target, 4);
                 return;
             }
@@ -1031,11 +1036,11 @@ impl Machine {
                 let code = if is_leading { CLZ } else { CTZ };
                 let first = if is_leading { A1 } else { A0 };
                 let second = if is_leading { A0 } else { A1 };
-                put_instruction(code | A2 << 7 | first << 15);
-                let end = branch(BNE, first, ZERO, 0);
-                put_instruction(code | A2 << 7 | second << 15);
-                put_number_instruction(ADDI, A2, A2, 64);
-                end_branch(end);
+                put_instruction_bits(code | A2 << 7 | first << 15);
+                let end = branch(BNE, first, ZERO, UNKNOWN_PLACE);
+                put_instruction_bits(code | A2 << 7 | second << 15);
+                put_instruction_with_number(ADDI, A2, A2, 64);
+                finish_branch(end);
                 self.write_in_frame(A2, instruction.target, 4);
                 return;
             }
@@ -1071,19 +1076,19 @@ impl Machine {
         self.read_pair(A2, instruction.other);
         match instruction.op {
             Op::Add => {
-                put_register_instruction(ADD, A0, A0, A2);
-                put_register_instruction(SLTU, A4, A0, A2);
-                put_register_instruction(ADD, A1, A1, A3);
-                put_register_instruction(ADD, A1, A1, A4);
+                put_instruction_with_registers(ADD, A0, A0, A2);
+                put_instruction_with_registers(SLTU, A4, A0, A2);
+                put_instruction_with_registers(ADD, A1, A1, A3);
+                put_instruction_with_registers(ADD, A1, A1, A4);
             }
             Op::Sub => self.wide_subtract(),
             Op::Mul => {
-                put_register_instruction(MULHU, A4, A0, A2);
-                put_register_instruction(MUL, A5, A0, A3);
-                put_register_instruction(MUL, A1, A1, A2);
-                put_register_instruction(ADD, A1, A1, A4);
-                put_register_instruction(ADD, A1, A1, A5);
-                put_register_instruction(MUL, A0, A0, A2);
+                put_instruction_with_registers(MULHU, A4, A0, A2);
+                put_instruction_with_registers(MUL, A5, A0, A3);
+                put_instruction_with_registers(MUL, A1, A1, A2);
+                put_instruction_with_registers(ADD, A1, A1, A4);
+                put_instruction_with_registers(ADD, A1, A1, A5);
+                put_instruction_with_registers(MUL, A0, A0, A2);
             }
             Op::And | Op::Or | Op::Xor => {
                 let code = if instruction.op == Op::And {
@@ -1093,8 +1098,8 @@ impl Machine {
                 } else {
                     XOR
                 };
-                put_register_instruction(code, A0, A0, A2);
-                put_register_instruction(code, A1, A1, A3);
+                put_instruction_with_registers(code, A0, A0, A2);
+                put_instruction_with_registers(code, A1, A1, A3);
             }
             Op::ShiftLeft => self.wide_shift(A0, A1, SLL, SRL, false),
             Op::ShiftRight => {
@@ -1110,10 +1115,10 @@ impl Machine {
     }
 
     unsafe fn wide_subtract(&self) {
-        put_register_instruction(SLTU, A4, A0, A2);
-        put_register_instruction(SUB, A0, A0, A2);
-        put_register_instruction(SUB, A1, A1, A3);
-        put_register_instruction(SUB, A1, A1, A4);
+        put_instruction_with_registers(SLTU, A4, A0, A2);
+        put_instruction_with_registers(SUB, A0, A0, A2);
+        put_instruction_with_registers(SUB, A1, A1, A3);
+        put_instruction_with_registers(SUB, A1, A1, A4);
     }
 
     // The bits go from one register to the other. The count is in a2
@@ -1125,39 +1130,39 @@ impl Machine {
         back: u32,
         is_signed: bool,
     ) {
-        put_number_instruction(ANDI, A4, A2, 64);
-        let small = branch(BEQ, A4, ZERO, 0);
-        put_register_instruction(code, to_register, from_register, A2);
+        put_instruction_with_number(ANDI, A4, A2, 64);
+        let small = branch(BEQ, A4, ZERO, UNKNOWN_PLACE);
+        put_instruction_with_registers(code, to_register, from_register, A2);
         if is_signed {
-            put_number_instruction(SRAI, from_register, from_register, 63);
+            put_instruction_with_number(SRAI, from_register, from_register, 63);
         } else {
-            put_number_instruction(ADDI, from_register, ZERO, 0);
+            put_instruction_with_number(ADDI, from_register, ZERO, 0);
         }
-        let end = jump_to(0);
-        end_branch(small);
+        let end = jump_to(UNKNOWN_PLACE);
+        finish_branch(small);
         // The bits that change of register: 1, then 63 - count
-        put_number_instruction(if back == SRL { SRLI } else { SLLI }, A5, from_register, 1);
-        put_number_instruction(XORI, A6, A2, -1);
-        put_register_instruction(back, A5, A5, A6);
-        put_register_instruction(
+        put_instruction_with_number(if back == SRL { SRLI } else { SLLI }, A5, from_register, 1);
+        put_instruction_with_number(XORI, A6, A2, -1);
+        put_instruction_with_registers(back, A5, A5, A6);
+        put_instruction_with_registers(
             if back == SRL { SLL } else { SRL },
             to_register,
             to_register,
             A2,
         );
-        put_register_instruction(OR, to_register, to_register, A5);
-        put_register_instruction(code, from_register, from_register, A2);
-        end_jump(end);
+        put_instruction_with_registers(OR, to_register, to_register, A5);
+        put_instruction_with_registers(code, from_register, from_register, A2);
+        finish_jump(end);
     }
 
     // a0 = a0 a1 < a2 a3
     unsafe fn wide_less_code(&self, is_signed: bool) {
-        put_register_instruction(SLTU, A4, A0, A2);
-        put_register_instruction(XOR, A5, A1, A3);
-        put_register_instruction(if is_signed { SLT } else { SLTU }, A0, A1, A3);
-        let end = branch(BNE, A5, ZERO, 0);
+        put_instruction_with_registers(SLTU, A4, A0, A2);
+        put_instruction_with_registers(XOR, A5, A1, A3);
+        put_instruction_with_registers(if is_signed { SLT } else { SLTU }, A0, A1, A3);
+        let end = branch(BNE, A5, ZERO, UNKNOWN_PLACE);
         move_register(A0, A4);
-        end_branch(end);
+        finish_branch(end);
     }
 
     unsafe fn wide_test(&self, op: Op, is_signed: bool) {
@@ -1166,13 +1171,13 @@ impl Machine {
         let is_unsigned_overflow = op == Op::SubOverflow && !is_signed;
         let is_less = op == Op::Less || is_unsigned_overflow;
         if is_equality {
-            put_register_instruction(XOR, A0, A0, A2);
-            put_register_instruction(XOR, A1, A1, A3);
-            put_register_instruction(OR, A0, A0, A1);
+            put_instruction_with_registers(XOR, A0, A0, A2);
+            put_instruction_with_registers(XOR, A1, A1, A3);
+            put_instruction_with_registers(OR, A0, A0, A1);
             if op == Op::Equal {
-                put_number_instruction(SLTIU, A0, A0, 1);
+                put_instruction_with_number(SLTIU, A0, A0, 1);
             } else {
-                put_register_instruction(SLTU, A0, ZERO, A0);
+                put_instruction_with_registers(SLTU, A0, ZERO, A0);
             }
         } else if is_less {
             self.wide_less_code(is_signed);
@@ -1185,33 +1190,33 @@ impl Machine {
             move_register(A2, A6);
             move_register(A3, A7);
             self.wide_less_code(is_signed);
-            put_number_instruction(XORI, A0, A0, 1);
+            put_instruction_with_number(XORI, A0, A0, 1);
         } else if op == Op::AddOverflow {
             move_register(A7, A1);
-            put_register_instruction(ADD, A0, A0, A2);
-            put_register_instruction(SLTU, A4, A0, A2);
-            put_register_instruction(ADD, A1, A1, A3);
+            put_instruction_with_registers(ADD, A0, A0, A2);
+            put_instruction_with_registers(SLTU, A4, A0, A2);
+            put_instruction_with_registers(ADD, A1, A1, A3);
             if !is_signed {
-                put_register_instruction(SLTU, A5, A1, A3);
+                put_instruction_with_registers(SLTU, A5, A1, A3);
             }
-            put_register_instruction(ADD, A1, A1, A4);
+            put_instruction_with_registers(ADD, A1, A1, A4);
             if is_signed {
                 // The sign is not the one of the two numbers
-                put_register_instruction(XOR, A6, A1, A7);
-                put_register_instruction(XOR, A7, A1, A3);
-                put_register_instruction(AND, A0, A6, A7);
-                put_number_instruction(SRLI, A0, A0, 63);
+                put_instruction_with_registers(XOR, A6, A1, A7);
+                put_instruction_with_registers(XOR, A7, A1, A3);
+                put_instruction_with_registers(AND, A0, A6, A7);
+                put_instruction_with_number(SRLI, A0, A0, 63);
             } else {
-                put_register_instruction(SLTU, A6, A1, A4);
-                put_register_instruction(OR, A0, A5, A6);
+                put_instruction_with_registers(SLTU, A6, A1, A4);
+                put_instruction_with_registers(OR, A0, A5, A6);
             }
         } else {
             move_register(A7, A1);
             self.wide_subtract();
-            put_register_instruction(XOR, A6, A7, A3);
-            put_register_instruction(XOR, A7, A7, A1);
-            put_register_instruction(AND, A0, A6, A7);
-            put_number_instruction(SRLI, A0, A0, 63);
+            put_instruction_with_registers(XOR, A6, A7, A3);
+            put_instruction_with_registers(XOR, A7, A7, A1);
+            put_instruction_with_registers(AND, A0, A6, A7);
+            put_instruction_with_number(SRLI, A0, A0, 63);
         }
     }
 
@@ -1220,11 +1225,11 @@ impl Machine {
         self.copy_any(SP, 16, SP, self.distance_from_sp(instruction.source), 16);
         self.copy_any(SP, 32, SP, self.distance_from_sp(instruction.other), 16);
         if instruction.op == Op::MulOverflow {
-            put_number_instruction(ADDI, A0, SP, 64);
-            put_s(SD, A0, SP, 48);
+            put_instruction_with_number(ADDI, A0, SP, 64);
+            put_store(SD, A0, SP, 48);
             self.call_symbol(name);
-            put_number_instruction(LWU, A0, SP, 64);
-            put_register_instruction(SLTU, A0, ZERO, A0);
+            put_instruction_with_number(LWU, A0, SP, 64);
+            put_instruction_with_registers(SLTU, A0, ZERO, A0);
             self.write_in_frame(A0, instruction.target, 1);
             return;
         }
@@ -1242,13 +1247,18 @@ impl Machine {
             self.distance_from_sp(place),
         );
         if size == 2 {
-            put_register_instruction(FLOAT_TO_FLOAT, to_register, to_register, 2);
+            put_instruction_with_registers(FLOAT_TO_FLOAT, to_register, to_register, 2);
         }
     }
 
     unsafe fn write_float(&self, from_register: u32, place: u32, size: u64) {
         if size == 2 {
-            put_register_instruction(FLOAT_TO_FLOAT | DOUBLE * 2, from_register, from_register, 0);
+            put_instruction_with_registers(
+                FLOAT_TO_FLOAT | DOUBLE * 2,
+                from_register,
+                from_register,
+                0,
+            );
         }
         self.write_with(
             FLOAT_STORE | size_bits(size) << 12,
@@ -1269,9 +1279,9 @@ impl Machine {
             self.copy_any(SP, to, SP, self.distance_from_sp(instruction.source), 8);
         }
         self.read_from_frame(A0, instruction.source + last, bytes, false);
-        put_number_instruction(ADDI, A1, ZERO, 1);
-        put_number_instruction(SLLI, A1, A1, bytes as i64 * 8 - 1);
-        put_register_instruction(XOR, A0, A0, A1);
+        put_instruction_with_number(ADDI, A1, ZERO, 1);
+        put_instruction_with_number(SLLI, A1, A1, bytes as i64 * 8 - 1);
+        put_instruction_with_registers(XOR, A0, A0, A1);
         self.write_in_frame(A0, instruction.target + last, bytes);
     }
 
@@ -1284,9 +1294,9 @@ impl Machine {
         } else {
             FEQ
         };
-        put_register_instruction(code | kind, A2, A0, A1);
+        put_instruction_with_registers(code | kind, A2, A0, A1);
         if instruction.op == Op::NotEqual {
-            put_number_instruction(XORI, A2, A2, 1);
+            put_instruction_with_number(XORI, A2, A2, 1);
         }
         self.write_in_frame(A2, instruction.target, 1);
     }
@@ -1310,7 +1320,7 @@ impl Machine {
         }
         self.read_float(A0, instruction.source, size);
         match instruction.op {
-            Op::Root => put_register_instruction(FSQRT | kind, A2, A0, 0),
+            Op::Root => put_instruction_with_registers(FSQRT | kind, A2, A0, 0),
             Op::Round => {
                 let how = match instruction.other {
                     TO_FLOOR => 2,
@@ -1319,12 +1329,12 @@ impl Machine {
                     TO_EVEN => 0,
                     _ => 4,
                 };
-                put_register_instruction(FROUND | kind | how << 12, A2, A0, 4);
+                put_instruction_with_registers(FROUND | kind | how << 12, A2, A0, 4);
             }
             Op::MulAdd => {
                 self.read_float(A1, instruction.source + size as u32, size);
                 self.read_float(A3, instruction.source + size as u32 * 2, size);
-                put_register_instruction(FMADD | kind | A3 << 27, A2, A0, A1);
+                put_instruction_with_registers(FMADD | kind | A3 << 27, A2, A0, A1);
             }
             _ => self.read_float(A1, instruction.other, size),
         }
@@ -1333,10 +1343,10 @@ impl Machine {
             return;
         }
         match instruction.op {
-            Op::Add => put_register_instruction(FADD | kind, A2, A0, A1),
-            Op::Sub => put_register_instruction(FSUB | kind, A2, A0, A1),
-            Op::Mul => put_register_instruction(FMUL | kind, A2, A0, A1),
-            Op::Div => put_register_instruction(FDIV | kind, A2, A0, A1),
+            Op::Add => put_instruction_with_registers(FADD | kind, A2, A0, A1),
+            Op::Sub => put_instruction_with_registers(FSUB | kind, A2, A0, A1),
+            Op::Mul => put_instruction_with_registers(FMUL | kind, A2, A0, A1),
+            Op::Div => put_instruction_with_registers(FDIV | kind, A2, A0, A1),
             _ => {}
         }
         self.write_float(A2, instruction.target, size);
@@ -1351,11 +1361,16 @@ impl Machine {
                 A0 + i,
                 self.distance_from_sp(instruction.source + i * 2),
             );
-            put_register_instruction(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0 + i, A0 + i, 2);
+            put_instruction_with_registers(
+                FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE,
+                A0 + i,
+                A0 + i,
+                2,
+            );
             i += 1;
         }
-        put_register_instruction(FMADD | DOUBLE | A2 << 27, A0, A0, A1);
-        put_register_instruction(FLOAT_TO_FLOAT | DOUBLE * 2, A0, A0, 1);
+        put_instruction_with_registers(FMADD | DOUBLE | A2 << 27, A0, A0, A1);
+        put_instruction_with_registers(FLOAT_TO_FLOAT | DOUBLE * 2, A0, A0, 1);
         self.write_with(
             FLOAT_STORE | 1 << 12,
             A0,
@@ -1370,10 +1385,10 @@ impl Machine {
         let store = FLOAT_STORE | size_bits(given) << 12;
         self.read_float(A0, instruction.source, size);
         self.read_float(A1, instruction.other, size);
-        put_s(store, A0, SP, given as i64);
-        put_s(store, A1, SP, given as i64 * 2);
+        put_store(store, A0, SP, given as i64);
+        put_store(store, A1, SP, given as i64 * 2);
         self.call_symbol(if size == 8 { b"fmod" } else { b"fmodf" });
-        put_number_instruction(FLOAT_LOAD | size_bits(given) << 12, A2, SP, 0);
+        put_instruction_with_number(FLOAT_LOAD | size_bits(given) << 12, A2, SP, 0);
         self.write_float(A2, instruction.target, size);
     }
 
@@ -1431,14 +1446,14 @@ impl Machine {
             self.copy_any(SP, self.distance_from_sp(instruction.target), SP, 0, 16);
             return;
         }
-        put_number_instruction(LW, A0, SP, 0);
+        put_instruction_with_number(LW, A0, SP, 0);
         match instruction.op {
-            Op::Equal => put_number_instruction(SLTIU, A0, A0, 1),
-            Op::NotEqual => put_register_instruction(SLTU, A0, ZERO, A0),
-            Op::Less => put_register_instruction(SLT, A0, A0, ZERO),
+            Op::Equal => put_instruction_with_number(SLTIU, A0, A0, 1),
+            Op::NotEqual => put_instruction_with_registers(SLTU, A0, ZERO, A0),
+            Op::Less => put_instruction_with_registers(SLT, A0, A0, ZERO),
             _ => {
-                put_register_instruction(SLT, A0, ZERO, A0);
-                put_number_instruction(XORI, A0, A0, 1);
+                put_instruction_with_registers(SLT, A0, ZERO, A0);
+                put_instruction_with_number(XORI, A0, A0, 1);
             }
         }
         self.write_in_frame(A0, instruction.target, 1);
@@ -1450,11 +1465,11 @@ impl Machine {
         let is_from_double = size == 8 && to != 8;
         if is_from_double {
             let kind = if to == 2 { DOUBLE * 2 } else { 0 };
-            put_register_instruction(FLOAT_TO_FLOAT | kind, A0, A0, 1);
+            put_instruction_with_registers(FLOAT_TO_FLOAT | kind, A0, A0, 1);
         }
         let is_to_double = size != 8 && to == 8;
         if is_to_double {
-            put_register_instruction(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
+            put_instruction_with_registers(FLOAT_TO_FLOAT & !ANY_ROUNDING | DOUBLE, A0, A0, 0);
         }
         let is_double_to_small = size == 8 && to == 2;
         if is_double_to_small {
@@ -1501,7 +1516,7 @@ impl Machine {
         if to_float {
             let kind = if to == 8 { DOUBLE } else { 0 };
             let sign = if is_signed { 2 } else { 3 };
-            put_register_instruction(INTEGER_TO_FLOAT | kind, A0, A0, sign);
+            put_instruction_with_registers(INTEGER_TO_FLOAT | kind, A0, A0, sign);
             self.write_float(A0, instruction.target, to);
             return;
         }
@@ -1510,9 +1525,9 @@ impl Machine {
             if size == 16 {
                 self.read_from_frame(A0, instruction.source + 8, 8, false);
             } else if is_signed {
-                put_number_instruction(SRAI, A0, A0, 63);
+                put_instruction_with_number(SRAI, A0, A0, 63);
             } else {
-                put_number_instruction(ADDI, A0, ZERO, 0);
+                put_instruction_with_number(ADDI, A0, ZERO, 0);
             }
             self.write_in_frame(A0, instruction.target + 8, 8);
         }
@@ -1523,7 +1538,7 @@ impl Machine {
         let is_signed = instruction.other & TO_SIGNED != 0;
         let kind = if size == 8 { DOUBLE } else { 0 };
         self.read_float(A0, instruction.source, size);
-        put_register_instruction(
+        put_instruction_with_registers(
             FLOAT_TO_INTEGER | kind,
             A0,
             A0,
@@ -1532,16 +1547,16 @@ impl Machine {
         if to < 8 {
             let bits = to * 8 - is_signed as u64;
             load_number(A1, (1 << bits) - 1);
-            put_register_instruction(if is_signed { MIN } else { MINU }, A0, A0, A1);
+            put_instruction_with_registers(if is_signed { MIN } else { MINU }, A0, A0, A1);
             if is_signed {
-                put_number_instruction(XORI, A1, A1, -1);
-                put_register_instruction(MAX, A0, A0, A1);
+                put_instruction_with_number(XORI, A1, A1, -1);
+                put_instruction_with_registers(MAX, A0, A0, A1);
             }
         }
         // -1 for a number, 0 for NaN
-        put_register_instruction(FEQ | kind, A1, A0, A0);
-        put_register_instruction(SUB, A1, ZERO, A1);
-        put_register_instruction(AND, A0, A0, A1);
+        put_instruction_with_registers(FEQ | kind, A1, A0, A0);
+        put_instruction_with_registers(SUB, A1, ZERO, A1);
+        put_instruction_with_registers(AND, A0, A0, A1);
         self.write_in_frame(A0, instruction.target, to);
     }
 
@@ -1581,17 +1596,17 @@ impl Machine {
         let needs_larger_float = given != size && from_float;
         if needs_larger_float {
             self.read_float(A0, instruction.source, size);
-            put_s(FLOAT_STORE | 2 << 12, A0, SP, at);
+            put_store(FLOAT_STORE | 2 << 12, A0, SP, at);
         } else if given != size {
             self.read_from_frame(A0, instruction.source, size, is_signed);
-            put_s(SD, A0, SP, at);
+            put_store(SD, A0, SP, at);
         } else {
             self.copy_any(SP, at, SP, self.distance_from_sp(instruction.source), size);
         }
         self.call_symbol(&name[..length]);
         let needs_smaller_float = result != to && to_float;
         if needs_smaller_float {
-            put_number_instruction(FLOAT_LOAD | 2 << 12, A0, SP, 0);
+            put_instruction_with_number(FLOAT_LOAD | 2 << 12, A0, SP, 0);
             self.write_float(A0, instruction.target, to);
             return;
         }
@@ -1604,14 +1619,14 @@ impl Machine {
 
     // The 64 bits at sp become the nearest number of a smaller size
     unsafe fn limit_code(&self, to: u64, is_signed: bool) {
-        put_number_instruction(LD, A0, SP, 0);
+        put_instruction_with_number(LD, A0, SP, 0);
         load_number(A1, (1 << to * 8 - is_signed as u64) - 1);
-        put_register_instruction(if is_signed { MIN } else { MINU }, A0, A0, A1);
+        put_instruction_with_registers(if is_signed { MIN } else { MINU }, A0, A0, A1);
         if is_signed {
-            put_number_instruction(XORI, A1, A1, -1);
-            put_register_instruction(MAX, A0, A0, A1);
+            put_instruction_with_number(XORI, A1, A1, -1);
+            put_instruction_with_registers(MAX, A0, A0, A1);
         }
-        put_s(SD, A0, SP, 0);
+        put_store(SD, A0, SP, 0);
     }
 
     // a0 is the address, a1 the wanted value, a2 the new one, a6 the old one
@@ -1621,7 +1636,7 @@ impl Machine {
         let is_signed = size == 4
             || !is_exchange && (instruction.flag == FETCH_MAX || instruction.flag == FETCH_MIN);
         let is_small = size < 4;
-        let wide = if size == 8 { 0x1000 } else { 0 };
+        let wide = if size == 8 { ATOMIC_64_BITS } else { 0 };
         let shift = 64 - size as i64 * 8;
         self.read_from_frame(A0, instruction.source, 8, false);
         if is_exchange {
@@ -1632,38 +1647,38 @@ impl Machine {
         self.read_from_frame(A2, instruction.other + new_offset, size, is_signed);
         if is_small {
             // The 4 bytes around, and where the value starts in them
-            put_number_instruction(ANDI, A4, A0, 3);
-            put_number_instruction(SLLI, A4, A4, 3);
-            put_number_instruction(ANDI, A0, A0, -4);
+            put_instruction_with_number(ANDI, A4, A0, 3);
+            put_instruction_with_number(SLLI, A4, A4, 3);
+            put_instruction_with_number(ANDI, A0, A0, -4);
         }
-        let again = TEXT_SIZE;
-        put_register_instruction(LR | wide, A5, A0, 0);
+        let again = CODE_SIZE;
+        put_instruction_with_registers(LR | wide, A5, A0, 0);
         if is_small {
-            put_register_instruction(SRL, A6, A5, A4);
-            put_number_instruction(SLLI, A6, A6, shift);
-            put_number_instruction(if is_signed { SRAI } else { SRLI }, A6, A6, shift);
+            put_instruction_with_registers(SRL, A6, A5, A4);
+            put_instruction_with_number(SLLI, A6, A6, shift);
+            put_instruction_with_number(if is_signed { SRAI } else { SRLI }, A6, A6, shift);
         } else {
             move_register(A6, A5);
         }
         let mut stop: usize = 0;
         if is_exchange {
-            stop = branch(BNE, A6, A1, 0);
+            stop = branch(BNE, A6, A1, UNKNOWN_PLACE);
             move_register(A7, A2);
         } else {
             atomic_change(instruction.flag);
         }
         if is_small {
             // Only change the bits of the value
-            put_register_instruction(XOR, A7, A7, A6);
-            put_number_instruction(SLLI, A7, A7, shift);
-            put_number_instruction(SRLI, A7, A7, shift);
-            put_register_instruction(SLL, A7, A7, A4);
-            put_register_instruction(XOR, A7, A7, A5);
+            put_instruction_with_registers(XOR, A7, A7, A6);
+            put_instruction_with_number(SLLI, A7, A7, shift);
+            put_instruction_with_number(SRLI, A7, A7, shift);
+            put_instruction_with_registers(SLL, A7, A7, A4);
+            put_instruction_with_registers(XOR, A7, A7, A5);
         }
-        put_register_instruction(SC | wide, A7, A0, A7);
+        put_instruction_with_registers(SC | wide, A7, A0, A7);
         branch(BNE, A7, ZERO, again);
         if is_exchange {
-            end_branch(stop);
+            finish_branch(stop);
         }
         self.write_in_frame(A6, instruction.target, size);
     }
@@ -1766,14 +1781,14 @@ unsafe fn make_machine_code(number: u32, places: *mut u32) {
         current: 0,
         jumps_count: 0,
     };
-    set_text_place_of_instance(number, TEXT_SIZE as u32);
+    set_text_place_of_instance(number, CODE_SIZE as u32);
     mark_jump_targets();
     // Twice: the first time gives the distances of the jumps, the second time chooses the short
     // ones
-    let start = TEXT_SIZE;
+    let start = CODE_SIZE;
     let calls_before = CALLS_LATER_COUNT;
     machine.make_function(count);
-    TEXT_SIZE = start;
+    CODE_SIZE = start;
     CALLS_LATER_COUNT = calls_before;
     machine.first_places = machine.places;
     machine.places = machine.places.add(count + 1);
@@ -1799,107 +1814,107 @@ unsafe fn forget_code(number: u32) {
 
 // memmove(a0, a1, a2), without other registers than t5, t6 and v8 to v15
 unsafe fn make_copy() {
-    COPY_AT = TEXT_SIZE;
-    put_register_instruction(SUB, T5, A0, A1);
+    COPY_AT = CODE_SIZE;
+    put_instruction_with_registers(SUB, T5, A0, A1);
     // The end is overwritten if to - from < size: then start with it
-    let backward = branch(BLTU, T5, A2, 0);
-    let next = TEXT_SIZE;
-    put_number_instruction(VSETVLI, T6, A2, VECTOR_BYTES);
-    put_instruction(VLE8 | 8 << 7 | A1 << 15);
-    put_instruction(VSE8 | 8 << 7 | A0 << 15);
-    put_register_instruction(ADD, A0, A0, T6);
-    put_register_instruction(ADD, A1, A1, T6);
-    put_register_instruction(SUB, A2, A2, T6);
+    let backward = branch(BLTU, T5, A2, UNKNOWN_PLACE);
+    let next = CODE_SIZE;
+    put_instruction_with_number(VSETVLI, T6, A2, VECTOR_BYTES);
+    put_instruction_bits(VLE8 | 8 << 7 | A1 << 15);
+    put_instruction_bits(VSE8 | 8 << 7 | A0 << 15);
+    put_instruction_with_registers(ADD, A0, A0, T6);
+    put_instruction_with_registers(ADD, A1, A1, T6);
+    put_instruction_with_registers(SUB, A2, A2, T6);
     branch(BNE, A2, ZERO, next);
-    put_number_instruction(JALR, ZERO, RA, 0);
-    end_branch(backward);
-    put_register_instruction(ADD, A0, A0, A2);
-    put_register_instruction(ADD, A1, A1, A2);
-    let again = TEXT_SIZE;
-    put_number_instruction(VSETVLI, T6, A2, VECTOR_BYTES);
-    put_register_instruction(SUB, A0, A0, T6);
-    put_register_instruction(SUB, A1, A1, T6);
-    put_instruction(VLE8 | 8 << 7 | A1 << 15);
-    put_instruction(VSE8 | 8 << 7 | A0 << 15);
-    put_register_instruction(SUB, A2, A2, T6);
+    put_instruction_with_number(JALR, ZERO, RA, 0);
+    finish_branch(backward);
+    put_instruction_with_registers(ADD, A0, A0, A2);
+    put_instruction_with_registers(ADD, A1, A1, A2);
+    let again = CODE_SIZE;
+    put_instruction_with_number(VSETVLI, T6, A2, VECTOR_BYTES);
+    put_instruction_with_registers(SUB, A0, A0, T6);
+    put_instruction_with_registers(SUB, A1, A1, T6);
+    put_instruction_bits(VLE8 | 8 << 7 | A1 << 15);
+    put_instruction_bits(VSE8 | 8 << 7 | A0 << 15);
+    put_instruction_with_registers(SUB, A2, A2, T6);
     branch(BNE, A2, ZERO, again);
-    put_number_instruction(JALR, ZERO, RA, 0);
+    put_instruction_with_number(JALR, ZERO, RA, 0);
 }
 
 // Write a2 times the byte a1 at a0
 unsafe fn make_set() {
-    SET_AT = TEXT_SIZE;
-    let next = TEXT_SIZE;
-    put_number_instruction(VSETVLI, T6, A2, VECTOR_BYTES);
-    put_instruction(VMV | 8 << 7 | A1 << 15);
-    put_instruction(VSE8 | 8 << 7 | A0 << 15);
-    put_register_instruction(ADD, A0, A0, T6);
-    put_register_instruction(SUB, A2, A2, T6);
+    SET_AT = CODE_SIZE;
+    let next = CODE_SIZE;
+    put_instruction_with_number(VSETVLI, T6, A2, VECTOR_BYTES);
+    put_instruction_bits(VMV | 8 << 7 | A1 << 15);
+    put_instruction_bits(VSE8 | 8 << 7 | A0 << 15);
+    put_instruction_with_registers(ADD, A0, A0, T6);
+    put_instruction_with_registers(SUB, A2, A2, T6);
     branch(BNE, A2, ZERO, next);
-    put_number_instruction(JALR, ZERO, RA, 0);
+    put_instruction_with_number(JALR, ZERO, RA, 0);
 }
 
 // a0 = -1, 0 or 1 for the a2 bytes at a0 and a1
 unsafe fn make_compare() {
-    COMPARE_AT = TEXT_SIZE;
-    let next = TEXT_SIZE;
-    let end = branch(BEQ, A2, ZERO, 0);
-    put_number_instruction(VSETVLI, T6, A2, VECTOR_BYTES);
-    put_instruction(VLE8 | 8 << 7 | A0 << 15);
-    put_instruction(VLE8 | 16 << 7 | A1 << 15);
-    put_instruction(VMSNE | 16 << 15 | 8 << 20);
-    put_instruction(VFIRST | T5 << 7);
+    COMPARE_AT = CODE_SIZE;
+    let next = CODE_SIZE;
+    let end = branch(BEQ, A2, ZERO, UNKNOWN_PLACE);
+    put_instruction_with_number(VSETVLI, T6, A2, VECTOR_BYTES);
+    put_instruction_bits(VLE8 | 8 << 7 | A0 << 15);
+    put_instruction_bits(VLE8 | 16 << 7 | A1 << 15);
+    put_instruction_bits(VMSNE | 16 << 15 | 8 << 20);
+    put_instruction_bits(VFIRST | T5 << 7);
     // -1 if there is no difference
-    put_number_instruction(SLTIU, A3, T5, -1);
-    let found = branch(BNE, A3, ZERO, 0);
-    put_register_instruction(ADD, A0, A0, T6);
-    put_register_instruction(ADD, A1, A1, T6);
-    put_register_instruction(SUB, A2, A2, T6);
+    put_instruction_with_number(SLTIU, A3, T5, -1);
+    let found = branch(BNE, A3, ZERO, UNKNOWN_PLACE);
+    put_instruction_with_registers(ADD, A0, A0, T6);
+    put_instruction_with_registers(ADD, A1, A1, T6);
+    put_instruction_with_registers(SUB, A2, A2, T6);
     let back = jump_to(next);
-    end_branch(found);
-    put_register_instruction(ADD, A0, A0, T5);
-    put_register_instruction(ADD, A1, A1, T5);
-    put_number_instruction(LBU, A0, A0, 0);
-    put_number_instruction(LBU, A1, A1, 0);
-    put_register_instruction(SLTU, A2, A0, A1);
-    put_register_instruction(SLTU, A3, A1, A0);
-    put_register_instruction(SUB, A0, A3, A2);
-    put_number_instruction(JALR, ZERO, RA, 0);
-    end_branch(end);
-    put_number_instruction(ADDI, A0, ZERO, 0);
-    put_number_instruction(JALR, ZERO, RA, 0);
+    finish_branch(found);
+    put_instruction_with_registers(ADD, A0, A0, T5);
+    put_instruction_with_registers(ADD, A1, A1, T5);
+    put_instruction_with_number(LBU, A0, A0, 0);
+    put_instruction_with_number(LBU, A1, A1, 0);
+    put_instruction_with_registers(SLTU, A2, A0, A1);
+    put_instruction_with_registers(SLTU, A3, A1, A0);
+    put_instruction_with_registers(SUB, A0, A3, A2);
+    put_instruction_with_number(JALR, ZERO, RA, 0);
+    finish_branch(end);
+    put_instruction_with_number(ADDI, A0, ZERO, 0);
+    put_instruction_with_number(JALR, ZERO, RA, 0);
 }
 
 // Print the a2 bytes at a1, and stop the program
 unsafe fn make_stop() {
-    STOP_AT = TEXT_SIZE;
-    put_number_instruction(ADDI, A0, ZERO, 2);
-    put_number_instruction(ADDI, A7, ZERO, LINUX_WRITE as i64);
-    put_instruction(ECALL);
-    put_number_instruction(ADDI, A0, ZERO, PANIC_EXIT);
-    put_number_instruction(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
-    put_instruction(ECALL);
+    STOP_AT = CODE_SIZE;
+    put_instruction_with_number(ADDI, A0, ZERO, 2);
+    put_instruction_with_number(ADDI, A7, ZERO, LINUX_WRITE as i64);
+    put_instruction_bits(ECALL);
+    put_instruction_with_number(ADDI, A0, ZERO, PANIC_EXIT);
+    put_instruction_with_number(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
+    put_instruction_bits(ECALL);
 }
 
 // Linux gives the arguments at sp. The functions have their own stack
 unsafe fn make_start(entry: u32) {
     move_register(S0, SP);
-    put_number_instruction(ADDI, A0, ZERO, 0);
-    load_number(A1, STACK_SIZE);
-    put_number_instruction(ADDI, A2, ZERO, READ_WRITE as i64);
-    load_number(A3, NEW_MEMORY);
-    put_number_instruction(ADDI, A4, ZERO, -1);
-    put_number_instruction(ADDI, A5, ZERO, 0);
-    put_number_instruction(ADDI, A7, ZERO, LINUX_MMAP as i64);
-    put_instruction(ECALL);
-    load_number(A1, STACK_SIZE - 16);
-    put_register_instruction(ADD, SP, A0, A1);
-    put_number_instruction(ADDI, SP, SP, -32);
+    put_instruction_with_number(ADDI, A0, ZERO, 0);
+    load_number(A1, STACK_SIZE as i64);
+    put_instruction_with_number(ADDI, A2, ZERO, READ_WRITE as i64);
+    load_number(A3, NEW_MEMORY as i64);
+    put_instruction_with_number(ADDI, A4, ZERO, -1);
+    put_instruction_with_number(ADDI, A5, ZERO, 0);
+    put_instruction_with_number(ADDI, A7, ZERO, LINUX_MMAP as i64);
+    put_instruction_bits(ECALL);
+    load_number(A1, STACK_SIZE as i64 - 16);
+    put_instruction_with_registers(ADD, SP, A0, A1);
+    put_instruction_with_number(ADDI, SP, SP, -32);
     // Result, number of arguments, their addresses
-    put_number_instruction(LD, A0, S0, 0);
-    put_s(SD, A0, SP, 8);
-    put_number_instruction(ADDI, A0, S0, 8);
-    put_s(SD, A0, SP, 16);
+    put_instruction_with_number(LD, A0, S0, 0);
+    put_store(SD, A0, SP, 8);
+    put_instruction_with_number(ADDI, A0, S0, 8);
+    put_store(SD, A0, SP, 16);
     let machine = Machine {
         frame: 0,
         out: 0,
@@ -1910,13 +1925,13 @@ unsafe fn make_start(entry: u32) {
         jumps_count: 0,
     };
     machine.write_call(entry);
-    put_number_instruction(LD, A0, SP, 0);
-    put_number_instruction(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
-    put_instruction(ECALL);
+    put_instruction_with_number(LD, A0, SP, 0);
+    put_instruction_with_number(ADDI, A7, ZERO, LINUX_EXIT_ALL as i64);
+    put_instruction_bits(ECALL);
 }
 
 unsafe fn init_machine() {
-    TEXT = reserve_large();
+    CODE = reserve_large();
     JUMPS = reserve_memory() as *mut Later32;
     CALLS_LATER = reserve_memory() as *mut Later32;
     MADE_AT = reserve_memory() as *mut u32;

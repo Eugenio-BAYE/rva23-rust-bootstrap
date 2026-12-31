@@ -87,7 +87,7 @@ unsafe fn write_program(path: *mut u8) {
         i += 1;
     }
     let functions_size = round_up(STUBS_COUNT as u64 * STUB_SIZE + 1, PAGE);
-    let text_size = round_up(TEXT_SIZE as u64, PAGE);
+    let text_size = round_up(CODE_SIZE as u64, PAGE);
     let memory_size = round_up(MEMORY_SIZE + 1, PAGE);
     put_long(first, 0, ELF_64_LITTLE, 8);
     put_long(first, 16, ELF_EXECUTABLE, 2);
@@ -128,7 +128,7 @@ unsafe fn write_program(path: *mut u8) {
         stop_with_message(b"cannot write the program");
     }
     write_all(file as u64, first, PAGE + functions_size);
-    write_all(file as u64, TEXT, text_size);
+    write_all(file as u64, CODE, text_size);
     write_all(file as u64, MEMORY, memory_size);
     close_file(file);
 }

@@ -317,9 +317,15 @@ unsafe fn note_instruction(bits: u32) {
     }
 }
 
-// If a register already has the number that this instruction reads in the frame, take it from
-// there. False if the instruction is necessary
-unsafe fn replace_load(bits: u32) -> bool {
+/// Avoids an instruction that reads the memory, if a register already has the value.
+///
+/// ```text
+/// sd a0, 16(sp)
+/// ld a1, 16(sp)    a0 still has this value, so this becomes: mv a1, a0
+/// ```
+///
+/// It returns false if the instruction is still necessary.
+unsafe fn reuse_value_in_register(bits: u32) -> bool {
     let is_load_from_frame = bits & OPERATION_BITS == LOAD && first_register(bits) == SP;
     if !is_load_from_frame || IS_LEAVING {
         return false;
