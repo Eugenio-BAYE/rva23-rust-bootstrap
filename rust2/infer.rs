@@ -1143,7 +1143,7 @@ unsafe fn mark_lost(wanted_type: u32) {
     let type_id = resolve_variable(wanted_type);
     let is_open = type_(type_id).kind == TypeKind::Variable && type_(type_id).detail == ANY;
     if is_open {
-        set_number_kind_of_variable(type_(type_id).subject, LOST);
+        set_kind_of_variable(type_(type_id).subject, LOST);
     }
 }
 
@@ -1352,7 +1352,7 @@ unsafe fn infer_item(function: u32) {
         function
     });
     NEEDS_CAPTURES = false;
-    DEFINING = function;
+    DEFINING_FUNCTION = function;
     start_variables();
     LOOPS_COUNT = 0;
     IS_LOST = false;
@@ -1374,7 +1374,7 @@ unsafe fn infer_item(function: u32) {
     } else {
         constant
     });
-    DEFINING = 0;
+    DEFINING_FUNCTION = 0;
     check_types(function);
     forget_variables();
 }
@@ -1486,7 +1486,7 @@ unsafe fn infer_length(value_tree: u32, item: u32) {
     }
     enter_item(item);
     NEEDS_CAPTURES = false;
-    DEFINING = 0;
+    DEFINING_FUNCTION = 0;
     start_variables();
     LOOPS_COUNT = 0;
     IS_LOST = false;
@@ -1526,7 +1526,7 @@ unsafe fn end_lost_variable(variable: u32, edition: u32) {
 
 unsafe fn end_variable(variable: u32, kind: u32) {
     let type_id = simple_type(TypeKind::Variable, variable, kind);
-    if number_kind_of_variable(variable) as u32 == kind {
+    if kind_of_variable(variable) as u32 == kind {
         set_variable(
             type_id,
             primitive_type(if kind == INTEGER { K_I32 } else { K_F64 }),
@@ -1542,7 +1542,7 @@ unsafe fn end_variables(edition: u32) {
     while turn < 2 {
         let mut variable = FIRST_VARIABLE;
         while variable <= VARIABLES_COUNT {
-            if number_kind_of_variable(variable) == LOST {
+            if kind_of_variable(variable) == LOST {
                 end_lost_variable(variable, edition);
             }
             if type_in_variable(variable) == 0 {

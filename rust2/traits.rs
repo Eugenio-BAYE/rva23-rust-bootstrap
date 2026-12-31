@@ -13,7 +13,7 @@
 
 unsafe fn init_traits() {
     VARIABLES = reserve_memory() as *mut u32;
-    IS_NUMBER = reserve_memory();
+    VARIABLE_KINDS = reserve_memory();
     HIDDEN = reserve_memory() as *mut u32;
     DEFINERS = reserve_memory() as *mut Definer;
     TRAIL = reserve_memory() as *mut u32;
@@ -177,7 +177,7 @@ unsafe fn solve_with_facts(trait_use_id: u32, type_id: u32) -> u32 {
     // The conditions of the item are stronger than the bounds of the names
     let needs_own_bounds = !is_found && FOUND_USE == 0;
     if needs_own_bounds {
-        is_found = solve_own(trait_use_id, type_id) == YES;
+        is_found = solve_with_bounds(trait_use_id, type_id) == YES;
     }
     let found = FOUND_USE;
     IS_MANY = old_many;
@@ -280,7 +280,7 @@ unsafe fn solve_use(trait_use_id: u32) -> u32 {
         return MAYBE;
     }
     FOUND_BOUND = false;
-    let special = solve_special(trait_use_id, type_id);
+    let special = solve_compiler_trait(trait_use_id, type_id);
     if special != NO_ANSWER {
         forget_impl();
         return special;

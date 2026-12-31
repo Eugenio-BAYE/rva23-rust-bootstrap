@@ -4,7 +4,7 @@
 // functions only know its traits
 
 // Function that is read now: inside it, its impl Trait can be any type
-static mut DEFINING: u32 = 0;
+static mut DEFINING_FUNCTION: u32 = 0;
 // The variable that holds this type, by TypeImpl tree
 static mut HIDDEN: *mut u32 = 0 as *mut u32;
 
@@ -66,16 +66,22 @@ unsafe fn add_impl_definers(impl_tree: u32) {
     while alias != 0 {
         let is_hidden = tree(alias).kind == Node::TypeAlias
             && has_kind_inside(child(alias, ALIAS_TYPE), Node::TypeImpl);
-        let mut function = if is_hidden { tree(impl_tree).first } else { 0 };
-        while function != 0 {
-            let gives_alias = tree(function).kind == Node::Function
-                && names_segment(child(function, FUNCTION_RESULT), tree(alias).value);
-            if gives_alias {
-                add_definer(alias, function);
-            }
-            function = tree(function).next;
+        if is_hidden {
+            add_definers_of_alias(impl_tree, alias);
         }
         alias = tree(alias).next;
+    }
+}
+
+unsafe fn add_definers_of_alias(impl_tree: u32, alias: u32) {
+    let mut function = tree(impl_tree).first;
+    while function != 0 {
+        let gives_alias = tree(function).kind == Node::Function
+            && has_name_inside(child(function, FUNCTION_RESULT), tree(alias).value);
+        if gives_alias {
+            add_definer(alias, function);
+        }
+        function = tree(function).next;
     }
 }
 
@@ -93,14 +99,14 @@ unsafe fn has_kind_inside(tree_id: u32, kind: Node) -> bool {
     return false;
 }
 
-unsafe fn names_segment(tree_id: u32, name: u32) -> bool {
+unsafe fn has_name_inside(tree_id: u32, name: u32) -> bool {
     let is_here = tree(tree_id).kind == Node::Segment && tree(tree_id).value == name;
     if is_here {
         return true;
     }
     let mut inside = tree(tree_id).first;
     while inside != 0 {
-        if names_segment(inside, name) {
+        if has_name_inside(inside, name) {
             return true;
         }
         inside = tree(inside).next;
@@ -121,19 +127,20 @@ unsafe fn definer_of(item: u32) -> u32 {
     return item;
 }
 
+// If the function that is read now gives the real type of an impl Trait
 unsafe fn is_defining(type_id: u32) -> bool {
-    let is_possible = DEFINING != 0 && type_(type_id).kind == TypeKind::Opaque;
+    let is_possible = DEFINING_FUNCTION != 0 && type_(type_id).kind == TypeKind::Opaque;
     if !is_possible {
         return false;
     }
     let item = opaque_item(type_(type_id).subject);
-    if item == DEFINING {
+    if item == DEFINING_FUNCTION {
         return true;
     }
     let mut i: usize = 0;
     while i < DEFINERS_COUNT {
         let definer = definer_with_number(i);
-        let is_definer = definer.alias == item && definer.function == DEFINING;
+        let is_definer = definer.alias == item && definer.function == DEFINING_FUNCTION;
         if is_definer {
             return true;
         }
@@ -142,6 +149,7 @@ unsafe fn is_defining(type_id: u32) -> bool {
     return false;
 }
 
+// The real type of an impl Trait, or a variable if the function did not give it yet
 unsafe fn hidden_type(type_id: u32) -> u32 {
     let hidden = HIDDEN.add(type_(type_id).subject as usize);
     // Another item that knows this type can have been read before without giving it

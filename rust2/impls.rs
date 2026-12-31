@@ -5,7 +5,7 @@
 struct Impl {
     tree: u32,
     owner: u32,
-    // TraitUse
+    // The TraitUse that the impl makes true: Vec<T>: Clone
     of: u32,
     conditions: List,
     // Places of its parameters that must have a size, in SIZED_PLACES
@@ -60,34 +60,38 @@ unsafe fn collect_impls() {
         let tree_id = *IMPL_TREES.add(IMPL_TREES_DONE as usize);
         IMPL_TREES_DONE += 1;
         let trait_use_id = impl_trait(tree_id);
+        // impl !Trait for T
+        let is_negative = tree(tree_id).flags & FLAG_NOT != 0;
         if trait_use_id == 0 {
             check_lengths(impl_type(tree_id));
             add_members(tree_id, tree_id);
-        }
-        // impl !Trait for T
-        let gives_trait = trait_use_id != 0 && tree(tree_id).flags & FLAG_NOT == 0;
-        if gives_trait {
-            let meaning = type_(trait_use_id).subject;
-            TRAIT_IMPLS_COUNT += 1;
-            *impl_with_number(TRAIT_IMPLS_COUNT) = Impl {
-                tree: tree_id,
-                owner: crate_with_tree(tree_id),
-                of: trait_use_id,
-                conditions: List {
-                    first: 0,
-                    count: 0,
-                    is_ready: false,
-                },
-                sized: 0,
-                sized_count: 0,
-                next: first_impl_of(meaning),
-            };
-            set_first_impl_of(meaning, TRAIT_IMPLS_COUNT);
+        } else if !is_negative {
+            add_trait_impl(tree_id, trait_use_id);
         }
     }
 }
 
-// Parameters of an impl that can lack a size
+unsafe fn add_trait_impl(tree_id: u32, trait_use_id: u32) {
+    let used_trait = type_(trait_use_id).subject;
+    TRAIT_IMPLS_COUNT += 1;
+    // load_conditions reads the conditions when they are needed
+    *impl_with_number(TRAIT_IMPLS_COUNT) = Impl {
+        tree: tree_id,
+        owner: crate_with_tree(tree_id),
+        of: trait_use_id,
+        conditions: List {
+            first: 0,
+            count: 0,
+            is_ready: false,
+        },
+        sized: 0,
+        sized_count: 0,
+        next: first_impl_of(used_trait),
+    };
+    set_first_impl_of(used_trait, TRAIT_IMPLS_COUNT);
+}
+
+// Note the parameters of an impl that can lack a size
 unsafe fn add_unsized(tree_id: u32) {
     let first = CONDITIONS_COUNT;
     IS_ENTERING = true;
@@ -96,13 +100,12 @@ unsafe fn add_unsized(tree_id: u32) {
     CONDITIONS_COUNT = first;
 }
 
+// Find the parameters of an impl that must have a size
 unsafe fn find_sized(own_impl: &mut Impl) {
-    let start = UNSIZED_START;
-    let count = UNSIZED_COUNT;
-    let facts = FACTS_START;
-    // The current item can use the same parameters
+    let saved = save_facts();
+    // The facts of the current item can be about the same parameters
     FACTS_START = FACTS_COUNT;
-    UNSIZED_START = count;
+    UNSIZED_START = UNSIZED_COUNT;
     add_unsized(own_impl.tree);
     own_impl.sized = SIZED_PLACES_COUNT;
     let mut parameter = tree(item_generics(own_impl.tree)).first;
@@ -116,9 +119,7 @@ unsafe fn find_sized(own_impl: &mut Impl) {
         parameter = tree(parameter).next;
     }
     own_impl.sized_count = SIZED_PLACES_COUNT - own_impl.sized;
-    FACTS_START = facts;
-    UNSIZED_START = start;
-    UNSIZED_COUNT = count;
+    restore_facts(&saved);
 }
 
 unsafe fn load_conditions(own_impl: &mut Impl) {
@@ -132,7 +133,8 @@ unsafe fn load_conditions(own_impl: &mut Impl) {
     find_sized(own_impl);
 }
 
-// If a pattern with parameters can be a type, only from what is outside. It is fast
+// If Vec<T> can be Vec<u8>. This does not give a value to T, so it is faster than try_impl, but
+// true can be wrong
 unsafe fn may_match(pattern: u32, type_id: u32) -> bool {
     let known_type = resolve_variable(type_id);
     let pattern_info = type_(pattern);
@@ -153,11 +155,7 @@ unsafe fn may_match(pattern: u32, type_id: u32) -> bool {
     if can_be_other {
         return true;
     }
-    let is_different = pattern_info.kind != type_info.kind
-        || pattern_info.subject != type_info.subject
-        || pattern_info.detail != type_info.detail
-        || pattern_info.count != type_info.count;
-    if is_different {
+    if !is_same_outside(pattern_info, type_info) {
         return false;
     }
     let mut i: u32 = 0;

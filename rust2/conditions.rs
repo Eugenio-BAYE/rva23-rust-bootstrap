@@ -15,8 +15,10 @@ static mut CONDITIONS_COUNT: u32 = 0;
 // Parameters with the bound ?Sized, in the current item
 static mut UNSIZED: [u32; 64] = [0; 64];
 static mut UNSIZED_COUNT: usize = 0;
+const MOST_UNSIZED: usize = 64;
 // First one that is true now
 static mut UNSIZED_START: usize = 0;
+// The conditions are read to know what is true, so ?Sized must be noted
 static mut IS_ENTERING: bool = false;
 
 // Lists of conditions that are already made, by impl or by trait
@@ -41,9 +43,9 @@ unsafe fn add_condition(left: u32, right: u32) {
 unsafe fn add_predicates(clause: u32, item: u32) {
     let mut predicate = tree(clause).first;
     while predicate != 0 {
+        // Not a predicate about lifetimes, like 'a: 'b
         let type_kind = tree(child(predicate, PREDICATE_TYPE)).kind;
-        let is_type_predicate = is_type(type_kind);
-        if is_type_predicate {
+        if is_type(type_kind) {
             let bounded_type = type_from(child(predicate, PREDICATE_TYPE), item);
             add_bounds(bounded_type, child(predicate, PREDICATE_BOUNDS), item);
         }
@@ -76,6 +78,7 @@ unsafe fn add_conditions(item: u32) {
     }
 }
 
+// fn f(a: impl Trait): the type of a is a parameter without a name
 unsafe fn add_impl_bounds(tree_id: u32, item: u32) {
     if tree(tree_id).kind == Node::TypeImpl {
         let hidden_parameter = simple_type(TypeKind::Parameter, tree(tree_id).value - 1, K_IMPL);
@@ -98,34 +101,46 @@ unsafe fn can_lack_size(bound: u32) -> bool {
     return tree(bound).flags & FLAG_MAYBE != 0 || name == K_POINTEESIZED || name == K_METASIZED;
 }
 
-unsafe fn is_sized(type_id: u32) -> bool {
-    let mut is_known = type_(type_id).detail != K_SELF_TYPE;
+// If a parameter has a size: it does not have ?Sized, or the item says where T: Sized
+unsafe fn is_sized(parameter: u32) -> bool {
+    let is_self = type_(parameter).detail == K_SELF_TYPE;
+    let can_lack_it = is_self || is_in_unsized(parameter);
+    return !can_lack_it || has_sized_fact(parameter);
+}
+
+unsafe fn is_in_unsized(parameter: u32) -> bool {
     let mut i: usize = UNSIZED_START;
-    while i < UNSIZED_COUNT && is_known {
-        if UNSIZED[i] == type_id {
-            is_known = false;
+    while i < UNSIZED_COUNT {
+        if UNSIZED[i] == parameter {
+            return true;
         }
         i += 1;
     }
-    // where T: Sized
+    return false;
+}
+
+// where T: Sized
+unsafe fn has_sized_fact(parameter: u32) -> bool {
     let mut number = FACTS_START;
-    while number < FACTS_COUNT && !is_known {
+    while number < FACTS_COUNT {
         let fact = fact_with_number(number).left;
-        let has_sized_bound = type_(fact).kind == TypeKind::TraitUse
-            && type_part(fact, USE_SELF) == type_id
+        let says_sized = type_(fact).kind == TypeKind::TraitUse
+            && type_part(fact, USE_SELF) == parameter
             && definition(type_(fact).subject).name == K_SIZED;
-        if has_sized_bound {
-            is_known = true;
+        if says_sized {
+            return true;
         }
         number += 1;
     }
-    return is_known;
+    return false;
 }
 
+// T: A + B, where type_id is T
 unsafe fn add_bounds(type_id: u32, bounds: u32, item: u32) {
     let mut bound = tree(bounds).first;
     while bound != 0 {
-        let is_unsized_parameter = IS_ENTERING && can_lack_size(bound) && UNSIZED_COUNT < 64;
+        let is_unsized_parameter =
+            IS_ENTERING && can_lack_size(bound) && UNSIZED_COUNT < MOST_UNSIZED;
         if is_unsized_parameter {
             UNSIZED[UNSIZED_COUNT] = type_id;
             UNSIZED_COUNT += 1;
@@ -134,7 +149,7 @@ unsafe fn add_bounds(type_id: u32, bounds: u32, item: u32) {
         if path != 0 {
             let trait_use_id = trait_use(path, type_id, item);
             add_condition(trait_use_id, 0);
-            add_equal(path, trait_use_id, item);
+            add_equalities(path, trait_use_id, item);
         }
         bound = tree(bound).next;
     }
@@ -159,10 +174,11 @@ unsafe fn add_constraint(argument: u32, meaning: u32, trait_use_id: u32, item: u
 }
 
 // Trait<Name = type>, Trait<Name: Bound> and Fn(A) -> B
-unsafe fn add_equal(path: u32, trait_use_id: u32, item: u32) {
+unsafe fn add_equalities(path: u32, trait_use_id: u32, item: u32) {
     let arguments = tree(tree(path).last).first;
     let meaning = tree(path).other;
     if tree(arguments).kind == Node::ParenArguments {
+        // Fn(..) says nothing about the result
         if tree(arguments).flags & FLAG_REST != 0 {
             return;
         }

@@ -135,7 +135,7 @@ unsafe fn projection_value(type_id: u32) -> u32 {
     }
     // A bound can give the arguments of the trait
     let now = resolve_all_variables(projection);
-    let special = special_value(now, resolve_all_variables(trait_use_id));
+    let special = value_without_impl(now, resolve_all_variables(trait_use_id));
     return if special == 0 { now } else { special };
 }
 
@@ -192,7 +192,7 @@ unsafe fn can_have_meaning(type_id: u32) -> bool {
 }
 
 // Names of the traits that the compiler gives, and of dyn Trait
-unsafe fn special_value(number: u32, trait_use_id: u32) -> u32 {
+unsafe fn value_without_impl(number: u32, trait_use_id: u32) -> u32 {
     let type_id = resolve_variable(type_part(number, USE_SELF));
     let type_info = type_(type_id);
     let name = type_(number).subject;
@@ -228,7 +228,7 @@ unsafe fn special_value(number: u32, trait_use_id: u32) -> u32 {
         };
     }
     if trait_word == K_POINTEE {
-        return metadata(type_id);
+        return metadata_type(type_id);
     }
     if trait_word == K_DISCRIMINANTKIND {
         return discriminant_type(type_id);

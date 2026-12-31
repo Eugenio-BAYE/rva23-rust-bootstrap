@@ -702,7 +702,7 @@ impl Body {
     // Type of { return }: the one that the code around needs
     unsafe fn lost_type(&self) -> u32 {
         let variable = new_variable(ANY);
-        set_number_kind_of_variable(type_(variable).subject, LOST);
+        set_kind_of_variable(type_(variable).subject, LOST);
         return variable;
     }
 

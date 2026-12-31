@@ -61,7 +61,7 @@ unsafe fn solve_copy(trait_use_id: u32, type_id: u32, name: u32) -> u32 {
 }
 
 // The traits that the compiler gives itself. NO_ANSWER if only the impls can say it
-unsafe fn solve_special(trait_use_id: u32, type_id: u32) -> u32 {
+unsafe fn solve_compiler_trait(trait_use_id: u32, type_id: u32) -> u32 {
     let meaning = type_(trait_use_id).subject;
     if is_auto_trait(meaning) {
         // A parameter has only what the conditions say
@@ -120,7 +120,7 @@ unsafe fn solve_special(trait_use_id: u32, type_id: u32) -> u32 {
 }
 
 // What a pointer to this type has more than its address
-unsafe fn metadata(type_id: u32) -> u32 {
+unsafe fn metadata_type(type_id: u32) -> u32 {
     let type_info = type_(type_id);
     let has_length = type_info.kind == TypeKind::Slice
         || type_info.kind == TypeKind::Primitive && type_info.subject == K_STR;
@@ -144,7 +144,7 @@ unsafe fn metadata(type_id: u32) -> u32 {
         let last = tree(child(struct_tree, STRUCT_FIELDS)).last;
         if last != 0 {
             let last_type = type_from(child(last, FIELD_TYPE), definition(type_info.subject).tree);
-            return metadata(without_projections(replace_parameters(last_type, type_id)));
+            return metadata_type(without_projections(replace_parameters(last_type, type_id)));
         }
     }
     return UNIT;

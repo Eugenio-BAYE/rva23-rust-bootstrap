@@ -38,7 +38,7 @@ unsafe fn type_with_bounds(type_id: u32) -> u32 {
 }
 
 // The traits that a type has from its own bounds: T::Name, impl Trait, dyn Trait
-unsafe fn solve_own(trait_use_id: u32, type_id: u32) -> u32 {
+unsafe fn solve_with_bounds(trait_use_id: u32, type_id: u32) -> u32 {
     if type_(type_id).kind == TypeKind::Dyn {
         return solve_dyn(trait_use_id, type_id);
     }
@@ -66,7 +66,7 @@ unsafe fn solve_own(trait_use_id: u32, type_id: u32) -> u32 {
             } else {
                 normal_parts(bounded_type) == type_id
             };
-            let is_bound_true = is_about_type && find_above(own, trait_use_id, 0);
+            let is_bound_true = is_about_type && leads_to(own, trait_use_id, 0);
             if is_bound_true {
                 return YES;
             }
@@ -83,7 +83,7 @@ unsafe fn solve_dyn(trait_use_id: u32, type_id: u32) -> u32 {
     while i < type_(type_id).count {
         let inside = type_part(type_id, i);
         let is_bound = type_(inside).kind == TypeKind::TraitUse;
-        let is_bound_true = is_bound && find_above(use_of_dyn(type_id, inside), trait_use_id, 0);
+        let is_bound_true = is_bound && leads_to(use_of_dyn(type_id, inside), trait_use_id, 0);
         if is_bound_true {
             return YES;
         }
@@ -94,7 +94,7 @@ unsafe fn solve_dyn(trait_use_id: u32, type_id: u32) -> u32 {
 }
 
 // Type of a name from the equalities of a trait and of the ones that it needs, or 0
-unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
+unsafe fn value_from_traits_above(own: u32, wanted: u32, depth: u32) -> u32 {
     if depth > 20 {
         return 0;
     }
@@ -117,7 +117,7 @@ unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
         let is_about_parameter =
             type_(type_part(condition.left, USE_SELF)).kind == TypeKind::Parameter;
         if is_about_parameter {
-            let found = equal_above(used, wanted, depth + 1);
+            let found = value_from_traits_above(used, wanted, depth + 1);
             if found != 0 {
                 return found;
             }
@@ -127,7 +127,7 @@ unsafe fn equal_above(own: u32, wanted: u32, depth: u32) -> u32 {
 }
 
 // If the use of a trait is another one, or needs it
-unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
+unsafe fn leads_to(own: u32, wanted: u32, depth: u32) -> bool {
     let is_found = type_(own).subject == type_(wanted).subject && is_same_use(own, wanted);
     if is_found {
         return true;
@@ -143,7 +143,7 @@ unsafe fn find_above(own: u32, wanted: u32, depth: u32) -> bool {
         let condition = condition_with_number(first + i);
         let is_above = condition.right == 0
             && type_(type_part(condition.left, USE_SELF)).kind == TypeKind::Parameter
-            && find_above(replace_parameters(condition.left, own), wanted, depth + 1);
+            && leads_to(replace_parameters(condition.left, own), wanted, depth + 1);
         if is_above {
             return true;
         }
@@ -176,7 +176,7 @@ unsafe fn value_above_dyn(type_id: u32, number: u32) -> u32 {
         if type_(inside).kind != TypeKind::TraitUse {
             continue;
         }
-        let found = equal_above(use_of_dyn(type_id, inside), number, 0);
+        let found = value_from_traits_above(use_of_dyn(type_id, inside), number, 0);
         if found != 0 {
             return found;
         }
@@ -204,7 +204,7 @@ unsafe fn value_by_bounds(type_id: u32, number: u32) -> u32 {
             i += 1;
             let left = replace_parameters(condition.left, owner);
             if condition.right == 0 {
-                let found = equal_above(left, number, 0);
+                let found = value_from_traits_above(left, number, 0);
                 if found != 0 {
                     return found;
                 }

@@ -39,7 +39,7 @@ unsafe fn variant_named(type_id: u32, name: u32) -> u32 {
 unsafe fn can_be_argument(type_id: u32) -> bool {
     let known_type = resolve_variable(type_id);
     let is_struct = is_named(type_(known_type), Def::Struct);
-    return has_size(known_type) && (!is_struct || metadata(known_type) == UNIT);
+    return has_size(known_type) && (!is_struct || metadata_type(known_type) == UNIT);
 }
 
 impl Body {

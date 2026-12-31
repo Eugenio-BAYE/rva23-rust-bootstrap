@@ -35,6 +35,7 @@ unsafe fn add_fact(left: u32, right: u32) {
     if right != 0 {
         return;
     }
+    // What the trait needs
     let list = trait_conditions(type_(left).subject);
     let first = list.first;
     let count = list.count;
@@ -42,46 +43,33 @@ unsafe fn add_fact(left: u32, right: u32) {
     while i < count {
         let condition = condition_with_number(first + i);
         let own_left = replace_parameters(condition.left, left);
-        let own_right = if condition.right == 0 {
-            0
-        } else {
-            replace_parameters(condition.right, left)
-        };
+        let mut own_right: u32 = 0;
+        if condition.right != 0 {
+            own_right = replace_parameters(condition.right, left);
+        }
         add_fact(own_left, own_right);
         i += 1;
     }
 }
 
-// Start to work on an item: its conditions, and the ones of the items around, become the
-// facts
+// The answers that were kept for the old facts are not used any more
+unsafe fn start_new_turn() {
+    LAST_TURN += 1;
+    FACTS_TURN = LAST_TURN;
+}
+
+/// Starts to work on an item: its conditions, and the ones of the items around, become the facts.
+///
+/// For a function in `impl<T: Clone> Clone for Vec<T>`, the facts are its own conditions, and
+/// `T: Clone`.
 unsafe fn enter_item(item: u32) {
     READING_CRATE = crate_with_tree(item);
     FACTS_COUNT = 0;
     UNSIZED_COUNT = 0;
-    LAST_TURN += 1;
-    FACTS_TURN = LAST_TURN;
+    start_new_turn();
     let mut owner = item;
     while owner != 0 {
-        let first = CONDITIONS_COUNT;
-        IS_ENTERING = true;
-        add_conditions(owner);
-        IS_ENTERING = false;
-        if tree(owner).kind == Node::Trait {
-            let start = STACK_COUNT;
-            push_own_parameters(owner);
-            let trait_use_id = new_type(TypeKind::TraitUse, tree(owner).other, 0, start);
-            add_condition(trait_use_id, 0);
-        }
-        let end = CONDITIONS_COUNT;
-        let mut i = first;
-        while i < end {
-            let condition = condition_with_number(i);
-            // where u8: Trait does not say more than the impls
-            if type_(condition.left).has & HAS_PARAMETER != 0 {
-                add_fact(condition.left, condition.right);
-            }
-            i += 1;
-        }
+        add_facts_of(owner);
         owner = outside_item(owner);
     }
     // T::Name: Trait can be used with another name of the same type
@@ -91,6 +79,57 @@ unsafe fn enter_item(item: u32) {
         fact.left = normal_parts(fact.left);
         i += 1;
     }
-    LAST_TURN += 1;
-    FACTS_TURN = LAST_TURN;
+    start_new_turn();
+}
+
+unsafe fn add_facts_of(item: u32) {
+    let first = CONDITIONS_COUNT;
+    IS_ENTERING = true;
+    add_conditions(item);
+    IS_ENTERING = false;
+    if tree(item).kind == Node::Trait {
+        // Inside a trait, Self has this trait
+        let start = STACK_COUNT;
+        push_own_parameters(item);
+        let trait_use_id = new_type(TypeKind::TraitUse, tree(item).other, 0, start);
+        add_condition(trait_use_id, 0);
+    }
+    let end = CONDITIONS_COUNT;
+    let mut i = first;
+    while i < end {
+        let condition = condition_with_number(i);
+        // where u8: Trait does not say more than the impls
+        let is_about_parameter = type_(condition.left).has & HAS_PARAMETER != 0;
+        if is_about_parameter {
+            add_fact(condition.left, condition.right);
+        }
+        i += 1;
+    }
+}
+
+// To use other facts for a short time, then these ones again
+struct SavedFacts {
+    start: u32,
+    count: u32,
+    turn: u32,
+    unsized_start: usize,
+    unsized_count: usize,
+}
+
+unsafe fn save_facts() -> SavedFacts {
+    return SavedFacts {
+        start: FACTS_START,
+        count: FACTS_COUNT,
+        turn: FACTS_TURN,
+        unsized_start: UNSIZED_START,
+        unsized_count: UNSIZED_COUNT,
+    };
+}
+
+unsafe fn restore_facts(saved: &SavedFacts) {
+    FACTS_START = saved.start;
+    FACTS_COUNT = saved.count;
+    FACTS_TURN = saved.turn;
+    UNSIZED_START = saved.unsized_start;
+    UNSIZED_COUNT = saved.unsized_count;
 }
