@@ -207,7 +207,7 @@ impl Builder {
         let zero = self.new_number(0);
         let has_function = self.reserve_in_frame(1, 1);
         let end = self.new_label();
-        self.table_word(address_place + 8, 0, function);
+        self.read_table_word(address_place + 8, TABLE_DROP_WORD, function);
         self.emit_instruction(Op::NotEqual, 8, 0, has_function, function, zero);
         self.jump_if_zero(has_function, end);
         push_argument(address_place, primitive_type(K_USIZE));

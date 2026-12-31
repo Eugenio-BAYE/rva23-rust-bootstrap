@@ -201,8 +201,8 @@ impl Builder {
             return;
         }
         if type_info.kind == TypeKind::Dyn {
-            self.table_word(extra, TABLE_SIZE_WORD, size);
-            self.table_word(extra, TABLE_ALIGN_WORD, align);
+            self.read_table_word(extra, TABLE_SIZE_WORD, size);
+            self.read_table_word(extra, TABLE_ALIGN_WORD, align);
             return;
         }
         let is_list = type_info.kind == TypeKind::Slice || is_primitive(type_id, K_STR);
@@ -753,7 +753,7 @@ impl Builder {
             } else {
                 TABLE_ALIGN_WORD
             };
-            self.table_word(value_place, word, target_place);
+            self.read_table_word(value_place, word, target_place);
             return true;
         }
         return false;
