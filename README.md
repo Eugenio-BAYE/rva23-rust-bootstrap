@@ -1,5 +1,7 @@
 # rva23-rust-bootstrap
 
+[![RVA23 hardware](https://github.com/Eugenio-BAYE/rva23-hardware-tests/actions/workflows/hardware.yml/badge.svg)](https://github.com/Eugenio-BAYE/rva23-hardware-tests/actions/workflows/hardware.yml)
+
 This repository builds a Rust compiler for RISC-V Linux (RVA23), starting from a program of 451 bytes. Every step has readable source code, and no step uses C.
 
 This is a proof of concept: it works in qemu, and nobody tested it on real hardware yet.
