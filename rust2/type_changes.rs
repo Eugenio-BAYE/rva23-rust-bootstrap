@@ -350,11 +350,20 @@ unsafe fn try_unify(first: u32, second: u32) -> bool {
 }
 
 // Result of if and match: all the branches have the same type
+#[derive(Clone, Copy)]
 struct Branches {
     // 0 before the first type that is not !
     result: u32,
     // Variable for the final type
     cell: u32,
+}
+
+// result can be 0
+unsafe fn new_branches(result: u32) -> Branches {
+    return Branches {
+        result,
+        cell: new_variable(ANY),
+    };
 }
 
 impl Branches {

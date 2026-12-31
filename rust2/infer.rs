@@ -141,13 +141,13 @@ static mut METHOD_ARGUMENTS: u32 = 0;
 // function is only used if there is no other one
 static mut ALLOWS_UNSTABLE: bool = false;
 
-// If the type after as is useful for the value
-unsafe fn is_soft(value_tree: u32) -> bool {
+// If the type after as says something about the value, like in -1 as i8
+unsafe fn is_type_useful(value_tree: u32) -> bool {
     let node = tree(value_tree);
     let is_around_value =
         node.kind == Node::Paren || node.kind == Node::Unary && node.value != b'*' as u32;
     if is_around_value {
-        return is_soft(node.first);
+        return is_type_useful(node.first);
     }
     return node.kind == Node::Literal || node.kind == Node::Closure;
 }

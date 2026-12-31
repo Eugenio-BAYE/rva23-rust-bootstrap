@@ -5,21 +5,13 @@
 impl Body {
     // The value at the end of a block
     unsafe fn last_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
-        let mut result = self.infer_value(value_tree, wanted_type);
+        let value_type = self.infer_value(value_tree, wanted_type);
         let hope = self.solid_want(wanted_type);
-        let before = TRAIL_COUNT;
-        if hope != 0 {
-            if can_become(result, hope) {
-                note_wanted_type(value_tree, result, hope);
-                result = hope;
-            } else {
-                go_back(before);
-            }
+        let type_id = self.wanted_if_possible(value_tree, value_type, hope);
+        if resolve_variable(type_id) == NEVER {
+            return self.lost_type();
         }
-        if resolve_variable(result) == NEVER {
-            result = self.lost_type();
-        }
-        return result;
+        return type_id;
     }
 
     unsafe fn infer_statement(&mut self, statement: u32) {
@@ -34,9 +26,10 @@ impl Body {
     }
 
     unsafe fn infer_block(&mut self, block_tree: u32, wanted_type: u32) -> u32 {
-        let module = self.module;
-        if tree(block_tree).other != 0 {
-            self.module = tree(block_tree).other;
+        let module_around = self.module;
+        let own_module = tree(block_tree).other;
+        if own_module != 0 {
+            self.module = own_module;
         }
         let was_lost = IS_LOST;
         IS_LOST = false;
@@ -58,7 +51,7 @@ impl Body {
             result = NEVER;
         }
         IS_LOST = IS_LOST || was_lost;
-        self.module = module;
+        self.module = module_around;
         return self.save(block_tree, result);
     }
 
@@ -89,87 +82,84 @@ impl Body {
         self.become_type(block, type_id, wanted_type);
     }
 
+    // let pattern: written = value else { other };
     unsafe fn infer_let(&mut self, statement: u32) {
         let written = child(statement, LET_TYPE);
         let value_tree = child(statement, LET_VALUE);
         let other = child(statement, LET_ELSE);
         let mut type_id: u32 = 0;
-        if tree(written).kind != Node::Nothing {
+        if is_written(written) {
             type_id = self.type_in(written);
-            if tree(value_tree).kind != Node::Nothing {
+            if is_written(value_tree) {
                 self.infer_value_as(value_tree, type_id);
             }
-        } else if tree(value_tree).kind != Node::Nothing {
+        } else if is_written(value_tree) {
             type_id = self.infer_value(value_tree, 0);
         } else {
             type_id = new_variable(ANY);
         }
         let was_lost = IS_LOST;
-        if tree(other).kind != Node::Nothing {
+        if is_written(other) {
             self.infer_block(other, NEVER);
         }
         IS_LOST = was_lost;
-        self.infer_pattern(
-            tree(statement).first,
-            if resolve_variable(type_id) == NEVER {
-                NEVER
-            } else {
-                type_id
-            },
-            BY_VALUE,
-        );
+        if resolve_variable(type_id) == NEVER {
+            type_id = NEVER;
+        }
+        self.infer_pattern(tree(statement).first, type_id, BY_VALUE);
     }
 
     unsafe fn block_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
-        let node = tree(value_tree);
-        if node.value == 0 {
-            return self.infer_block(node.first, wanted_type);
+        let block = tree(value_tree).first;
+        let has_label = tree(value_tree).value != 0;
+        if !has_label {
+            return self.infer_block(block, wanted_type);
         }
+        // break can leave a block with a label, like a loop
         self.open_loop(value_tree, wanted_type);
-        let type_id = self.infer_block(node.first, wanted_type);
+        let type_id = self.infer_block(block, wanted_type);
         let own_loop = self.close_loop();
         if !own_loop.has_break {
             return type_id;
         }
-        let mut branches = Branches {
-            result: own_loop.result,
-            cell: own_loop.cell,
-        };
-        branches.add(node.first, type_id);
+        let mut branches = own_loop.branches;
+        branches.add(block, type_id);
         return branches.end();
     }
 
     // Without a written type, each a? says it: in try { a?; 1 }, if a is an Option<u8>, the
     // block is an Option<i32>
     unsafe fn try_block_type(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
-        let node = tree(value_tree);
-        let written = tree(node.first).next;
-        let has_type = tree(written).kind != Node::Nothing;
-        let result = self.result;
-        let try_output = self.try_output;
-        self.result = if has_type {
-            self.type_in(written)
-        } else if wanted_type == 0 {
-            new_variable(ANY)
+        let block = tree(value_tree).first;
+        let written = tree(block).next;
+        let result_around = self.result;
+        let output_around = self.try_output;
+        self.try_output = 0;
+        if is_written(written) {
+            self.result = self.type_in(written);
         } else {
-            wanted_type
-        };
-        self.try_output = if has_type { 0 } else { new_variable(ANY) };
+            self.result = wanted_type;
+            if wanted_type == 0 {
+                self.result = new_variable(ANY);
+            }
+            self.try_output = new_variable(ANY);
+        }
         let output = self.try_output;
-        let type_id = self.infer_block(node.first, 0);
+        let type_id = self.infer_block(block, 0);
         if output != 0 {
             make_types_equal(output, type_id);
         }
-        make_types_equal(name_type(C_TRY, b"Output", self.result, 0), type_id);
-        let answer = self.result;
-        self.result = result;
-        self.try_output = try_output;
-        return answer;
+        let block_type = self.result;
+        make_types_equal(name_type(C_TRY, b"Output", block_type, 0), type_id);
+        self.result = result_around;
+        self.try_output = output_around;
+        return block_type;
     }
 
+    // value?: the function, or the try block around, can end with the residual of the value, like
+    // Err(e) or None
     unsafe fn try_type(&mut self, value_tree: u32) -> u32 {
-        let node = tree(value_tree);
-        let type_id = known_after_work(self.infer_value(node.first, 0));
+        let type_id = known_after_work(self.infer_value(tree(value_tree).first, 0));
         let residual = name_type(C_TRY, b"Residual", type_id, 0);
         if self.try_output != 0 {
             let block_type = name_type(C_RESIDUAL, b"TryType", residual, self.try_output);
@@ -184,24 +174,21 @@ impl Body {
     // do yeet a: the function, or the try block around, ends with from_residual(Yeet(a))
     unsafe fn yeet_type(&mut self, value_tree: u32) -> u32 {
         let inside = tree(value_tree).first;
-        let type_id = if tree(inside).kind == Node::Nothing {
-            UNIT
-        } else {
-            self.infer_value(inside, 0)
-        };
+        let mut type_id = UNIT;
+        if is_written(inside) {
+            type_id = self.infer_value(inside, 0);
+        }
         let residual = type_of(TypeKind::Named, CORE[C_YEET], type_id);
         wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
         return NEVER;
     }
 
     unsafe fn return_type(&mut self, value_tree: u32) -> u32 {
-        let node = tree(value_tree);
-        if tree(node.first).kind == Node::Nothing {
-            if self.result != 0 {
-                make_types_equal(self.result, UNIT);
-            }
-        } else {
-            self.infer_value_as(node.first, self.result);
+        let returned = tree(value_tree).first;
+        if is_written(returned) {
+            self.infer_value_as(returned, self.result);
+        } else if self.result != 0 {
+            make_types_equal(self.result, UNIT);
         }
         return NEVER;
     }

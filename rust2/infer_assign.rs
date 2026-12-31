@@ -4,18 +4,19 @@
 
 impl Body {
     unsafe fn assign_type(&mut self, value_tree: u32) -> u32 {
-        let node = tree(value_tree);
-        if tree(node.first).kind == Node::AnyPlace {
-            self.infer_value(child(value_tree, RIGHT_VALUE), 0);
+        let left = tree(value_tree).first;
+        let right = child(value_tree, RIGHT_VALUE);
+        if tree(left).kind == Node::AnyPlace {
+            self.infer_value(right, 0);
             return UNIT;
         }
-        if self.has_rest_place(node.first) {
-            let whole = self.infer_value(child(value_tree, RIGHT_VALUE), 0);
-            self.places_type(node.first, whole);
+        if self.has_rest_place(left) {
+            let whole_type = self.infer_value(right, 0);
+            self.places_type(left, whole_type);
             return UNIT;
         }
-        let type_id = self.infer_value(node.first, 0);
-        self.infer_value_as(child(value_tree, RIGHT_VALUE), type_id);
+        let type_id = self.infer_value(left, 0);
+        self.infer_value_as(right, type_id);
         return UNIT;
     }
 
@@ -64,28 +65,30 @@ impl Body {
             }
             Node::Call => {
                 let constructor = self.infer_value(node.first, 0);
-                let is_constructor = is_constructor(type_(constructor));
-                if !is_constructor {
+                if !is_constructor(type_(constructor)) {
                     wrong_type(value_tree, type_id, 0);
                     return;
                 }
-                let fields = fields_of(type_(constructor).subject);
-                let own = constructor_type(type_(constructor).subject, constructor);
-                make_types_equal(own, type_id);
-                self.parts_type(tree(node.first).next, own, fields, fields_count(fields));
+                let meaning = type_(constructor).subject;
+                let fields = fields_of(meaning);
+                let whole = constructor_type(meaning, constructor);
+                make_types_equal(whole, type_id);
+                let first_place = tree(node.first).next;
+                self.parts_type(first_place, whole, fields, fields_count(fields));
             }
             _ => {
-                let own = self.infer_value(value_tree, 0);
-                make_types_equal(own, type_id);
+                let place_type = self.infer_value(value_tree, 0);
+                make_types_equal(place_type, type_id);
             }
         }
     }
 
-    unsafe fn items_type(&mut self, first: u32, item: u32) {
+    // The places of an array have the same type
+    unsafe fn items_type(&mut self, first: u32, item_type: u32) {
         let mut current = first;
         while current != 0 {
             if !is_rest_place(current) {
-                self.places_type(current, item);
+                self.places_type(current, item_type);
             }
             current = tree(current).next;
         }
@@ -98,12 +101,14 @@ impl Body {
         let mut current = first;
         while current != 0 {
             if is_rest_place(current) {
+                // .. stands for all the parts that the other places do not take
                 index = total - (count - index);
             } else {
                 let type_id = if fields == 0 {
                     type_part(whole, index)
                 } else {
-                    without_trait_names(type_of_field(named_field(fields, 0, index), whole))
+                    let field = named_field(fields, 0, index);
+                    without_trait_names(type_of_field(field, whole))
                 };
                 self.places_type(current, type_id);
                 index += 1;
