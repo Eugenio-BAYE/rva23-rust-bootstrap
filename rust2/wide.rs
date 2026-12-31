@@ -1,10 +1,31 @@
 // Copyright (C) 2026 Eugenio BAYE
 
-// Numbers of 128 bits for the interpreter
+// Numbers of 128 bits for the interpreter, in two halves of 64 bits: high * 2^64 + low
 
+const ALL_BITS: u64 = 0xffffffffffffffff;
+const WIDE_ZERO: Wide = Wide { low: 0, high: 0 };
+const WIDE_ONE: Wide = Wide { low: 1, high: 0 };
+
+#[derive(Clone, Copy)]
 struct Wide {
     low: u64,
     high: u64,
+}
+
+fn new_wide(low: u64, high: u64) -> Wide {
+    return Wide { low, high };
+}
+
+fn is_wide_zero(number: &Wide) -> bool {
+    return (number.low | number.high) == 0;
+}
+
+fn is_wide_negative(number: &Wide) -> bool {
+    return (number.high as i64) < 0;
+}
+
+fn same_wide(left: &Wide, right: &Wide) -> bool {
+    return left.low == right.low && left.high == right.high;
 }
 
 unsafe fn read_wide(place: *mut u8) -> Wide {
@@ -21,312 +42,248 @@ unsafe fn write_wide(place: *mut u8, number: &Wide) {
 
 fn wide_add(left: &Wide, right: &Wide) -> Wide {
     let low = left.low + right.low;
-    return Wide {
-        low,
-        high: left.high + right.high + (low < left.low) as u64,
-    };
+    let carry = (low < left.low) as u64;
+    return new_wide(low, left.high + right.high + carry);
 }
 
-fn wide_negate(left: &Wide) -> Wide {
-    return Wide {
-        low: 0 - left.low,
-        high: 0 - left.high - (left.low != 0) as u64,
-    };
+fn wide_negate(number: &Wide) -> Wide {
+    let borrow = (number.low != 0) as u64;
+    return new_wide(0 - number.low, 0 - number.high - borrow);
+}
+
+fn wide_subtract(left: &Wide, right: &Wide) -> Wide {
+    return wide_add(left, &wide_negate(right));
 }
 
 fn wide_less(left: &Wide, right: &Wide, is_signed: bool) -> bool {
     if left.high == right.high {
         return left.low < right.low;
     }
-    return if is_signed {
-        (left.high as i64) < right.high as i64
-    } else {
-        left.high < right.high
-    };
+    if is_signed {
+        return (left.high as i64) < right.high as i64;
+    }
+    return left.high < right.high;
 }
 
+// The product of the two high halves is too large for 128 bits
 fn wide_multiply(left: &Wide, right: &Wide) -> Wide {
-    return Wide {
-        low: left.low * right.low,
-        high: high_product(left.low, right.low) + left.low * right.high + left.high * right.low,
-    };
+    let middle = (left.low * right.high) + (left.high * right.low);
+    let high = high_product(left.low, right.low) + middle;
+    return new_wide(left.low * right.low, high);
 }
 
-fn wide_left(left: &Wide, count: u64) -> Wide {
+fn wide_left(number: &Wide, count: u64) -> Wide {
     if count == 0 {
-        return Wide {
-            low: left.low,
-            high: left.high,
-        };
+        return *number;
     }
     if count >= 64 {
-        return Wide {
-            low: 0,
-            high: left.low << count - 64,
-        };
+        return new_wide(0, number.low << (count - 64));
     }
-    return Wide {
-        low: left.low << count,
-        high: left.high << count | left.low >> 64 - count,
-    };
+    let from_low = number.low >> (64 - count);
+    return new_wide(number.low << count, (number.high << count) | from_low);
 }
 
-fn wide_right(left: &Wide, count: u64, is_signed: bool) -> Wide {
-    let is_negative = is_signed && (left.high as i64) < 0;
-    let top = if is_negative { 0xffffffffffffffff } else { 0 };
+fn wide_right(number: &Wide, count: u64, is_signed: bool) -> Wide {
+    // The bits that come in at the top
+    let mut top: u64 = 0;
+    if is_signed && is_wide_negative(number) {
+        top = ALL_BITS;
+    }
     if count == 0 {
-        return Wide {
-            low: left.low,
-            high: left.high,
-        };
+        return *number;
     }
     if count == 64 {
-        return Wide {
-            low: left.high,
-            high: top,
-        };
+        return new_wide(number.high, top);
     }
     if count > 64 {
-        return Wide {
-            low: left.high >> count - 64 | top << 128 - count,
-            high: top,
-        };
+        let low = (number.high >> (count - 64)) | (top << (128 - count));
+        return new_wide(low, top);
     }
-    return Wide {
-        low: left.low >> count | left.high << 64 - count,
-        high: left.high >> count | top << 64 - count,
-    };
+    let low = (number.low >> count) | (number.high << (64 - count));
+    let high = (number.high >> count) | (top << (64 - count));
+    return new_wide(low, high);
 }
 
-// Without sign. The rest goes in rest
-fn wide_divide(left: &Wide, right: &Wide, rest: &mut Wide) -> Wide {
-    let mut out = Wide { low: 0, high: 0 };
-    let mut i: u64 = 128;
-    rest.low = 0;
-    rest.high = 0;
-    while i > 0 {
-        i -= 1;
-        let is_large = rest.high >> 63 != 0;
-        let bit = if i >= 64 {
-            left.high >> i - 64
-        } else {
-            left.low >> i
-        } & 1;
-        let next = wide_left(rest, 1);
-        rest.low = next.low | bit;
-        rest.high = next.high;
-        out = wide_left(&out, 1);
-        let can_subtract = is_large || !wide_less(rest, right, false);
+fn wide_bit(number: &Wide, place: u64) -> u64 {
+    return wide_right(number, place, false).low & 1;
+}
+
+// Divide without sign, one bit at a time, as on paper: take the next bit of the dividend, then
+// subtract the divisor if it fits. What is left goes in rest
+fn wide_divide(dividend: &Wide, divisor: &Wide, rest: &mut Wide) -> Wide {
+    let mut quotient = WIDE_ZERO;
+    let mut place: u64 = 128;
+    *rest = WIDE_ZERO;
+    while place > 0 {
+        place -= 1;
+        // The bit that goes out of rest: then rest is larger than any divisor
+        let is_large = is_wide_negative(rest);
+        *rest = wide_left(rest, 1);
+        rest.low |= wide_bit(dividend, place);
+        quotient = wide_left(&quotient, 1);
+        let can_subtract = is_large || !wide_less(rest, divisor, false);
         if can_subtract {
-            let less = wide_add(rest, &wide_negate(right));
-            rest.low = less.low;
-            rest.high = less.high;
-            out.low |= 1;
+            *rest = wide_subtract(rest, divisor);
+            quotient.low |= 1;
         }
     }
-    return out;
+    return quotient;
 }
 
-fn wide_absolute(left: &Wide) -> Wide {
-    return if (left.high as i64) < 0 {
-        wide_negate(left)
-    } else {
-        Wide {
-            low: left.low,
-            high: left.high,
-        }
-    };
+// The number without its sign
+fn wide_absolute(number: &Wide, is_signed: bool) -> Wide {
+    if is_signed && is_wide_negative(number) {
+        return wide_negate(number);
+    }
+    return *number;
+}
+
+fn wide_multiply_overflow(left: &Wide, right: &Wide, is_signed: bool) -> bool {
+    let first = wide_absolute(left, is_signed);
+    let second = wide_absolute(right, is_signed);
+    let has_two_high_halves = first.high != 0 && second.high != 0;
+    if has_two_high_halves {
+        return true;
+    }
+    let is_middle_too_large =
+        high_product(first.high, second.low) != 0 || high_product(first.low, second.high) != 0;
+    if is_middle_too_large {
+        return true;
+    }
+    let middle = (first.high * second.low) + (first.low * second.high);
+    let product = wide_multiply(&first, &second);
+    if product.high < middle {
+        return true;
+    }
+    let is_sign_bit_free = !is_signed || !is_wide_negative(&product);
+    if is_sign_bit_free {
+        return false;
+    }
+    // Only the smallest number, -2^127, uses the bit of the sign
+    let is_result_negative = is_wide_negative(left) != is_wide_negative(right);
+    let is_smallest = same_wide(&product, &wide_left(&WIDE_ONE, 127));
+    return !(is_result_negative && is_smallest);
 }
 
 fn wide_overflow(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
-    let is_negative = (left.high as i64) < 0;
-    let other_negative = (right.high as i64) < 0;
     if op == Op::MulOverflow {
-        let left_size = if is_signed {
-            wide_absolute(left)
-        } else {
-            Wide {
-                low: left.low,
-                high: left.high,
-            }
-        };
-        let right_size = if is_signed {
-            wide_absolute(right)
-        } else {
-            Wide {
-                low: right.low,
-                high: right.high,
-            }
-        };
-        let is_too_large = left_size.high != 0 && right_size.high != 0;
-        if is_too_large {
-            return true;
-        }
-        let has_high_part = high_product(left_size.high, right_size.low) != 0
-            || high_product(left_size.low, right_size.high) != 0;
-        if has_high_part {
-            return true;
-        }
-        let middle = left_size.high * right_size.low + left_size.low * right_size.high;
-        let high = high_product(left_size.low, right_size.low) + middle;
-        if high < middle {
-            return true;
-        }
-        let is_right_sign = !is_signed || high >> 63 == 0;
-        if is_right_sign {
-            return false;
-        }
-        // Only the smallest number fits
-        return !(is_negative != other_negative
-            && high == 1 << 63
-            && left_size.low * right_size.low == 0);
+        return wide_multiply_overflow(left, right, is_signed);
     }
     if op == Op::AddOverflow {
-        let result = wide_add(left, right);
-        return if is_signed {
-            wide_less(&result, left, true) != other_negative
-        } else {
-            wide_less(&result, left, false)
-        };
+        let sum = wide_add(left, right);
+        let is_sum_less = wide_less(&sum, left, is_signed);
+        if is_signed {
+            // Only a negative number can make the sum less
+            return is_sum_less != is_wide_negative(right);
+        }
+        return is_sum_less;
     }
     if !is_signed {
         return wide_less(left, right, false);
     }
-    let result = wide_add(left, &wide_negate(right));
-    return wide_less(left, &result, true) != other_negative;
+    let difference = wide_subtract(left, right);
+    return wide_less(left, &difference, true) != is_wide_negative(right);
 }
 
 // Divide the numbers without their signs, then give the sign to the result
 unsafe fn wide_divide_with(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> Wide {
-    if right.low | right.high == 0 {
+    if is_wide_zero(right) {
         stop_with_message(b"division by 0");
     }
-    let mut rest = Wide { low: 0, high: 0 };
-    let dividend = if is_signed {
-        wide_absolute(left)
-    } else {
-        Wide {
-            low: left.low,
-            high: left.high,
-        }
-    };
-    let divisor = if is_signed {
-        wide_absolute(right)
-    } else {
-        Wide {
-            low: right.low,
-            high: right.high,
-        }
-    };
+    let dividend = wide_absolute(left, is_signed);
+    let divisor = wide_absolute(right, is_signed);
+    let mut rest = WIDE_ZERO;
     let quotient = wide_divide(&dividend, &divisor, &mut rest);
-    let is_negative = is_signed && (left.high as i64) < 0;
-    let other_negative = is_signed && (right.high as i64) < 0;
+    let is_left_negative = is_signed && is_wide_negative(left);
+    let is_right_negative = is_signed && is_wide_negative(right);
     if op == Op::Rem {
-        return if is_negative {
-            wide_negate(&rest)
-        } else {
-            rest
-        };
+        // -7 % 2 is -1: the rest has the sign of the dividend
+        if is_left_negative {
+            return wide_negate(&rest);
+        }
+        return rest;
     }
-    return if is_negative != other_negative {
-        wide_negate(&quotient)
-    } else {
-        quotient
+    if is_left_negative != is_right_negative {
+        return wide_negate(&quotient);
+    }
+    return quotient;
+}
+
+fn wide_leading_zeros(number: &Wide) -> u64 {
+    if number.high != 0 {
+        return leading_zeros(number.high, 64);
+    }
+    return 64 + leading_zeros(number.low, 64);
+}
+
+fn wide_reverse_bits(number: &Wide) -> Wide {
+    return new_wide(reverse_bits(number.high, 64), reverse_bits(number.low, 64));
+}
+
+// One instruction with one number, for the interpreter. A count of bits is a u32
+unsafe fn wide_unary_step(op: Op, number: &Wide, target: *mut u8) {
+    let result = match op {
+        Op::CountOnes => {
+            let count = count_ones(number.low) + count_ones(number.high);
+            write_number(target, count, 4);
+            return;
+        }
+        Op::LeadingZeros => {
+            write_number(target, wide_leading_zeros(number), 4);
+            return;
+        }
+        Op::TrailingZeros => {
+            let reversed = wide_reverse_bits(number);
+            write_number(target, wide_leading_zeros(&reversed), 4);
+            return;
+        }
+        Op::Not => new_wide(!number.low, !number.high),
+        Op::Negate => wide_negate(number),
+        Op::SwapBytes => new_wide(swap_bytes(number.high, 8), swap_bytes(number.low, 8)),
+        _ => wide_reverse_bits(number),
+    };
+    write_wide(target, &result);
+}
+
+// One instruction with two numbers whose result is true or false
+unsafe fn wide_test(op: Op, left: &Wide, right: &Wide, is_signed: bool) -> bool {
+    return match op {
+        Op::Equal => same_wide(left, right),
+        Op::NotEqual => !same_wide(left, right),
+        Op::Less => wide_less(left, right, is_signed),
+        Op::LessEqual => !wide_less(right, left, is_signed),
+        _ => wide_overflow(op, left, right, is_signed),
     };
 }
 
 // One instruction on 128 bits, for the interpreter
-unsafe fn wide_unary_step(op: Op, left: &Wide, to: *mut u8) {
-    match op {
-        Op::Not => write_wide(
-            to,
-            &Wide {
-                low: !left.low,
-                high: !left.high,
-            },
-        ),
-        Op::Negate => write_wide(to, &wide_negate(left)),
-        Op::CountOnes => write_number(to, count_ones(left.low) + count_ones(left.high), 4),
-        Op::LeadingZeros => write_number(
-            to,
-            if left.high != 0 {
-                leading_zeros(left.high, 64)
-            } else {
-                64 + leading_zeros(left.low, 64)
-            },
-            4,
-        ),
-        Op::TrailingZeros => write_number(
-            to,
-            if left.low != 0 {
-                leading_zeros(reverse_bits(left.low, 64), 64)
-            } else {
-                64 + leading_zeros(reverse_bits(left.high, 64), 64)
-            },
-            4,
-        ),
-        Op::SwapBytes => write_wide(
-            to,
-            &Wide {
-                low: swap_bytes(left.high, 8),
-                high: swap_bytes(left.low, 8),
-            },
-        ),
-        _ => write_wide(
-            to,
-            &Wide {
-                low: reverse_bits(left.high, 64),
-                high: reverse_bits(left.low, 64),
-            },
-        ),
-    }
-}
-
 unsafe fn wide_step(instruction: &Code, frame: *mut u8) {
-    let to = frame.add(instruction.target as usize);
+    let op = instruction.op;
+    let target = frame.add(instruction.target as usize);
     let left = read_wide(frame.add(instruction.source as usize));
-    let is_signed = instruction.flag & WITH_SIGN != 0;
-    if instruction.op as u32 >= Op::Not as u32 {
-        wide_unary_step(instruction.op, &left, to);
+    let has_one_number = op as u32 >= Op::Not as u32;
+    if has_one_number {
+        wide_unary_step(op, &left, target);
         return;
     }
     let right = read_wide(frame.add(instruction.other as usize));
-    let is_equal = left.low == right.low && left.high == right.high;
-    match instruction.op {
-        Op::Add => write_wide(to, &wide_add(&left, &right)),
-        Op::Sub => write_wide(to, &wide_add(&left, &wide_negate(&right))),
-        Op::Mul => write_wide(to, &wide_multiply(&left, &right)),
-        Op::Div | Op::Rem => write_wide(
-            to,
-            &wide_divide_with(instruction.op, &left, &right, is_signed),
-        ),
-        Op::And => write_wide(
-            to,
-            &Wide {
-                low: left.low & right.low,
-                high: left.high & right.high,
-            },
-        ),
-        Op::Or => write_wide(
-            to,
-            &Wide {
-                low: left.low | right.low,
-                high: left.high | right.high,
-            },
-        ),
-        Op::Xor => write_wide(
-            to,
-            &Wide {
-                low: left.low ^ right.low,
-                high: left.high ^ right.high,
-            },
-        ),
-        Op::ShiftLeft => write_wide(to, &wide_left(&left, right.low & 127)),
-        Op::ShiftRight => write_wide(to, &wide_right(&left, right.low & 127, is_signed)),
-        Op::Equal => *to = is_equal as u8,
-        Op::NotEqual => *to = !is_equal as u8,
-        Op::Less => *to = wide_less(&left, &right, is_signed) as u8,
-        Op::LessEqual => *to = !wide_less(&right, &left, is_signed) as u8,
-        _ => *to = wide_overflow(instruction.op, &left, &right, is_signed) as u8,
-    }
+    let is_signed = instruction.flag & WITH_SIGN != 0;
+    // A shift by 128 or more uses only the low bits of the count
+    let shift = right.low & 127;
+    let result = match op {
+        Op::Add => wide_add(&left, &right),
+        Op::Sub => wide_subtract(&left, &right),
+        Op::Mul => wide_multiply(&left, &right),
+        Op::Div | Op::Rem => wide_divide_with(op, &left, &right, is_signed),
+        Op::And => new_wide(left.low & right.low, left.high & right.high),
+        Op::Or => new_wide(left.low | right.low, left.high | right.high),
+        Op::Xor => new_wide(left.low ^ right.low, left.high ^ right.high),
+        Op::ShiftLeft => wide_left(&left, shift),
+        Op::ShiftRight => wide_right(&left, shift, is_signed),
+        _ => {
+            *target = wide_test(op, &left, &right, is_signed) as u8;
+            return;
+        }
+    };
+    write_wide(target, &result);
 }

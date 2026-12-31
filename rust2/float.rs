@@ -609,7 +609,7 @@ unsafe fn float_convert(instruction: &Code, left: *mut u8, right: *mut u8) {
             }
         }
         is_negative = (integer.high as i64) < 0;
-        integer = wide_absolute(&integer);
+        integer = wide_absolute(&integer, true);
     }
     write_real(
         left,
