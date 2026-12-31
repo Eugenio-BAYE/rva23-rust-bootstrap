@@ -475,7 +475,10 @@ fn write_conversion_name(name: &mut [u8; 16], conversion: &Conversion) -> usize 
 }
 
 fn number_type_letter(is_float: bool) -> u8 {
-    return if is_float { b'f' } else { b'i' };
+    if is_float {
+        return b'f';
+    }
+    return b'i';
 }
 
 // Write text at the place start of name. The result is the place after it
@@ -495,7 +498,10 @@ fn conversion_verb(from_float: bool, to_float: bool, is_longer: bool) -> &'stati
     if !from_float {
         return b"__float";
     }
-    return if is_longer { b"__extend" } else { b"__trunc" };
+    if is_longer {
+        return b"__extend";
+    }
+    return b"__trunc";
 }
 
 // compiler_builtins has no function for an integer below 64 bits, or between f16 and an
@@ -506,7 +512,10 @@ fn size_for_call(size: u64, is_float: bool, other_is_float: bool) -> u64 {
         return 8;
     }
     let is_small_float = size == 2 && !other_is_float;
-    return if is_small_float { 4 } else { size };
+    if is_small_float {
+        return 4;
+    }
+    return size;
 }
 
 fn size_letter(size: u64, is_float: bool) -> u8 {
@@ -518,5 +527,8 @@ fn size_letter(size: u64, is_float: bool) -> u8 {
             _ => b't',
         };
     }
-    return if size == 16 { b't' } else { b'd' };
+    if size == 16 {
+        return b't';
+    }
+    return b'd';
 }

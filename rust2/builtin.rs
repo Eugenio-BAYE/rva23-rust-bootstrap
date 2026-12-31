@@ -157,17 +157,17 @@ unsafe fn emit_panic(owner: u32, is_panic: bool, call: u32) {
     emit(b"::panic::");
     let is_new = call_edition(call) >= 2021;
     if is_panic {
-        emit(if is_new {
-            b"panic_2021!"
+        if is_new {
+            emit(b"panic_2021!");
         } else {
-            b"panic_2015!"
-        });
+            emit(b"panic_2015!");
+        }
     } else {
-        emit(if is_new {
-            b"unreachable_2021!"
+        if is_new {
+            emit(b"unreachable_2021!");
         } else {
-            b"unreachable_2015!"
-        });
+            emit(b"unreachable_2015!");
+        }
     }
 }
 
@@ -241,7 +241,11 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_CFG => {
             let mut parser = new_parser(open + 1, 2021);
             let is_condition_true = parser.read_cfg_condition(definition(module).owner);
-            emit(if is_condition_true { b"true" } else { b"false" });
+            if is_condition_true {
+                emit(b"true");
+            } else {
+                emit(b"false");
+            }
         }
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
         K_STRINGIFY => add_text_token(TokenKind::Text, tokens_text(open + 1, close)),

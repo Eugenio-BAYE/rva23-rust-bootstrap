@@ -246,7 +246,10 @@ impl Body {
         push_parts(type_id);
         PATH_USE = new_type(TypeKind::FunctionItem, meaning, CONSTRUCTOR, start);
         let is_function = tree(fields_of(meaning)).flags & FLAG_PAREN != 0;
-        return if is_function { PATH_USE } else { type_id };
+        if is_function {
+            return PATH_USE;
+        }
+        return type_id;
     }
 
     // Function or constant of an impl or of a trait

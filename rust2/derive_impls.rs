@@ -152,7 +152,11 @@ impl Derive {
             let is_type_with_bounds = kind == Node::TypeParameter && with_bounds;
             if is_type_with_bounds {
                 let has_no_bound = !is_written(tree(parameter).first);
-                emit(if has_no_bound { b":" } else { b"+" });
+                if has_no_bound {
+                    emit(b":");
+                } else {
+                    emit(b"+");
+                }
                 emit(derive_path(self.name));
             }
             emit(b",");
@@ -208,7 +212,11 @@ impl Derive {
         let mut index: u32 = 0;
         while field != 0 {
             emit_field_name(variant_tree, field, index);
-            emit(if self.is_packed { b":" } else { b": ref" });
+            if self.is_packed {
+                emit(b":");
+            } else {
+                emit(b": ref");
+            }
             emit_numbered_name(letter, index);
             emit(b",");
             field = tree(field).next;
@@ -349,13 +357,13 @@ impl Derive {
             self.emit_pattern(variant_tree, b"x");
             let with_names = tree(fields).flags & FLAG_BRACE != 0;
             let is_empty = tree(fields).first == 0;
-            emit(if is_empty {
-                b"=> $crate::fmt::Formatter::write_str(f,"
+            if is_empty {
+                emit(b"=> $crate::fmt::Formatter::write_str(f,");
             } else if with_names {
-                b"=> $crate::fmt::Formatter::debug_struct(f,"
+                emit(b"=> $crate::fmt::Formatter::debug_struct(f,");
             } else {
-                b"=> $crate::fmt::Formatter::debug_tuple(f,"
-            });
+                emit(b"=> $crate::fmt::Formatter::debug_tuple(f,");
+            }
             add_text_token(TokenKind::Text, tree_name(variant_tree));
             emit(b")");
             let mut field = tree(fields).first;
@@ -372,7 +380,11 @@ impl Derive {
                 field = tree(field).next;
                 index += 1;
             }
-            emit(if is_empty { b"," } else { b".finish()," });
+            if is_empty {
+                emit(b",");
+            } else {
+                emit(b".finish(),");
+            }
             variant_tree = self.next_variant(variant_tree);
         }
         emit(b"} }");
@@ -422,19 +434,19 @@ impl Derive {
             emit(b"&&");
             return;
         }
-        emit(if is_partial {
-            b"match $crate::cmp::PartialOrd::partial_cmp("
+        if is_partial {
+            emit(b"match $crate::cmp::PartialOrd::partial_cmp(");
         } else {
-            b"match $crate::cmp::Ord::cmp("
-        });
+            emit(b"match $crate::cmp::Ord::cmp(");
+        }
         self.emit_field(b"x", index);
         emit(b",");
         self.emit_field(b"y", index);
-        emit(if is_partial {
-            b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>"
+        if is_partial {
+            emit(b") { $crate::option::Option::Some($crate::cmp::Ordering::Equal) =>");
         } else {
-            b") { $crate::cmp::Ordering::Equal =>"
-        });
+            emit(b") { $crate::cmp::Ordering::Equal =>");
+        }
     }
 
     // PartialEq, PartialOrd and Ord: compare the fields in their order. For
@@ -450,13 +462,13 @@ impl Derive {
     // other, and that is slow for an enum with 100 variants
     unsafe fn emit_compare(&self) {
         let is_equal = self.name == K_DERIVE_PARTIAL_EQ;
-        emit(if is_equal {
-            b"#[inline] fn eq(&self, other: &Self) -> bool {"
+        if is_equal {
+            emit(b"#[inline] fn eq(&self, other: &Self) -> bool {");
         } else if self.name == K_DERIVE_PARTIAL_ORD {
-            b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> {"
+            emit(b"#[inline] fn partial_cmp(&self, other: &Self) -> $crate::option::Option<$crate::cmp::Ordering> {");
         } else {
-            b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering {"
-        });
+            emit(b"#[inline] fn cmp(&self, other: &Self) -> $crate::cmp::Ordering {");
+        }
         let has_many = self.has_many_variants();
         let only_has_names = has_many && !self.has_fields();
         if is_equal && has_many {
@@ -469,11 +481,11 @@ impl Derive {
             emit(b"}");
             return;
         }
-        emit(if is_equal && has_many {
-            b"&& match *self {"
+        if is_equal && has_many {
+            emit(b"&& match *self {");
         } else {
-            b"match *self {"
-        });
+            emit(b"match *self {");
+        }
         let mut variant_tree = self.first_variant();
         while variant_tree != 0 {
             let has_no_line = has_many && !variant_has_fields(variant_tree);
@@ -483,7 +495,11 @@ impl Derive {
             variant_tree = self.next_variant(variant_tree);
         }
         if has_many {
-            emit(if is_equal { b"_ => true" } else { b"_ =>" });
+            if is_equal {
+                emit(b"_ => true");
+            } else {
+                emit(b"_ =>");
+            }
             if !is_equal {
                 self.emit_discriminant_compare();
             }
@@ -505,20 +521,24 @@ impl Derive {
             field = tree(field).next;
             index += 1;
         }
-        emit(if is_equal {
-            b"true"
+        if is_equal {
+            emit(b"true");
         } else if self.name == K_DERIVE_PARTIAL_ORD {
-            b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)"
+            emit(b"$crate::option::Option::Some($crate::cmp::Ordering::Equal)");
         } else {
-            b"$crate::cmp::Ordering::Equal"
-        });
+            emit(b"$crate::cmp::Ordering::Equal");
+        }
         while index > 0 && !is_equal {
             emit(b", result => result }");
             index -= 1;
         }
         emit(b",");
         if self.has_many_variants() {
-            emit(if is_equal { b"_ => false" } else { b"_ =>" });
+            if is_equal {
+                emit(b"_ => false");
+            } else {
+                emit(b"_ =>");
+            }
             if !is_equal {
                 self.emit_discriminant_compare();
             }
@@ -528,11 +548,11 @@ impl Derive {
 
     // For PartialOrd and Ord, a variant is less than the ones after it
     unsafe fn emit_discriminant_compare(&self) {
-        emit(if self.name == K_DERIVE_PARTIAL_ORD {
-            b"$crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))"
+        if self.name == K_DERIVE_PARTIAL_ORD {
+            emit(b"$crate::cmp::PartialOrd::partial_cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))");
         } else {
-            b"$crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))"
-        });
+            emit(b"$crate::cmp::Ord::cmp(&$crate::intrinsics::discriminant_value(self), &$crate::intrinsics::discriminant_value(other))");
+        }
     }
 
     // Write the impl, and read it like the other items

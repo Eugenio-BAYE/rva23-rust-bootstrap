@@ -31,11 +31,17 @@ struct Placed {
 const NO_FIRST: u64 = 256;
 
 fn higher_of(left: u64, right: u64) -> u64 {
-    return if left > right { left } else { right };
+    if left > right {
+        return left;
+    }
+    return right;
 }
 
 fn lower_of(left: u64, right: u64) -> u64 {
-    return if left < right { left } else { right };
+    if left < right {
+        return left;
+    }
+    return right;
 }
 
 // 3 for 8, that is 1000 in binary

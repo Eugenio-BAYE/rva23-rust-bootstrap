@@ -32,7 +32,10 @@ fn number_size(low: u64) -> u64 {
     if low < 0x10000 {
         return 2;
     }
-    return if low < 0x100000000 { 4 } else { 8 };
+    if low < 0x100000000 {
+        return 4;
+    }
+    return 8;
 }
 
 // What the layout of an enum needs to know about all its variants
@@ -429,9 +432,8 @@ unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
         repr.integer
     };
     let value = constant_number(constant_from(written, item, primitive_type(name)));
-    return if is_unsigned_repr(&repr) {
-        value
-    } else {
-        with_sign(value, primitive_size(name))
-    };
+    if is_unsigned_repr(&repr) {
+        return value;
+    }
+    return with_sign(value, primitive_size(name));
 }

@@ -109,11 +109,10 @@ unsafe fn new_format<'a>(tree_id: u32) -> Format<'a> {
 }
 
 unsafe fn format_value(format_call: u32) -> u32 {
-    return if tree(format_call).kind == Node::StructField {
-        tree(format_call).first
-    } else {
-        format_call
-    };
+    if tree(format_call).kind == Node::StructField {
+        return tree(format_call).first;
+    }
+    return format_call;
 }
 
 fn align_flag(character: u8) -> u32 {
@@ -128,11 +127,10 @@ fn align_flag(character: u8) -> u32 {
 impl Format<'_> {
     // 0 after the end
     fn current_byte(&self) -> u8 {
-        return if self.at < self.text.len() {
-            self.text[self.at]
-        } else {
-            0
-        };
+        if self.at < self.text.len() {
+            return self.text[self.at];
+        }
+        return 0;
     }
 
     fn accept(&mut self, character: u8) -> bool {
@@ -221,11 +219,10 @@ impl Format<'_> {
             self.at += 1;
             return number;
         }
-        return if is_digit(self.current_byte()) {
-            self.number()
-        } else {
-            NO_COUNT
-        };
+        if is_digit(self.current_byte()) {
+            return self.number();
+        }
+        return NO_COUNT;
     }
 
     // What is after {, up to }
@@ -415,11 +412,10 @@ unsafe fn core_type_in(module: &[u8], inside: &[u8], name: &[u8]) -> u32 {
 
 // First tree of the next crate
 unsafe fn crate_after(number: u32) -> u32 {
-    return if number == CRATES_COUNT {
-        TREES_COUNT + 1
-    } else {
-        crate_(number + 1).trees
-    };
+    if number == CRATES_COUNT {
+        return TREES_COUNT + 1;
+    }
+    return crate_(number + 1).trees;
 }
 
 // Function of an impl of core, by a name that only one type has

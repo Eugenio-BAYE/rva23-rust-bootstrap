@@ -415,11 +415,10 @@ impl Machine {
 
     // Where to compute the value of a place: its own register, or `free` before keep_value
     fn register_for_result(&self, free_register: u32, place: u32) -> u32 {
-        return if is_register_place(place) {
-            register_of_place(place)
-        } else {
-            free_register
-        };
+        if is_register_place(place) {
+            return register_of_place(place);
+        }
+        return free_register;
     }
 
     // The value of a place in this register
@@ -537,11 +536,10 @@ impl Machine {
         let place = self.first_place_of_code(target as usize) as i64;
         let start = self.first_place_of_code(self.current) as i64;
         let end = self.first_place_of_code(self.current + 1) as i64;
-        return if place > start {
-            place - start
-        } else {
-            end - place
-        };
+        if place > start {
+            return place - start;
+        }
+        return end - place;
     }
 
     // All the instructions of the function, with jumps that are not finished

@@ -27,12 +27,18 @@ unsafe fn name_mode(pattern: u32) -> u32 {
 unsafe fn borrow_mode(tree_id: u32) -> u32 {
     let reference = resolve_variable(borrow_type_of(tree_id));
     let is_mut = type_(reference).subject != 0;
-    return if is_mut { BY_MUT } else { BY_REFERENCE };
+    if is_mut {
+        return BY_MUT;
+    }
+    return BY_REFERENCE;
 }
 
 // To follow a pointer or a function, a value is not taken
 fn mode_to_read(mode: u32) -> u32 {
-    return if mode == BY_COPY { BY_REFERENCE } else { mode };
+    if mode == BY_COPY {
+        return BY_REFERENCE;
+    }
+    return mode;
 }
 
 // If a pattern takes a value, or a mutable reference: BY_REFERENCE, BY_MUT or BY_COPY
@@ -179,7 +185,11 @@ unsafe fn use_deref(value_tree: u32, pointer_type: u32, derefs: u32, mode: u32) 
     } else {
         mode
     };
-    push_step(if is_raw { STEP_END } else { STEP_DEREF });
+    if is_raw {
+        push_step(STEP_END);
+    } else {
+        push_step(STEP_DEREF);
+    }
     if borrow_type_of(value_tree) != 0 {
         use_new(value_tree, own_mode);
     } else {
@@ -345,7 +355,10 @@ unsafe fn use_value(value_tree: u32) {
 // To read a value that can be copied, a reference is enough
 unsafe fn mode_of_use(value_tree: u32) -> u32 {
     let is_copied = is_copy(type_of_tree(value_tree));
-    return if is_copied { BY_REFERENCE } else { BY_COPY };
+    if is_copied {
+        return BY_REFERENCE;
+    }
+    return BY_COPY;
 }
 
 // The value in a place. A closure that uses a reference r takes *r: it can then live longer
@@ -491,7 +504,10 @@ unsafe fn call_mode(type_id: u32, first_argument: u32) -> u32 {
     let type_info = type_(known_type);
     if type_info.kind == TypeKind::Reference {
         let is_mut = type_info.subject != 0;
-        return if is_mut { BY_MUT } else { BY_REFERENCE };
+        if is_mut {
+            return BY_MUT;
+        }
+        return BY_REFERENCE;
     }
     if type_info.kind == TypeKind::Closure {
         return closure_mode(type_info.subject);

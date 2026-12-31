@@ -150,15 +150,17 @@ unsafe fn divide(op: Op, left: u64, right: u64, is_signed: bool) -> u64 {
     }
     let is_division = op == Op::Div;
     if !is_signed {
-        return if is_division {
-            left / right
-        } else {
-            left % right
-        };
+        if is_division {
+            return left / right;
+        }
+        return left % right;
     }
     // The processor cannot divide the smallest number by -1
     if right as i64 == -1 {
-        return if is_division { 0 - left } else { 0 };
+        if is_division {
+            return 0 - left;
+        }
+        return 0;
     }
     let result = if is_division {
         left as i64 / right as i64

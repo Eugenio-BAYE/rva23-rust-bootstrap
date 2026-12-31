@@ -193,11 +193,10 @@ fn flag_of_name(name: u32) -> u8 {
 }
 
 unsafe fn flag_of(type_id: u32) -> u8 {
-    return if type_(type_id).kind == TypeKind::Primitive {
-        flag_of_name(type_(type_id).subject)
-    } else {
-        0
-    };
+    if type_(type_id).kind == TypeKind::Primitive {
+        return flag_of_name(type_(type_id).subject);
+    }
+    return 0;
 }
 
 unsafe fn is_simple_number(type_id: u32) -> bool {

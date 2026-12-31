@@ -185,11 +185,10 @@ unsafe fn remember_sizes(register: u32, unsigned_size: u8, signed_size: u8) {
 
 // A number without a sign needs a longer size to have a sign: 200 is a u8, but not an i8
 fn size_with_sign(unsigned_size: u8) -> u8 {
-    return if unsigned_size == 8 {
-        8
-    } else {
-        unsigned_size * 2
-    };
+    if unsigned_size == 8 {
+        return 8;
+    }
+    return unsigned_size * 2;
 }
 
 unsafe fn note_load(bits: u32) {
@@ -257,7 +256,10 @@ unsafe fn note_move(to_register: u32, from_register: u32) {
 }
 
 fn larger_size(left: u8, right: u8) -> u8 {
-    return if left > right { left } else { right };
+    if left > right {
+        return left;
+    }
+    return right;
 }
 
 /// Notes what is known about the result of an instruction that does not use the memory.

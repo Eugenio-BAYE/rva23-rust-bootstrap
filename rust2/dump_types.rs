@@ -34,12 +34,20 @@ unsafe fn put_type(type_id: u32) {
         }
         TypeKind::Reference => {
             let is_mut = type_info.subject != 0;
-            put(if is_mut { b"&mut " } else { b"&" });
+            if is_mut {
+                put(b"&mut ");
+            } else {
+                put(b"&");
+            }
             put_type(type_part(type_id, INSIDE_TYPE));
         }
         TypeKind::Pointer => {
             let is_mut = type_info.subject != 0;
-            put(if is_mut { b"*mut " } else { b"*const " });
+            if is_mut {
+                put(b"*mut ");
+            } else {
+                put(b"*const ");
+            }
             put_type(type_part(type_id, INSIDE_TYPE));
         }
         TypeKind::Slice => {

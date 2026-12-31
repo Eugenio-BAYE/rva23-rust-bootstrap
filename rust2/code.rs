@@ -364,9 +364,8 @@ unsafe fn instance_name<'a>(instance: u32) -> &'a [u8] {
     if is_shim {
         return b"shim";
     }
-    return if instance_info.kind == CLOSURE {
-        b"closure"
-    } else {
-        tree_name(instance_info.item)
-    };
+    if instance_info.kind == CLOSURE {
+        return b"closure";
+    }
+    return tree_name(instance_info.item);
 }

@@ -20,17 +20,15 @@ fn range_struct(has_first: bool, has_last: bool, is_inclusive: bool) -> usize {
         return C_RANGE_FROM;
     }
     if has_first {
-        return if is_inclusive {
-            C_RANGE_INCLUSIVE
-        } else {
-            C_RANGE
-        };
+        if is_inclusive {
+            return C_RANGE_INCLUSIVE;
+        }
+        return C_RANGE;
     }
-    return if is_inclusive {
-        C_RANGE_TO_INCLUSIVE
-    } else {
-        C_RANGE_TO
-    };
+    if is_inclusive {
+        return C_RANGE_TO_INCLUSIVE;
+    }
+    return C_RANGE_TO;
 }
 
 impl Body {

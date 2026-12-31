@@ -91,16 +91,18 @@ unsafe fn end_of_value(maker: usize, block_end: usize) -> usize {
         let is_overwritten = !is_instruction_removed(i) && have_common_bytes(new_bytes, bytes);
         if is_overwritten {
             let is_all_overwritten = is_in_bytes(bytes, new_bytes);
-            return if is_all_overwritten { i } else { NOT_FOUND };
+            if is_all_overwritten {
+                return i;
+            }
+            return NOT_FOUND;
         }
         i += 1;
     }
     let is_needed_after_block = has_one_of(BYTES_STILL_READ, bytes);
-    return if is_needed_after_block {
-        NOT_FOUND
-    } else {
-        block_end - 1
-    };
+    if is_needed_after_block {
+        return NOT_FOUND;
+    }
+    return block_end - 1;
 }
 
 /// Finds the last instruction that reads the value that maker writes.

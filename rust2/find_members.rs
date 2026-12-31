@@ -117,11 +117,10 @@ impl Body {
     unsafe fn is_in_pass(&self, member: &Member, pass: u32, type_id: u32, module: u32) -> bool {
         let is_trait = tree(member.owner).kind == Node::Trait;
         if pass == PASS_WITHOUT_IMPORTS {
-            return if is_trait {
-                has_rigid(type_id)
-            } else {
-                can_see_member(member, module)
-            };
+            if is_trait {
+                return has_rigid(type_id);
+            }
+            return can_see_member(member, module);
         }
         return is_trait && self.is_in_scope(tree(member.owner).other, module);
     }
@@ -255,7 +254,10 @@ impl Body {
             i += 1;
         }
         let has_no_result = is_method && !self.can_have_result(member, method_arguments);
-        return if has_no_result { NO } else { YES };
+        if has_no_result {
+            return NO;
+        }
+        return YES;
     }
 
     // A method of an impl without trait is not used if its result has no meaning, like

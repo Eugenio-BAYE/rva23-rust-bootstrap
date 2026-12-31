@@ -644,7 +644,10 @@ unsafe fn first_maker_of(copy: usize, block: usize) -> usize {
     }
     // Made in parts. A part that comes from another block must stay at its place
     let is_all_made = i == first && !has_one_of(READ_LATER.add(block * FRAME_WORDS), old_bytes);
-    return if is_all_made { first } else { NOT_FOUND };
+    if is_all_made {
+        return first;
+    }
+    return NOT_FOUND;
 }
 
 // The result of a call is copied at the end. The other instructions could write a part of the
