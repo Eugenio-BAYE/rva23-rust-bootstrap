@@ -16,11 +16,11 @@ impl Parser {
         return self.finish_tree(block_tree);
     }
 
-    unsafe fn read_statement_macro(&mut self, statement: u32, group: u32, with_brace: bool) -> u32 {
+    unsafe fn read_statement_macro(&mut self, statement: u32, group: u32, has_braces: bool) -> u32 {
         tree(statement).kind = Node::StatementMacro;
         tree(statement).other = group;
         // The last value of the macro is not the one of the block
-        let has_semicolon = !with_brace && self.next_is(b';');
+        let has_semicolon = !has_braces && self.next_is(b';');
         if has_semicolon {
             tree(statement).flags = FLAG_SEMICOLON;
         }
@@ -34,62 +34,80 @@ impl Parser {
             return self.finish_tree(new_tree(Node::StatementEmpty, start));
         }
         let attributes = self.read_attributes(false);
-        let statement_tree = self.start_tree(Node::Let);
+        let statement = self.start_tree(Node::Let);
         let is_super_let = self.is_word(K_SUPER) && self.is_word_at(1, K_LET);
         if is_super_let {
             self.go_to_next_token();
-            tree(statement_tree).flags = FLAG_SUPER;
+            tree(statement).flags = FLAG_SUPER;
         }
         if self.is_word(K_LET) {
-            set_attributes(statement_tree, attributes);
-            return self.read_let_statement(statement_tree);
+            set_attributes(statement, attributes);
+            return self.read_let_statement(statement);
         }
         if self.starts_item() {
-            tree(statement_tree).kind = Node::StatementItem;
-            add_child(statement_tree, self.read_item(attributes, false));
-            return self.finish_tree(statement_tree);
+            tree(statement).kind = Node::StatementItem;
+            add_child(statement, self.read_item(attributes, false));
+            return self.finish_tree(statement);
         }
         self.limits = STATEMENT;
-        let mut value: u32 = 0;
         let is_builtin = self.is_word(K_BUILTIN) && self.is_at(1, b'#');
-        let starts_macro_path = self.is_path_word_at(0) && !is_builtin
-            || self.next_operator() == operator_made_of(b':', b':', 0);
-        if starts_macro_path {
-            // m! { } is complete, but m!(a) + 1 is a value
-            let path = self.read_path(Style::Value);
-            let is_macro_call = self.next_is(b'!') && self.token_ahead(1).kind == TokenKind::Open;
-            if is_macro_call {
-                self.go_to_next_token();
-                let with_brace = self.next_is(b'{');
-                let group = self.skip_group();
-                let is_value =
-                    self.next_operator() == operator_made_of(b'.', 0, 0) || self.next_is(b'?');
-                let is_whole_statement =
-                    with_brace && !is_value || self.next_is(b';') || self.is_end();
-                if is_whole_statement {
-                    set_attributes(statement_tree, attributes);
-                    add_child(statement_tree, path);
-                    return self.read_statement_macro(statement_tree, group, with_brace);
-                }
-                value = self.read_macro_value(path, group);
-            } else {
-                value = self.read_after_path(path);
-            }
-            value = self.read_after(value);
-            value = self.read_operators(value, 0);
-            set_attributes(value, attributes);
-        } else {
-            value = self.read_first_value(attributes, 0);
+        let starts_with_path =
+            self.is_path_word_at(0) && !is_builtin || self.next_operator() == TWO_COLONS;
+        if starts_with_path {
+            return self.read_path_statement(statement, attributes);
         }
-        add_child(statement_tree, value);
-        tree(statement_tree).kind = Node::StatementValue;
+        let value = self.read_first_value(attributes, 0);
+        return self.finish_value_statement(statement, value);
+    }
+
+    // A statement that starts with a path: a macro, or a value like a.b = 1
+    unsafe fn read_path_statement(&mut self, statement: u32, attributes: u32) -> u32 {
+        let path = self.read_path(Style::Value);
+        if !self.starts_macro_call() {
+            let first = self.read_after_path(path);
+            return self.read_rest_of_statement(statement, attributes, first);
+        }
+        self.go_to_next_token();
+        let has_braces = self.next_is(b'{');
+        let group = self.skip_group();
+        // m! { } is complete, but m!(a) + 1 and m! { }.b are values
+        let is_followed = self.next_is_only(b'.') || self.next_is(b'?');
+        let is_whole_statement = has_braces && !is_followed || self.next_is(b';') || self.is_end();
+        if is_whole_statement {
+            set_attributes(statement, attributes);
+            add_child(statement, path);
+            return self.read_statement_macro(statement, group, has_braces);
+        }
+        let first = self.read_macro_value(path, group);
+        return self.read_rest_of_statement(statement, attributes, first);
+    }
+
+    // What follows the first part of the value, like .b = 1
+    unsafe fn read_rest_of_statement(
+        &mut self,
+        statement: u32,
+        attributes: u32,
+        first: u32,
+    ) -> u32 {
+        let left = self.read_after(first);
+        let value = self.read_operators(left, 0);
+        set_attributes(value, attributes);
+        return self.finish_value_statement(statement, value);
+    }
+
+    unsafe fn finish_value_statement(&mut self, statement: u32, value: u32) -> u32 {
+        add_child(statement, value);
+        tree(statement).kind = Node::StatementValue;
         if self.accept(b';') {
-            tree(statement_tree).kind = Node::StatementSemicolon;
-        } else if !self.next_is(b'}') && !self.is_end() && !self.is_complete(value) {
-            self.fail(b"\";\" or \"}\" expected");
+            tree(statement).kind = Node::StatementSemicolon;
+        } else {
+            let can_lack_semicolon = self.next_is(b'}') || self.is_end() || self.is_complete(value);
+            if !can_lack_semicolon {
+                self.fail(b"\";\" or \"}\" expected");
+            }
         }
         self.limits = 0;
-        return self.finish_tree(statement_tree);
+        return self.finish_tree(statement);
     }
 
     unsafe fn read_let_statement(&mut self, statement: u32) -> u32 {
@@ -106,24 +124,13 @@ impl Parser {
         self.go_to_next_token();
         self.limits = 0;
         add_child(statement, self.read_pattern());
-        let written_type = if self.accept(b':') {
-            self.read_type()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(statement, written_type);
-        let first_value = if self.accept(b'=') {
-            self.read_value()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(statement, first_value);
-        let else_block = if self.accept_word(K_ELSE) {
-            self.read_block()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(statement, else_block);
+        self.add_type_after(b':', statement);
+        self.add_value_after(b'=', statement);
+        let mut else_block: u32 = 0;
+        if self.accept_word(K_ELSE) {
+            else_block = self.read_block();
+        }
+        add_child(statement, self.tree_or_nothing(else_block));
     }
 
     // $a:stmt, without its ;

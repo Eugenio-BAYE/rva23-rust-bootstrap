@@ -16,6 +16,11 @@ unsafe fn is_part(token_info: &Token, part: u32) -> bool {
         && token_info.start == part;
 }
 
+/// Reads tokens and makes trees. Each function `read_...` starts at the first token of its part,
+/// goes to the token after it, and returns the tree.
+///
+/// `accept` goes to the next token only if it is the given one. `expect` stops with an error if it
+/// is another one.
 struct Parser {
     // Next token
     at: usize,
@@ -23,6 +28,7 @@ struct Parser {
     used: usize,
     // End of the last token
     last: u32,
+    // NO_STRUCT and STATEMENT
     limits: u32,
     edition: u32,
 }
@@ -39,6 +45,12 @@ fn is_hidden(token_info: &Token) -> bool {
     let is_bracket = token_info.kind == TokenKind::Open || token_info.kind == TokenKind::Close;
     return token_info.symbol == 0 && is_bracket && token_info.end == 0
         || token_info.kind == TokenKind::Doc;
+}
+
+// (a) has one child without a comma after it, and is not a tuple
+unsafe fn has_one_child(tree_id: u32) -> bool {
+    let first = tree(tree_id).first;
+    return first != 0 && first == tree(tree_id).last;
 }
 
 unsafe fn new_parser(first: usize, edition: u32) -> Parser {
@@ -71,6 +83,7 @@ impl Parser {
         return token_id;
     }
 
+    // The next token is at place 0
     unsafe fn token_ahead<'a>(&self, place: usize) -> &'a mut Token {
         let mut token_id = self.at;
         let mut i: usize = 0;
@@ -81,7 +94,6 @@ impl Parser {
         return token(token_id);
     }
 
-    // Go to a token
     unsafe fn go_to_token(&mut self, token_id: usize) {
         self.at = self.visible(token_id);
     }
@@ -133,6 +145,15 @@ impl Parser {
         return self.operator_at(0);
     }
 
+    // One character that is not the start of a longer operator: = but not ==
+    unsafe fn is_only_at(&self, place: usize, character: u8) -> bool {
+        return self.operator_at(place) == operator_made_of(character, 0, 0);
+    }
+
+    unsafe fn next_is_only(&self, character: u8) -> bool {
+        return self.is_only_at(0, character);
+    }
+
     unsafe fn accept_operator(&mut self, operator: u32) -> bool {
         if self.next_operator() != operator {
             return false;
@@ -149,10 +170,10 @@ impl Parser {
         if self.accept_operator(operator) {
             return;
         }
-        if operator == operator_made_of(b':', b':', 0) {
+        if operator == TWO_COLONS {
             self.fail(b"\"::\" expected");
         }
-        if operator == operator_made_of(b'=', b'>', 0) {
+        if operator == THICK_ARROW {
             self.fail(b"\"=>\" expected");
         }
         self.fail(b"operator expected");
@@ -161,11 +182,10 @@ impl Parser {
     // Number of the name at a place, or 0 if it is not a name
     unsafe fn word_at(&self, place: usize) -> u32 {
         let token_info = self.token_ahead(place);
-        return if token_info.kind == TokenKind::Name {
-            token_info.value
-        } else {
-            0
-        };
+        if token_info.kind == TokenKind::Name {
+            return token_info.value;
+        }
+        return 0;
     }
 
     unsafe fn is_word_at(&self, place: usize, word: u32) -> bool {
@@ -191,6 +211,23 @@ impl Parser {
         }
     }
 
+    unsafe fn is_lifetime(&self) -> bool {
+        return self.token_ahead(0).kind == TokenKind::Lifetime;
+    }
+
+    // 'a, or the 'a of a loop
+    unsafe fn read_lifetime_name(&mut self) -> u32 {
+        let name = self.token_ahead(0).value;
+        self.go_to_next_token();
+        return name;
+    }
+
+    // ! and a bracket, after the path of a macro
+    unsafe fn starts_macro_call(&self) -> bool {
+        return self.next_is(b'!') && self.token_ahead(1).kind == TokenKind::Open;
+    }
+
+    // A keyword, which cannot be a name
     unsafe fn is_reserved(&self, word: u32) -> bool {
         if word > LAST_RESERVED {
             return false;
@@ -240,6 +277,48 @@ impl Parser {
 
     unsafe fn add_nothing(&self, tree_id: u32) {
         add_child(tree_id, self.nothing_tree());
+    }
+
+    unsafe fn tree_or_nothing(&self, tree_id: u32) -> u32 {
+        if tree_id == 0 {
+            return self.nothing_tree();
+        }
+        return tree_id;
+    }
+
+    // Parts that are not always there. The parent gets Nothing in their place, to have the other
+    // parts always at the same number
+
+    unsafe fn add_type_after(&mut self, sign: u8, parent: u32) {
+        let mut part: u32 = 0;
+        if self.accept(sign) {
+            part = self.read_type();
+        }
+        add_child(parent, self.tree_or_nothing(part));
+    }
+
+    unsafe fn add_value_after(&mut self, sign: u8, parent: u32) {
+        let mut part: u32 = 0;
+        if self.accept(sign) {
+            part = self.read_value();
+        }
+        add_child(parent, self.tree_or_nothing(part));
+    }
+
+    unsafe fn add_bounds_after(&mut self, sign: u8, parent: u32) {
+        let mut part: u32 = 0;
+        if self.accept(sign) {
+            part = self.read_bounds();
+        }
+        add_child(parent, self.tree_or_nothing(part));
+    }
+
+    unsafe fn add_lifetime(&mut self, parent: u32) {
+        let mut part: u32 = 0;
+        if self.is_lifetime() {
+            part = self.read_lifetime();
+        }
+        add_child(parent, self.tree_or_nothing(part));
     }
 
     // After the token that opens, go to the one after the token that closes

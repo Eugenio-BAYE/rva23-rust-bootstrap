@@ -60,41 +60,44 @@ impl Parser {
         return self.finish_tree(value_tree);
     }
 
+    // let pattern = value, inside a condition
+    unsafe fn read_let_condition(&mut self, value_tree: u32) {
+        tree(value_tree).kind = Node::LetCondition;
+        add_child(value_tree, self.read_pattern());
+        self.expect(b'=');
+        let limits = self.limits;
+        self.limits = limits & !STATEMENT;
+        add_child(value_tree, self.read_value_from(LEVEL_AND + 1));
+        self.limits = limits;
+    }
+
+    // continue 'name
+    unsafe fn read_continue(&mut self, value_tree: u32) {
+        tree(value_tree).kind = Node::Continue;
+        if self.is_lifetime() {
+            tree(value_tree).value = self.read_lifetime_name();
+        }
+    }
+
     unsafe fn read_keyword_value(&mut self, value_tree: u32, word: u32) -> u32 {
         self.go_to_next_token();
         match word {
             K__ => tree(value_tree).kind = Node::AnyPlace,
-            K_TRY => self.try_value(value_tree),
+            K_TRY => self.read_try_value(value_tree),
             K_IF => self.read_if_value(value_tree),
-            K_LET => {
-                tree(value_tree).kind = Node::LetCondition;
-                add_child(value_tree, self.read_pattern());
-                self.expect(b'=');
-                let limits = self.limits;
-                self.limits = limits & !STATEMENT;
-                add_child(value_tree, self.read_value_from(LEVEL_AND + 1));
-                self.limits = limits;
-            }
+            K_LET => self.read_let_condition(value_tree),
             K_WHILE | K_FOR | K_LOOP => self.read_any_loop(value_tree, word),
             K_MATCH => self.read_match_value(value_tree),
             K_RETURN | K_YIELD | K_BECOME | K_DO | K_BREAK => {
                 self.read_exit_value(value_tree, word)
             }
-            K_CONTINUE => {
-                tree(value_tree).kind = Node::Continue;
-                if self.token_ahead(0).kind == TokenKind::Lifetime {
-                    tree(value_tree).value = self.token_ahead(0).value;
-                    self.go_to_next_token();
-                }
-            }
-            _ => {
-                self.fail(b"value expected");
-            }
+            K_CONTINUE => self.read_continue(value_tree),
+            _ => self.fail(b"value expected"),
         }
         return self.finish_tree(value_tree);
     }
 
-    unsafe fn try_value(&mut self, value_tree: u32) {
+    unsafe fn read_try_value(&mut self, value_tree: u32) {
         tree(value_tree).kind = Node::TryBlock;
         let mut result: u32 = 0;
         let has_type_word = self.is_word(K_AS) || self.is_word(K_DO);
@@ -105,14 +108,7 @@ impl Parser {
             result = self.read_type();
         }
         add_child(value_tree, self.read_block());
-        add_child(
-            value_tree,
-            if result == 0 {
-                self.nothing_tree()
-            } else {
-                result
-            },
-        );
+        add_child(value_tree, self.tree_or_nothing(result));
     }
 
     unsafe fn read_if_value(&mut self, value_tree: u32) {
@@ -121,16 +117,16 @@ impl Parser {
         add_child(value_tree, self.read_block());
         if !self.accept_word(K_ELSE) {
             self.add_nothing(value_tree);
-        } else {
-            let attributes = self.read_attributes(false);
-            let is_wrong_else = !self.is_word(K_IF) && !self.next_is(b'{');
-            if is_wrong_else {
-                self.fail(b"\"{\" expected");
-            }
-            let other = self.read_primary();
-            set_attributes(other, attributes);
-            add_child(value_tree, other);
+            return;
         }
+        let attributes = self.read_attributes(false);
+        let is_wrong_else = !self.is_word(K_IF) && !self.next_is(b'{');
+        if is_wrong_else {
+            self.fail(b"\"{\" expected");
+        }
+        let other = self.read_primary();
+        set_attributes(other, attributes);
+        add_child(value_tree, other);
     }
 
     unsafe fn read_match_value(&mut self, value_tree: u32) {
@@ -156,12 +152,9 @@ impl Parser {
         if word == K_DO {
             self.expect_word(K_YEET);
         }
-        let has_label = word == K_BREAK
-            && self.token_ahead(0).kind == TokenKind::Lifetime
-            && self.operator_at(1) != operator_made_of(b':', 0, 0);
+        let has_label = word == K_BREAK && self.is_lifetime() && !self.is_only_at(1, b':');
         if has_label {
-            tree(value_tree).value = self.token_ahead(0).value;
-            self.go_to_next_token();
+            tree(value_tree).value = self.read_lifetime_name();
         }
         let is_block = self.next_is(b'{') && self.limits & NO_STRUCT != 0;
         let has_value = self.starts_value() && !is_block;
@@ -173,6 +166,7 @@ impl Parser {
         add_child(value_tree, given_value);
     }
 
+    // After loop, while or for
     unsafe fn read_any_loop(&mut self, value_tree: u32, word: u32) {
         if word == K_LOOP {
             tree(value_tree).kind = Node::Loop;
@@ -194,8 +188,7 @@ impl Parser {
 
     // 'name: before a loop or a block
     unsafe fn read_labeled(&mut self, value_tree: u32) -> u32 {
-        tree(value_tree).value = self.token_ahead(0).value;
-        self.go_to_next_token();
+        tree(value_tree).value = self.read_lifetime_name();
         self.expect(b':');
         let word = self.token_ahead(0).value;
         let is_loop = self.is_word(K_LOOP) || self.is_word(K_WHILE) || self.is_word(K_FOR);
@@ -212,18 +205,18 @@ impl Parser {
         return self.finish_tree(value_tree);
     }
 
+    // pattern if condition => value,
     unsafe fn read_arm(&mut self) -> u32 {
         let attributes = self.read_attributes(false);
         let arm_tree = self.start_tree(Node::Arm);
         set_attributes(arm_tree, attributes);
         add_child(arm_tree, self.read_pattern());
-        let condition = if self.accept_word(K_IF) {
-            self.read_value()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(arm_tree, condition);
-        if !self.accept_operator(operator_made_of(b'=', b'>', 0)) {
+        let mut condition: u32 = 0;
+        if self.accept_word(K_IF) {
+            condition = self.read_value();
+        }
+        add_child(arm_tree, self.tree_or_nothing(condition));
+        if !self.accept_operator(THICK_ARROW) {
             // Only possible for a pattern that never matches
             self.add_nothing(arm_tree);
             if !self.next_is(b'}') {
@@ -234,11 +227,7 @@ impl Parser {
         let value_tree = self.read_limited_value(STATEMENT);
         add_child(arm_tree, value_tree);
         self.finish_tree(arm_tree);
-        let limits = self.limits;
-        self.limits = STATEMENT;
-        let is_complete = self.is_complete(value_tree);
-        self.limits = limits;
-        let needs_comma = !self.accept(b',') && !is_complete && !self.next_is(b'}');
+        let needs_comma = !self.accept(b',') && !ends_with_block(value_tree) && !self.next_is(b'}');
         if needs_comma {
             self.fail(b"\",\" expected");
         }
@@ -273,24 +262,15 @@ impl Parser {
         let parameter = self.start_tree(Node::Parameter);
         set_attributes(parameter, attributes);
         add_child(parameter, self.read_pattern_without_or());
-        let given_type = if self.accept(b':') {
-            self.read_type()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(parameter, given_type);
+        self.add_type_after(b':', parameter);
         return self.finish_tree(parameter);
     }
 
+    // move |a, b: u8| -> u8 { a + b }
     unsafe fn read_closure(&mut self, value_tree: u32) -> u32 {
         tree(value_tree).kind = Node::Closure;
         let generics = self.read_closure_words(value_tree);
-        let given_generics = if generics == 0 {
-            self.nothing_tree()
-        } else {
-            generics
-        };
-        add_child(value_tree, given_generics);
+        add_child(value_tree, self.tree_or_nothing(generics));
         let list = self.start_tree(Node::Parameters);
         self.expect(b'|');
         while !self.next_is(b'|') {
@@ -304,8 +284,7 @@ impl Parser {
         let result = self.read_result_type(true);
         add_child(value_tree, result);
         // With a type, the closure ends after the block: || -> u8 { 1 }() is a call
-        let with_type = tree(result).kind != Node::Nothing;
-        let body = if with_type {
+        let body = if is_written(result) {
             self.read_primary()
         } else {
             self.read_limited_value(self.limits & NO_STRUCT)

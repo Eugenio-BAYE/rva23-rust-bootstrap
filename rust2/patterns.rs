@@ -3,20 +3,21 @@
 // Read the patterns, like Some(x), (a, .., b) or 1..=9
 
 impl Parser {
+    // A | B | C
     unsafe fn read_pattern(&mut self) -> u32 {
         let start = self.token_ahead(0).start;
-        let with_bar = self.next_operator() == operator_made_of(b'|', 0, 0);
-        if with_bar {
+        let starts_with_bar = self.next_is_only(b'|');
+        if starts_with_bar {
             self.go_to_next_token();
         }
         let first = self.read_pattern_without_or();
-        let has_one_pattern = self.next_operator() != operator_made_of(b'|', 0, 0) && !with_bar;
+        let has_one_pattern = !self.next_is_only(b'|') && !starts_with_bar;
         if has_one_pattern {
             return first;
         }
         let all = new_tree(Node::PatternOr, start);
         add_child(all, first);
-        while self.next_operator() == operator_made_of(b'|', 0, 0) {
+        while self.next_is_only(b'|') {
             self.go_to_next_token();
             add_child(all, self.read_pattern_without_or());
         }
@@ -60,14 +61,7 @@ impl Parser {
         let operator = self.next_operator();
         tree(pattern).value = operator;
         self.accept_operator(operator);
-        add_child(
-            pattern,
-            if first == 0 {
-                self.nothing_tree()
-            } else {
-                first
-            },
-        );
+        add_child(pattern, self.tree_or_nothing(first));
         let end = if self.starts_range_end() {
             self.read_pattern_value()
         } else {
@@ -80,19 +74,19 @@ impl Parser {
     // Patterns with , between them, up to the token that closes. True if there is
     // a comma after the last one
     unsafe fn add_patterns(&mut self, pattern: u32, end: u8) -> bool {
-        let mut comma = false;
+        let mut has_last_comma = false;
         while !self.next_is(end) {
             let attributes = self.read_attributes(false);
             let one = self.read_pattern();
             set_attributes(one, attributes);
             add_child(pattern, one);
-            comma = self.accept(b',');
-            if !comma {
+            has_last_comma = self.accept(b',');
+            if !has_last_comma {
                 break;
             }
         }
         self.expect(end);
-        return comma;
+        return has_last_comma;
     }
 
     // After &
@@ -112,17 +106,14 @@ impl Parser {
 
     // After (: a tuple, or only parentheses around a pattern
     unsafe fn read_pattern_tuple(&mut self, pattern: u32) -> u32 {
-        let comma = self.add_patterns(pattern, b')');
-        let first = tree(pattern).first;
-        let is_one = first != 0
-            && first == tree(pattern).last
-            && !comma
-            && tree(first).kind != Node::PatternRest;
-        tree(pattern).kind = if is_one {
-            Node::PatternParen
-        } else {
-            Node::PatternTuple
-        };
+        let has_last_comma = self.add_patterns(pattern, b')');
+        tree(pattern).kind = Node::PatternTuple;
+        let is_only_parentheses = has_one_child(pattern)
+            && !has_last_comma
+            && tree(tree(pattern).first).kind != Node::PatternRest;
+        if is_only_parentheses {
+            tree(pattern).kind = Node::PatternParen;
+        }
         return self.finish_tree(pattern);
     }
 
@@ -194,6 +185,7 @@ impl Parser {
         return self.read_pattern_path(pattern);
     }
 
+    // A word alone is a new variable. Name(, Name {, name!( and a::b are paths
     unsafe fn is_pattern_name(&self) -> bool {
         let is_other_word = !self.is_name_at(0) && !self.is_word(K_SELF);
         if is_other_word {
@@ -208,7 +200,7 @@ impl Parser {
             return false;
         }
         let operator = self.operator_at(1);
-        return operator != operator_made_of(b':', b':', 0) && operator as u16 != TWO_DOTS as u16;
+        return operator != TWO_COLONS && operator as u16 != TWO_DOTS as u16;
     }
 
     // a, mut a, ref a or a @ pattern
@@ -238,11 +230,26 @@ impl Parser {
         return self.finish_tree(pattern);
     }
 
+    // The fields between { and }
+    unsafe fn add_pattern_fields(&mut self, pattern: u32) {
+        while !self.next_is(b'}') {
+            let attributes = self.read_attributes(false);
+            if self.accept_operator(TWO_DOTS) {
+                tree(pattern).flags = FLAG_REST;
+                break;
+            }
+            add_child(pattern, self.read_pattern_field(attributes));
+            if !self.accept(b',') {
+                break;
+            }
+        }
+    }
+
+    // Name, Name(a, b), Name { a, b }, or a macro
     unsafe fn read_pattern_path(&mut self, pattern: u32) -> u32 {
         let start = self.token_ahead(0).start;
         let path = self.read_path(Style::Value);
-        let is_macro_call = self.next_is(b'!') && self.token_ahead(1).kind == TokenKind::Open;
-        if is_macro_call {
+        if self.starts_macro_call() {
             self.go_to_next_token();
             tree(pattern).kind = Node::PatternMacro;
             add_child(pattern, path);
@@ -261,17 +268,7 @@ impl Parser {
             self.add_patterns(pattern, b')');
         } else if self.accept(b'{') {
             tree(pattern).kind = Node::PatternStruct;
-            while !self.next_is(b'}') {
-                let attributes = self.read_attributes(false);
-                if self.accept_operator(TWO_DOTS) {
-                    tree(pattern).flags = FLAG_REST;
-                    break;
-                }
-                add_child(pattern, self.read_pattern_field(attributes));
-                if !self.accept(b',') {
-                    break;
-                }
-            }
+            self.add_pattern_fields(pattern);
             self.expect(b'}');
         }
         return self.finish_tree(pattern);
@@ -287,10 +284,11 @@ impl Parser {
         return name_number(token_text(token_info));
     }
 
+    // name: pattern, or only the name with ref, mut or box
     unsafe fn read_pattern_field(&mut self, attributes: u32) -> u32 {
         let new_field = self.start_tree(Node::PatternField);
         set_attributes(new_field, attributes);
-        if self.operator_at(1) == operator_made_of(b':', 0, 0) {
+        if self.is_only_at(1, b':') {
             tree(new_field).value = self.read_field_name();
             self.go_to_next_token();
             add_child(new_field, self.read_pattern());

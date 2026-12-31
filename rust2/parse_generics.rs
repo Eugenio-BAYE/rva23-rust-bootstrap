@@ -27,6 +27,7 @@ impl Parser {
             || self.is_word(K_CONST) && self.is_at(1, b'{');
     }
 
+    // 4, -1, { N + 1 } or the path of a constant
     unsafe fn read_constant_argument(&mut self) -> u32 {
         if self.next_is(b'-') {
             return self.read_unary();
@@ -45,7 +46,7 @@ impl Parser {
     }
 
     unsafe fn read_generic_argument(&mut self) -> u32 {
-        let is_lifetime = self.token_ahead(0).kind == TokenKind::Lifetime && !self.is_at(1, b'+');
+        let is_lifetime = self.is_lifetime() && !self.is_at(1, b'+');
         if is_lifetime {
             return self.read_lifetime();
         }
@@ -54,8 +55,8 @@ impl Parser {
         }
         let start = self.token_ahead(0).start;
         let tree_id = self.read_type();
-        let is_equal = self.next_operator() == operator_made_of(b'=', 0, 0);
-        let is_only_type = !is_equal && self.next_operator() != operator_made_of(b':', 0, 0);
+        let is_equal = self.next_is_only(b'=');
+        let is_only_type = !is_equal && !self.next_is_only(b':');
         if is_only_type {
             return tree_id;
         }
@@ -85,7 +86,7 @@ impl Parser {
     unsafe fn read_paren_arguments(&mut self) -> u32 {
         let list = self.start_tree(Node::ParenArguments);
         self.expect(b'(');
-        if self.accept_operator(operator_made_of(b'.', b'.', 0)) {
+        if self.accept_operator(TWO_DOTS) {
             tree(list).flags = FLAG_REST;
             self.expect(b')');
             return self.finish_tree(list);
@@ -105,7 +106,7 @@ impl Parser {
     }
 
     unsafe fn starts_bound(&self) -> bool {
-        let can_be_bound = self.token_ahead(0).kind == TokenKind::Lifetime || self.starts_path();
+        let can_be_bound = self.is_lifetime() || self.starts_path();
         if can_be_bound {
             return true;
         }
@@ -126,7 +127,7 @@ impl Parser {
         let list = self.start_tree(Node::Bounds);
         while self.starts_bound() {
             add_child(list, self.read_bound());
-            if self.next_operator() != operator_made_of(b'+', 0, 0) {
+            if !self.next_is_only(b'+') {
                 break;
             }
             self.go_to_next_token();
@@ -134,22 +135,16 @@ impl Parser {
         return self.finish_tree(list);
     }
 
-    unsafe fn read_bound(&mut self) -> u32 {
-        if self.token_ahead(0).kind == TokenKind::Lifetime {
-            return self.read_lifetime();
+    // for<'a>. 0 if there is none
+    unsafe fn read_for_generics(&mut self) -> u32 {
+        if self.accept_word(K_FOR) {
+            return self.read_generics();
         }
-        let bound_tree = self.start_tree(Node::TraitBound);
-        if self.accept_word(K_USE) {
-            tree(bound_tree).kind = Node::UseBound;
-            add_child(bound_tree, self.read_capture_list());
-            return self.finish_tree(bound_tree);
-        }
-        let with_paren = self.accept(b'(');
-        let mut generics: u32 = 0;
-        if self.is_word(K_FOR) {
-            self.go_to_next_token();
-            generics = self.read_generics();
-        }
+        return 0;
+    }
+
+    // ?Sized, !Trait, ~const Trait, [const] Trait, const Trait, async Fn()
+    unsafe fn read_bound_words(&mut self, bound_tree: u32) {
         loop {
             if self.accept(b'?') {
                 tree(bound_tree).flags |= FLAG_MAYBE;
@@ -171,14 +166,26 @@ impl Parser {
                 break;
             }
         }
-        if self.is_word(K_FOR) {
-            self.go_to_next_token();
-            generics = self.read_generics();
+    }
+
+    // 'a, or a trait with the words before it
+    unsafe fn read_bound(&mut self) -> u32 {
+        if self.is_lifetime() {
+            return self.read_lifetime();
         }
+        let bound_tree = self.start_tree(Node::TraitBound);
+        if self.accept_word(K_USE) {
+            tree(bound_tree).kind = Node::UseBound;
+            add_child(bound_tree, self.read_capture_list());
+            return self.finish_tree(bound_tree);
+        }
+        let with_paren = self.accept(b'(');
+        let mut generics = self.read_for_generics();
+        self.read_bound_words(bound_tree);
         if generics == 0 {
-            generics = self.nothing_tree();
+            generics = self.read_for_generics();
         }
-        add_child(bound_tree, generics);
+        add_child(bound_tree, self.tree_or_nothing(generics));
         add_child(bound_tree, self.read_path(Style::Type));
         if with_paren {
             self.expect(b')');
@@ -191,7 +198,7 @@ impl Parser {
         let list = self.start_tree(Node::GenericArguments);
         self.expect(b'<');
         while !self.next_is(b'>') {
-            if self.token_ahead(0).kind == TokenKind::Lifetime {
+            if self.is_lifetime() {
                 add_child(list, self.read_lifetime());
             } else {
                 add_child(list, self.read_path(Style::Plain));
@@ -204,6 +211,35 @@ impl Parser {
         return self.finish_tree(list);
     }
 
+    // 'a: 'b, T: Trait = type, or const N: type = value
+    unsafe fn read_generic_parameter(&mut self) -> u32 {
+        let attributes = self.read_attributes(false);
+        let parameter = self.start_tree(Node::TypeParameter);
+        set_attributes(parameter, attributes);
+        if self.is_lifetime() {
+            tree(parameter).kind = Node::LifetimeParameter;
+            tree(parameter).value = self.read_lifetime_name();
+            self.add_bounds_after(b':', parameter);
+            return self.finish_tree(parameter);
+        }
+        if !self.accept_word(K_CONST) {
+            tree(parameter).value = self.read_name();
+            self.add_bounds_after(b':', parameter);
+            self.add_type_after(b'=', parameter);
+            return self.finish_tree(parameter);
+        }
+        tree(parameter).kind = Node::ConstParameter;
+        tree(parameter).value = self.read_name();
+        self.expect(b':');
+        add_child(parameter, self.read_type());
+        let mut default_value: u32 = 0;
+        if self.accept(b'=') {
+            default_value = self.read_constant_argument();
+        }
+        add_child(parameter, self.tree_or_nothing(default_value));
+        return self.finish_tree(parameter);
+    }
+
     // <'a: 'b, T: Trait = type, const N: type = value>, or nothing inside
     unsafe fn read_generics(&mut self) -> u32 {
         let list = self.start_tree(Node::Generics);
@@ -212,46 +248,7 @@ impl Parser {
         }
         self.go_to_next_token();
         while !self.next_is(b'>') {
-            let attributes = self.read_attributes(false);
-            let parameter = self.start_tree(Node::TypeParameter);
-            set_attributes(parameter, attributes);
-            if self.token_ahead(0).kind == TokenKind::Lifetime {
-                tree(parameter).kind = Node::LifetimeParameter;
-                tree(parameter).value = self.token_ahead(0).value;
-                self.go_to_next_token();
-                let bounds = if self.accept(b':') {
-                    self.read_bounds()
-                } else {
-                    self.nothing_tree()
-                };
-                add_child(parameter, bounds);
-            } else if self.accept_word(K_CONST) {
-                tree(parameter).kind = Node::ConstParameter;
-                tree(parameter).value = self.read_name();
-                self.expect(b':');
-                add_child(parameter, self.read_type());
-                let default_value = if self.accept(b'=') {
-                    self.read_constant_argument()
-                } else {
-                    self.nothing_tree()
-                };
-                add_child(parameter, default_value);
-            } else {
-                tree(parameter).value = self.read_name();
-                let bounds = if self.accept(b':') {
-                    self.read_bounds()
-                } else {
-                    self.nothing_tree()
-                };
-                add_child(parameter, bounds);
-                let default_type = if self.accept(b'=') {
-                    self.read_type()
-                } else {
-                    self.nothing_tree()
-                };
-                add_child(parameter, default_type);
-            }
-            add_child(list, self.finish_tree(parameter));
+            add_child(list, self.read_generic_parameter());
             if !self.accept(b',') {
                 break;
             }
@@ -260,10 +257,28 @@ impl Parser {
         return self.finish_tree(list);
     }
 
+    // 'a: 'b, or for<'a> T: Trait
+    unsafe fn read_predicate(&mut self) -> u32 {
+        let attributes = self.read_attributes(false);
+        let predicate = self.start_tree(Node::Predicate);
+        set_attributes(predicate, attributes);
+        if self.is_lifetime() {
+            self.add_nothing(predicate);
+            add_child(predicate, self.read_lifetime());
+        } else {
+            let generics = self.read_for_generics();
+            add_child(predicate, self.tree_or_nothing(generics));
+            add_child(predicate, self.read_type_without_plus());
+        }
+        self.expect(b':');
+        add_child(predicate, self.read_bounds());
+        return self.finish_tree(predicate);
+    }
+
     unsafe fn ends_where(&self) -> bool {
         return self.next_is(b'{')
             || self.next_is(b';')
-            || self.next_operator() == operator_made_of(b'=', 0, 0)
+            || self.next_is_only(b'=')
             || self.token_ahead(0).kind == TokenKind::End;
     }
 
@@ -274,23 +289,7 @@ impl Parser {
         let list = self.start_tree(Node::Where);
         self.go_to_next_token();
         while !self.ends_where() {
-            let attributes = self.read_attributes(false);
-            let predicate = self.start_tree(Node::Predicate);
-            set_attributes(predicate, attributes);
-            if self.token_ahead(0).kind == TokenKind::Lifetime {
-                self.add_nothing(predicate);
-                add_child(predicate, self.read_lifetime());
-            } else {
-                if self.accept_word(K_FOR) {
-                    add_child(predicate, self.read_generics());
-                } else {
-                    self.add_nothing(predicate);
-                }
-                add_child(predicate, self.read_type_without_plus());
-            }
-            self.expect(b':');
-            add_child(predicate, self.read_bounds());
-            add_child(list, self.finish_tree(predicate));
+            add_child(list, self.read_predicate());
             if !self.accept(b',') {
                 break;
             }

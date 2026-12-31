@@ -5,23 +5,21 @@
 impl Parser {
     // -> type, or nothing
     unsafe fn read_result_type(&mut self, with_plus: bool) -> u32 {
-        if !self.accept_operator(operator_made_of(b'-', b'>', 0)) {
+        if !self.accept_operator(THIN_ARROW) {
             return self.nothing_tree();
         }
-        return if with_plus {
-            self.read_type()
-        } else {
-            self.read_type_without_plus()
-        };
+        if with_plus {
+            return self.read_type();
+        }
+        return self.read_type_without_plus();
     }
 
+    // A type, or old traits without dyn: A + B is dyn A + B
     unsafe fn read_type(&mut self) -> u32 {
         let start = self.token_ahead(0).start;
         let tree_id = self.read_type_without_plus();
-        // A trait without dyn, in old sources
         let kind = tree(tree_id).kind;
-        let has_no_more_bounds = !self.next_is(b'+')
-            || self.next_operator() != operator_made_of(b'+', 0, 0)
+        let has_no_more_bounds = !self.next_is_only(b'+')
             || kind != Node::TypePath && kind != Node::TypeParen && kind != Node::TypeDyn;
         if has_no_more_bounds {
             return tree_id;
@@ -70,7 +68,7 @@ impl Parser {
     unsafe fn is_part_of_path(&self) -> bool {
         let end = self.token_ahead(0).value as usize;
         let after = self.visible(end + 1);
-        return operator_of(TOKENS.add(after)) == operator_made_of(b':', b':', 0);
+        return operator_of(TOKENS.add(after)) == TWO_COLONS;
     }
 
     // &pin mut T, &pin const T
@@ -78,15 +76,32 @@ impl Parser {
         return self.is_word(K_PIN) && (self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST));
     }
 
-    // After the & of a type
+    // *const T or *mut T, after the *
+    unsafe fn read_pointer_type(&mut self, tree_id: u32) {
+        tree(tree_id).kind = Node::TypePointer;
+        if self.accept_word(K_MUT) {
+            tree(tree_id).flags = FLAG_MUT;
+        } else {
+            self.expect_word(K_CONST);
+        }
+        add_child(tree_id, self.read_type_without_plus());
+    }
+
+    // [T] or [T; 4], after the [
+    unsafe fn read_slice_type(&mut self, tree_id: u32) {
+        add_child(tree_id, self.read_type());
+        tree(tree_id).kind = Node::TypeSlice;
+        if self.accept(b';') {
+            tree(tree_id).kind = Node::TypeArray;
+            add_child(tree_id, self.read_value());
+        }
+        self.expect(b']');
+    }
+
+    // &'a mut T, after the &
     unsafe fn read_reference_type(&mut self, tree_id: u32) {
         tree(tree_id).kind = Node::TypeReference;
-        let lifetime = if self.token_ahead(0).kind == TokenKind::Lifetime {
-            self.read_lifetime()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(tree_id, lifetime);
+        self.add_lifetime(tree_id);
         if self.is_pinned() {
             self.go_to_next_token();
             tree(tree_id).other = 1;
@@ -109,6 +124,7 @@ impl Parser {
         tree(tree_id).kind = Node::TypeDyn;
     }
 
+    // One type. In A + B, it stops before the +
     unsafe fn read_type_without_plus(&mut self) -> u32 {
         let tree_id = self.start_tree(Node::TypePath);
         if self.next_is(b'(') {
@@ -121,21 +137,9 @@ impl Parser {
         if self.accept(b'!') {
             tree(tree_id).kind = Node::TypeNever;
         } else if self.accept(b'*') {
-            tree(tree_id).kind = Node::TypePointer;
-            if self.accept_word(K_MUT) {
-                tree(tree_id).flags = FLAG_MUT;
-            } else {
-                self.expect_word(K_CONST);
-            }
-            add_child(tree_id, self.read_type_without_plus());
+            self.read_pointer_type(tree_id);
         } else if self.accept(b'[') {
-            add_child(tree_id, self.read_type());
-            tree(tree_id).kind = Node::TypeSlice;
-            if self.accept(b';') {
-                tree(tree_id).kind = Node::TypeArray;
-                add_child(tree_id, self.read_value());
-            }
-            self.expect(b']');
+            self.read_slice_type(tree_id);
         } else if self.accept(b'&') {
             self.read_reference_type(tree_id);
         } else if self.accept_word(K_IMPL) {
@@ -162,20 +166,17 @@ impl Parser {
             tree(tree_id).kind = Node::TypeBinder;
             add_child(tree_id, self.read_generics());
             add_child(tree_id, self.read_type());
-        } else if self.next_operator() == operator_made_of(b'.', b'.', b'.') {
-            self.accept_operator(operator_made_of(b'.', b'.', b'.'));
+        } else if self.next_operator() == THREE_DOTS {
+            self.accept_operator(THREE_DOTS);
             tree(tree_id).kind = Node::TypeVariadic;
         } else if self.starts_path() {
             add_child(tree_id, self.read_path(Style::Type));
-            let is_macro_call = self.next_is(b'!')
-                && self.next_operator() == operator_made_of(b'!', 0, 0)
-                && self.token_ahead(1).kind == TokenKind::Open;
-            if is_macro_call {
+            if self.starts_macro_call() {
                 self.go_to_next_token();
                 tree(tree_id).kind = Node::TypeMacro;
                 tree(tree_id).other = self.skip_group();
             }
-        } else if self.next_is(b'?') || self.token_ahead(0).kind == TokenKind::Lifetime {
+        } else if self.next_is(b'?') || self.is_lifetime() {
             tree(tree_id).kind = Node::TypeDyn;
             add_child(tree_id, self.read_bounds());
         } else {
@@ -198,26 +199,48 @@ impl Parser {
     }
 
     unsafe fn read_tuple_type(&mut self, tree_id: u32) -> u32 {
-        let mut comma = false;
+        let mut has_last_comma = false;
         self.expect(b'(');
         while !self.next_is(b')') {
             add_child(tree_id, self.read_type());
-            comma = self.accept(b',');
-            if !comma {
+            has_last_comma = self.accept(b',');
+            if !has_last_comma {
                 break;
             }
         }
         self.expect(b')');
-        let is_one =
-            tree(tree_id).first != 0 && tree(tree_id).first == tree(tree_id).last && !comma;
-        tree(tree_id).kind = if is_one {
-            Node::TypeParen
-        } else {
-            Node::TypeTuple
-        };
+        tree(tree_id).kind = Node::TypeTuple;
+        let is_only_parentheses = has_one_child(tree_id) && !has_last_comma;
+        if is_only_parentheses {
+            tree(tree_id).kind = Node::TypeParen;
+        }
         return self.finish_tree(tree_id);
     }
 
+    // A or name: A, in fn(name: A). The name is not needed
+    unsafe fn read_type_of_parameter(&mut self) -> u32 {
+        let attributes = self.read_attributes(false);
+        let parameter = self.start_tree(Node::Parameter);
+        set_attributes(parameter, attributes);
+        let mut index: usize = 0;
+        if self.is_word(K_MUT) {
+            index = 1;
+        }
+        let has_parameter_name = (self.is_name_at(index)
+            || self.is_word_at(index, K__)
+            || self.is_word_at(index, K_SELF))
+            && self.is_only_at(index + 1, b':');
+        if has_parameter_name {
+            add_child(parameter, self.read_pattern_without_or());
+            self.expect(b':');
+        } else {
+            self.add_nothing(parameter);
+        }
+        add_child(parameter, self.read_type());
+        return self.finish_tree(parameter);
+    }
+
+    // fn(A, B) -> C
     unsafe fn read_function_type(&mut self, tree_id: u32, generics: u32) -> u32 {
         tree(tree_id).kind = Node::TypeFunction;
         add_child(tree_id, generics);
@@ -229,26 +252,7 @@ impl Parser {
         let list = self.start_tree(Node::Parameters);
         self.expect(b'(');
         while !self.next_is(b')') {
-            let attributes = self.read_attributes(false);
-            let parameter = self.start_tree(Node::Parameter);
-            set_attributes(parameter, attributes);
-            // The names are not needed
-            let mut index: usize = 0;
-            if self.is_word(K_MUT) {
-                index = 1;
-            }
-            let has_parameter_name = (self.is_name_at(index)
-                || self.is_word_at(index, K__)
-                || self.is_word_at(index, K_SELF))
-                && self.operator_at(index + 1) == operator_made_of(b':', 0, 0);
-            if has_parameter_name {
-                add_child(parameter, self.read_pattern_without_or());
-                self.expect(b':');
-            } else {
-                self.add_nothing(parameter);
-            }
-            add_child(parameter, self.read_type());
-            add_child(list, self.finish_tree(parameter));
+            add_child(list, self.read_type_of_parameter());
             if !self.accept(b',') {
                 break;
             }
@@ -259,6 +263,7 @@ impl Parser {
         return self.finish_tree(tree_id);
     }
 
+    // extern "C"
     unsafe fn read_extern_abi(&mut self, tree_id: u32) {
         if !self.accept_word(K_EXTERN) {
             return;

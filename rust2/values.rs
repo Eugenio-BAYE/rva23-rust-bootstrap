@@ -2,54 +2,20 @@
 
 // Read the values: a + 1, f(x), [1, 2], Name { a: 1 }...
 
-// Operators with a higher number are done first
-const LEVEL_ASSIGN: u32 = 1;
-const LEVEL_RANGE: u32 = 2;
-const LEVEL_AND: u32 = 4;
-const LEVEL_COMPARE: u32 = 5;
-const LEVEL_CAST: u32 = 12;
-
-// 0 if it is not an operator between two values
-fn level(operator: u32) -> u32 {
-    let first_character = operator as u8;
-    let second_character = (operator >> 8) as u8;
-    let third_character = (operator >> 16) as u8;
-    if second_character == 0 {
-        return match first_character {
-            b'=' => LEVEL_ASSIGN,
-            b'<' | b'>' => LEVEL_COMPARE,
-            b'|' => 6,
-            b'^' => 7,
-            b'&' => 8,
-            b'+' | b'-' => 10,
-            b'*' | b'/' | b'%' => 11,
-            _ => 0,
-        };
-    }
-    if first_character == b'.' {
-        return LEVEL_RANGE;
-    }
-    if third_character == b'=' {
-        return LEVEL_ASSIGN;
-    }
-    if second_character == b'=' {
-        return match first_character {
-            b'=' | b'!' | b'<' | b'>' => LEVEL_COMPARE,
-            _ => LEVEL_ASSIGN,
-        };
-    }
-    if first_character != second_character {
-        return 0;
-    }
-    return match first_character {
-        b'|' => 3,
-        b'&' => LEVEL_AND,
-        b'<' | b'>' => 9,
-        _ => 0,
+// A value like if { }, that does not need ; after it
+unsafe fn ends_with_block(value_tree: u32) -> bool {
+    return match tree(value_tree).kind {
+        Node::If
+        | Node::Match
+        | Node::BlockValue
+        | Node::While
+        | Node::Loop
+        | Node::For
+        | Node::TryBlock
+        | Node::ConstBlock => true,
+        _ => false,
     };
 }
-
-const TWO_DOTS: u32 = 0x2E2E;
 
 impl Parser {
     unsafe fn read_value(&mut self) -> u32 {
@@ -65,22 +31,9 @@ impl Parser {
         return value_tree;
     }
 
-    // A value like if { }, that does not need ; after it
+    // At the start of a statement, a value like if { } ends after its }
     unsafe fn is_complete(&self, value_tree: u32) -> bool {
-        if self.limits & STATEMENT == 0 {
-            return false;
-        }
-        return match tree(value_tree).kind {
-            Node::If
-            | Node::Match
-            | Node::BlockValue
-            | Node::While
-            | Node::Loop
-            | Node::For
-            | Node::TryBlock
-            | Node::ConstBlock => true,
-            _ => false,
-        };
+        return self.limits & STATEMENT != 0 && ends_with_block(value_tree);
     }
 
     // A value with the operators of this level and of higher ones
@@ -117,8 +70,11 @@ impl Parser {
         return self.finish_tree(range);
     }
 
-    // Read the operators after a value. lowest is the level of the operator before: an
-    // operator that is done later than it stays for the caller
+    /// Reads the operators after a value. The ones that are done first go deeper in the tree.
+    ///
+    /// For `a + b * c == d`, `first` is `a`. `+` reads its right side with a higher `lowest` than
+    /// its own level: this takes `b * c` and stops before `==`. Then `==` gets all of `a + b * c`
+    /// as its left side.
     unsafe fn read_operators(&mut self, first: u32, lowest: u32) -> u32 {
         let mut left = first;
         if self.is_complete(left) {
@@ -149,16 +105,16 @@ impl Parser {
             }
             self.accept_operator(operator);
             tree(value_tree).value = operator;
+            // a = b = c is a = (b = c), but a - b - c is (a - b) - c
+            let mut lowest_of_right = own_level + 1;
             if own_level == LEVEL_ASSIGN {
-                tree(value_tree).kind = if operator == operator_made_of(b'=', 0, 0) {
-                    Node::Assign
-                } else {
-                    Node::AssignOperator
-                };
-                add_child(value_tree, self.read_value_from(LEVEL_ASSIGN));
-            } else {
-                add_child(value_tree, self.read_value_from(own_level + 1));
+                tree(value_tree).kind = Node::AssignOperator;
+                if operator == b'=' as u32 {
+                    tree(value_tree).kind = Node::Assign;
+                }
+                lowest_of_right = LEVEL_ASSIGN;
             }
+            add_child(value_tree, self.read_value_from(lowest_of_right));
             left = self.finish_tree(value_tree);
         }
     }
@@ -170,7 +126,7 @@ impl Parser {
             TokenKind::Symbol => match self.character(0) {
                 b'!' | b'-' | b'*' | b'|' | b'&' | b'<' | b'#' => true,
                 b'.' => self.is_range(),
-                b':' => self.next_operator() == operator_made_of(b':', b':', 0),
+                b':' => self.next_operator() == TWO_COLONS,
                 _ => false,
             },
             TokenKind::Name => {
@@ -189,6 +145,26 @@ impl Parser {
         };
     }
 
+    // &mut x, &raw const x or &pin const x, after the &
+    unsafe fn read_reference_words(&mut self, value_tree: u32) {
+        // const { } is a value
+        let has_mode =
+            self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST) && !self.is_at(2, b'{');
+        let is_raw = self.is_word(K_RAW) && has_mode;
+        let is_pinned = self.is_word(K_PIN) && has_mode;
+        if is_raw {
+            tree(value_tree).flags = FLAG_RAW;
+        }
+        if is_raw || is_pinned {
+            self.go_to_next_token();
+            self.accept_word(K_CONST);
+        }
+        if self.accept_word(K_MUT) {
+            tree(value_tree).flags |= FLAG_MUT;
+        }
+    }
+
+    // A value with - ! * or & before it, or without
     unsafe fn read_unary(&mut self) -> u32 {
         let character = self.character(0);
         let has_no_operator = self.token_ahead(0).kind != TokenKind::Symbol
@@ -202,22 +178,7 @@ impl Parser {
         self.go_to_next_token();
         if character == b'&' {
             tree(value_tree).kind = Node::Reference;
-            // &raw const x, or &pin const x
-            let has_mode =
-                self.is_word_at(1, K_MUT) || self.is_word_at(1, K_CONST) && !self.is_at(2, b'{');
-            let is_raw_reference = self.is_word(K_RAW) && has_mode;
-            let is_pinned = self.is_word(K_PIN) && has_mode;
-            if is_raw_reference {
-                self.go_to_next_token();
-                tree(value_tree).flags = FLAG_RAW;
-                self.accept_word(K_CONST);
-            } else if is_pinned {
-                self.go_to_next_token();
-                self.accept_word(K_CONST);
-            }
-            if self.accept_word(K_MUT) {
-                tree(value_tree).flags |= FLAG_MUT;
-            }
+            self.read_reference_words(value_tree);
         }
         let attributes = self.read_attributes(false);
         let inside = self.read_unary();
@@ -228,46 +189,49 @@ impl Parser {
         return self.finish_tree(value_tree);
     }
 
-    // Values with , between them, up to the token that closes
+    // Values with , between them, up to the token that closes. True if there is a comma after the
+    // last one
     unsafe fn add_values(&mut self, value_tree: u32, end: u8) -> bool {
-        let mut comma = false;
+        let mut has_last_comma = false;
         while !self.next_is(end) {
             add_child(value_tree, self.read_value());
-            comma = self.accept(b',');
-            if !comma {
+            has_last_comma = self.accept(b',');
+            if !has_last_comma {
                 break;
             }
         }
         self.expect(end);
-        return comma;
+        return has_last_comma;
     }
 
     // What can follow a value: ? .name .name() () []
     unsafe fn read_after(&mut self, first: u32) -> u32 {
         let mut left = first;
         loop {
-            let is_dot = self.next_operator() == operator_made_of(b'.', 0, 0);
-            let is_finished = !is_dot
-                && !self.next_is(b'?')
-                && (self.is_complete(left) || !self.next_is(b'(') && !self.next_is(b'['));
+            let is_dot = self.next_is_only(b'.');
+            let is_question = self.next_is(b'?');
+            // if { } (a) is two statements
+            let can_have_bracket = !self.is_complete(left);
+            let is_call = can_have_bracket && self.next_is(b'(');
+            let is_index = can_have_bracket && self.next_is(b'[');
+            let is_finished = !is_dot && !is_question && !is_call && !is_index;
             if is_finished {
                 return left;
             }
             let value_tree = tree_from(Node::Try, left);
             add_child(value_tree, left);
-            if self.accept(b'(') {
+            self.go_to_next_token();
+            if is_dot {
+                left = self.read_member(value_tree);
+                continue;
+            }
+            if is_call {
                 tree(value_tree).kind = Node::Call;
                 self.add_values(value_tree, b')');
-            } else if self.accept(b'[') {
+            } else if is_index {
                 tree(value_tree).kind = Node::Index;
                 add_child(value_tree, self.read_value());
                 self.expect(b']');
-            } else {
-                self.go_to_next_token();
-                if is_dot {
-                    left = self.read_member(value_tree);
-                    continue;
-                }
             }
             left = self.finish_tree(value_tree);
         }
@@ -387,11 +351,9 @@ impl Parser {
             return self.finish_tree(value_tree);
         }
         if self.accept(b'(') {
-            let comma = self.add_values(value_tree, b')');
-            let is_one = tree(value_tree).first != 0
-                && tree(value_tree).first == tree(value_tree).last
-                && !comma;
-            if !is_one {
+            let has_last_comma = self.add_values(value_tree, b')');
+            let is_only_parentheses = has_one_child(value_tree) && !has_last_comma;
+            if !is_only_parentheses {
                 tree(value_tree).kind = Node::Tuple;
             }
             return self.finish_tree(value_tree);
@@ -413,10 +375,7 @@ impl Parser {
         }
         if self.starts_path() {
             let path = self.read_path(Style::Value);
-            let is_macro_call = self.next_is(b'!')
-                && self.next_operator() == operator_made_of(b'!', 0, 0)
-                && self.token_ahead(1).kind == TokenKind::Open;
-            if is_macro_call {
+            if self.starts_macro_call() {
                 self.go_to_next_token();
                 let group = self.skip_group();
                 return self.read_macro_value(path, group);
@@ -431,6 +390,7 @@ impl Parser {
             tree(value_tree).kind = Node::BlockValue;
             tree(value_tree).flags = FLAG_UNSAFE;
             add_child(value_tree, self.read_block());
+            // The block starts at unsafe
             tree(tree(value_tree).first).start = tree(value_tree).start;
             return self.finish_tree(value_tree);
         }
@@ -465,6 +425,24 @@ impl Parser {
         return self.finish_tree(value_tree);
     }
 
+    // name: value, or only name
+    unsafe fn read_struct_value_field(&mut self, attributes: u32) -> u32 {
+        let field = self.start_tree(Node::StructField);
+        set_attributes(field, attributes);
+        if self.is_only_at(1, b':') {
+            tree(field).value = self.read_field_name();
+            self.go_to_next_token();
+            add_child(field, self.read_value());
+            return self.finish_tree(field);
+        }
+        tree(field).flags = FLAG_SHORT;
+        tree(field).value = self.token_ahead(0).value;
+        let name = self.start_tree(Node::ValuePath);
+        add_child(name, self.read_path(Style::Plain));
+        add_child(field, self.finish_tree(name));
+        return self.finish_tree(field);
+    }
+
     // Path, or Path { field: value, ..base }
     unsafe fn read_after_path(&mut self, path: u32) -> u32 {
         let value_tree = tree_from(Node::ValuePath, path);
@@ -487,20 +465,7 @@ impl Parser {
                 add_child(value_tree, base);
                 break;
             }
-            let field = self.start_tree(Node::StructField);
-            set_attributes(field, attributes);
-            if self.operator_at(1) == operator_made_of(b':', 0, 0) {
-                tree(field).value = self.read_field_name();
-                self.go_to_next_token();
-                add_child(field, self.read_value());
-            } else {
-                tree(field).flags = FLAG_SHORT;
-                tree(field).value = self.token_ahead(0).value;
-                let name = self.start_tree(Node::ValuePath);
-                add_child(name, self.read_path(Style::Plain));
-                add_child(field, self.finish_tree(name));
-            }
-            add_child(value_tree, self.finish_tree(field));
+            add_child(value_tree, self.read_struct_value_field(attributes));
             if !self.accept(b',') {
                 break;
             }

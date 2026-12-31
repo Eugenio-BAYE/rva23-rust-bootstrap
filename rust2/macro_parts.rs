@@ -57,7 +57,7 @@ unsafe fn can_start_path(token_id: usize, edition: u32) -> bool {
     let parser = new_parser(token_id, edition);
     return token_info.kind == TokenKind::Name
         || token_info.kind == TokenKind::RawName
-        || parser.next_operator() == operator_made_of(b':', b':', 0);
+        || parser.next_operator() == TWO_COLONS;
 }
 
 unsafe fn can_start_type(token_id: usize, edition: u32) -> bool {

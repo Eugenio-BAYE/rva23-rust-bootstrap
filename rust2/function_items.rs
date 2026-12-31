@@ -27,7 +27,8 @@ impl Parser {
         }
     }
 
-    unsafe fn read_function(&mut self, item_tree: u32, in_trait: bool) {
+    // const unsafe extern "C"...
+    unsafe fn read_function_words(&mut self, item_tree: u32) {
         loop {
             if self.accept_word(K_CONST) {
                 tree(item_tree).flags |= FLAG_CONST;
@@ -48,9 +49,10 @@ impl Parser {
                 break;
             }
         }
-        self.expect_word(K_FN);
-        tree(item_tree).value = self.read_name();
-        add_child(item_tree, self.read_generics());
+    }
+
+    // (self, a: A, b: B)
+    unsafe fn read_parameters(&mut self, in_trait: bool) -> u32 {
         let list = self.start_tree(Node::Parameters);
         self.expect(b'(');
         while !self.next_is(b')') {
@@ -68,7 +70,15 @@ impl Parser {
             }
         }
         self.expect(b')');
-        add_child(item_tree, self.finish_tree(list));
+        return self.finish_tree(list);
+    }
+
+    unsafe fn read_function(&mut self, item_tree: u32, in_trait: bool) {
+        self.read_function_words(item_tree);
+        self.expect_word(K_FN);
+        tree(item_tree).value = self.read_name();
+        add_child(item_tree, self.read_generics());
+        add_child(item_tree, self.read_parameters(in_trait));
         add_child(item_tree, self.read_result_type(true));
         add_child(item_tree, self.read_where_clause());
         if self.accept(b';') {
@@ -81,6 +91,7 @@ impl Parser {
         self.move_attributes(body, item_tree);
     }
 
+    // Put the attributes of a tree after the ones of another tree
     unsafe fn move_attributes(&self, from: u32, to: u32) {
         let first = attributes_of(from);
         set_attributes(from, 0);
@@ -113,8 +124,7 @@ impl Parser {
         if self.is_word_at(index, K_MUT) {
             index += 1;
         }
-        return self.is_word_at(index, K_SELF)
-            && self.operator_at(index + 1) != operator_made_of(b':', b':', 0);
+        return self.is_word_at(index, K_SELF) && self.operator_at(index + 1) != TWO_COLONS;
     }
 
     // self, mut self, &self, &'a mut self or self: Type
@@ -123,12 +133,7 @@ impl Parser {
         if self.accept(b'&') {
             tree(parameter).flags = FLAG_REF;
         }
-        let lifetime = if self.token_ahead(0).kind == TokenKind::Lifetime {
-            self.read_lifetime()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(parameter, lifetime);
+        self.add_lifetime(parameter);
         if self.is_word(K_PIN) {
             self.go_to_next_token();
             tree(parameter).other = 1;
@@ -138,28 +143,28 @@ impl Parser {
             tree(parameter).flags |= FLAG_MUT;
         }
         self.expect_word(K_SELF);
-        let given_type = if self.accept(b':') {
-            self.read_type()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(parameter, given_type);
+        self.add_type_after(b':', parameter);
         return self.finish_tree(parameter);
+    }
+
+    // ... has no name. In a trait of the edition 2015, fn f(u8); has only the type
+    unsafe fn has_parameter_name(&self, in_trait: bool) -> bool {
+        let can_lack_name = in_trait && self.edition < 2018;
+        if !can_lack_name {
+            return self.next_operator() != THREE_DOTS;
+        }
+        let mut index: usize = 0;
+        while self.is_at(index, b'&') || self.is_word_at(index, K_MUT) {
+            index += 1;
+        }
+        let is_name = self.is_name_at(index) || self.is_word_at(index, K__);
+        return is_name && self.is_only_at(index + 1, b':');
     }
 
     unsafe fn read_parameter(&mut self, in_trait: bool) -> u32 {
         let new_parameter = self.start_tree(Node::Parameter);
-        let mut with_name = self.next_operator() != operator_made_of(b'.', b'.', b'.');
-        let can_lack_name = in_trait && self.edition < 2018;
-        if can_lack_name {
-            let mut index: usize = 0;
-            while self.is_at(index, b'&') || self.is_word_at(index, K_MUT) {
-                index += 1;
-            }
-            with_name = (self.is_name_at(index) || self.is_word_at(index, K__))
-                && self.operator_at(index + 1) == operator_made_of(b':', 0, 0);
-        }
-        if with_name {
+        let has_name = self.has_parameter_name(in_trait);
+        if has_name {
             add_child(new_parameter, self.read_pattern_without_or());
             self.expect(b':');
         } else {

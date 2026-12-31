@@ -47,6 +47,7 @@ impl Parser {
         return self.is_word_at(place, K_TRAIT) || self.is_word_at(place, K_IMPL);
     }
 
+    // default before an item of an impl. It can also be a name
     unsafe fn is_default(&self) -> bool {
         if !self.is_word(K_DEFAULT) {
             return false;
@@ -97,21 +98,52 @@ impl Parser {
             && self.is_at(place + 1, b')');
     }
 
+    // pub, pub(crate) or pub(in path)
     unsafe fn read_visibility(&mut self) -> u32 {
         let visibility_tree = self.start_tree(Node::Visibility);
         if !self.accept_word(K_PUB) {
             return self.nothing_tree();
         }
-        if self.next_is(b'(') {
-            // In struct S(pub (A, B)), this is a type
-            if self.is_place_word_at(1) {
-                self.go_to_next_token();
-                self.accept_word(K_IN);
-                add_child(visibility_tree, self.read_path(Style::Plain));
-                self.expect(b')');
-            }
+        // In struct S(pub (A, B)), the bracket starts a type
+        let has_place = self.next_is(b'(') && self.is_place_word_at(1);
+        if has_place {
+            self.go_to_next_token();
+            self.accept_word(K_IN);
+            add_child(visibility_tree, self.read_path(Style::Plain));
+            self.expect(b')');
         }
         return self.finish_tree(visibility_tree);
+    }
+
+    // name! { } or name!( );
+    unsafe fn read_item_macro(&mut self, item_tree: u32) {
+        if !self.starts_path() {
+            self.fail(b"item expected");
+        }
+        tree(item_tree).kind = Node::MacroItem;
+        add_child(item_tree, self.read_path(Style::Plain));
+        self.expect(b'!');
+        let has_braces = self.next_is(b'{');
+        tree(item_tree).other = self.skip_group();
+        let needs_semicolon = !has_braces && !self.is_end();
+        if needs_semicolon {
+            self.expect(b';');
+        }
+    }
+
+    // The words before trait, impl, static, extern or mod
+    unsafe fn read_item_words(&mut self, item_tree: u32) {
+        if self.is_constant_trait() {
+            self.go_to_next_token();
+            tree(item_tree).flags |= FLAG_CONST;
+        }
+        if self.accept_word(K_UNSAFE) {
+            tree(item_tree).flags |= FLAG_UNSAFE;
+        }
+        if self.is_word(K_SAFE) {
+            self.go_to_next_token();
+            tree(item_tree).flags |= FLAG_SAFE;
+        }
     }
 
     // in_trait is only for the edition 2015: fn f(u8); is possible in a trait
@@ -128,18 +160,7 @@ impl Parser {
             return self.finish_tree(item_tree);
         }
         if !self.starts_item() {
-            if !self.starts_path() {
-                self.fail(b"item expected");
-            }
-            tree(item_tree).kind = Node::MacroItem;
-            add_child(item_tree, self.read_path(Style::Plain));
-            self.expect(b'!');
-            let with_brace = self.next_is(b'{');
-            tree(item_tree).other = self.skip_group();
-            let needs_semicolon = !with_brace && !self.is_end();
-            if needs_semicolon {
-                self.expect(b';');
-            }
+            self.read_item_macro(item_tree);
             return self.finish_tree(item_tree);
         }
         let is_restricted = self.is_word(K_IMPL) && self.is_at(1, b'(') && self.is_place_word_at(2);
@@ -148,17 +169,7 @@ impl Parser {
             self.go_to_next_token();
             self.skip_group();
         }
-        if self.is_constant_trait() {
-            self.go_to_next_token();
-            tree(item_tree).flags |= FLAG_CONST;
-        }
-        if self.accept_word(K_UNSAFE) {
-            tree(item_tree).flags |= FLAG_UNSAFE;
-        }
-        if self.is_word(K_SAFE) {
-            self.go_to_next_token();
-            tree(item_tree).flags |= FLAG_SAFE;
-        }
+        self.read_item_words(item_tree);
         let word = self.token_ahead(0).value;
         self.go_to_next_token();
         match word {
@@ -178,7 +189,7 @@ impl Parser {
             K_EXTERN => self.read_extern_item(item_tree),
             K_USE => {
                 tree(item_tree).kind = Node::Use;
-                add_child(item_tree, self.use_tree());
+                add_child(item_tree, self.read_use_tree());
                 self.expect(b';');
             }
             K_MACRO_RULES => self.read_macro_rules_item(item_tree),
@@ -196,12 +207,7 @@ impl Parser {
         tree(item_tree).value = self.read_name();
         self.expect(b':');
         add_child(item_tree, self.read_type());
-        let given_value = if self.accept(b'=') {
-            self.read_value()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(item_tree, given_value);
+        self.add_value_after(b'=', item_tree);
         self.expect(b';');
     }
 
@@ -209,19 +215,9 @@ impl Parser {
         tree(item_tree).kind = Node::TypeAlias;
         tree(item_tree).value = self.read_name();
         add_child(item_tree, self.read_generics());
-        let bounds = if self.accept(b':') {
-            self.read_bounds()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(item_tree, bounds);
+        self.add_bounds_after(b':', item_tree);
         let before = self.read_where_clause();
-        let given_type = if self.accept(b'=') {
-            self.read_type()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(item_tree, given_type);
+        self.add_type_after(b'=', item_tree);
         add_child(item_tree, before);
         add_child(item_tree, self.read_where_clause());
         self.expect(b';');
@@ -259,13 +255,13 @@ impl Parser {
     }
 
     unsafe fn read_macro_rules_item(&mut self, item_tree: u32) {
-        let with_brace = self.next_is(b'{');
+        // The !
         self.go_to_next_token();
         tree(item_tree).kind = Node::MacroRules;
         tree(item_tree).value = self.read_name();
-        let with_brace = self.next_is(b'{');
+        let has_braces = self.next_is(b'{');
         tree(item_tree).other = self.skip_group();
-        if !with_brace {
+        if !has_braces {
             self.expect(b';');
         }
     }
@@ -280,6 +276,7 @@ impl Parser {
         self.skip_group();
     }
 
+    // A name or _
     unsafe fn read_name_or_any(&mut self) -> u32 {
         if self.accept_word(K__) {
             return K__;
@@ -293,25 +290,20 @@ impl Parser {
         add_child(item_tree, self.read_generics());
         self.expect(b':');
         add_child(item_tree, self.read_type());
-        let given_value = if self.accept(b'=') {
-            self.read_value()
-        } else {
-            self.nothing_tree()
-        };
-        add_child(item_tree, given_value);
+        self.add_value_after(b'=', item_tree);
         add_child(item_tree, self.read_where_clause());
         self.expect(b';');
     }
 
     // The path of a use, without the * or the { } after it
-    unsafe fn use_path(&mut self) -> u32 {
+    unsafe fn read_use_path(&mut self) -> u32 {
         // use $type::*
         if is_part(self.token_ahead(0), K_TY) {
             let type_tree = self.read_macro_part();
             return self.path_of_type(type_tree);
         }
         let path = self.start_tree(Node::Path);
-        if self.accept_operator(operator_made_of(b':', b':', 0)) {
+        if self.accept_operator(TWO_COLONS) {
             tree(path).flags = FLAG_GLOBAL;
         }
         let is_empty = self.next_is(b'{') || self.next_is(b'*');
@@ -323,16 +315,16 @@ impl Parser {
     }
 
     // a::b, a::{b, c}, a::* or a::b as c
-    unsafe fn use_tree(&mut self) -> u32 {
+    unsafe fn read_use_tree(&mut self) -> u32 {
         let new_use = self.start_tree(Node::UseTree);
-        let path = self.use_path();
+        let path = self.read_use_path();
         add_child(new_use, path);
         let has_path = tree(path).first != 0;
         if has_path {
             if self.accept_word(K_AS) {
                 tree(new_use).other = self.read_name_or_any();
             }
-            if !self.accept_operator(operator_made_of(b':', b':', 0)) {
+            if !self.accept_operator(TWO_COLONS) {
                 return self.finish_tree(new_use);
             }
         }
@@ -343,7 +335,7 @@ impl Parser {
         tree(new_use).flags = FLAG_LIST;
         self.expect(b'{');
         while !self.next_is(b'}') {
-            add_child(new_use, self.use_tree());
+            add_child(new_use, self.read_use_tree());
             if !self.accept(b',') {
                 break;
             }

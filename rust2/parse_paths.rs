@@ -43,7 +43,7 @@ impl Parser {
     unsafe fn read_part_path(&mut self, style: Style) -> u32 {
         let qualified = self.start_tree(Node::QualifiedPath);
         let inside = self.read_macro_part();
-        if self.next_operator() != operator_made_of(b':', b':', 0) {
+        if self.next_operator() != TWO_COLONS {
             return self.path_of_type(inside);
         }
         self.go_to_next_token();
@@ -58,15 +58,35 @@ impl Parser {
     unsafe fn starts_path(&self) -> bool {
         return self.is_path_word_at(0)
             || is_part(self.token_ahead(0), K_TY)
-            || self.next_operator() == operator_made_of(b':', b':', 0)
-            || self.is_qualified();
+            || self.next_operator() == TWO_COLONS
+            || self.is_angle_bracket();
     }
 
-    unsafe fn is_qualified(&self) -> bool {
-        return self.next_is(b'<') && self.next_operator() != operator_made_of(b'<', b'=', 0);
+    // < that opens a list of types
+    unsafe fn is_angle_bracket(&self) -> bool {
+        return self.next_is(b'<') && self.next_operator() != LESS_OR_EQUAL;
     }
 
-    // Style: how arguments are written after a name
+    // Are there arguments after this name? In a type they are a<b> or Fn(a), in a value a::<b>
+    unsafe fn starts_arguments(&self, style: Style) -> bool {
+        if style == Style::Plain {
+            return false;
+        }
+        let is_after_colons =
+            self.next_operator() == TWO_COLONS && (self.is_at(2, b'<') || self.is_at(2, b'('));
+        if style == Style::Value {
+            return is_after_colons;
+        }
+        // In $type << 2, the type ends before <
+        let after = token(self.used);
+        let ends_part = after.kind == TokenKind::Close && is_hidden(after);
+        if ends_part {
+            return false;
+        }
+        return self.is_angle_bracket() || self.next_is(b'(') || is_after_colons;
+    }
+
+    // One name of a path, with its arguments
     unsafe fn read_segment(&mut self, style: Style) -> u32 {
         let step = self.start_tree(Node::Segment);
         if !self.is_path_word_at(0) {
@@ -74,26 +94,11 @@ impl Parser {
         }
         tree(step).value = self.token_ahead(0).value;
         self.go_to_next_token();
-        // In $type << 2, the type ends before <
-        let after = token(self.used);
-        let ends_part = after.kind == TokenKind::Close && is_hidden(after);
-        let mut with_arguments = false;
-        let is_type_that_goes_on = style == Style::Type && !ends_part;
-        if is_type_that_goes_on {
-            with_arguments = self.next_is(b'<')
-                && self.next_operator() != operator_made_of(b'<', b'=', 0)
-                || self.next_is(b'(')
-                || self.next_operator() == operator_made_of(b':', b':', 0)
-                    && (self.is_at(2, b'<') || self.is_at(2, b'('));
-        } else if style == Style::Value {
-            with_arguments = self.next_operator() == operator_made_of(b':', b':', 0)
-                && (self.is_at(2, b'<') || self.is_at(2, b'('));
-        }
-        if !with_arguments {
+        if !self.starts_arguments(style) {
             self.add_nothing(step);
             return self.finish_tree(step);
         }
-        self.accept_operator(operator_made_of(b':', b':', 0));
+        self.accept_operator(TWO_COLONS);
         let arguments = if self.next_is(b'<') {
             self.read_generic_arguments()
         } else {
@@ -107,13 +112,12 @@ impl Parser {
         loop {
             add_child(path, self.read_segment(style));
             // In use a::{b, c} and a::*, the path ends before ::
-            let is_last_segment = self.next_operator() != operator_made_of(b':', b':', 0)
-                || self.is_at(2, b'{')
-                || self.is_at(2, b'*');
+            let is_last_segment =
+                self.next_operator() != TWO_COLONS || self.is_at(2, b'{') || self.is_at(2, b'*');
             if is_last_segment {
                 break;
             }
-            self.accept_operator(operator_made_of(b':', b':', 0));
+            self.accept_operator(TWO_COLONS);
         }
     }
 
@@ -126,7 +130,7 @@ impl Parser {
             return self.read_part_path(style);
         }
         let path = self.start_tree(Node::Path);
-        if self.accept_operator(operator_made_of(b':', b':', 0)) {
+        if self.accept_operator(TWO_COLONS) {
             tree(path).flags = FLAG_GLOBAL;
         }
         self.add_segments(path, style);
@@ -141,18 +145,15 @@ impl Parser {
         let path = self.start_tree(Node::Path);
         if self.accept_word(K_AS) {
             tree(path).start = self.token_ahead(0).start;
-            if self.accept_operator(operator_made_of(b':', b':', 0)) {
+            if self.accept_operator(TWO_COLONS) {
                 tree(path).flags = FLAG_GLOBAL;
             }
             self.add_segments(path, Style::Type);
-            let mut segment = tree(path).first;
-            while segment != 0 {
-                tree(qualified).value += 1;
-                segment = tree(segment).next;
-            }
+            // How many names are from the trait
+            tree(qualified).value = children_count(path);
         }
         self.expect(b'>');
-        self.expect_operator(operator_made_of(b':', b':', 0));
+        self.expect_operator(TWO_COLONS);
         self.add_segments(path, style);
         add_child(qualified, self.finish_tree(path));
         return self.finish_tree(qualified);
@@ -160,11 +161,10 @@ impl Parser {
 
     unsafe fn read_lifetime(&mut self) -> u32 {
         let lifetime_tree = self.start_tree(Node::Lifetime);
-        if self.token_ahead(0).kind != TokenKind::Lifetime {
+        if !self.is_lifetime() {
             self.fail(b"lifetime expected");
         }
-        tree(lifetime_tree).value = self.token_ahead(0).value;
-        self.go_to_next_token();
+        tree(lifetime_tree).value = self.read_lifetime_name();
         return self.finish_tree(lifetime_tree);
     }
 }

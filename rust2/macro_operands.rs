@@ -80,7 +80,7 @@ impl Parser {
                 self.go_to_next_token();
                 tree(operand).other = self.skip_group();
                 add_child(operand, self.read_value());
-                if self.accept_operator(operator_made_of(b'=', b'>', 0)) {
+                if self.accept_operator(THICK_ARROW) {
                     add_child(operand, self.read_value());
                 }
             }

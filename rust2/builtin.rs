@@ -207,7 +207,7 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
     while parser.token_ahead(0).kind != TokenKind::Close {
         // _ is always true
         let is_true = parser.accept_word(K__) || parser.read_cfg_condition(owner);
-        parser.expect_operator(operator_made_of(b'=', b'>', 0));
+        parser.expect_operator(THICK_ARROW);
         let start = parser.at;
         if parser.next_is(b'{') {
             parser.skip_group();
