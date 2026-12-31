@@ -256,6 +256,7 @@ const FLAG_FINAL: u32 = 0x2000000;
 const FLAG_SUPER: u32 = 0x4000000;
 const FLAG_SEMICOLON: u32 = 0x8000000;
 
+#[derive(Clone, Copy)]
 struct Tree {
     kind: Node,
     // First token. For a name, it says which macro wrote it
@@ -386,6 +387,7 @@ unsafe fn children_count(tree_id: u32) -> u32 {
     return count;
 }
 
+// The child with this number, from 0
 unsafe fn child(tree_id: u32, number: u32) -> u32 {
     let mut current = tree(tree_id).first;
     let mut i = number;
@@ -394,4 +396,13 @@ unsafe fn child(tree_id: u32, number: u32) -> u32 {
         i -= 1;
     }
     return current;
+}
+
+// Make next the child after last, or the first child if last is 0. The ones between are removed
+unsafe fn link_after(parent: u32, last: u32, next: u32) {
+    if last == 0 {
+        tree(parent).first = next;
+    } else {
+        tree(last).next = next;
+    }
 }

@@ -906,7 +906,7 @@ unsafe fn add_outside_macro(root: u32, number: u32, kind: u32, name: u32) {
     let code = new_macro(0, builtin, root);
     macro_with_number(code).number = number;
     definition(meaning).code = code;
-    bind(root, MACROS, name, meaning, 0, 0, false);
+    bind_item(root, MACROS, name, meaning, 0);
     if kind == ATTRIBUTE_MACRO {
         *ATTRIBUTE_MACROS.add(ATTRIBUTE_MACROS_COUNT) = name;
         ATTRIBUTE_MACROS_COUNT += 1;

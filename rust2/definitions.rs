@@ -159,6 +159,11 @@ unsafe fn smallest(left: u32, second: u32) -> u32 {
 }
 
 // True if something changed. A name from * never replaces another one
+// The name of an item, which is not from an import
+unsafe fn bind_item(module: u32, space: u32, name: u32, meaning: u32, visibility: u32) {
+    bind(module, space, name, meaning, visibility, 0, false);
+}
+
 unsafe fn bind(
     module: u32,
     space: u32,

@@ -29,12 +29,14 @@ unsafe fn add_scope(name: u32, meaning: u32) {
     SCOPE = SCOPES_COUNT;
 }
 
+// The module that can use an item: pub(in a::b) gives a::b. 0 for pub, that all can use
 unsafe fn visibility_module(item: u32, module: u32) -> u32 {
     let visibility_tree = tree(item).first;
-    if tree(visibility_tree).kind == Node::Nothing {
+    if !is_written(visibility_tree) {
         return real_module(module);
     }
-    if tree(visibility_tree).first == 0 {
+    let is_public = tree(visibility_tree).first == 0;
+    if is_public {
         return 0;
     }
     let first = path_steps(tree(visibility_tree).first);
@@ -61,7 +63,7 @@ unsafe fn add_import(first: usize, module: u32, name: u32, visibility: u32, is_s
     };
 }
 
-// before is the first step of the path around, up to end
+// use a::{b, c} is read as use a::b and use a::c. The steps from before to end are the path around
 unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibility: u32) {
     let first = STEPS_COUNT;
     let mut i = before;
@@ -75,10 +77,10 @@ unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibil
     let flags = tree(use_tree).flags;
     if flags & FLAG_LIST != 0 {
         let last = STEPS_COUNT;
-        let mut child = tree(path).next;
-        while child != 0 {
-            add_use(child, first, last, module, visibility);
-            child = tree(child).next;
+        let mut inside = tree(path).next;
+        while inside != 0 {
+            add_use(inside, first, last, module, visibility);
+            inside = tree(inside).next;
         }
         return;
     }
@@ -89,6 +91,7 @@ unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibil
         add_import(first, module, 0, visibility, true);
         return;
     }
+    // use a::b gives the name b, and use a::{self} the name a
     let mut name = step_with_number(STEPS_COUNT - 1).name;
     let is_self_in_braces = name == K_SELF && STEPS_COUNT > first + 1;
     if is_self_in_braces {
@@ -104,45 +107,37 @@ unsafe fn add_use(use_tree: u32, before: usize, end: usize, module: u32, visibil
     add_import(first, module, name, visibility, false);
 }
 
+// Define the names of all the items of a module. The ones with a cfg that is false are removed
 unsafe fn collect_items(parent: u32, module: u32) {
-    let first = tree(parent).first;
-    let mut item = first;
+    let mut item = tree(parent).first;
     let mut last: u32 = 0;
     while item != 0 {
         let next = tree(item).next;
-        let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
-        if is_disabled {
-            if last == 0 {
-                tree(parent).first = next;
-            } else {
-                tree(last).next = next;
-            }
-        } else {
-            if is_item(tree(item).kind) {
-                collect_item(item, module);
-            }
-            last = item;
+        if is_disabled_item(item, module) {
+            link_after(parent, last, next);
+            item = next;
+            continue;
         }
+        if is_item(tree(item).kind) {
+            collect_item(item, module);
+        }
+        last = item;
         item = next;
     }
     tree(parent).last = last;
 }
 
+unsafe fn is_disabled_item(item: u32, module: u32) -> bool {
+    return is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
+}
+
 fn is_item(kind: Node) -> bool {
-    return kind as u32 >= Node::Function as u32 && kind as u32 <= Node::Macro as u32;
+    return Node::Function as u32 <= kind as u32 && kind as u32 <= Node::Macro as u32;
 }
 
 unsafe fn define_type(kind: Def, item: u32, module: u32, visibility: u32) -> u32 {
     let meaning = define(kind, tree(item).value, module, item);
-    bind(
-        module,
-        TYPES,
-        tree(item).value,
-        meaning,
-        visibility,
-        0,
-        false,
-    );
+    bind_item(module, TYPES, tree(item).value, meaning, visibility);
     if tree(item).kind != Node::ExternCrate {
         tree(item).other = meaning;
     }
@@ -151,24 +146,13 @@ unsafe fn define_type(kind: Def, item: u32, module: u32, visibility: u32) -> u32
 
 // The value of a struct or of a variant that is written S(1) or S
 unsafe fn define_constructor(meaning: u32, module: u32, fields: u32, visibility: u32) {
-    if tree(fields).flags & FLAG_BRACE != 0 {
+    let has_named_fields = tree(fields).flags & FLAG_BRACE != 0;
+    if has_named_fields {
         return;
     }
-    let constructor = define(
-        Def::Constructor,
-        definition(meaning).name,
-        meaning,
-        definition(meaning).tree,
-    );
-    bind(
-        module,
-        VALUES,
-        definition(meaning).name,
-        constructor,
-        visibility,
-        0,
-        false,
-    );
+    let name = definition(meaning).name;
+    let constructor = define(Def::Constructor, name, meaning, definition(meaning).tree);
+    bind_item(module, VALUES, name, constructor, visibility);
 }
 
 unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
@@ -177,7 +161,9 @@ unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
     let mut builtin: u32 = 0;
     let attribute = find_attribute(item, K_RUSTC_BUILTIN_MACRO);
     if attribute != 0 {
-        builtin = if is_open(attribute, b'(') {
+        // #[rustc_builtin_macro(name)], or the name of the macro
+        let has_name = is_open(attribute, b'(');
+        builtin = if has_name {
             token(attribute + 1).value
         } else {
             name
@@ -186,12 +172,12 @@ unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
     let meaning = define(Def::Macro, name, module, item);
     definition(meaning).code = new_macro(item, builtin, module);
     if tree(item).kind == Node::Macro {
-        bind(module, MACROS, name, meaning, visibility, 0, false);
+        bind_item(module, MACROS, name, meaning, visibility);
         return;
     }
     add_scope(name, meaning);
     if find_attribute(item, K_MACRO_EXPORT) != 0 {
-        bind(crate_(owner).root, MACROS, name, meaning, 0, 0, false);
+        bind_item(crate_(owner).root, MACROS, name, meaning, 0);
     }
 }
 
@@ -209,18 +195,18 @@ unsafe fn collect_item(item: u32, module: u32) {
     match kind {
         Node::Function => {
             let meaning = define(Def::Function, name, module, item);
-            bind(module, VALUES, name, meaning, visibility, 0, false);
+            bind_item(module, VALUES, name, meaning, visibility);
             note_macro_function(item);
         }
         Node::Constant => {
             if name != K__ {
                 let meaning = define(Def::Constant, name, module, item);
-                bind(module, VALUES, name, meaning, visibility, 0, false);
+                bind_item(module, VALUES, name, meaning, visibility);
             }
         }
         Node::Static => {
             let meaning = define(Def::Static, name, module, item);
-            bind(module, VALUES, name, meaning, visibility, 0, false);
+            bind_item(module, VALUES, name, meaning, visibility);
             if find_attribute(item, K_GLOBAL_ALLOCATOR) != 0 {
                 add_allocator(item, module);
             }
@@ -249,8 +235,7 @@ unsafe fn collect_item(item: u32, module: u32) {
             return;
         }
         Node::ExternBlock => {
-            collect_foreign(item, module);
-            return;
+            collect_members(item, module);
         }
         Node::ExternCrate => {
             collect_extern_crate(item, module);
@@ -284,9 +269,10 @@ unsafe fn collect_item(item: u32, module: u32) {
 unsafe fn collect_module(item: u32, module: u32) {
     let visibility = visibility_module(item, module);
     let name = tree(item).value;
-    let scope = SCOPE;
+    let scope_before = SCOPE;
     let meaning = define(Def::Module, name, module, item);
-    if tree(item).flags & FLAG_OUTSIDE != 0 {
+    let is_in_other_file = tree(item).flags & FLAG_OUTSIDE != 0;
+    if is_in_other_file {
         read_module(item, meaning, module);
         let is_file_disabled = !is_enabled(item, definition(module).owner);
         if is_file_disabled {
@@ -296,29 +282,18 @@ unsafe fn collect_module(item: u32, module: u32) {
             return;
         }
     } else {
-        let start = TEXTS_SIZE;
-        let folder_name = definition(real_module(module)).folder;
-        add_all_text(name_text(folder_name));
-        let given = path_attribute(item);
-        add_all_text(if given.len() > 0 {
-            given
-        } else {
-            name_text(name)
-        });
-        add_text(b'/');
-        definition(meaning).folder = name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+        definition(meaning).folder = inside_folder(item, module);
     }
-    bind(module, TYPES, name, meaning, visibility, 0, false);
+    bind_item(module, TYPES, name, meaning, visibility);
     collect_items(item, meaning);
     if find_attribute(item, K_MACRO_USE) == 0 {
-        SCOPE = scope;
+        SCOPE = scope_before;
     }
 }
 
 // extern crate a as b;
 unsafe fn collect_extern_crate(item: u32, module: u32) {
     let visibility = visibility_module(item, module);
-    let kind = tree(item).kind;
     let name = tree(item).value;
     let owner = definition(module).owner;
     let root = if name == K_SELF {
@@ -329,13 +304,12 @@ unsafe fn collect_extern_crate(item: u32, module: u32) {
     if root == 0 {
         fail_at(tree_file(item), tree(item).start as usize, b"unknown crate");
     }
-    let new_name = if tree(item).other != 0 {
-        tree(item).other
-    } else {
-        name
-    };
+    let mut new_name = tree(item).other;
+    if new_name == 0 {
+        new_name = name;
+    }
     if new_name != K__ {
-        bind(module, TYPES, new_name, root, visibility, 0, false);
+        bind_item(module, TYPES, new_name, root, visibility);
         if definition(module).parent == 0 {
             // Then all the modules can also name it
             new_setting(Subject::Use, owner, new_name, crate_of(root).name);
@@ -359,16 +333,11 @@ unsafe fn use_macros(root: u32) {
     }
 }
 
-unsafe fn collect_foreign(block: u32, module: u32) {
-    collect_members(block, module);
-    add_body(block, module);
-}
-
 unsafe fn define_foreign_value(kind: Def, item: u32, module: u32) {
     let name = tree(item).value;
     let meaning = define(kind, name, module, item);
     let visibility = visibility_module(item, module);
-    bind(module, VALUES, name, meaning, visibility, 0, false);
+    bind_item(module, VALUES, name, meaning, visibility);
 }
 
 unsafe fn collect_foreign_items(block: u32, module: u32) {
@@ -389,39 +358,35 @@ unsafe fn collect_foreign_items(block: u32, module: u32) {
 }
 
 unsafe fn collect_type(item: u32, module: u32, visibility: u32) {
-    if tree(item).kind != Node::Enum {
-        let is_struct = tree(item).kind == Node::Struct;
-        let meaning = define_type(
-            if is_struct { Def::Struct } else { Def::Union },
-            item,
-            module,
-            visibility,
-        );
-        if is_struct {
+    match tree(item).kind {
+        Node::Enum => {
+            let meaning = define_type(Def::Enum, item, module, visibility);
+            define_variants(item, meaning);
+        }
+        Node::Struct => {
+            let meaning = define_type(Def::Struct, item, module, visibility);
             define_constructor(meaning, module, child(item, STRUCT_FIELDS), visibility);
         }
-    } else {
-        let meaning = define_type(Def::Enum, item, module, visibility);
-        let mut variant_tree = child(item, FIRST_VARIANT);
-        while variant_tree != 0 {
-            let variant = define(
-                Def::Variant,
-                tree(variant_tree).value,
-                meaning,
-                variant_tree,
-            );
-            bind(
-                meaning,
-                TYPES,
-                tree(variant_tree).value,
-                variant,
-                0,
-                0,
-                false,
-            );
-            define_constructor(variant, meaning, child(variant_tree, VARIANT_FIELDS), 0);
-            variant_tree = tree(variant_tree).next;
+        _ => {
+            define_type(Def::Union, item, module, visibility);
         }
+    }
+}
+
+// The variants are names inside the enum, like Option::None
+unsafe fn define_variants(item: u32, enum_meaning: u32) {
+    let mut variant_tree = child(item, FIRST_VARIANT);
+    while variant_tree != 0 {
+        let name = tree(variant_tree).value;
+        let variant = define(Def::Variant, name, enum_meaning, variant_tree);
+        bind_item(enum_meaning, TYPES, name, variant, 0);
+        define_constructor(
+            variant,
+            enum_meaning,
+            child(variant_tree, VARIANT_FIELDS),
+            0,
+        );
+        variant_tree = tree(variant_tree).next;
     }
 }
 
@@ -433,11 +398,7 @@ unsafe fn remove_disabled(tree_id: u32, owner: u32) {
         let next = tree(current).next;
         let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
-            if last == 0 {
-                tree(tree_id).first = next;
-            } else {
-                tree(last).next = next;
-            }
+            link_after(tree_id, last, next);
         } else {
             remove_disabled(current, owner);
             last = current;
@@ -448,49 +409,24 @@ unsafe fn remove_disabled(tree_id: u32, owner: u32) {
 }
 
 // The names in a trait, for paths like Trait::name
-unsafe fn define_members(tree_id: u32, meaning: u32) {
+unsafe fn define_members(tree_id: u32, trait_meaning: u32) {
     let mut item = tree(tree_id).first;
     while item != 0 {
-        let name = tree(item).value;
         match tree(item).kind {
-            Node::Items => define_members(item, meaning),
-            Node::Function => {
-                bind(
-                    meaning,
-                    VALUES,
-                    name,
-                    define(Def::TraitFunction, name, meaning, item),
-                    0,
-                    0,
-                    false,
-                );
-            }
-            Node::Constant => {
-                bind(
-                    meaning,
-                    VALUES,
-                    name,
-                    define(Def::TraitConstant, name, meaning, item),
-                    0,
-                    0,
-                    false,
-                );
-            }
-            Node::TypeAlias => {
-                bind(
-                    meaning,
-                    TYPES,
-                    name,
-                    define(Def::TraitType, name, meaning, item),
-                    0,
-                    0,
-                    false,
-                );
-            }
+            Node::Items => define_members(item, trait_meaning),
+            Node::Function => define_member(Def::TraitFunction, VALUES, item, trait_meaning),
+            Node::Constant => define_member(Def::TraitConstant, VALUES, item, trait_meaning),
+            Node::TypeAlias => define_member(Def::TraitType, TYPES, item, trait_meaning),
             _ => {}
         }
         item = tree(item).next;
     }
+}
+
+unsafe fn define_member(kind: Def, space: u32, item: u32, trait_meaning: u32) {
+    let name = tree(item).value;
+    let meaning = define(kind, name, trait_meaning, item);
+    bind_item(trait_meaning, space, name, meaning, 0);
 }
 
 // The inside of a trait, of an impl or of an extern block
@@ -520,13 +456,8 @@ unsafe fn expand_members(tree_id: u32, module: u32) -> bool {
     let mut is_finished = true;
     while item != 0 {
         let next = tree(item).next;
-        let is_disabled = is_item(tree(item).kind) && !is_enabled(item, definition(module).owner);
-        if is_disabled {
-            if last == 0 {
-                tree(tree_id).first = next;
-            } else {
-                tree(last).next = next;
-            }
+        if is_disabled_item(item, module) {
+            link_after(tree_id, last, next);
             item = next;
             continue;
         }
@@ -551,24 +482,36 @@ unsafe fn expand_member(item: u32, module: u32) -> bool {
     if tree(item).kind != Node::MacroItem {
         return true;
     }
-    let path = child(item, MACRO_ITEM_PATH);
-    let meaning = find_macro(path, module);
+    let meaning = find_macro(child(item, MACRO_ITEM_PATH), module);
     if meaning == 0 {
         return false;
     }
-    let first = expand_call(meaning, tree(item).other as usize, tree(path).token, module);
-    let mut parser = macro_parser(meaning, first, tree(path).token);
+    replace_by_items(item, meaning, module);
+    return expand_members(item, module);
+}
+
+// The macro item becomes the list of the items that it makes. False for global_asm!, which makes
+// no items
+unsafe fn replace_by_items(item: u32, meaning: u32, module: u32) -> bool {
+    let call = tree(child(item, MACRO_ITEM_PATH)).token;
+    let open = tree(item).other as usize;
+    let first_token = expand_call(meaning, open, call, module);
+    if first_token == 0 {
+        return false;
+    }
+    let mut parser = macro_parser(meaning, first_token, call);
     let file = parser.read_file();
     tree(item).kind = Node::Items;
     tree(item).first = tree(file).first;
     tree(item).last = tree(file).last;
-    return expand_members(item, module);
+    return true;
 }
 
 // A macro that makes items. False if its name has no meaning yet
 unsafe fn expand_item(item: u32, module: u32) -> bool {
     if tree(item).kind == Node::LaterDerive {
-        return expand_outside_derive(tree(item).other, child(item, MACRO_ITEM_PATH), module);
+        let derive_path = child(item, MACRO_ITEM_PATH);
+        return expand_outside_derive(tree(item).other, derive_path, module);
     }
     let attribute = outside_attribute(item);
     if attribute != 0 {
@@ -581,22 +524,14 @@ unsafe fn expand_item(item: u32, module: u32) -> bool {
     if tree(item).kind != Node::MacroItem {
         return finish_members(item, module);
     }
-    let path = child(item, MACRO_ITEM_PATH);
-    let meaning = find_macro(path, module);
+    let meaning = find_macro(child(item, MACRO_ITEM_PATH), module);
     if meaning == 0 {
         return false;
     }
-    let first = expand_call(meaning, tree(item).other as usize, tree(path).token, module);
-    if first == 0 {
-        // global_asm!
+    if replace_by_items(item, meaning, module) {
+        collect_items(item, module);
+    } else {
         read_assembly(item, tree(item).other as usize, module);
-        return true;
     }
-    let mut parser = macro_parser(meaning, first, tree(path).token);
-    let file = parser.read_file();
-    tree(item).kind = Node::Items;
-    tree(item).first = tree(file).first;
-    tree(item).last = tree(file).last;
-    collect_items(item, module);
     return true;
 }

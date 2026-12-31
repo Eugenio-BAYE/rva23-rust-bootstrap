@@ -6,6 +6,7 @@
 static mut SCOPE: u32 = 0;
 
 // Macros that need an import that is not known yet
+#[derive(Clone, Copy)]
 struct Later {
     item: u32,
     module: u32,
@@ -35,20 +36,22 @@ unsafe fn inner_macros_crate(token_id: u32) -> u32 {
     let has_option = after_name != 0
         && is_open(after_name, b'(')
         && token(after_name + 1).value == K_LOCAL_INNER_MACROS;
-    return if has_option { macro_info.owner } else { 0 };
+    if has_option {
+        return macro_info.owner;
+    }
+    return 0;
 }
 
 // The definition of a macro from its path, 0 if it is not found
 unsafe fn find_macro(path: u32, module: u32) -> u32 {
     let segment = tree(path).first;
     let is_one_name = segment == tree(path).last;
-    let inner_crate = if is_one_name {
-        inner_macros_crate(tree(segment).token)
-    } else {
-        0
-    };
-    if inner_crate != 0 {
-        let binding = find_binding(crate_(inner_crate).root, MACROS, tree(segment).value);
+    if is_one_name {
+        let inner_crate = inner_macros_crate(tree(segment).token);
+        let mut binding: u32 = 0;
+        if inner_crate != 0 {
+            binding = find_binding(crate_(inner_crate).root, MACROS, tree(segment).value);
+        }
         if binding != 0 {
             return bound_definition(binding);
         }
@@ -74,21 +77,20 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
     }
     if macro_info.builtin == K_INCLUDE {
         let place = first_call(call);
-        let given = text_argument(open, module, call);
-        return read_tokens(path_near(place.file, given), call_edition(call));
+        let written_path = text_argument(open, module, call);
+        return read_tokens(path_near(place.file, written_path), call_edition(call));
     }
-    // Macros in the arguments also write tokens, so this is done in two times
     let start = TOKENS_COUNT;
     if !expand_builtin(code, open, call, module) {
         return 0;
     }
     note_call(start, call);
     finish_tokens(start);
-    return if macro_info.builtin == K_CONCAT {
-        TOKENS_COUNT - 2
-    } else {
-        start
-    };
+    if macro_info.builtin == K_CONCAT {
+        // The macros in the arguments wrote tokens before: the text is the last one, before End
+        return TOKENS_COUNT - 2;
+    }
+    return start;
 }
 
 // The new tokens from start know the call that made them
@@ -110,17 +112,21 @@ unsafe fn note_call(start: usize, call: u32) {
     }
 }
 
+// To read the tokens that a macro made
 unsafe fn macro_parser(meaning: u32, first: usize, call: u32) -> Parser {
     let macro_info = macro_with_number(definition(meaning).code);
-    // A builtin macro copies the tokens of the call
-    let edition = if macro_info.builtin == 0 {
+    let mut edition = if macro_info.builtin == 0 {
         crate_(macro_info.owner).edition
     } else if macro_info.builtin == K_PROC_MACRO {
         call_edition(call)
     } else {
+        // A builtin macro copies the tokens of the call
         file_edition(token(first).file)
     };
-    return new_parser(first, if edition == 0 { 2021 } else { edition });
+    if edition == 0 {
+        edition = 2021;
+    }
+    return new_parser(first, edition);
 }
 
 unsafe fn check_end(parser: &Parser) {
@@ -130,46 +136,42 @@ unsafe fn check_end(parser: &Parser) {
 }
 
 unsafe fn add_later(item: u32, module: u32) {
-    *LATER.add(LATER_COUNT) = Later {
-        item,
-        module,
-        scope: SCOPE,
-    };
+    *LATER.add(LATER_COUNT) = new_later(item, module);
     LATER_COUNT += 1;
 }
 
-unsafe fn add_body(item: u32, module: u32) {
-    *BODIES.add(BODIES_COUNT) = Later {
+unsafe fn new_later(item: u32, module: u32) -> Later {
+    return Later {
         item,
         module,
         scope: SCOPE,
     };
+}
+
+unsafe fn add_body(item: u32, module: u32) {
+    *BODIES.add(BODIES_COUNT) = new_later(item, module);
     BODIES_COUNT += 1;
 }
 
+// Try again the macros that wait. False if none of them was found
 unsafe fn expand_later() -> bool {
-    let count = LATER_COUNT;
+    let count_before = LATER_COUNT;
+    let scope_before = SCOPE;
     let mut kept: usize = 0;
     let mut i: usize = 0;
-    let scope = SCOPE;
+    // The list can grow during the loop
     while i < LATER_COUNT {
-        let later = &*LATER.add(i);
-        let item = later.item;
-        let module = later.module;
+        let later = *LATER.add(i);
         SCOPE = later.scope;
         i += 1;
-        if !expand_item(item, module) {
-            *LATER.add(kept) = Later {
-                item,
-                module,
-                scope: SCOPE,
-            };
+        if !expand_item(later.item, later.module) {
+            *LATER.add(kept) = new_later(later.item, later.module);
             kept += 1;
         }
     }
     LATER_COUNT = kept;
-    SCOPE = scope;
-    return kept < count;
+    SCOPE = scope_before;
+    return kept < count_before;
 }
 
 // The first macro that is not found
@@ -210,6 +212,7 @@ unsafe fn check_macro(item: u32, module: u32) {
 unsafe fn find_prelude(number: u32) {
     let crate_info = crate_(number);
     if crate_info.prelude >= PRELUDE_IMPORT {
+        // #[prelude_import] use path
         let import_info = import_with_number(crate_info.prelude - PRELUDE_IMPORT);
         crate_info.prelude = 0;
         crate_info.prelude = find_path(
@@ -230,30 +233,33 @@ unsafe fn find_prelude(number: u32) {
     if root == 0 {
         return;
     }
-    let first = STEPS_COUNT;
-    add_step(K_PRELUDE, 0);
-    add_step(
-        match crate_info.edition {
-            2015 => K_RUST_2015,
-            2018 => K_RUST_2018,
-            2021 => K_RUST_2021,
-            _ => K_RUST_2024,
-        },
-        0,
-    );
-    let binding = find_binding(root, TYPES, K_PRELUDE);
-    if binding != 0 {
-        let second_name = step_with_number(first + 1).name;
-        let b2 = find_binding(bound_definition(binding), TYPES, second_name);
-        if b2 != 0 {
-            crate_info.prelude = bound_definition(b2);
-        }
+    // std::prelude::rust_2021
+    let all_preludes = find_binding(root, TYPES, K_PRELUDE);
+    if all_preludes == 0 {
+        return;
     }
-    STEPS_COUNT = first;
+    let name = prelude_name(crate_info.edition);
+    let prelude = find_binding(bound_definition(all_preludes), TYPES, name);
+    if prelude != 0 {
+        crate_info.prelude = bound_definition(prelude);
+    }
 }
 
-// Read a crate and find what all its names mean. A macro can give imports, and an import
-// can give the name of a macro, so both are repeated until nothing is left
+fn prelude_name(edition: u32) -> u32 {
+    return match edition {
+        2015 => K_RUST_2015,
+        2018 => K_RUST_2018,
+        2021 => K_RUST_2021,
+        _ => K_RUST_2024,
+    };
+}
+
+/// Reads a crate, and finds what all its names mean.
+///
+/// 1. Each item defines its name: `mod a;` also reads the file `a.rs`.
+/// 2. A macro between the items can make imports, and an import can give the name of a macro. Both
+///    are repeated until nothing is left.
+/// 3. The macros inside the functions are replaced.
 unsafe fn load_crate(crate_number: u32) {
     let crate_info = crate_(crate_number);
     if crate_info.is_program {
@@ -261,16 +267,12 @@ unsafe fn load_crate(crate_number: u32) {
         return;
     }
     crate_info.trees = TREES_COUNT;
-    let first = read_tokens(crate_info.path, crate_info.edition);
-    let mut parser = new_parser(first, crate_info.edition);
+    let first_token = read_tokens(crate_info.path, crate_info.edition);
+    let mut parser = new_parser(first_token, crate_info.edition);
     let file = parser.read_file();
     let root = define(Def::Module, crate_info.name, 0, file);
     definition(root).owner = crate_number;
-    let mut size = length(crate_info.path);
-    while size > 0 && *crate_info.path.add(size - 1) != b'/' {
-        size -= 1;
-    }
-    definition(root).folder = name_number(bytes(crate_info.path, size));
+    definition(root).folder = name_number(bytes(crate_info.path, folder_size(crate_info.path)));
     crate_info.root = root;
     if !is_enabled(file, crate_number) {
         return;
@@ -281,22 +283,34 @@ unsafe fn load_crate(crate_number: u32) {
         find_prelude(crate_number);
     }
     collect_items(file, root);
+    expand_all_items(crate_number);
+    list_macros(root);
+    expand_bodies();
+    IMPORTS_DONE = 0;
+    resolve_imports();
+}
+
+unsafe fn expand_all_items(crate_number: u32) {
     loop {
-        if crate_info.prelude >= PRELUDE_IMPORT {
+        if crate_(crate_number).prelude >= PRELUDE_IMPORT {
             find_prelude(crate_number);
         }
         resolve_imports();
         if LATER_COUNT == 0 {
-            break;
+            return;
         }
         if !expand_later() {
             fail_later();
         }
     }
-    list_macros(root);
+}
+
+// The macros inside the functions and the other items
+unsafe fn expand_bodies() {
     let mut i: usize = 0;
+    // The list can grow during the loop
     while i < BODIES_COUNT {
-        let body = &*BODIES.add(i);
+        let body = *BODIES.add(i);
         SCOPE = body.scope;
         IMPORTS_DONE = IMPORTS_COUNT;
         expand_children(body.item, body.module);
@@ -306,8 +320,6 @@ unsafe fn load_crate(crate_number: u32) {
         fail_later();
     }
     BODIES_COUNT = 0;
-    IMPORTS_DONE = 0;
-    resolve_imports();
 }
 
 unsafe fn init_expand() {

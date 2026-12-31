@@ -5,34 +5,17 @@
 // Module of the block that is read, 0 if it has no items yet
 static mut BLOCK_MODULE: u32 = 0;
 
+// tree_id becomes a copy of other, at the same place in the list around
 unsafe fn replace_tree(tree_id: u32, other: u32) {
     let next = tree(tree_id).next;
-    *TREES.add(tree_id as usize) = copy_tree(other);
+    *tree(tree_id) = *tree(other);
     set_attributes(tree_id, attributes_of(other));
     tree(tree_id).next = next;
-}
-
-unsafe fn copy_tree(tree_id: u32) -> Tree {
-    let node = tree(tree_id);
-    return Tree {
-        kind: node.kind,
-        token: node.token,
-        token_end: node.token_end,
-        start: node.start,
-        value: node.value,
-        other: node.other,
-        flags: node.flags,
-        first: node.first,
-        last: node.last,
-        next: node.next,
-        rest: node.rest,
-    };
 }
 
 unsafe fn macro_or_fail(path: u32, module: u32) -> u32 {
     let meaning = find_macro(path, module);
     if meaning == 0 {
-        let token_info = token(tree(path).token as usize);
         let last_segment = tree(path).last;
         write(2, tree_name(last_segment));
         write(2, b"! ");
@@ -55,7 +38,7 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
             || builtin == K_FORMAT_ARGS_NL
             || builtin == K_CONST_FORMAT_ARGS;
         if is_format {
-            read_format(tree_id, open, module, call);
+            read_format(tree_id, open, module);
         } else {
             read_assembly(tree_id, open, module);
         }
@@ -73,18 +56,22 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
         parser.accept(b';');
     }
     check_end(&parser);
-    // In a value, what a macro gives is like between ( )
     if kind == Node::MacroValue {
-        let next = tree(tree_id).next;
-        *TREES.add(tree_id as usize) = empty_tree(Node::Paren, tree(other).start);
-        set_attributes(tree_id, 0);
-        tree(tree_id).token = tree(other).token;
-        tree(tree_id).next = next;
-        add_child(tree_id, other);
+        put_in_parentheses(tree_id, other);
     } else {
         replace_tree(tree_id, other);
     }
     expand_tree(tree_id, module);
+}
+
+// The value that a macro gives is like (value). tree_id is the tree of the macro
+unsafe fn put_in_parentheses(tree_id: u32, value_tree: u32) {
+    let next = tree(tree_id).next;
+    *tree(tree_id) = empty_tree(Node::Paren, tree(value_tree).start);
+    set_attributes(tree_id, 0);
+    tree(tree_id).token = tree(value_tree).token;
+    tree(tree_id).next = next;
+    add_child(tree_id, value_tree);
 }
 
 unsafe fn expand_type_macro(tree_id: u32, module: u32) {
@@ -114,11 +101,7 @@ unsafe fn expand_children(tree_id: u32, module: u32) {
         let next = tree(current).next;
         let is_disabled = attributes_of(current) != 0 && !is_enabled(current, owner);
         if is_disabled {
-            if last == 0 {
-                tree(tree_id).first = next;
-            } else {
-                tree(last).next = next;
-            }
+            link_after(tree_id, last, next);
         } else {
             expand_tree(current, module);
             last = current;
@@ -138,30 +121,30 @@ unsafe fn expand_tree(tree_id: u32, module: u32) {
 }
 
 unsafe fn expand_block(block: u32, outside: u32) {
-    let scope = SCOPE;
-    let around = BLOCK_MODULE;
+    let scope_before = SCOPE;
+    let module_around = BLOCK_MODULE;
     BLOCK_MODULE = 0;
     let first = tree(block).first;
     tree(block).first = 0;
     tree(block).last = 0;
     // The items are visible before their place in the block
-    let imports = IMPORTS_COUNT;
+    let imports_before = IMPORTS_COUNT;
     add_statements(block, first, outside);
     tree(block).other = BLOCK_MODULE;
-    BLOCK_MODULE = around;
-    SCOPE = scope;
-    if IMPORTS_COUNT != imports {
+    BLOCK_MODULE = module_around;
+    SCOPE = scope_before;
+    if IMPORTS_COUNT != imports_before {
         resolve_imports();
     }
 }
 
 unsafe fn add_statements(block: u32, first: u32, outside: u32) {
-    let mut step = first;
-    while step != 0 {
-        let next = tree(step).next;
-        tree(step).next = 0;
-        add_statement(block, step, outside);
-        step = next;
+    let mut statement = first;
+    while statement != 0 {
+        let next = tree(statement).next;
+        tree(statement).next = 0;
+        add_statement(block, statement, outside);
+        statement = next;
     }
 }
 
@@ -178,83 +161,95 @@ unsafe fn is_statement_enabled(statement: u32, owner: u32) -> bool {
 // Add a statement to a block after its macros. The first item in a block makes a module
 // for the names of this block
 unsafe fn add_statement(block: u32, statement: u32, outside: u32) {
-    let kind = tree(statement).kind;
-    let module = if BLOCK_MODULE != 0 {
-        BLOCK_MODULE
-    } else {
-        outside
-    };
-    let owner = definition(outside).owner;
-    let inside = tree(statement).first;
-    if !is_statement_enabled(statement, owner) {
+    if !is_statement_enabled(statement, definition(outside).owner) {
         return;
     }
-    if kind == Node::StatementMacro {
-        expand_statement(block, statement, outside, module);
-        return;
+    let mut module = BLOCK_MODULE;
+    if module == 0 {
+        module = outside;
     }
-    if kind == Node::StatementItem {
-        if BLOCK_MODULE == 0 {
-            BLOCK_MODULE = define(Def::Block, 0, outside, block);
+    match tree(statement).kind {
+        Node::StatementMacro => expand_statement(block, statement, outside, module),
+        Node::StatementItem => add_item_to_block(block, statement, outside),
+        _ => {
+            add_child(block, statement);
+            expand_children(statement, module);
         }
-        add_child(block, statement);
-        let imports = IMPORTS_COUNT;
-        collect_item(inside, BLOCK_MODULE);
-        if IMPORTS_COUNT != imports {
-            resolve_imports();
-        }
-        return;
+    }
+}
+
+unsafe fn add_item_to_block(block: u32, statement: u32, outside: u32) {
+    if BLOCK_MODULE == 0 {
+        BLOCK_MODULE = define(Def::Block, 0, outside, block);
     }
     add_child(block, statement);
-    expand_children(statement, module);
+    let imports_before = IMPORTS_COUNT;
+    collect_item(tree(statement).first, BLOCK_MODULE);
+    if IMPORTS_COUNT != imports_before {
+        resolve_imports();
+    }
 }
 
 // A macro can give several statements: they go in the block around, in place of the macro
 unsafe fn expand_statement(block: u32, statement: u32, outside: u32, module: u32) {
     let path = tree(statement).first;
+    let call = tree(path).token;
     let meaning = macro_or_fail(path, module);
-    let open = tree(statement).other as usize;
-    let is_finished = tree(statement).flags & FLAG_SEMICOLON != 0;
-    let first = expand_call(meaning, open, tree(path).token, module);
-    if first == 0 {
-        tree(statement).kind = if is_finished {
-            Node::StatementSemicolon
-        } else {
-            Node::StatementValue
-        };
-        let value_tree = tree_from(Node::MacroValue, path);
-        tree(path).next = 0;
-        add_child(value_tree, path);
-        tree(value_tree).other = open as u32;
-        tree(statement).first = value_tree;
-        tree(statement).last = value_tree;
+    let open = tree(statement).other;
+    let first_token = expand_call(meaning, open as usize, call, module);
+    if first_token == 0 {
+        make_macro_value(statement, path, open);
         add_child(block, statement);
-        expand_tree(value_tree, module);
+        expand_tree(tree(statement).first, module);
         return;
     }
-    let mut parser = macro_parser(meaning, first, tree(path).token);
+    let mut parser = macro_parser(meaning, first_token, call);
     let list = parser.start_tree(Node::Block);
     while parser.token_ahead(0).kind != TokenKind::End {
         add_child(list, parser.read_statement());
     }
-    // The last one that has no false cfg
-    let mut last: u32 = 0;
-    let mut one = tree(list).first;
-    while one != 0 {
-        let is_enabled_here = is_statement_enabled(one, definition(outside).owner);
-        if is_enabled_here {
-            last = one;
-        }
-        one = tree(one).next;
-    }
-    let is_last_a_value = is_finished && last != 0;
-    if is_last_a_value {
-        if tree(last).kind == Node::StatementValue {
-            tree(last).kind = Node::StatementSemicolon;
-        }
-        if tree(last).kind == Node::StatementMacro {
-            tree(last).flags |= FLAG_SEMICOLON;
-        }
+    let has_semicolon = tree(statement).flags & FLAG_SEMICOLON != 0;
+    if has_semicolon {
+        add_semicolon(last_enabled_statement(list, definition(outside).owner));
     }
     add_statements(block, tree(list).first, outside);
+}
+
+// format_args!() or asm!() as a statement: a value, with or without ;
+unsafe fn make_macro_value(statement: u32, path: u32, open: u32) {
+    let has_semicolon = tree(statement).flags & FLAG_SEMICOLON != 0;
+    tree(statement).kind = if has_semicolon {
+        Node::StatementSemicolon
+    } else {
+        Node::StatementValue
+    };
+    let value_tree = tree_from(Node::MacroValue, path);
+    tree(path).next = 0;
+    add_child(value_tree, path);
+    tree(value_tree).other = open;
+    tree(statement).first = value_tree;
+    tree(statement).last = value_tree;
+}
+
+unsafe fn last_enabled_statement(list: u32, owner: u32) -> u32 {
+    let mut last: u32 = 0;
+    let mut statement = tree(list).first;
+    while statement != 0 {
+        if is_statement_enabled(statement, owner) {
+            last = statement;
+        }
+        statement = tree(statement).next;
+    }
+    return last;
+}
+
+// The ; after the call of a macro is for its last statement. statement can be 0
+unsafe fn add_semicolon(statement: u32) {
+    let kind = tree(statement).kind;
+    if kind == Node::StatementValue {
+        tree(statement).kind = Node::StatementSemicolon;
+    }
+    if kind == Node::StatementMacro {
+        tree(statement).flags |= FLAG_SEMICOLON;
+    }
 }

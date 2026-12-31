@@ -4,21 +4,27 @@
 
 // Folder of the modules of a file: for a/b.rs it is a/b, and for a/mod.rs it is a
 unsafe fn file_folder(path: *mut u8) -> u32 {
-    let mut size = length(path);
-    let mut start = size;
-    while start > 0 && *path.add(start - 1) != b'/' {
-        start -= 1;
-    }
-    let name = bytes(path.add(start), size - start);
-    let owns_folder = same_text(name, b"mod.rs") || start == 0;
+    let size = length(path);
+    let folder_size = folder_size(path);
+    let name = bytes(path.add(folder_size), size - folder_size);
+    let owns_folder = same_text(name, b"mod.rs") || folder_size == 0;
     if owns_folder {
-        return name_number(bytes(path, start));
+        return name_number(bytes(path, folder_size));
     }
     // .rs becomes /
-    let text = TEXTS_SIZE;
+    let start = TEXTS_SIZE;
     add_all_text(bytes(path, size - 3));
     add_text(b'/');
-    return name_number(bytes(TEXTS.add(text), TEXTS_SIZE - text));
+    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+}
+
+// Size of a/b/ in a/b/c.rs
+unsafe fn folder_size(path: *mut u8) -> usize {
+    let mut size = length(path);
+    while size > 0 && *path.add(size - 1) != b'/' {
+        size -= 1;
+    }
+    return size;
 }
 
 unsafe fn file_exists(path: *mut u8) -> bool {
@@ -41,47 +47,62 @@ unsafe fn path_attribute<'a>(item: u32) -> &'a [u8] {
 
 // mod a; reads a.rs, or a/mod.rs if there is no a.rs
 unsafe fn read_module(item: u32, meaning: u32, module: u32) {
-    let folder_name = definition(real_module(module)).folder;
-    let folder = name_text(folder_name);
-    let file = tree_file(item);
-    let given = path_attribute(item);
-    let mut path: *mut u8 = 0 as *mut u8;
-    let start = TEXTS_SIZE;
-    if given.len() > 0 {
-        path = path_near(file, given);
+    let written_path = path_attribute(item);
+    let has_written_path = written_path.len() > 0;
+    let path = if has_written_path {
+        path_near(tree_file(item), written_path)
     } else {
-        add_all_text(folder);
-        add_all_text(tree_name(item));
-        add_all_text(b".rs");
-        add_text(0);
-        path = TEXTS.add(start);
-        if !file_exists(path) {
-            TEXTS_SIZE -= 4;
-            add_all_text(b"/mod.rs");
-            add_text(0);
-        }
-    }
-    let owner = definition(meaning).owner;
-    let first = read_tokens(path, crate_(owner).edition);
-    let mut parser = new_parser(first, crate_(owner).edition);
-    let file_number = parser.read_file();
+        module_path(item, module)
+    };
+    let edition = crate_(definition(meaning).owner).edition;
+    let first_token = read_tokens(path, edition);
+    let mut parser = new_parser(first_token, edition);
+    let file = parser.read_file();
     // For #[path], the modules inside are in the same folder
-    if given.len() > 0 {
-        let mut size = length(path);
-        while size > 0 && *path.add(size - 1) != b'/' {
-            size -= 1;
-        }
-        definition(meaning).folder = name_number(bytes(path, size));
+    definition(meaning).folder = if has_written_path {
+        name_number(bytes(path, folder_size(path)))
     } else {
-        definition(meaning).folder = file_folder(path);
+        file_folder(path)
+    };
+    if tree(file).first != 0 {
+        tree(tree(item).last).next = tree(file).first;
+        tree(item).last = tree(file).last;
     }
-    if tree(file_number).first != 0 {
-        tree(tree(item).last).next = tree(file_number).first;
-        tree(item).last = tree(file_number).last;
-    }
-    add_attributes(item, attributes_of(file_number));
+    add_attributes(item, attributes_of(file));
 }
 
+// a.rs in the folder of the module around, or a/mod.rs
+unsafe fn module_path(item: u32, module: u32) -> *mut u8 {
+    let start = TEXTS_SIZE;
+    add_all_text(name_text(definition(real_module(module)).folder));
+    add_all_text(tree_name(item));
+    let end_of_name = TEXTS_SIZE;
+    add_all_text(b".rs");
+    add_text(0);
+    let path = TEXTS.add(start);
+    if !file_exists(path) {
+        TEXTS_SIZE = end_of_name;
+        add_all_text(b"/mod.rs");
+        add_text(0);
+    }
+    return path;
+}
+
+// Folder for the modules inside mod a { }: a/ in the folder of the module around
+unsafe fn inside_folder(item: u32, module: u32) -> u32 {
+    let written_path = path_attribute(item);
+    let start = TEXTS_SIZE;
+    add_all_text(name_text(definition(real_module(module)).folder));
+    if written_path.len() > 0 {
+        add_all_text(written_path);
+    } else {
+        add_all_text(tree_name(item));
+    }
+    add_text(b'/');
+    return name_number(bytes(TEXTS.add(start), TEXTS_SIZE - start));
+}
+
+// Add attributes after the ones of a tree
 unsafe fn add_attributes(tree_id: u32, more: u32) {
     if attributes_of(tree_id) == 0 {
         set_attributes(tree_id, more);

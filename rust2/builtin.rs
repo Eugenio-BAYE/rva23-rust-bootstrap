@@ -382,14 +382,10 @@ unsafe fn call_fail(call: u32, message: &[u8]) {
 // A path in the folder of a file. The result ends with 0
 unsafe fn path_near(file: u16, name: &[u8]) -> *mut u8 {
     let path = file_with_number(file).path;
-    let mut size = length(path);
-    while size > 0 && *path.add(size - 1) != b'/' {
-        size -= 1;
-    }
     let start = TEXTS_SIZE;
     let is_relative = name.len() == 0 || name[0] != b'/';
     if is_relative {
-        add_all_text(bytes(path, size));
+        add_all_text(bytes(path, folder_size(path)));
     }
     add_all_text(name);
     add_text(0);
