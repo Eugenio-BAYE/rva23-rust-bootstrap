@@ -305,13 +305,9 @@ impl Builder {
     /// field to `n`.
     unsafe fn write_pattern(&mut self, pattern: u32, given: &Slot, no_match: u32) {
         let node = tree(pattern);
-        let mut place = *given;
-        let mut derefs = derefs_count_of(pattern);
+        let derefs = derefs_count_of(pattern);
         let is_mut = derefs > 0 && pattern_mode(pattern) == BY_MUT;
-        while derefs > 0 {
-            place = self.pointed_place(&place, is_mut);
-            derefs -= 1;
-        }
+        let place = self.follow_derefs(given, derefs, is_mut);
         match node.kind {
             Node::PatternName if self.is_binding => self.bind_name(pattern, &place),
             Node::PatternName => self.write_name_pattern(pattern, no_match, &place),

@@ -364,8 +364,14 @@ impl Builder {
     }
 
     unsafe fn place_behind(&mut self, value_tree: u32, is_mut: bool) -> Slot {
-        let mut slot = self.place(value_tree, is_mut);
-        let mut derefs = derefs_count_of(value_tree);
+        let slot = self.place(value_tree, is_mut);
+        return self.follow_derefs(&slot, derefs_count_of(value_tree), is_mut);
+    }
+
+    // The place of **x is after two derefs of x
+    unsafe fn follow_derefs(&mut self, start: &Slot, count: u8, is_mut: bool) -> Slot {
+        let mut slot = *start;
+        let mut derefs = count;
         while derefs > 0 {
             slot = self.pointed_place(&slot, is_mut);
             derefs -= 1;
