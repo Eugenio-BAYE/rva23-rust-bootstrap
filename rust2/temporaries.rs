@@ -57,21 +57,20 @@ fn keeps_temporaries(instruction: &Code) -> bool {
 }
 
 unsafe fn does_read(instruction: &Code, bytes: Bytes) -> bool {
-    let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
-    if is_call && has_argument_in(instruction, bytes) {
+    if is_call(instruction.op) && has_argument_in(instruction, bytes) {
         return true;
     }
     if instruction.op == Op::Return {
         return bytes.start < RESULT_END;
     }
-    return do_touch(target_read(instruction), bytes)
-        || do_touch(source_read(instruction), bytes)
-        || do_touch(other_read(instruction), bytes);
+    return have_common_bytes(target_read(instruction), bytes)
+        || have_common_bytes(source_read(instruction), bytes)
+        || have_common_bytes(other_read(instruction), bytes);
 }
 
 fn is_whole_or_other(read: Bytes, bytes: Bytes) -> bool {
     let is_whole = read.start == bytes.start && read.size == bytes.size;
-    return is_whole || !do_touch(read, bytes);
+    return is_whole || !have_common_bytes(read, bytes);
 }
 
 fn reads_whole_place(instruction: &Code, bytes: Bytes) -> bool {
@@ -81,9 +80,9 @@ fn reads_whole_place(instruction: &Code, bytes: Bytes) -> bool {
 }
 
 // The last instruction that reads the value that maker writes, or NOT_FOUND if the value must
-// be in the frame. WANTED has the bytes that the next blocks read
+// be in the frame. BYTES_STILL_READ has the bytes that the next blocks read
 unsafe fn last_read_of(maker: usize, block_end: usize) -> usize {
-    let bytes = written(instruction_with_number(maker));
+    let bytes = written_bytes(instruction_with_number(maker));
     let mut last_read = NOT_FOUND;
     let mut has_lost_registers = false;
     let mut i = maker + 1;
@@ -103,8 +102,8 @@ unsafe fn last_read_of(maker: usize, block_end: usize) -> usize {
             }
             last_read = i;
         }
-        let new_bytes = written(instruction);
-        if do_touch(new_bytes, bytes) {
+        let new_bytes = written_bytes(instruction);
+        if have_common_bytes(new_bytes, bytes) {
             // The value ends here
             return if is_in_bytes(bytes, new_bytes) {
                 last_read
@@ -114,7 +113,7 @@ unsafe fn last_read_of(maker: usize, block_end: usize) -> usize {
         }
         i += 1;
     }
-    return if has_one_of(WANTED, bytes) {
+    return if has_one_of(BYTES_STILL_READ, bytes) {
         NOT_FOUND
     } else {
         last_read
@@ -134,20 +133,20 @@ unsafe fn free_temporary(maker: usize) -> usize {
 }
 
 unsafe fn read_register(instruction: &mut Code, bytes: Bytes, register_place: u32) {
-    if do_touch(target_read(instruction), bytes) {
+    if have_common_bytes(target_read(instruction), bytes) {
         instruction.target = register_place;
     }
-    if do_touch(source_read(instruction), bytes) {
+    if have_common_bytes(source_read(instruction), bytes) {
         instruction.source = register_place;
     }
-    if do_touch(other_read(instruction), bytes) {
+    if have_common_bytes(other_read(instruction), bytes) {
         instruction.other = register_place;
     }
 }
 
 unsafe fn keep_in_register(maker: usize, block_end: usize) {
     let instruction = instruction_with_number(maker);
-    let bytes = written(instruction);
+    let bytes = written_bytes(instruction);
     let can_be_temporary = keeps_temporaries(instruction)
         && has_register_size(bytes.size)
         && !is_register_place(bytes.start)
@@ -178,7 +177,7 @@ unsafe fn keep_in_register(maker: usize, block_end: usize) {
 unsafe fn keep_temporaries_in_registers() {
     let mut block: usize = 0;
     while block < BLOCKS_COUNT {
-        want_after_block(block);
+        find_bytes_read_after_block(block);
         let block_end = first_instruction_of_block(block + 1) as usize;
         let mut i = first_instruction_of_block(block) as usize;
         let mut register: usize = 0;

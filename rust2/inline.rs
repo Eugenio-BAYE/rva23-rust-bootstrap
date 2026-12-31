@@ -247,9 +247,8 @@ unsafe fn add_function(code: *mut Code, count: u32, base: u32, frame: u32, depth
     while i < count {
         let old = &*code.add(i as usize);
         let new = INLINED.add(*new_places.add(i as usize) as usize);
-        let is_jump = old.op == Op::Jump || old.op == Op::JumpIfZero;
         let is_return = depth != 0 && old.op == Op::Return && i + 1 != count;
-        if is_jump {
+        if is_jump(old.op) {
             (*new).target = *new_places.add(old.target as usize);
         } else if is_return {
             (*new).op = Op::Jump;

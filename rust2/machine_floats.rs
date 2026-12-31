@@ -185,7 +185,7 @@ impl Machine {
 
     unsafe fn put_float_rest(&mut self, instruction: &Code) {
         let size = instruction.size as u64;
-        // f16 is size_in_call as f32
+        // f16 is given as f32
         let size_in_call = if size == 2 { 4 } else { size };
         let store = float_store_instruction(size_in_call);
         self.read_float(A0, instruction.source, size);
@@ -269,7 +269,7 @@ impl Machine {
 
     unsafe fn put_float_to_float(&mut self, instruction: &Code, size: u64, result_size: u64) {
         self.read_float(A0, instruction.source, size);
-        // From and result_size f32, except for f64
+        // From and to f32, except for f64
         let is_from_double = size == 8 && result_size != 8;
         if is_from_double {
             let size_field = if result_size == 2 { HALF } else { 0 };

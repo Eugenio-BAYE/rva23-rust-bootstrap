@@ -1126,8 +1126,7 @@ unsafe fn size_for_calls(first: *mut Code, count: usize) -> u64 {
         } else {
             0
         };
-        let is_call = instruction.op == Op::Call || instruction.op == Op::CallPointer;
-        if is_call {
+        if is_call(instruction.op) {
             let mut place = instruction.source as usize;
             call_size = passed_with_number(place).size as u64;
             place += 1;
