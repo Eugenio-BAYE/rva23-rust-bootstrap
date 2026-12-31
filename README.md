@@ -1,8 +1,10 @@
 # rva23-rust-bootstrap
 
+[![RVA23 hardware](https://github.com/Eugenio-BAYE/rva23-hardware-tests/actions/workflows/hardware.yml/badge.svg)](https://github.com/Eugenio-BAYE/rva23-hardware-tests/actions/workflows/hardware.yml)
+
 This repository builds a Rust compiler for RISC-V Linux (RVA23), starting from a program of 451 bytes. Every step has readable source code, and no step uses C.
 
-This is a proof of concept: it works in qemu, and nobody tested it on real hardware yet.
+This is a proof of concept. The chain from the seed to `rust2` also works on a real RVA23 processor, a Milk-V Jupiter 2. The next step, `rustc`, only ran in qemu.
 
 At the end of the chain, you get the real `rustc` 1.100.0, built from source with Cranelift instead of LLVM. It compiles the standard library and programs that use it. It also compiles its own source. The second `rustc` that comes out builds the same standard library as the first one, byte by byte. The next goal is that the second `rustc` compiles `rustc` again and gives exactly the same file.
 
@@ -83,7 +85,7 @@ This command builds the chain from `seed`. Then it compares `rust1` with `rustc`
 
 ## Limits
 
-- Only tested in qemu, never on real hardware.
+- `rustc` is only tested in qemu. The steps before it are also tested on a real processor, with fewer tests: see `docs/verify.md`.
 - `rust2` compiles `std`, but `runtime/` only has the functions of the C library that the tests and `rustc` need. If one is missing, the program stops and writes its name.
 - `rust2` does not support `asm!`, `async`, or unwinding: a panic ends the program.
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.

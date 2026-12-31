@@ -218,7 +218,7 @@ rust1 writes an ELF file directly, so `asm` is not used after this step. From he
 
 rust0 puts all the variables at the start of the file, and the code in the next page. A page is 4,096 bytes of memory. qemu translates the code page by page, and it must translate a page again after each write in it. The first rust0 put the variables between the functions, in the same pages. `rust1_a` then needed 75 seconds for its work. Now it needs less than one second.
 
-rust1 reads only one file, and `rust2` has 46. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
+rust1 reads only one file, and `rust2` has 143. So `join.rs` is a small program that puts files together. The chain must not depend on the `cat` of your computer:
 
 ```
 timeout 60 qemu-riscv64 ./rust1_b join.rs join

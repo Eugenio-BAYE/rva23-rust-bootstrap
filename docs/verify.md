@@ -13,6 +13,17 @@ tests/run.sh 40
 
 The test needs about four minutes with 9 cores. It also needs about 12 GB of memory, because many programs run at the same time. The last line must be `ALL OK`. The number is the count of random programs. A second number chooses other programs: `tests/run.sh 40 5000` starts at the program 5000. The same number always gives the same program.
 
+To run only one part, give its name first:
+
+| Command | What it tests |
+| --- | --- |
+| `tests/run.sh rust1 200` | rust1: wrong programs, known results, and 200 random programs |
+| `tests/run.sh programs 40` | rust2: the results of the programs, with 40 random ones |
+| `tests/run.sh std` | rust2: programs with `std`, procedural macros, and the linker |
+| `tests/run.sh library` | rust2: the sources of `core` and `alloc`, and the test where rust2 builds itself |
+
+Each part first builds the chain from `seed`. GitHub runs the four parts and `tests/first_tools.sh` for each pull request: see `.github/workflows/tests.yml`.
+
 `rustc` is not part of the chain. The tests only use it to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
 
 ## What you must trust
@@ -65,6 +76,18 @@ rust2 made by rust1 and rust2 made by rust2 have different instructions, but the
 
 The two `rustc` have different instructions, because rust2 made one and Cranelift made the other. They gave the same 36 files for the library, and the same `hello`. An error of rust2 or Cranelift that changes these files in only one of the two is therefore visible. The parts of `rustc` that this work does not use are not tested. The second `rustc` did not compile `rustc` again, so this does not prove that it makes itself.
 
+### The test for a real processor
+
+`tests/hardware.sh` runs on a RISC-V computer with RVA23. It does not use qemu or `rustc`, so it has fewer comparisons than `tests/run.sh`:
+
+1. It builds the chain from `seed` to rust2.
+2. It runs the 120 small programs with a known result.
+3. rust2 builds itself, with the same comparison as above.
+4. It runs `tests/programs/` with the processor and with the interpreter of rust2. The results must be the same.
+5. It runs a program with `std` and 8 threads.
+
+It writes the time of each step. Step 4 does not find an error that is before the machine code, because the processor and the interpreter use the same intermediate code.
+
 ### How to read the counts
 
 The comparison with `rustc` writes lines such as this one:
@@ -92,7 +115,7 @@ tests/library.sh values /tmp/chain/rust2 alloc
 
 ## Known limits
 
-- Only tested in qemu, never on a real RISC-V processor.
+- Most tests only run in qemu. On a real RISC-V processor, only the steps of `tests/hardware.sh` are tested, on one board: a Milk-V Jupiter 2.
 - The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
 - The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
 - rust0 knows a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of `rust1.rs`, and no two are equal. seed only knows the last 8 characters of a label.

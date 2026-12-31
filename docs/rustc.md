@@ -180,7 +180,7 @@ If a macro panics, its program stops. Then `rustc` gives the normal error `proc 
 - The new `rustc` is about 5 times slower than the first one: it needs 1 hour and 50 minutes for the library. `rustc/compile.sh` does not ask Cranelift to optimize.
 - The new `rustc` did not compile the 304 crates again yet. So it is not proved that it makes itself, byte by byte.
 - `asm!` with another instruction than these 9 stops with an error.
-- Only tested in qemu, never on real hardware.
+- `rustc` is only tested in qemu, never on real hardware.
 
 ## How it is tested
 

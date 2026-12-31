@@ -177,7 +177,7 @@ fi
 
 # The programs of tests/std, with std and the C library of runtime/: same output and same exit code
 compare_std() {
-    { sed '/^crate/,$d' "$1.txt"; fill std.txt "$root/tests/std/$1.rs"; } > "$1.build"
+    { cat options.txt; fill std.txt "$root/tests/std/$1.rs"; } > "$1.build"
     # Without unwinding, like rust2
     rustc -A warnings --edition 2021 -C panic=abort -o "$1.rustc" "$root/tests/std/$1.rs"
     mkdir -p "$1.a" "$1.b"
@@ -190,14 +190,12 @@ compare_std() {
 
 if [ "$what" = std ]; then
     [ -f "$root/tests/std/$1.rs" ] || set -- $(cd "$root/tests/std" && ls | sed 's/\.rs$//')
-    result=0
-    jobs=()
-    for name; do
-        rustc $target --print cfg | sed 's/"//g; s/^/option /' | grep -vE "$not_ours" > "$name.txt"
-        compare_std "$name" & jobs+=($!)
-    done
-    for job in "${jobs[@]}"; do wait "$job" || result=1; done
-    exit $result
+    rustc $target --print cfg | sed 's/"//g; s/^/option /' | grep -vE "$not_ours" > options.txt
+    export -f compare_std fill limited
+    export root library rust2 rva23
+    # One program for each processor: with more, each one takes too long
+    printf '%s\n' "$@" | xargs -P "$(nproc)" -I{} bash -c 'compare_std {}'
+    exit
 fi
 
 # tests/macros/a.rs has macros and use_a.rs uses them: same output as with rustc

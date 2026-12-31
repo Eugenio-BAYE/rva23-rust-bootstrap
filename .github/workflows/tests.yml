@@ -1,0 +1,67 @@
+# Copyright (C) 2026 Eugenio BAYE
+#
+# The tests of docs/verify.md, on the computers of GitHub, for each pull request.
+# rustc is only there to compare the results: it is not part of the chain.
+name: tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the tests of the push before
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-tools:
+    name: seed and asm
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install qemu and the assemblers to compare with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user llvm lld binutils-riscv64-linux-gnu
+      - run: tests/first_tools.sh
+
+  chain:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      # When one part fails, the result of the other ones still helps to find the error
+      fail-fast: false
+      matrix:
+        include:
+          # rust-src: the sources of core, alloc and std
+          # riscv64gc: a core made by rustc, for the tests of the linker and of the assembler
+          - part: rust1
+            random_programs: 200
+          - part: programs
+            random_programs: 40
+            more_of_rustc: --component rust-src
+          - part: std
+            more_of_rustc: --component rust-src --target riscv64gc-unknown-linux-gnu
+          - part: library
+            more_of_rustc: --component rust-src --target riscv64gc-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # qemu-user-binfmt: rust2 starts the procedural macros itself, as RISC-V programs
+      - name: Install qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
+      - name: Install rustc to compare with
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal ${{ matrix.more_of_rustc }}
+          rustup default 1.100.0
+      - run: tests/run.sh ${{ matrix.part }} ${{ matrix.random_programs }}

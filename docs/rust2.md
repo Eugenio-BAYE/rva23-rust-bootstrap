@@ -13,7 +13,7 @@ q ./join rust2.rs "$S"/rust2/{memory,names,keywords,lexer,files,literal,tree,par
 timeout 60 qemu-riscv64 ./rust1_b rust2.rs rust2
 ```
 
-rust1 reads only one file, so `join` first puts the 46 files together. rust1 needs about three seconds for the 37,000 lines.
+rust1 reads only one file, so `join` first puts the 143 files together. rust1 needs about three seconds for the 38,000 lines.
 
 ## The example
 
