@@ -83,13 +83,13 @@ impl Builder {
             return;
         }
         let top = self.top;
-        let flag = (*self.paths.add(slot.path as usize)).flag;
+        let flag = self.path_with_number(slot.path).flag;
         let end = self.new_label();
         if flag != 0 {
-            let there_label = self.new_label();
-            self.jump_if_zero(flag, there_label);
+            let still_here = self.new_label();
+            self.jump_if_zero(flag, still_here);
             self.write_jump(end);
-            self.place_label(there_label);
+            self.place_label(still_here);
         }
         if self.has_flags_inside(slot.path) {
             self.drop_parts(slot);
@@ -115,31 +115,34 @@ impl Builder {
             return;
         }
         let end = self.new_label();
-        let count = if is_named(type_info, Def::Enum) {
-            layout_of(slot.type_id).count
-        } else {
-            1
-        };
+        let mut count: u32 = 1;
+        if is_named(type_info, Def::Enum) {
+            count = layout_of(slot.type_id).count;
+        }
         let mut variant_number: u32 = 0;
         while variant_number < count {
             let next = self.new_label();
             if count > 1 {
                 self.test_variant(slot, variant_number, next);
             }
-            let fields = shape_of(slot.type_id, variant_number).count;
-            let mut i: u32 = 0;
-            while i < fields {
-                if needs_drop(type_of_variant_field(slot.type_id, variant_number, i)) {
-                    let one = self.field_place(slot, variant_number, i);
-                    self.drop_tracked(&one);
-                }
-                i += 1;
-            }
+            self.drop_fields(slot, variant_number);
             self.write_jump(end);
             self.place_label(next);
             variant_number += 1;
         }
         self.place_label(end);
+    }
+
+    unsafe fn drop_fields(&mut self, slot: &Slot, variant: u32) {
+        let count = shape_of(slot.type_id, variant).count;
+        let mut i: u32 = 0;
+        while i < count {
+            if needs_drop(type_of_variant_field(slot.type_id, variant, i)) {
+                let field = self.field_place(slot, variant, i);
+                self.drop_tracked(&field);
+            }
+            i += 1;
+        }
     }
 
     // Drop an array that has items that can move alone. This is the order of rustc: from
@@ -157,8 +160,8 @@ impl Builder {
             }
             let mut i = start;
             while i < end {
-                let one = self.array_part(slot, i);
-                self.drop_tracked(&one);
+                let item = self.array_part(slot, i);
+                self.drop_tracked(&item);
                 i += 1;
             }
             end = start;
@@ -166,23 +169,16 @@ impl Builder {
     }
 
     unsafe fn can_move_alone(&mut self, slot: &Slot, number: u32) -> bool {
-        let one = self.array_part(slot, number);
-        return self.has_flags(one.path);
+        let item = self.array_part(slot, number);
+        return self.has_flags(item.path);
     }
 
     unsafe fn array_part(&mut self, slot: &Slot, number: u32) -> Slot {
-        let one = type_part(slot.type_id, INSIDE_TYPE);
-        let size = layout_of(one).size as u32;
-        let path = self.child_path(slot.path, number);
-        return Slot {
-            is_address: slot.is_address,
-            frame_place: slot.frame_place,
-            offset: slot.offset + number * size,
-            extra: NO_PLACE,
-            type_id: one,
-            path,
-            is_virtual: false,
-        };
+        let item_type = type_part(slot.type_id, INSIDE_TYPE);
+        let size = layout_of(item_type).size as u32;
+        let mut item = slot_at(slot, number * size, item_type);
+        item.path = self.child_path(slot.path, number);
+        return item;
     }
 
     // Drop a whole value
@@ -191,29 +187,36 @@ impl Builder {
             return;
         }
         let top = self.top;
-        let frame_place = self.reserve_in_frame(16, 8);
-        self.write_address(slot, frame_place);
+        let address_place = self.reserve_in_frame(16, 8);
+        self.write_address(slot, address_place);
         let start = begin_arguments();
         let nothing = self.reserve_in_frame(0, 1);
         if type_(slot.type_id).kind == TypeKind::Dyn {
-            let function = self.reserve_in_frame(8, 8);
-            let zero = self.new_number(0);
-            let function_answer_place = self.reserve_in_frame(1, 1);
-            let end = self.new_label();
-            self.table_word(frame_place + 8, 0, function);
-            self.emit_instruction(Op::NotEqual, 8, 0, function_answer_place, function, zero);
-            self.jump_if_zero(function_answer_place, end);
-            push_argument(frame_place, primitive_type(K_USIZE));
-            let passed = pass(start, nothing, UNIT);
-            self.emit_instruction(Op::CallPointer, 0, 0, function, passed, 0);
-            self.place_label(end);
+            self.drop_dyn(address_place, start, nothing);
         } else {
-            push_argument(frame_place, type_of(TypeKind::Pointer, 1, slot.type_id));
-            self.call_instance(instance(DROP, slot.type_id, UNIT), start, nothing, UNIT);
+            push_argument(address_place, type_of(TypeKind::Pointer, 1, slot.type_id));
+            let drop_instance = instance(DROP, slot.type_id, UNIT);
+            self.call_instance(drop_instance, start, nothing, UNIT);
         }
         self.top = top;
     }
 
+    // The table of a dyn has the function that drops the value, or 0 if there is nothing to do
+    unsafe fn drop_dyn(&mut self, address_place: u32, start: usize, nothing: u32) {
+        let function = self.reserve_in_frame(8, 8);
+        let zero = self.new_number(0);
+        let has_function = self.reserve_in_frame(1, 1);
+        let end = self.new_label();
+        self.table_word(address_place + 8, 0, function);
+        self.emit_instruction(Op::NotEqual, 8, 0, has_function, function, zero);
+        self.jump_if_zero(has_function, end);
+        push_argument(address_place, primitive_type(K_USIZE));
+        let passed = pass(start, nothing, UNIT);
+        self.emit_instruction(Op::CallPointer, 0, 0, function, passed, 0);
+        self.place_label(end);
+    }
+
+    // Call the function drop that the program wrote for this type
     unsafe fn call_drop(&mut self, slot: &Slot) {
         let own = type_of(TypeKind::Reference, 1, slot.type_id);
         let frame_place = self.reserve_for_type(own);
@@ -221,13 +224,8 @@ impl Builder {
         let start = begin_arguments();
         push_argument(frame_place, own);
         let nothing = self.reserve_in_frame(0, 1);
-        self.call_method(
-            use_of(DROP_TRAIT, slot.type_id, 0),
-            b"drop",
-            start,
-            nothing,
-            UNIT,
-        );
+        let trait_use_id = use_of(DROP_TRAIT, slot.type_id, 0);
+        self.call_method(trait_use_id, b"drop", start, nothing, UNIT);
     }
 
     // The value in the Box is already dropped or moved
@@ -241,36 +239,11 @@ impl Builder {
     unsafe fn drop_code(&mut self, type_id: u32) {
         let frame_place = self.reserve_for_type(type_of(TypeKind::Pointer, 1, type_id));
         self.arguments_end = self.top;
-        let slot = Slot {
-            is_address: true,
-            frame_place: frame_place,
-            offset: 0,
-            extra: if extra_of(type_id) != THIN {
-                frame_place + 8
-            } else {
-                NO_PLACE
-            },
-            type_id: type_id,
-            path: 0,
-            is_virtual: false,
-        };
+        let slot = place_behind_pointer(frame_place, type_id);
         let type_info = type_(type_id);
         let is_list = type_info.kind == TypeKind::Array || type_info.kind == TypeKind::Slice;
         if is_list {
-            let one = type_part(type_id, INSIDE_TYPE);
-            let length = self.place_of_length(&slot);
-            let index = self.new_number(0);
-            let inside_answer_place = self.reserve_in_frame(1, 1);
-            let next = self.new_label();
-            let end = self.new_label();
-            self.place_label(next);
-            self.emit_instruction(Op::Less, 8, 0, inside_answer_place, index, length);
-            self.jump_if_zero(inside_answer_place, end);
-            let inside = self.element(&slot, one, index);
-            self.drop_place(&inside);
-            self.with_number(Op::Add, 0, index, index, 1);
-            self.write_jump(next);
-            self.place_label(end);
+            self.drop_list(&slot);
             return;
         }
         if is_box(type_info) {
@@ -286,5 +259,23 @@ impl Builder {
             return;
         }
         self.drop_parts(&slot);
+    }
+
+    // Drop the items of an array or of a slice, from the first one
+    unsafe fn drop_list(&mut self, list: &Slot) {
+        let item_type = type_part(list.type_id, INSIDE_TYPE);
+        let length = self.place_of_length(list);
+        let index = self.new_number(0);
+        let has_item = self.reserve_in_frame(1, 1);
+        let next = self.new_label();
+        let end = self.new_label();
+        self.place_label(next);
+        self.emit_instruction(Op::Less, 8, 0, has_item, index, length);
+        self.jump_if_zero(has_item, end);
+        let item = self.element(list, item_type, index);
+        self.drop_place(&item);
+        self.with_number(Op::Add, 0, index, index, 1);
+        self.write_jump(next);
+        self.place_label(end);
     }
 }
