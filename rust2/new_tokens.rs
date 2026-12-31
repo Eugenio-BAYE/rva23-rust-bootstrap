@@ -143,3 +143,143 @@ fn longest_hashes(text: &[u8]) -> usize {
     }
     return longest;
 }
+
+unsafe fn write_source(text: &[u8]) -> u32 {
+    let file_info = &mut *FILES;
+    let start = file_info.size;
+    let mut i: usize = 0;
+    while i < text.len() {
+        *file_info.text.add(file_info.size) = text[i];
+        file_info.size += 1;
+        i += 1;
+    }
+    return start as u32;
+}
+
+unsafe fn add_source_token(kind: TokenKind, start: u32, value: u32) {
+    add_token(Token {
+        kind,
+        symbol: 0,
+        file: 0,
+        context: 0,
+        start,
+        end: (*FILES).size as u32,
+        value,
+    });
+}
+
+// Tokens of a small text. $crate is core
+unsafe fn emit(text: &[u8]) {
+    let first = TOKENS_COUNT;
+    let start = write_source(text);
+    let mut lexer = Lexer {
+        file: 0,
+        text: file_text(0),
+        at: start as usize,
+        open: 0,
+    };
+    lexer.all_open();
+    // So that two texts never touch
+    write_source(b" ");
+    let mut to = first;
+    let mut token_id = first;
+    while token_id < TOKENS_COUNT {
+        *TOKENS.add(to) = copy_token(token_id);
+        let is_crate_name = is_symbol(token_id, b'$') && token_id + 1 < TOKENS_COUNT;
+        if is_crate_name {
+            *TOKENS.add(to) = crate_token(find_crate(K_CORE));
+            token_id += 1;
+        }
+        token_id += 1;
+        to += 1;
+    }
+    TOKENS_COUNT = to;
+}
+
+unsafe fn crate_token(owner: u32) -> Token {
+    return Token {
+        kind: TokenKind::Name,
+        symbol: 0,
+        file: 0,
+        context: 0,
+        start: 0,
+        end: owner,
+        value: K_DOLLAR_CRATE,
+    };
+}
+
+unsafe fn emit_name(name: u32) {
+    let start = write_source(name_text(name));
+    let kind = if name > LAST_RESERVED {
+        TokenKind::Name
+    } else {
+        // A field like r#type
+        TokenKind::RawName
+    };
+    add_source_token(kind, start, name);
+    write_source(b" ");
+}
+
+unsafe fn emit_crate(owner: u32) {
+    add_token(crate_token(owner));
+}
+
+unsafe fn add_number_token(number: u64, call: u32) {
+    let mut digits: [u8; 20] = [0; 20];
+    let mut at: usize = 20;
+    let mut rest = number;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest = rest / 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let start = write_source(&digits[at..20]);
+    add_source_token(TokenKind::Integer, start, 0);
+    write_source(b" ");
+}
+
+// "text" or b"text"
+unsafe fn add_text_token(kind: TokenKind, text: &[u8]) {
+    let start = write_source(if kind == TokenKind::Text {
+        b"\""
+    } else {
+        b"b\""
+    });
+    let digits = b"0123456789ABCDEF";
+    let mut i: usize = 0;
+    while i < text.len() {
+        let character = text[i];
+        let needs_backslash = character == b'"' || character == b'\\';
+        let is_not_ascii_byte = kind == TokenKind::ByteText && character >= 0x80;
+        let needs_code = character == b'\r' || is_not_ascii_byte;
+        if needs_backslash {
+            write_source(b"\\");
+            write_source(&text[i..i + 1]);
+        } else if needs_code {
+            let code = [
+                b'\\',
+                b'x',
+                digits[(character >> 4) as usize],
+                digits[(character & 15) as usize],
+            ];
+            write_source(&code);
+        } else {
+            write_source(&text[i..i + 1]);
+        }
+        i += 1;
+    }
+    write_source(b"\"");
+    add_source_token(kind, start, 0);
+    write_source(b" ");
+}
+
+unsafe fn copy_tokens(from: usize, to: usize) {
+    let mut token_id = from;
+    while token_id < to {
+        add_token_copy(token_id);
+        token_id += 1;
+    }
+}
