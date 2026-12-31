@@ -38,21 +38,19 @@ fn has_register_size(size: u32) -> bool {
 
 // If the RISC-V code of this instruction does not change s2 to s11, and can read and write them
 fn keeps_temporaries(instruction: &Code) -> bool {
-    let is_integer = instruction.flag & WITH_FLOAT == 0 && instruction.size <= 8;
+    let is_integer = (instruction.flag & WITH_FLOAT) == 0 && instruction.size <= 8;
     return match instruction.op {
         Op::Number => instruction.size <= 8,
         Op::Copy | Op::Address | Op::Load | Op::Store | Op::Move => true,
         Op::Function | Op::Memory | Op::Jump | Op::JumpIfZero => true,
         Op::Convert => {
-            is_integer && instruction.other & TO_FLOAT == 0 && instruction.other & RESULT_SIZE <= 8
+            let is_to_integer = (instruction.other & TO_FLOAT) == 0;
+            let is_result_small = (instruction.other & RESULT_SIZE) <= 8;
+            is_integer && is_to_integer && is_result_small
         }
         Op::Not | Op::Negate | Op::CountOnes | Op::LeadingZeros => is_integer,
         Op::TrailingZeros | Op::SwapBytes | Op::ReverseBits => is_integer,
-        _ => {
-            let is_operation = instruction.op as u32 >= Op::Add as u32
-                && instruction.op as u32 <= Op::MulOverflow as u32;
-            is_operation && is_integer
-        }
+        _ => is_computation(instruction.op) && is_integer,
     };
 }
 
@@ -79,49 +77,68 @@ fn reads_whole_place(instruction: &Code, bytes: Bytes) -> bool {
         && is_whole_or_other(other_read(instruction), bytes);
 }
 
-// The last instruction that reads the value that maker writes, or NOT_FOUND if the value must
-// be in the frame. BYTES_STILL_READ has the bytes that the next blocks read
-unsafe fn last_read_of(maker: usize, block_end: usize) -> usize {
+// The value that maker writes ends at the instruction that writes other bytes over it, or at the
+// end of the block. It is NOT_FOUND if the value must be in the frame: it is needed after the block
+// (BYTES_STILL_READ), it changes only in part, or it lives for too long
+unsafe fn end_of_value(maker: usize, block_end: usize) -> usize {
     let bytes = written_bytes(instruction_with_number(maker));
-    let mut last_read = NOT_FOUND;
-    let mut has_lost_registers = false;
     let mut i = maker + 1;
     while i < block_end {
         if i - maker > TEMPORARY_DISTANCE {
             return NOT_FOUND;
         }
+        let new_bytes = written_bytes(instruction_with_number(i));
+        let is_overwritten = !is_instruction_removed(i) && have_common_bytes(new_bytes, bytes);
+        if is_overwritten {
+            let is_all_overwritten = is_in_bytes(bytes, new_bytes);
+            return if is_all_overwritten { i } else { NOT_FOUND };
+        }
+        i += 1;
+    }
+    let is_needed_after_block = has_one_of(BYTES_STILL_READ, bytes);
+    return if is_needed_after_block {
+        NOT_FOUND
+    } else {
+        block_end - 1
+    };
+}
+
+/// Finds the last instruction that reads the value that maker writes.
+///
+/// It is NOT_FOUND if a register cannot keep the value until there. For example, with a call
+/// between "t = a + 1" and "b = t * 2", the function that is called can change all the registers.
+unsafe fn last_read_from_register(maker: usize, block_end: usize) -> usize {
+    let value_end = end_of_value(maker, block_end);
+    if value_end == NOT_FOUND {
+        return NOT_FOUND;
+    }
+    let bytes = written_bytes(instruction_with_number(maker));
+    let mut last_read = NOT_FOUND;
+    let mut has_lost_registers = false;
+    let mut i = maker + 1;
+    while i <= value_end {
         if is_instruction_removed(i) {
             i += 1;
             continue;
         }
         let instruction = instruction_with_number(i);
-        has_lost_registers = has_lost_registers || !keeps_temporaries(instruction);
+        if !keeps_temporaries(instruction) {
+            has_lost_registers = true;
+        }
         if does_read(instruction, bytes) {
-            if has_lost_registers || !reads_whole_place(instruction, bytes) {
+            let can_read_register = !has_lost_registers && reads_whole_place(instruction, bytes);
+            if !can_read_register {
                 return NOT_FOUND;
             }
             last_read = i;
         }
-        let new_bytes = written_bytes(instruction);
-        if have_common_bytes(new_bytes, bytes) {
-            // The value ends here
-            return if is_in_bytes(bytes, new_bytes) {
-                last_read
-            } else {
-                NOT_FOUND
-            };
-        }
         i += 1;
     }
-    return if has_one_of(BYTES_STILL_READ, bytes) {
-        NOT_FOUND
-    } else {
-        last_read
-    };
+    return last_read;
 }
 
 // A register whose value is not read any more, or NOT_FOUND
-unsafe fn free_temporary(maker: usize) -> usize {
+unsafe fn find_free_register(maker: usize) -> usize {
     let mut i: usize = 0;
     while i < TEMPORARIES_COUNT {
         if LAST_READS[i] < maker {
@@ -132,7 +149,8 @@ unsafe fn free_temporary(maker: usize) -> usize {
     return NOT_FOUND;
 }
 
-unsafe fn read_register(instruction: &mut Code, bytes: Bytes, register_place: u32) {
+// Read the register in place of these bytes of the frame
+unsafe fn read_from_register(instruction: &mut Code, bytes: Bytes, register_place: u32) {
     if have_common_bytes(target_read(instruction), bytes) {
         instruction.target = register_place;
     }
@@ -144,6 +162,9 @@ unsafe fn read_register(instruction: &mut Code, bytes: Bytes, register_place: u3
     }
 }
 
+/// Keeps the value that maker writes in a register, if this is possible.
+///
+/// "t = a + 1; b = t * 2" becomes "s2 = a + 1; b = s2 * 2".
 unsafe fn keep_in_register(maker: usize, block_end: usize) {
     let instruction = instruction_with_number(maker);
     let bytes = written_bytes(instruction);
@@ -154,20 +175,20 @@ unsafe fn keep_in_register(maker: usize, block_end: usize) {
     if !can_be_temporary {
         return;
     }
-    let last_read = last_read_of(maker, block_end);
+    let last_read = last_read_from_register(maker, block_end);
     if last_read == NOT_FOUND {
         return;
     }
-    let free = free_temporary(maker);
-    if free == NOT_FOUND {
+    let free_register = find_free_register(maker);
+    if free_register == NOT_FOUND {
         return;
     }
-    LAST_READS[free] = last_read;
-    let register_place = REGISTER_PLACES + FIRST_TEMPORARY + free as u32;
+    LAST_READS[free_register] = last_read;
+    let register_place = REGISTER_PLACES + FIRST_TEMPORARY + free_register as u32;
     let mut i = maker + 1;
     while i <= last_read {
         if !is_instruction_removed(i) {
-            read_register(instruction_with_number(i), bytes, register_place);
+            read_from_register(instruction_with_number(i), bytes, register_place);
         }
         i += 1;
     }
