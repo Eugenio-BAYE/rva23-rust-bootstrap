@@ -37,14 +37,15 @@ const MAYBE: u32 = 2;
 // What gave the last YES
 static mut FOUND_IMPL: u32 = 0;
 static mut FOUND_ARGUMENTS: u32 = 0;
+// Count of the questions that are open now
 static mut DEPTH: u32 = 0;
-const DEPTH_MAX: u32 = 60;
-// The questions that are open now
+const DEEPEST_QUESTION: u32 = 60;
+// These questions
 static mut SOLVING: [u32; 64] = [0; 64];
-// The first open question that was found again below the current one, or DEPTH_NONE. Until
+const NOT_REPEATED: u32 = 0xffffffff;
+// The first open question that was found again below the current one, or NOT_REPEATED. Until
 // that question has its answer, the answers below it are not sure
 static mut FIRST_REPEATED: u32 = 0xffffffff;
-const DEPTH_NONE: u32 = 0xffffffff;
 
 unsafe fn note_repeated(depth: u32) {
     if depth < FIRST_REPEATED {
@@ -62,70 +63,87 @@ struct KnownUse {
 
 static mut KNOWN_USES: *mut KnownUse = 0 as *mut KnownUse;
 
-// If T: Trait is true. The variables get a value if there is only one answer
+/// Answers the question "is T: Trait true?" with YES, NO or MAYBE.
+///
+/// For `Vec<_>: Extend<u8>`, the answer is YES if only one impl is possible, and the variable `_`
+/// gets the value `u8`. The impl and its arguments are in FOUND_IMPL and FOUND_ARGUMENTS.
 unsafe fn solve(trait_use_id: u32) -> u32 {
     forget_impl();
-    if DEPTH > DEPTH_MAX {
+    if DEPTH > DEEPEST_QUESTION {
         note_repeated(0);
         return MAYBE;
     }
-    let wanted = normal_parts(resolve_all_variables(trait_use_id));
-    let is_simple = type_(wanted).has == 0;
-    let old = &mut *KNOWN_USES.add(wanted as usize);
-    let is_already_solved = is_simple && old.is_known;
+    let question = normal_parts(resolve_all_variables(trait_use_id));
+    let is_always_the_same = type_(question).has == 0;
+    let known = &mut *KNOWN_USES.add(question as usize);
+    let is_already_solved = is_always_the_same && known.is_known;
     if is_already_solved {
-        FOUND_IMPL = old.found;
-        FOUND_ARGUMENTS = old.arguments;
+        FOUND_IMPL = known.found;
+        FOUND_ARGUMENTS = known.arguments;
         FOUND_BOUND = false;
-        return old.answer;
+        return known.answer;
     }
-    let has_variable = type_(wanted).has & HAS_VARIABLE != 0;
-    let mut i: usize = 0;
-    while i < DEPTH as usize {
-        // It needs itself. With variables, each step would have new ones, without end
-        let is_open_with_variables = has_variable && is_same_shape(SOLVING[i], wanted);
+    let answer_from_open = answer_if_open(question);
+    if answer_from_open != NO_ANSWER {
+        return answer_from_open;
+    }
+    let had_unseen_impl = HAS_UNSEEN_IMPL;
+    let repeated_before = FIRST_REPEATED;
+    HAS_UNSEEN_IMPL = false;
+    FIRST_REPEATED = NOT_REPEATED;
+    SOLVING[DEPTH as usize] = question;
+    DEPTH += 1;
+    let answer = solve_use(question);
+    DEPTH -= 1;
+    // Not sure if it used the answer of a question that is still open
+    let is_sure = FIRST_REPEATED >= DEPTH;
+    if is_sure {
+        FIRST_REPEATED = NOT_REPEATED;
+    }
+    note_repeated(repeated_before);
+    let can_be_kept = is_always_the_same && is_sure && !FOUND_BOUND && !HAS_UNSEEN_IMPL;
+    HAS_UNSEEN_IMPL = HAS_UNSEEN_IMPL || had_unseen_impl;
+    if can_be_kept {
+        keep_answer(known, answer);
+    }
+    return answer;
+}
+
+// If a question needs itself, it is already open: its answer, or NO_ANSWER if it is not open
+unsafe fn answer_if_open(question: u32) -> u32 {
+    let has_variable = type_(question).has & HAS_VARIABLE != 0;
+    let mut i: u32 = 0;
+    while i < DEPTH {
+        let open_question = SOLVING[i as usize];
+        // With variables, each step would have new ones, without end
+        let is_open_with_variables = has_variable && is_same_shape(open_question, question);
         if is_open_with_variables {
-            note_repeated(i as u32);
+            note_repeated(i);
             return MAYBE;
         }
-        if SOLVING[i] == wanted {
-            note_repeated(i as u32);
+        if open_question == question {
+            note_repeated(i);
             return NO;
         }
         i += 1;
     }
-    SOLVING[DEPTH as usize] = wanted;
-    DEPTH += 1;
-    let repeated_before = FIRST_REPEATED;
-    FIRST_REPEATED = DEPTH_NONE;
-    let had_unseen_impl = HAS_UNSEEN_IMPL;
-    HAS_UNSEEN_IMPL = false;
-    let answer = solve_use(wanted);
-    DEPTH -= 1;
-    let is_sure = FIRST_REPEATED >= DEPTH;
-    if is_sure {
-        FIRST_REPEATED = DEPTH_NONE;
-    }
-    note_repeated(repeated_before);
-    let can_be_kept = is_simple && is_sure && !FOUND_BOUND && !HAS_UNSEEN_IMPL;
-    HAS_UNSEEN_IMPL = HAS_UNSEEN_IMPL || had_unseen_impl;
-    if can_be_kept {
-        let arguments = if FOUND_ARGUMENTS == 0 {
-            0
-        } else {
-            resolve_all_variables(FOUND_ARGUMENTS)
-        };
-        let can_be_shared = arguments == 0 || type_(arguments).has == 0;
-        if can_be_shared {
-            *old = KnownUse {
-                is_known: true,
-                answer,
-                found: FOUND_IMPL,
-                arguments,
-            };
+    return NO_ANSWER;
+}
+
+unsafe fn keep_answer(known: &mut KnownUse, answer: u32) {
+    let mut arguments = FOUND_ARGUMENTS;
+    if arguments != 0 {
+        arguments = resolve_all_variables(arguments);
+        if type_(arguments).has != 0 {
+            return;
         }
     }
-    return answer;
+    *known = KnownUse {
+        is_known: true,
+        answer,
+        found: FOUND_IMPL,
+        arguments,
+    };
 }
 
 // If there are variables, all the bounds are read: two answers are too many
@@ -140,14 +158,14 @@ const MANY: u32 = 0xffffffff;
 unsafe fn is_same_use(bound: u32, wanted: u32) -> bool {
     let before = TRAIL_COUNT;
     let is_same = make_types_equal(bound, wanted);
-    let is_only_one_needed = is_same && !IS_MANY;
-    if is_only_one_needed {
+    let is_enough = is_same && !IS_MANY;
+    if is_enough {
         return true;
     }
     if is_same {
-        let one = resolve_all_variables(wanted);
-        let is_only_use = FOUND_USE == 0 || FOUND_USE == one;
-        FOUND_USE = if is_only_use { one } else { MANY };
+        let use_of_bound = resolve_all_variables(wanted);
+        let is_only_use = FOUND_USE == 0 || FOUND_USE == use_of_bound;
+        FOUND_USE = if is_only_use { use_of_bound } else { MANY };
     }
     go_back(before);
     return false;
@@ -158,17 +176,17 @@ const NO_ANSWER: u32 = 3;
 
 // With the conditions of the item that uses the trait
 unsafe fn solve_with_facts(trait_use_id: u32, type_id: u32) -> u32 {
-    let meaning = type_(trait_use_id).subject;
-    let mut i: u32 = FACTS_START;
-    let old_many = IS_MANY;
-    let old_found = FOUND_USE;
+    let wanted_trait = type_(trait_use_id).subject;
+    let many_before = IS_MANY;
+    let found_before = FOUND_USE;
     IS_MANY = type_(trait_use_id).has & HAS_VARIABLE != 0;
     FOUND_USE = 0;
     let mut is_found = false;
+    let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT && !is_found {
         let fact = fact_with_number(i).left;
         let is_right_trait =
-            type_(fact).kind == TypeKind::TraitUse && type_(fact).subject == meaning;
+            type_(fact).kind == TypeKind::TraitUse && type_(fact).subject == wanted_trait;
         if is_right_trait {
             is_found = is_same_use(fact, trait_use_id);
         }
@@ -177,11 +195,11 @@ unsafe fn solve_with_facts(trait_use_id: u32, type_id: u32) -> u32 {
     // The conditions of the item are stronger than the bounds of the names
     let needs_own_bounds = !is_found && FOUND_USE == 0;
     if needs_own_bounds {
-        is_found = solve_with_bounds(trait_use_id, type_id) == YES;
+        is_found = solve_with_bounds(trait_use_id, type_id);
     }
     let found = FOUND_USE;
-    IS_MANY = old_many;
-    FOUND_USE = old_found;
+    IS_MANY = many_before;
+    FOUND_USE = found_before;
     FOUND_BOUND = is_found || found != 0;
     if is_found {
         return YES;
@@ -225,24 +243,25 @@ unsafe fn answer_of_impl(number: u32, trait_use_id: u32, before: usize) -> u32 {
 unsafe fn solve_with_impls(trait_use_id: u32, before: usize) -> u32 {
     let has_variable = type_(trait_use_id).has & HAS_VARIABLE != 0;
     let mut best: u32 = 0;
-    let mut maybe = false;
+    let mut best_answer = NO;
     let mut number = first_impl_of(type_(trait_use_id).subject);
     while number != 0 {
         let answer = answer_of_impl(number, trait_use_id, before);
         if answer != NO {
-            let is_sure = answer == YES || !has_variable;
-            let is_better = best == 0 || is_more_special(number, best) && is_sure;
-            let is_best_sure = !maybe || !has_variable;
-            let is_worse = best != 0 && is_more_special(best, number) && is_best_sure;
-            let has_no_best = !is_better && !is_worse;
-            if has_no_best {
+            // With a variable, an impl that is only possible cannot replace another one
+            let can_replace = answer == YES || !has_variable;
+            let can_stay = best_answer == YES || !has_variable;
+            let is_better = best == 0 || is_more_special(number, best) && can_replace;
+            let is_worse = best != 0 && is_more_special(best, number) && can_stay;
+            let are_both_possible = !is_better && !is_worse;
+            if are_both_possible {
                 FOUND_IMPL = 0;
                 FOUND_BOUND = false;
                 return MAYBE;
             }
             if is_better {
                 best = number;
-                maybe = answer == MAYBE;
+                best_answer = answer;
             }
         }
         number = impl_with_number(number).next;
@@ -250,9 +269,10 @@ unsafe fn solve_with_impls(trait_use_id: u32, before: usize) -> u32 {
     if best == 0 {
         return NO;
     }
+    // Once more, to give the values to the variables
     try_impl(best, trait_use_id);
     FOUND_BOUND = false;
-    return if maybe { MAYBE } else { YES };
+    return best_answer;
 }
 
 // For an answer that is not from an impl: a type inside the question can have found one
@@ -262,7 +282,6 @@ unsafe fn forget_impl() {
 }
 
 unsafe fn solve_use(trait_use_id: u32) -> u32 {
-    let meaning = type_(trait_use_id).subject;
     let type_id = resolve_variable(type_part(trait_use_id, USE_SELF));
     let before = TRAIL_COUNT;
     if can_be_any_type(type_id) {
@@ -280,10 +299,10 @@ unsafe fn solve_use(trait_use_id: u32) -> u32 {
         return MAYBE;
     }
     FOUND_BOUND = false;
-    let special = solve_compiler_trait(trait_use_id, type_id);
-    if special != NO_ANSWER {
+    let answer = solve_compiler_trait(trait_use_id, type_id);
+    if answer != NO_ANSWER {
         forget_impl();
-        return special;
+        return answer;
     }
     return solve_with_impls(trait_use_id, before);
 }
@@ -298,35 +317,36 @@ unsafe fn solve_conditions(list: &List, arguments: u32) -> u32 {
     let mut answer = YES;
     let first = list.first;
     let count = list.count;
-    // An equality can give the variables of the next conditions
+    // In this order, because an equality can give the variables of the next conditions
     let mut i: u32 = 0;
     while i < count {
-        let condition = condition_with_number(first + i);
-        if condition.right == 0 {
-            let one = solve(replace_parameters(condition.left, arguments));
-            if one == NO {
-                return NO;
-            }
-            if one == MAYBE {
-                answer = MAYBE;
-            }
-        } else {
-            let left = simplest_type(replace_parameters(condition.left, arguments));
-            let right = simplest_type(replace_parameters(condition.right, arguments));
-            let is_not_known = can_be_any_type(left) || can_be_any_type(right);
-            if is_not_known {
-                answer = MAYBE;
-            } else if !make_types_equal(left, right) {
-                return NO;
-            }
+        let condition_answer = solve_condition(condition_with_number(first + i), arguments);
+        if condition_answer == NO {
+            return NO;
+        }
+        if condition_answer == MAYBE {
+            answer = MAYBE;
         }
         i += 1;
     }
     return answer;
 }
 
-// Compare the use of a trait with one impl. Then the conditions of the impl must be true.
-// The answer is YES, NO or MAYBE
+unsafe fn solve_condition(condition: &Condition, arguments: u32) -> u32 {
+    let left = replace_parameters(condition.left, arguments);
+    if condition.right == 0 {
+        return solve(left);
+    }
+    let right_type = condition.right;
+    let left_value = simplest_type(left);
+    let right_value = simplest_type(replace_parameters(right_type, arguments));
+    return solve_equality(left_value, right_value);
+}
+
+/// Compares a question with one impl: YES, NO or MAYBE.
+///
+/// With `Vec<u8>: Clone` and `impl<T: Clone> Clone for Vec<T>`, T is u8, then the condition
+/// `u8: Clone` must be true.
 unsafe fn try_impl(number: u32, trait_use_id: u32) -> u32 {
     let impl_info = impl_with_number(number);
     let arguments = new_arguments(parameters_count(impl_info.tree));
@@ -334,21 +354,8 @@ unsafe fn try_impl(number: u32, trait_use_id: u32) -> u32 {
         return NO;
     }
     load_conditions(impl_info);
-    let mut index: u32 = 0;
-    while index < impl_info.sized_count {
-        let one = resolve_variable(type_part(
-            arguments,
-            *SIZED_PLACES.add((impl_info.sized + index) as usize),
-        ));
-        let type_kind = type_(one).kind;
-        let has_no_size = type_kind == TypeKind::Slice
-            || type_kind == TypeKind::Dyn
-            || type_kind == TypeKind::Primitive && type_(one).subject == K_STR
-            || type_kind == TypeKind::Parameter && !is_sized(one);
-        if has_no_size {
-            return NO;
-        }
-        index += 1;
+    if !have_sizes(impl_info, arguments) {
+        return NO;
     }
     let answer = solve_conditions(&impl_info.conditions, arguments);
     if answer == NO {
@@ -359,10 +366,19 @@ unsafe fn try_impl(number: u32, trait_use_id: u32) -> u32 {
     return answer;
 }
 
-unsafe fn push_after(type_id: u32, first: u32) {
-    let mut i = first;
-    while i < type_(type_id).count {
-        push_type(type_part(type_id, i));
+// If the arguments of an impl have a size, for its parameters without ?Sized
+unsafe fn have_sizes(impl_info: &Impl, arguments: u32) -> bool {
+    let mut i: u32 = 0;
+    while i < impl_info.sized_count {
+        let parameter = *SIZED_PLACES.add((impl_info.sized + i) as usize);
+        let argument = resolve_variable(type_part(arguments, parameter));
+        let is_unsized_parameter =
+            type_(argument).kind == TypeKind::Parameter && !is_sized(argument);
+        let has_no_size = is_never_sized(argument) || is_unsized_parameter;
+        if has_no_size {
+            return false;
+        }
         i += 1;
     }
+    return true;
 }

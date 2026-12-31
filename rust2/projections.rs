@@ -6,8 +6,10 @@
 // Names that are searched now. One of them inside its own search stays as it is
 static mut ACTIVE: [u32; 64] = [0; 64];
 static mut ACTIVE_COUNT: usize = 0;
+const MOST_ACTIVE: usize = 64;
 
-// Answers of normal, for the types without variables
+// Answers of without_projections, for the types without variables. They are right while the facts
+// are the ones of this turn
 struct Answer {
     turn: u32,
     value: u32,
@@ -15,27 +17,27 @@ struct Answer {
 
 static mut ANSWERS: *mut Answer = 0 as *mut Answer;
 
-// Replace the names of traits by their types, where they are known
+// Replace the names of traits by their types, where they are known: Vec<<u8 as Trait>::Name>
+// becomes Vec<u16>
 unsafe fn without_projections(type_id: u32) -> u32 {
     if type_(type_id).has & HAS_PROJECTION == 0 {
         return type_id;
     }
-    let can_keep = type_(type_id).has & HAS_VARIABLE == 0;
-    let old = &mut *ANSWERS.add(type_id as usize);
-    let is_still_right = can_keep && old.turn == FACTS_TURN;
-    if is_still_right {
-        return old.value;
+    let has_no_variable = type_(type_id).has & HAS_VARIABLE == 0;
+    let known = &mut *ANSWERS.add(type_id as usize);
+    let is_already_known = has_no_variable && known.turn == FACTS_TURN;
+    if is_already_known {
+        return known.value;
     }
-    let simpler = normal_parts(type_id);
-    let answer = if type_(simpler).kind == TypeKind::Projection {
-        search_projection(simpler)
-    } else {
-        simpler
-    };
-    let is_always_the_same = can_keep && ACTIVE_COUNT == 0 && DEPTH == 0;
+    let mut answer = normal_parts(type_id);
+    if type_(answer).kind == TypeKind::Projection {
+        answer = search_projection(answer);
+    }
+    // Inside another search, the answer can depend on it
+    let is_always_the_same = has_no_variable && ACTIVE_COUNT == 0 && DEPTH == 0;
     if is_always_the_same {
-        old.turn = FACTS_TURN;
-        old.value = answer;
+        known.turn = FACTS_TURN;
+        known.value = answer;
     }
     return answer;
 }
@@ -48,22 +50,22 @@ unsafe fn search_projection(projection: u32) -> u32 {
         }
         i += 1;
     }
-    if ACTIVE_COUNT == 64 {
+    if ACTIVE_COUNT == MOST_ACTIVE {
         return projection;
     }
     ACTIVE[ACTIVE_COUNT] = projection;
     ACTIVE_COUNT += 1;
+    let mut answer = projection;
     let found = projection_value(projection);
-    let is_not_known = found == 0 || found == projection;
-    let answer = if is_not_known {
-        projection
-    } else {
-        without_projections(found)
-    };
+    let is_known = found != 0 && found != projection;
+    if is_known {
+        answer = without_projections(found);
+    }
     ACTIVE_COUNT -= 1;
     return answer;
 }
 
+// Replace the names of traits only in the parts of a type
 unsafe fn normal_parts(type_id: u32) -> u32 {
     if type_(type_id).has & HAS_PROJECTION == 0 {
         return type_id;
@@ -74,17 +76,42 @@ unsafe fn normal_parts(type_id: u32) -> u32 {
         push_type(without_projections(type_part(type_id, i)));
         i += 1;
     }
-    return new_type(
-        type_(type_id).kind,
-        type_(type_id).subject,
-        type_(type_id).detail,
-        start,
-    );
+    let type_info = type_(type_id);
+    return new_type(type_info.kind, type_info.subject, type_info.detail, start);
 }
 
-// The type that <T as Trait>::Name means, from the facts or from the impl for T
+/// Finds the type that a projection means, from the facts or from the impl.
+///
+/// With `impl Iterator for Bytes { type Item = u8; }`, `<Bytes as Iterator>::Item` is `u8`. The
+/// result is 0 if it is not known.
 unsafe fn projection_value(type_id: u32) -> u32 {
     let projection = resolve_all_variables(type_id);
+    let given_type = value_in_facts(projection);
+    if given_type != 0 {
+        return given_type;
+    }
+    let trait_use_id = projection_use(projection);
+    let before = TRAIL_COUNT;
+    let answer = solve(trait_use_id);
+    if answer == NO {
+        go_back(before);
+        return 0;
+    }
+    if FOUND_IMPL != 0 {
+        return value_in_impl(projection, trait_use_id);
+    }
+    // A bound can give the arguments of the trait
+    let known_projection = resolve_all_variables(projection);
+    let known_use = resolve_all_variables(trait_use_id);
+    let value = value_without_impl(known_projection, known_use);
+    if value == 0 {
+        return known_projection;
+    }
+    return value;
+}
+
+// where T: Trait<Name = u8>
+unsafe fn value_in_facts(projection: u32) -> u32 {
     let mut i: u32 = FACTS_START;
     while i < FACTS_COUNT {
         let fact = fact_with_number(i);
@@ -94,51 +121,52 @@ unsafe fn projection_value(type_id: u32) -> u32 {
         }
         i += 1;
     }
-    let name = type_(projection).subject;
-    let trait_use_id = projection_use(projection);
-    let before = TRAIL_COUNT;
-    let answer = solve(trait_use_id);
-    let found = FOUND_IMPL;
-    let arguments = FOUND_ARGUMENTS;
-    let has_impl = answer != NO && found != 0;
-    if has_impl {
-        let alias = impl_member(found, Node::TypeAlias, definition(name).name);
-        let start = STACK_COUNT;
-        if alias != 0 {
-            push_parts(arguments);
-            push_after(projection, type_(trait_use_id).count);
-            let all = new_type(TypeKind::Tuple, 0, 0, start);
-            return resolve_all_variables(replace_parameters(aliased_type(alias), all));
-        }
-        // A special impl can leave the name to the impl that it completes
-        let other = impl_with_name(trait_use_id, definition(name).name);
-        if other != 0 {
-            let impl_info = impl_with_number(other);
-            try_impl(other, trait_use_id);
-            let written = impl_member(impl_info.tree, Node::TypeAlias, definition(name).name);
-            push_parts(FOUND_ARGUMENTS);
-            push_after(projection, type_(trait_use_id).count);
-            let all = new_type(TypeKind::Tuple, 0, 0, start);
-            return resolve_all_variables(replace_parameters(aliased_type(written), all));
-        }
-        // type Name = default type, in the trait
-        let written = child(definition(name).tree, ALIAS_TYPE);
-        if tree(written).kind != Node::Nothing {
-            let default_type = type_from(written, definition(name).tree);
-            return replace_parameters(default_type, projection);
-        }
-        return 0;
-    }
-    if answer == NO {
-        go_back(before);
-        return 0;
-    }
-    // A bound can give the arguments of the trait
-    let now = resolve_all_variables(projection);
-    let special = value_without_impl(now, resolve_all_variables(trait_use_id));
-    return if special == 0 { now } else { special };
+    return 0;
 }
 
+// solve found the impl of the trait
+unsafe fn value_in_impl(projection: u32, trait_use_id: u32) -> u32 {
+    let name = type_(projection).subject;
+    let word = definition(name).name;
+    let alias = impl_member(FOUND_IMPL, Node::TypeAlias, word);
+    if alias != 0 {
+        return value_of_alias(alias, projection, trait_use_id);
+    }
+    // A special impl can leave the name to the impl that it completes
+    let other = impl_with_name(trait_use_id, word);
+    if other != 0 {
+        try_impl(other, trait_use_id);
+        let other_alias = impl_member(impl_with_number(other).tree, Node::TypeAlias, word);
+        return value_of_alias(other_alias, projection, trait_use_id);
+    }
+    // type Name = default type, in the trait
+    let default_type = child(definition(name).tree, ALIAS_TYPE);
+    if tree(default_type).kind == Node::Nothing {
+        return 0;
+    }
+    return replace_parameters(type_from(default_type, definition(name).tree), projection);
+}
+
+// The type of an alias in the impl that was found. Its parameters are the ones of the impl, then
+// its own ones: type Name<A> = Vec<A>
+unsafe fn value_of_alias(alias: u32, projection: u32, trait_use_id: u32) -> u32 {
+    let start = STACK_COUNT;
+    push_parts(FOUND_ARGUMENTS);
+    push_after(projection, type_(trait_use_id).count);
+    let arguments = new_type(TypeKind::Tuple, 0, 0, start);
+    return resolve_all_variables(replace_parameters(aliased_type(alias), arguments));
+}
+
+// Push the parts of a type from the number first
+unsafe fn push_after(type_id: u32, first: u32) {
+    let mut i = first;
+    while i < type_(type_id).count {
+        push_type(type_part(type_id, i));
+        i += 1;
+    }
+}
+
+// An impl that is true for a use, and that gives a type to the name
 unsafe fn impl_with_name(trait_use_id: u32, name: u32) -> u32 {
     let mut number = first_impl_of(type_(trait_use_id).subject);
     while number != 0 {
@@ -191,49 +219,32 @@ unsafe fn can_have_meaning(type_id: u32) -> bool {
     return true;
 }
 
-// Names of the traits that the compiler gives, and of dyn Trait
-unsafe fn value_without_impl(number: u32, trait_use_id: u32) -> u32 {
-    let type_id = resolve_variable(type_part(number, USE_SELF));
-    let type_info = type_(type_id);
-    let name = type_(number).subject;
-    if type_info.kind == TypeKind::Dyn {
-        let found = value_of_dyn(type_id, name);
-        if found != 0 {
-            return found;
+// The type of a projection, for dyn Trait, for a type with bounds, and for the traits that the
+// compiler gives. 0 if it is not known
+unsafe fn value_without_impl(projection: u32, trait_use_id: u32) -> u32 {
+    let type_id = resolve_variable(type_part(projection, USE_SELF));
+    let mut found: u32 = 0;
+    if type_(type_id).kind == TypeKind::Dyn {
+        found = value_of_dyn(type_id, type_(projection).subject);
+        if found == 0 {
+            found = value_above_dyn(type_id, projection);
         }
-        let found_above = value_above_dyn(type_id, number);
-        if found_above != 0 {
-            return found_above;
-        }
+    } else if has_only_bounds(type_id) {
+        found = value_by_bounds(type_id, projection);
     }
-    let is_only_known_by_bounds =
-        type_info.kind == TypeKind::Projection || type_info.kind == TypeKind::Opaque;
-    if is_only_known_by_bounds {
-        let found = value_by_bounds(type_id, number);
-        if found != 0 {
-            return found;
-        }
+    if found != 0 {
+        return found;
     }
-    let is_other_trait = !is_core_trait(type_(trait_use_id).subject);
-    if is_other_trait {
+    let used_trait = type_(trait_use_id).subject;
+    if !is_core_trait(used_trait) {
         return 0;
     }
-    let trait_word = definition(type_(trait_use_id).subject).name;
-    if trait_word == K_FNONCE {
-        let signature = function_signature(type_id);
-        return if signature == 0 {
-            0
-        } else {
-            type_part(signature, SIGNATURE_RESULT)
-        };
-    }
-    if trait_word == K_POINTEE {
-        return metadata_type(type_id);
-    }
-    if trait_word == K_DISCRIMINANTKIND {
-        return discriminant_type(type_id);
-    }
-    return 0;
+    return match definition(used_trait).name {
+        K_FNONCE => result_of_call(type_id),
+        K_POINTEE => metadata_type(type_id),
+        K_DISCRIMINANTKIND => discriminant_type(type_id),
+        _ => 0,
+    };
 }
 
 // The type with all that is known now, and the names of traits like T::Item replaced
