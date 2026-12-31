@@ -141,8 +141,7 @@ impl Builder {
                 if tree(node.first).kind != Node::Nothing {
                     self.write_value(node.first, self.result);
                 }
-                self.leave_scopes(0);
-                self.emit_instruction(Op::Return, 0, 0, 0, 0, 0);
+                self.write_return();
             }
             Node::Break => self.write_break(value_tree),
             Node::Continue => {
@@ -152,7 +151,7 @@ impl Builder {
             }
             Node::Try => self.try_code(value_tree, target_place),
             Node::Yeet => self.write_yeet(value_tree),
-            Node::TryBlock => self.try_block(value_tree, target_place),
+            Node::TryBlock => self.write_try_block(value_tree, target_place),
             Node::FormatArguments => self.write_format(value_tree, target_place),
             Node::BuiltinValue => self.write_builtin(value_tree, target_place),
             // The processor can ignore pause: it only says that a loop waits

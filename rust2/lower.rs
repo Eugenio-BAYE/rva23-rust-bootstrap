@@ -78,10 +78,7 @@ struct Builder {
     exits: *mut Exit,
     exits_count: usize,
     // Label and result of the try block around, 0 if there is none
-    try_label: u32,
-    try_place: u32,
-    try_type: u32,
-    try_mark: usize,
+    try_around: TryBlock,
     depths: Depths,
     // End in the frame of the values that live as long as the let around
     kept_top: u32,
@@ -550,10 +547,7 @@ unsafe fn new_builder(number: u32, work: *mut u8) -> Builder {
         labels_count: 0,
         exits: work.add(EXITS_PLACE) as *mut Exit,
         exits_count: 0,
-        try_label: 0,
-        try_place: 0,
-        try_type: 0,
-        try_mark: 0,
+        try_around: NO_TRY_BLOCK,
         depths: Depths {
             variables: 0,
             temporaries: 1,
