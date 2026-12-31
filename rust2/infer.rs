@@ -23,12 +23,6 @@
 // The code after the last value is never run
 static mut IS_LOST: bool = false;
 
-struct FoundMember {
-    // 0 if there is none
-    number: u32,
-    answer: u32,
-}
-
 struct Body {
     item: u32,
     module: u32,
@@ -127,19 +121,8 @@ const BY_MUT: u32 = 2;
 // Second answers of some functions
 static mut STRUCT_TYPE: u32 = 0;
 static mut PATH_USE: u32 = 0;
-// How self changes for the method that was found
-static mut METHOD_BORROW: u32 = 0;
-static mut METHOD_CHANGE: u32 = 0;
-// Type of the value as the method takes it
-static mut METHOD_SELF: u32 = 0;
 static mut MEMBER_ARGUMENTS: u32 = 0;
 static mut MEMBER_SELF: u32 = 0;
-// The same arguments, then the ones of the method
-static mut METHOD_ARGUMENTS: u32 = 0;
-
-// Another crate must write #![feature(a)] to use a function with #[unstable(feature = "a")]. Such a
-// function is only used if there is no other one
-static mut ALLOWS_UNSTABLE: bool = false;
 
 // If the type after as says something about the value, like in -1 as i8
 unsafe fn is_type_useful(value_tree: u32) -> bool {
