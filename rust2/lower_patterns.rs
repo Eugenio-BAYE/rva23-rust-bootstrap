@@ -716,4 +716,11 @@ impl Builder {
             self.write_load(&inside, frame_place);
         }
     }
+
+    // Moves of a pattern that matches: its variables are now the owners
+    unsafe fn bind_pattern(&mut self, pattern: u32, place: &Slot) {
+        self.is_binding = true;
+        self.write_pattern(pattern, place, 0);
+        self.is_binding = false;
+    }
 }
