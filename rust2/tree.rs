@@ -375,3 +375,13 @@ unsafe fn tree_file(tree_id: u32) -> u16 {
 unsafe fn tree_name<'a>(tree_id: u32) -> &'a [u8] {
     return name_text(tree(tree_id).value);
 }
+
+unsafe fn children_count(tree_id: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut current = tree(tree_id).first;
+    while current != 0 {
+        count += 1;
+        current = tree(current).next;
+    }
+    return count;
+}

@@ -32,8 +32,8 @@ unsafe fn wait(left: u32, right: u32) {
     WAITS_COUNT += 1;
 }
 
-// The conditions of an item, with the arguments of a use
-unsafe fn add_waits_of_item(item: u32, arguments: u32) {
+// The conditions of an item. They are found at the first use
+unsafe fn conditions_of<'a>(item: u32) -> &'a List {
     let list = &mut *ITEM_LISTS.add(item as usize);
     if !list.is_ready {
         list.is_ready = true;
@@ -41,11 +41,15 @@ unsafe fn add_waits_of_item(item: u32, arguments: u32) {
         add_conditions(item);
         list.count = CONDITIONS_COUNT - list.first;
     }
-    let first = list.first;
-    let count = list.count;
+    return list;
+}
+
+// The conditions of an item, with the arguments of a use
+unsafe fn add_waits_of_item(item: u32, arguments: u32) {
+    let list = conditions_of(item);
     let mut i: u32 = 0;
-    while i < count {
-        let condition = condition_with_number(first + i);
+    while i < list.count {
+        let condition = condition_with_number(list.first + i);
         let left = replace_parameters(condition.left, arguments);
         if condition.right == 0 {
             wait(without_trait_names(left), 0);

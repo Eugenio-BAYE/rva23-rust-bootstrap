@@ -6,14 +6,31 @@
 // it. With BY_VALUE, a name has the type of its part. If the value is behind a & and the pattern
 // does not say it, the names are references: BY_REFERENCE for &, BY_MUT for &mut.
 
-unsafe fn fields_count(fields: u32) -> u32 {
-    let mut count: u32 = 0;
-    let mut field = tree(fields).first;
-    while field != 0 {
-        count += 1;
-        field = tree(field).next;
+// None in a pattern is also a value: make the tree of this value
+unsafe fn value_of_path_pattern(pattern: u32) -> u32 {
+    let value_tree = new_tree(Node::ValuePath, tree(pattern).start);
+    tree(value_tree).first = tree(pattern).first;
+    tree(value_tree).other = tree(pattern).other;
+    return value_tree;
+}
+
+// If a value is "a", b"a" or c"a", which are references
+unsafe fn is_text_literal(value_tree: u32) -> bool {
+    let mut literal = value_tree;
+    while tree(literal).kind == Node::Paren {
+        literal = tree(literal).first;
     }
-    return count;
+    if tree(literal).kind != Node::Literal {
+        return false;
+    }
+    let kind = token(tree(literal).value as usize).kind;
+    return kind == TokenKind::Text || kind == TokenKind::ByteText || kind == TokenKind::CText;
+}
+
+// name @ ..
+unsafe fn is_named_rest(pattern: u32) -> bool {
+    return tree(pattern).kind == Node::PatternName
+        && tree(tree(pattern).first).kind == Node::PatternRest;
 }
 
 impl Body {
@@ -21,7 +38,7 @@ impl Body {
     unsafe fn infer_range_pattern(&mut self, first: u32, type_id: u32) {
         let mut current = first;
         while current != 0 {
-            if tree(current).kind != Node::Nothing {
+            if is_written(current) {
                 make_types_equal(self.infer_value(current, type_id), type_id);
             }
             current = tree(current).next;
@@ -52,18 +69,14 @@ impl Body {
             Node::PatternParen => self.infer_pattern(node.first, type_id, own_mode),
             Node::PatternOr => self.infer_patterns(node.first, type_id, own_mode),
             Node::PatternPath => {
-                let value_tree = new_tree(Node::ValuePath, node.start);
-                tree(value_tree).first = node.first;
-                tree(value_tree).other = node.other;
+                let value_tree = value_of_path_pattern(pattern_tree);
                 make_types_equal(self.path_use(value_tree, pattern_tree), type_id);
             }
             Node::PatternValue => {
-                let found = self.infer_value(node.first, type_id);
-                try_unify(found, type_id);
+                let value_type = self.infer_value(node.first, type_id);
+                try_unify(value_type, type_id);
             }
-            Node::PatternRange => {
-                self.infer_range_pattern(node.first, type_id);
-            }
+            Node::PatternRange => self.infer_range_pattern(node.first, type_id),
             Node::PatternReference => self.infer_reference_pattern(pattern_tree, type_id),
             Node::PatternTuple => self.infer_pattern_tuple(pattern_tree, type_id, own_mode),
             Node::PatternSlice => self.infer_slice_pattern(pattern_tree, type_id, own_mode),
@@ -82,29 +95,32 @@ impl Body {
 
     unsafe fn infer_name_pattern(&mut self, pattern: u32, type_id: u32, mode: u32) {
         let node = tree(pattern);
+        let mut name_type = type_id;
         // mut a is a copy of its part, also behind a reference
-        let is_value = mode == BY_VALUE || node.flags & FLAG_MUT != 0;
-        let mut own = if is_value {
-            type_id
-        } else {
-            type_of(TypeKind::Reference, (mode == BY_MUT) as u32, type_id)
-        };
+        let is_reference = mode != BY_VALUE && node.flags & FLAG_MUT == 0;
+        if is_reference {
+            name_type = type_of(TypeKind::Reference, (mode == BY_MUT) as u32, type_id);
+        }
         if node.flags & FLAG_REF != 0 {
-            own = type_of(TypeKind::Reference, node.flags & FLAG_MUT, type_id);
+            name_type = type_of(TypeKind::Reference, node.flags & FLAG_MUT, type_id);
         }
-        if own != type_id {
-            keep_type(BORROW.add(pattern as usize), own);
+        if name_type != type_id {
+            keep_type(BORROW.add(pattern as usize), name_type);
         }
-        if node.other == pattern {
-            keep_type(VARIABLE_TYPES.add(pattern as usize), own);
+        // In A(x) | B(x), the second x is the same variable as the first one
+        let first_pattern = node.other;
+        if first_pattern == pattern {
+            keep_type(VARIABLE_TYPES.add(pattern as usize), name_type);
         } else {
-            make_types_equal(type_of_variable(node.other), own);
+            make_types_equal(type_of_variable(first_pattern), name_type);
         }
-        if tree(node.first).kind != Node::Nothing {
+        // name @ pattern
+        if is_written(node.first) {
             self.infer_pattern(node.first, type_id, mode);
         }
     }
 
+    // &pattern
     unsafe fn infer_reference_pattern(&mut self, pattern: u32, type_id: u32) {
         let node = tree(pattern);
         let inside = new_variable(ANY);
@@ -112,49 +128,41 @@ impl Body {
         if type_(known_type).kind == TypeKind::Reference {
             make_types_equal(inside, type_part(known_type, INSIDE_TYPE));
         } else {
-            make_types_equal(
-                known_type,
-                type_of(TypeKind::Reference, node.flags & FLAG_MUT, inside),
-            );
+            let reference = type_of(TypeKind::Reference, node.flags & FLAG_MUT, inside);
+            make_types_equal(known_type, reference);
         }
         self.infer_pattern(node.first, inside, BY_VALUE);
     }
 
     // [a, b, ..]
     unsafe fn infer_slice_pattern(&mut self, pattern: u32, type_id: u32, mode: u32) {
-        let node = tree(pattern);
+        let first = tree(pattern).first;
         let mut known_type = known_after_work(type_id);
         if type_(known_type).kind == TypeKind::Variable {
             // let [a, b] = v.try_into().unwrap(): the pattern gives the length
             make_types_equal(known_type, self.any_array());
             known_type = resolve_variable(type_id);
         }
-        let is_list =
-            type_(known_type).kind == TypeKind::Array || type_(known_type).kind == TypeKind::Slice;
-        let one = if is_list {
+        let is_array = type_(known_type).kind == TypeKind::Array;
+        let is_list = is_array || type_(known_type).kind == TypeKind::Slice;
+        let item_type = if is_list {
             type_part(known_type, INSIDE_TYPE)
         } else {
             new_variable(ANY)
         };
-        if type_(known_type).kind == TypeKind::Array {
-            self.unify_count(node.first, type_part(known_type, ARRAY_COUNT));
-        }
-        let rest = if type_(known_type).kind == TypeKind::Array {
-            self.rest_type(node.first, known_type)
+        let mut rest_type: u32 = 0;
+        if is_array {
+            self.unify_count(first, type_part(known_type, ARRAY_COUNT));
+            rest_type = self.rest_type(first, known_type);
         } else {
-            type_of(TypeKind::Slice, 0, one)
-        };
-        let mut current = node.first;
+            rest_type = type_of(TypeKind::Slice, 0, item_type);
+        }
+        let mut current = first;
         while current != 0 {
-            // name @ ..
-            let is_named_rest = tree(current).kind == Node::PatternName
-                && tree(tree(current).first).kind == Node::PatternRest;
-            if is_named_rest {
-                self.infer_pattern(current, rest, mode);
-            } else {
-                if tree(current).kind != Node::PatternRest {
-                    self.infer_pattern(current, one, mode);
-                }
+            if is_named_rest(current) {
+                self.infer_pattern(current, rest_type, mode);
+            } else if tree(current).kind != Node::PatternRest {
+                self.infer_pattern(current, item_type, mode);
             }
             current = tree(current).next;
         }
@@ -167,25 +175,22 @@ impl Body {
         if node.kind == Node::PatternStruct {
             fields = self.struct_path(node.first);
         } else {
-            let value_tree = new_tree(Node::ValuePath, node.start);
-            tree(value_tree).first = node.first;
-            let constructor = self.infer_path(value_tree);
-            let is_constructor = is_constructor(type_(constructor));
-            if is_constructor {
-                fields = fields_of(type_(constructor).subject);
-                STRUCT_TYPE = constructor_type(type_(constructor).subject, constructor);
-            } else {
-                STRUCT_TYPE = constructor;
+            let constructor = self.infer_path(value_of_path_pattern(pattern));
+            STRUCT_TYPE = constructor;
+            if is_constructor(type_(constructor)) {
+                let meaning = type_(constructor).subject;
+                fields = fields_of(meaning);
+                STRUCT_TYPE = constructor_type(meaning, constructor);
             }
         }
-        let own = STRUCT_TYPE;
-        make_types_equal(own, type_id);
+        let own_type = STRUCT_TYPE;
+        make_types_equal(own_type, type_id);
         if fields == 0 {
             wrong_type(pattern, type_id, 0);
             return;
         }
         set_used_by_tree(pattern, fields);
-        self.infer_pattern_fields(pattern, fields, own, mode);
+        self.infer_pattern_fields(pattern, fields, own_type, mode);
     }
 
     // If the pattern is for the inside of a reference
@@ -199,18 +204,7 @@ impl Body {
             | Node::PatternRange
             | Node::PatternBox => true,
             Node::PatternPath => self.names_constructor(node.first),
-            Node::PatternValue => {
-                let mut literal = node.first;
-                while tree(literal).kind == Node::Paren {
-                    literal = tree(literal).first;
-                }
-                let kind = if tree(literal).kind == Node::Literal {
-                    token(tree(literal).value as usize).kind
-                } else {
-                    TokenKind::Integer
-                };
-                kind != TokenKind::Text && kind != TokenKind::ByteText && kind != TokenKind::CText
-            }
+            Node::PatternValue => !is_text_literal(node.first),
             _ => false,
         };
     }
@@ -262,8 +256,7 @@ impl Body {
     }
 
     // If the type is a pointer like Box or Vec and the pattern is for what is behind it, like
-    // (a, b)
-    // for a Box<(u8, u8)> and [a, b] for a Vec<u8>. The trait DerefPure says which types can
+    // (a, b) for a Box<(u8, u8)> and [a, b] for a Vec<u8>. The trait DerefPure says which types can
     // do this
     unsafe fn sees_through_pointer(&self, pattern: u32, type_id: u32) -> bool {
         let cannot_be_pointer = type_(type_id).kind != TypeKind::Named
@@ -283,21 +276,18 @@ impl Body {
         }
     }
 
-    // [a, b] is a pattern for 2 values
+    // The pattern [a, b] is for 2 values. With .., it can be for more
     unsafe fn unify_count(&self, first: u32, count: u32) {
-        let mut index: u64 = 0;
+        let mut patterns: u64 = 0;
         let mut current = first;
         while current != 0 {
-            let has_rest = tree(current).kind == Node::PatternRest
-                || tree(current).kind == Node::PatternName
-                    && tree(tree(current).first).kind == Node::PatternRest;
-            if has_rest {
+            if is_rest(current) {
                 return;
             }
-            index += 1;
+            patterns += 1;
             current = tree(current).next;
         }
-        make_types_equal(count, number_type(index));
+        make_types_equal(count, number_type(patterns));
     }
 
     unsafe fn any_array(&self) -> u32 {
@@ -308,54 +298,50 @@ impl Body {
     }
 
     // Type of name @ .. in [a, name @ .., b]
-    unsafe fn rest_type(&self, first: u32, type_id: u32) -> u32 {
-        let mut index: u64 = 0;
+    unsafe fn rest_type(&self, first: u32, array_type: u32) -> u32 {
+        let mut patterns: u64 = 0;
         let mut current = first;
         while current != 0 {
-            index += 1;
+            patterns += 1;
             current = tree(current).next;
         }
-        let count = resolve_variable(type_part(type_id, ARRAY_COUNT));
-        let start = STACK_COUNT;
-        push_type(type_part(type_id, INSIDE_TYPE));
-        push_type(if type_(count).kind == TypeKind::Number {
-            number_type(number_value(count) + 1 - index)
+        let count = resolve_variable(type_part(array_type, ARRAY_COUNT));
+        let rest_count = if type_(count).kind == TypeKind::Number {
+            // The pattern name @ .. is not one of the other values
+            number_type(number_value(count) - (patterns - 1))
         } else {
             new_variable(ANY)
-        });
+        };
+        let start = STACK_COUNT;
+        push_type(type_part(array_type, INSIDE_TYPE));
+        push_type(rest_count);
         return new_type(TypeKind::Array, 0, 0, start);
     }
 
+    // (a, .., b)
     unsafe fn infer_pattern_tuple(&mut self, pattern: u32, type_id: u32, mode: u32) {
+        let first = tree(pattern).first;
+        let count = patterns_count(first);
+        let has_rest = count != children_count(pattern);
         let known_type = known_after_work(type_id);
-        let mut count: u32 = 0;
-        let mut has_rest = false;
-        let mut current = tree(pattern).first;
-        while current != 0 {
-            if tree(current).kind == Node::PatternRest {
-                has_rest = true;
-            } else {
-                count += 1;
-            }
-            current = tree(current).next;
-        }
-        let is_all_unknown = type_(known_type).kind == TypeKind::Variable && !has_rest;
-        if is_all_unknown {
+        let gives_type = type_(known_type).kind == TypeKind::Variable && !has_rest;
+        if gives_type {
             make_types_equal(known_type, new_arguments(count));
         }
-        let own = resolve_variable(known_type);
-        if type_(own).kind != TypeKind::Tuple {
+        let tuple_type = resolve_variable(known_type);
+        if type_(tuple_type).kind != TypeKind::Tuple {
             wrong_type(pattern, type_id, 0);
             return;
         }
+        let total = type_(tuple_type).count;
         let mut index: u32 = 0;
-        current = tree(pattern).first;
+        let mut current = first;
         while current != 0 {
             if tree(current).kind == Node::PatternRest {
-                index = type_(own).count - (count - index);
+                index = total - (count - index);
             } else {
-                if index < type_(own).count {
-                    self.infer_pattern(current, type_part(own, index), mode);
+                if index < total {
+                    self.infer_pattern(current, type_part(tuple_type, index), mode);
                 }
                 index += 1;
             }
@@ -365,40 +351,34 @@ impl Body {
 
     // The fields can be in another order than in the struct
     unsafe fn infer_pattern_fields(&mut self, pattern: u32, fields: u32, own: u32, mode: u32) {
-        let total = fields_count(fields);
-        let mut count: u32 = 0;
-        let mut current = tree(tree(pattern).first).next;
-        while current != 0 {
-            if tree(current).kind != Node::PatternRest {
-                count += 1;
-            }
-            current = tree(current).next;
-        }
+        let first = tree(tree(pattern).first).next;
+        let total = children_count(fields);
+        let count = patterns_count(first);
         let mut index: u32 = 0;
-        current = tree(tree(pattern).first).next;
+        let mut current = first;
         while current != 0 {
             let kind = tree(current).kind;
             if kind == Node::PatternRest {
                 index = total - (count - index);
-            } else {
-                let one = if kind == Node::PatternField {
-                    named_field(fields, tree(current).value, 0)
-                } else {
-                    named_field(fields, 0, index)
-                };
-                let inside = if kind == Node::PatternField {
-                    tree(current).first
-                } else {
-                    current
-                };
-                if one == 0 {
-                    wrong_type(pattern, own, 0);
-                } else {
-                    let field_type = without_trait_names(type_of_field(one, own));
-                    self.infer_pattern(inside, field_type, mode);
-                }
-                index += 1;
+                current = tree(current).next;
+                continue;
             }
+            let mut field_pattern = current;
+            let mut field: u32 = 0;
+            if kind == Node::PatternField {
+                // name: pattern
+                field = named_field(fields, tree(current).value, 0);
+                field_pattern = tree(current).first;
+            } else {
+                field = named_field(fields, 0, index);
+            }
+            if field == 0 {
+                wrong_type(pattern, own, 0);
+            } else {
+                let field_type = without_trait_names(type_of_field(field, own));
+                self.infer_pattern(field_pattern, field_type, mode);
+            }
+            index += 1;
             current = tree(current).next;
         }
     }

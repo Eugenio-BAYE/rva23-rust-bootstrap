@@ -425,10 +425,7 @@ unsafe fn has_rest(first: u32) -> bool {
 
 // .. or name @ ..
 unsafe fn is_rest(pattern: u32) -> bool {
-    let node = tree(pattern);
-    let is_named_rest =
-        node.kind == Node::PatternName && tree(node.first).kind == Node::PatternRest;
-    return node.kind == Node::PatternRest || is_named_rest;
+    return tree(pattern).kind == Node::PatternRest || is_named_rest(pattern);
 }
 
 // Without ..

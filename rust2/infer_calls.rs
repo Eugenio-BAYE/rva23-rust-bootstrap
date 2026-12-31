@@ -10,54 +10,58 @@ unsafe fn can_be_argument(type_id: u32) -> bool {
     return has_size(known_type) && (!is_struct || metadata_type(known_type) == UNIT);
 }
 
+// A tuple with one unknown type for each argument of a call
+unsafe fn unknown_arguments(first_argument: u32) -> u32 {
+    let start = STACK_COUNT;
+    let mut argument = first_argument;
+    while argument != 0 {
+        push_type(new_variable(ANY));
+        argument = tree(argument).next;
+    }
+    return new_type(TypeKind::Tuple, 0, 0, start);
+}
+
 impl Body {
+    // callee(arguments)
     unsafe fn infer_call(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
-        let callee_tree = tree(value_tree).first;
-        let mut type_id = known_after_work(self.infer_value(callee_tree, 0));
-        let arguments = tree(callee_tree).next;
-        let mut steps: u32 = 0;
-        while type_id != 0 && steps < 12 {
-            let type_kind = type_(type_id).kind;
-            let can_be_called = type_kind == TypeKind::FunctionItem
-                || type_kind == TypeKind::FunctionPointer
-                || type_kind == TypeKind::Closure;
-            if can_be_called {
-                set_derefs_count_of(callee_tree, steps as u8);
-                let signature = without_trait_names(function_signature(type_id));
-                return self.infer_arguments(arguments, signature, 0, wanted_type);
-            }
-            if type_kind != TypeKind::Reference {
-                let start = STACK_COUNT;
-                let mut argument = arguments;
-                while argument != 0 {
-                    push_type(new_variable(ANY));
-                    argument = tree(argument).next;
-                }
-                let types = new_type(TypeKind::Tuple, 0, 0, start);
-                let can_be_called = is_true(use_of(CORE[C_FN_ONCE], type_id, types));
-                if can_be_called {
-                    NEEDS_CAPTURES = true;
-                    set_derefs_count_of(callee_tree, steps as u8);
-                    push_type(types);
-                    push_type(name_type(C_FN_ONCE, b"Output", type_id, types));
-                    return self.infer_arguments(
-                        arguments,
-                        new_type(TypeKind::Tuple, 0, 0, start),
-                        0,
-                        wanted_type,
-                    );
-                }
+        let callee = tree(value_tree).first;
+        let first_argument = tree(callee).next;
+        let mut type_id = known_after_work(self.infer_value(callee, 0));
+        let mut derefs: u8 = 0;
+        while type_id != 0 && derefs < MOST_DEREFS {
+            let signature = self.signature_of_callee(type_id, first_argument);
+            if signature != 0 {
+                set_derefs_count_of(callee, derefs);
+                return self.infer_arguments(first_argument, signature, 0, wanted_type);
             }
             type_id = type_after_deref(type_id);
-            steps += 1;
+            derefs += 1;
         }
-        wrong_type(callee_tree, type_id, 0);
-        let mut argument = arguments;
-        while argument != 0 {
-            self.infer_value(argument, 0);
-            argument = tree(argument).next;
-        }
+        wrong_type(callee, type_id, 0);
+        self.infer_values(first_argument);
         return new_variable(ANY);
+    }
+
+    // The signature of a value that can be called, or 0. It can be a function, or have the trait
+    // FnOnce like Box<dyn Fn(u8)>
+    unsafe fn signature_of_callee(&self, type_id: u32, first_argument: u32) -> u32 {
+        let type_kind = type_(type_id).kind;
+        let is_function = is_one_function(type_id) || type_kind == TypeKind::FunctionPointer;
+        if is_function {
+            return without_trait_names(function_signature(type_id));
+        }
+        if type_kind == TypeKind::Reference {
+            return 0;
+        }
+        let parameters = unknown_arguments(first_argument);
+        if !is_true(use_of(CORE[C_FN_ONCE], type_id, parameters)) {
+            return 0;
+        }
+        NEEDS_CAPTURES = true;
+        let start = STACK_COUNT;
+        push_type(parameters);
+        push_type(name_type(C_FN_ONCE, b"Output", type_id, parameters));
+        return new_type(TypeKind::Tuple, 0, 0, start);
     }
 
     // An argument whose parameter has the type type_id. hoped is this type, if the
@@ -67,24 +71,26 @@ impl Body {
         // fn f<W: Write>(to: &W, text: &W::Text)
         find_variables_inside(type_id);
         let mut hope = self.solid_want(hoped);
+        let mut wanted = if hope == 0 { type_id } else { hope };
         let is_hope_unsized = hope != 0 && !can_be_argument(hope);
-        // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
-        // parameters are the same
-        let is_hint_for_closure = is_hope_unsized && tree(value_tree).kind == Node::Closure;
-        let wanted = if is_hint_for_closure { hope } else { type_id };
         if is_hope_unsized {
+            // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
+            // parameters are the same
+            let is_closure = tree(value_tree).kind == Node::Closure;
+            wanted = if is_closure { hope } else { type_id };
             hope = 0;
         }
-        let own = self.infer_value(value_tree, if hope == 0 { wanted } else { hope });
-        find_variables_inside(own);
+        let value_type = self.infer_value(value_tree, wanted);
+        find_variables_inside(value_type);
         let before = TRAIL_COUNT;
-        let does_not_fit = hope == 0 || !can_become(own, hope) || !make_types_equal(hope, type_id);
-        if does_not_fit {
-            go_back(before);
-            self.become_type(value_tree, own, type_id);
-        } else {
-            note_wanted_type(value_tree, own, hope);
+        let fits_hope =
+            hope != 0 && can_become(value_type, hope) && make_types_equal(hope, type_id);
+        if fits_hope {
+            note_wanted_type(value_tree, value_type, hope);
+            return;
         }
+        go_back(before);
+        self.become_type(value_tree, value_type, type_id);
     }
 
     // The arguments must have the types of the signature, after the ones to skip
@@ -97,46 +103,56 @@ impl Body {
     ) -> u32 {
         let types = resolve_variable(type_part(signature, SIGNATURE_PARAMETERS));
         let result = type_part(signature, SIGNATURE_RESULT);
-        // If the result is the wanted one, what are the arguments?
-        let mut hopes = types;
-        let wants_known_type =
-            wanted_type != 0 && type_(resolve_variable(wanted_type)).kind != TypeKind::Variable;
-        if wants_known_type {
-            let before = TRAIL_COUNT;
-            if make_types_equal(result, wanted_type) {
-                hopes = resolve_all_variables(types);
-            }
-            go_back(before);
+        let hopes = self.hoped_parameters(types, result, wanted_type);
+        self.infer_some_arguments(first, types, hopes, skip, false);
+        // The other arguments say more about the types of the closures
+        self.infer_some_arguments(first, types, hopes, skip, true);
+        return result;
+    }
+
+    // If the result is the wanted one, what are the parameters?
+    unsafe fn hoped_parameters(&self, types: u32, result: u32, wanted_type: u32) -> u32 {
+        let wanted = resolve_wanted(wanted_type);
+        let is_nothing_wanted = wanted == 0 || type_(wanted).kind == TypeKind::Variable;
+        if is_nothing_wanted {
+            return types;
         }
-        let mut pass: u32 = 0;
-        // The closures are at the end: the other arguments say more about their types
-        while pass < 2 {
-            let mut number = skip;
-            let mut argument = first;
-            while argument != 0 {
-                let is_closure = tree(argument).kind == Node::Closure;
-                let is_turn = is_closure == (pass == 1);
-                let starts_closure = is_turn && is_closure;
-                if starts_closure {
+        let mut hopes = types;
+        let before = TRAIL_COUNT;
+        if make_types_equal(result, wanted_type) {
+            hopes = resolve_all_variables(types);
+        }
+        go_back(before);
+        return hopes;
+    }
+
+    // Only the arguments that are closures, or only the other ones
+    unsafe fn infer_some_arguments(
+        &mut self,
+        first: u32,
+        types: u32,
+        hopes: u32,
+        skip: u32,
+        wants_closures: bool,
+    ) {
+        let mut number = skip;
+        let mut argument = first;
+        while argument != 0 {
+            let is_closure = tree(argument).kind == Node::Closure;
+            if is_closure == wants_closures {
+                if is_closure {
                     answer_waiting_questions();
                 }
-                let has_parameter = number < type_(types).count;
-                let has_known_type = is_turn && has_parameter;
-                if has_known_type {
-                    self.infer_argument(
-                        argument,
-                        type_part(types, number),
-                        type_part(hopes, number),
-                    );
-                } else if is_turn {
+                if number < type_(types).count {
+                    let type_id = type_part(types, number);
+                    self.infer_argument(argument, type_id, type_part(hopes, number));
+                } else {
                     self.infer_value(argument, 0);
                 }
-                number += 1;
-                argument = tree(argument).next;
             }
-            pass += 1;
+            number += 1;
+            argument = tree(argument).next;
         }
-        return result;
     }
 
     // Conditions of a function that is used, with its arguments

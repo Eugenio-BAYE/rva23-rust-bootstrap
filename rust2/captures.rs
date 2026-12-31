@@ -638,16 +638,6 @@ unsafe fn use_pattern_in(pattern_tree: u32, pattern: u32) {
     use_pattern(pattern_tree, pattern);
 }
 
-unsafe fn children_count(tree_id: u32) -> u32 {
-    let mut index: u32 = 0;
-    let mut current = tree(tree_id).first;
-    while current != 0 {
-        index += 1;
-        current = tree(current).next;
-    }
-    return index;
-}
-
 // If a value is a place in a variable
 unsafe fn is_place(value_tree: u32) -> bool {
     let node = tree(value_tree);
@@ -817,17 +807,6 @@ unsafe fn use_closure(value_tree: u32) {
     OPEN_CLOSURES_COUNT += 1;
     use_value(child(value_tree, CLOSURE_BODY));
     OPEN_CLOSURES_COUNT -= 1;
-}
-
-// A tuple with one unknown type for each argument of a call
-unsafe fn unknown_arguments(first_argument: u32) -> u32 {
-    let start = STACK_COUNT;
-    let mut argument = first_argument;
-    while argument != 0 {
-        push_type(new_variable(ANY));
-        argument = tree(argument).next;
-    }
-    return new_type(TypeKind::Tuple, 0, 0, start);
 }
 
 // How f is used in f(x)

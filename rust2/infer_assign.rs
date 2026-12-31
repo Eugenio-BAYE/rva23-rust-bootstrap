@@ -74,7 +74,7 @@ impl Body {
                 let whole = constructor_type(meaning, constructor);
                 make_types_equal(whole, type_id);
                 let first_place = tree(node.first).next;
-                self.parts_type(first_place, whole, fields, fields_count(fields));
+                self.parts_type(first_place, whole, fields, children_count(fields));
             }
             _ => {
                 let place_type = self.infer_value(value_tree, 0);

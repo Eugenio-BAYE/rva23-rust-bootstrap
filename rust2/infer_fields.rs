@@ -125,9 +125,7 @@ impl Body {
             }
         }
         let start = STACK_COUNT;
-        IN_VALUE = true;
-        push_arguments(definition(meaning).tree, segment, start, false, self.item);
-        IN_VALUE = false;
+        self.push_value_arguments(definition(meaning).tree, segment, start);
         let named = new_type(TypeKind::Named, meaning, 0, start);
         return without_trait_names(with_new_variables(named));
     }
