@@ -20,8 +20,9 @@ unsafe fn set_is_promoted_value(value_tree: u32, is_true: bool) {
 unsafe fn are_fields_fixed(first: u32) -> bool {
     let mut field = first;
     while field != 0 {
-        let can_change = tree(field).kind != Node::StructField || !is_fixed(tree(field).first);
-        if can_change {
+        // The other kind of field is ..base
+        let is_field_fixed = tree(field).kind == Node::StructField && is_fixed(tree(field).first);
+        if !is_field_fixed {
             return false;
         }
         field = tree(field).next;
@@ -37,8 +38,8 @@ unsafe fn is_plain_type(type_id: u32) -> bool {
 // If one value can be used by all the runs of a function: nothing changes it or drops it
 unsafe fn can_be_shared(type_id: u32) -> bool {
     let real_type = resolve_all_variables(type_id);
-    let is_not_real = type_(real_type).has & HAS_PARAMETER != 0;
-    if is_not_real {
+    let has_parameter = type_(real_type).has & HAS_PARAMETER != 0;
+    if has_parameter {
         return true;
     }
     let finished_type = finish_type(real_type);
@@ -55,15 +56,16 @@ unsafe fn depends_on_parts(type_id: u32) -> bool {
     return !is_special && !has_drop(type_id);
 }
 
-// The same question as can_be_shared, for one value: an Option<String> has a String to drop,
-// but its value None does not. This is the rule of Rust. arguments is 0 if they are not known
+/// Returns true if one value can be used by all the calls of a function.
+///
+/// The type is not enough: an `Option<String>` can have a `String` to drop, but its value `None`
+/// does not. `arguments` is 0 if the types of the function are not known yet.
 unsafe fn is_shared_value(value_tree: u32, arguments: u32) -> bool {
     let written_type = known_type_of(value_tree);
-    let type_id = if arguments != 0 {
-        concrete(resolve_all_variables(written_type), arguments)
-    } else {
-        resolve_all_variables(written_type)
-    };
+    let mut type_id = resolve_all_variables(written_type);
+    if arguments != 0 {
+        type_id = concrete(type_id, arguments);
+    }
     if can_be_shared(type_id) {
         return true;
     }
@@ -130,15 +132,19 @@ unsafe fn is_literal_not_zero(value_tree: u32) -> bool {
 // If the operator only computes: no function, no jump, and no division that can stop the program
 unsafe fn is_operator_fixed(value_tree: u32) -> bool {
     let operator = tree(value_tree).value;
-    let is_division =
-        operator == operator_made_of(b'/', 0, 0) || operator == operator_made_of(b'%', 0, 0);
-    let can_stop = is_division && !is_literal_not_zero(child(value_tree, RIGHT_VALUE));
-    let has_jump =
-        operator == operator_made_of(b'&', b'&', 0) || operator == operator_made_of(b'|', b'|', 0);
-    return !can_stop && !has_jump && is_plain_type(known_type_of(tree(value_tree).first));
+    let is_division = operator == operator_made_of(b'/', 0, 0);
+    let is_remainder = operator == operator_made_of(b'%', 0, 0);
+    let can_divide_by_zero = !is_literal_not_zero(child(value_tree, RIGHT_VALUE));
+    let can_stop = (is_division || is_remainder) && can_divide_by_zero;
+    let is_and = operator == operator_made_of(b'&', b'&', 0);
+    let is_or = operator == operator_made_of(b'|', b'|', 0);
+    let left_type = known_type_of(tree(value_tree).first);
+    return !can_stop && !is_and && !is_or && is_plain_type(left_type);
 }
 
-// If a value has only constants
+/// Returns true if a value only has constants, so it is the same for each call.
+///
+/// `&[1, 2 * 3]` is one. `[x, 1]` is not, because `x` is a variable.
 unsafe fn is_fixed(value_tree: u32) -> bool {
     let node = tree(value_tree);
     match node.kind {
@@ -155,9 +161,8 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
         Node::ConstBlock => return true,
         Node::Paren | Node::Tuple | Node::Array | Node::StructField => {}
         Node::Unary => {
-            let is_not_plain =
-                node.value as u8 == b'*' || !is_plain_type(known_type_of(node.first));
-            if is_not_plain {
+            let is_deref = node.value as u8 == b'*';
+            if is_deref || !is_plain_type(known_type_of(node.first)) {
                 return false;
             }
         }
@@ -172,9 +177,8 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
         }
         Node::Call => {
             let type_info = type_(known_type_of(node.first));
-            let is_not_constructor =
-                type_info.kind != TypeKind::FunctionItem || type_info.detail != 1;
-            if is_not_constructor {
+            let is_constructor = type_info.kind == TypeKind::FunctionItem && type_info.detail == 1;
+            if !is_constructor {
                 return false;
             }
         }
@@ -187,12 +191,13 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
         }
         _ => return false,
     }
-    let mut current = node.first;
-    while current != 0 {
-        if !is_fixed(current) {
+    // The other kinds are fixed if all their parts are
+    let mut part = node.first;
+    while part != 0 {
+        if !is_fixed(part) {
             return false;
         }
-        current = tree(current).next;
+        part = tree(part).next;
     }
     return true;
 }
