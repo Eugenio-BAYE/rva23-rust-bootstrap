@@ -118,7 +118,10 @@ echo "$good of $count give the same result as rustc"
 failures=$((failures + count - good))
 
 echo "== rust2"
-run ./join rust2.rs "$root"/rust2/{memory,names,keywords,lexer,files,literal,tree,parser,operators,parse_paths,parse_types,parse_generics,values,patterns,statements,block_values,items,function_items,type_items,crates,definitions,find_names,imports,rules,macro_parts,match_rules,copy_rules,new_tokens,builtin,attributes,derive,derive_impls,expand,module_files,collect_items,expand_values,macro_operands,outside,macro_programs,sent_tokens,macro_answers,macro_crates,resolve,visible_names,resolve_patterns,format_names,types,generics,written_types,dyn_types,trait_names,type_constants,traits,variables,hidden_types,same_types,conditions,facts,impls,special_impls,bounds,compiler_traits,projections,signatures,infer,core_items,members,tree_types,waits,type_changes,wanted_signatures,type_errors,item_variables,struct_fields,infer_values,infer_assign,infer_literals,infer_blocks,infer_branches,infer_operators,infer_fields,infer_calls,infer_closures,infer_paths,find_members,infer_methods,infer_patterns,captures,captured_places,layout,repr,field_order,enum_layout,code,numbers,interpreter,wide,float,float_literals,final_types,shared_values,called_function,call_location,fields,arguments,lower,lower_places,lower_values,lower_assign,lower_operators,lower_branches,lower_blocks,lower_try,lower_casts,lower_patterns,lower_calls,extended_life,moved_values,scopes,drops,tables,format,intrinsics,intrinsic_names,intrinsic_numbers,intrinsic_memory,dynamic_size,riscv,registers,inline,shorten,temporaries,machine,machine_wide,machine_floats,machine_functions,elf,dump,dump_shapes,dump_names,dump_types,dump_tokens,main}.rs
+# The list of the files is in the documentation
+IFS=, read -ra files < <(grep -oE '\{memory,[^}]*\}' "$root/docs/rust2.md" | tr -d '{}')
+files=("${files[@]/#/$root/rust2/}")
+run ./join rust2.rs "${files[@]/%/.rs}"
 check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
 reference rust2.rs rust2_host "$arguments"
 check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
