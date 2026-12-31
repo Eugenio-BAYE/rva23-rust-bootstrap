@@ -687,7 +687,7 @@ impl Builder {
 
     unsafe fn capture_path(&self, number: u32) -> u32 {
         let mut path = self.paths_count;
-        while path > 0 && (*self.paths.add(path as usize)).capture != number {
+        while path > 0 && self.path_with_number(path).capture != number {
             path -= 1;
         }
         return path;

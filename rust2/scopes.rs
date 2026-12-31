@@ -60,11 +60,11 @@ unsafe fn search_exit(tree_id: u32) -> bool {
         Node::Return | Node::Break | Node::Continue | Node::Try | Node::Yeet => return true,
         // Their code is another function
         Node::Closure | Node::ConstBlock | Node::StatementItem | Node::Items => return false,
-        _ => return one_can_leave(tree(tree_id).first),
+        _ => return one_of_them_can_leave(tree(tree_id).first),
     }
 }
 
-unsafe fn one_can_leave(first: u32) -> bool {
+unsafe fn one_of_them_can_leave(first: u32) -> bool {
     let mut current = first;
     while current != 0 {
         if can_leave(current) {
@@ -81,6 +81,10 @@ unsafe fn keeps_temporary(block: u32) -> bool {
 }
 
 impl Builder {
+    unsafe fn owned_with_number(&self, number: usize) -> &mut Owned {
+        return &mut *self.owned.add(number);
+    }
+
     // From now, the value of a variable or of a temporary place is dropped with its scope
     unsafe fn drop_with_scope(&mut self, tree_id: u32, slot: &Slot, role: Role) -> u32 {
         if !needs_drop(slot.type_id) {
@@ -93,12 +97,11 @@ impl Builder {
 
     unsafe fn own_path(&mut self, path: u32, slot: &Slot, role: Role) {
         // A root always has a flag, so that the code is made again only for the parts
-        if (*self.paths.add(path as usize)).flag == 0 {
-            (*self.paths.add(path as usize)).flag = FLAG_START + self.flags_count;
-            self.flags_count += 1;
+        if self.path_with_number(path).flag == 0 {
+            self.add_flag(path);
         }
         self.reset_flags(path);
-        *self.owned.add(self.owned_count) = Owned {
+        *self.owned_with_number(self.owned_count) = Owned {
             path,
             depth: self.depth_of(role),
             is_address: slot.is_address,
@@ -111,7 +114,7 @@ impl Builder {
     }
 
     unsafe fn drop_owned(&mut self, i: usize) {
-        let owned_value = &*self.owned.add(i);
+        let owned_value = self.owned_with_number(i);
         let slot = Slot {
             is_address: owned_value.is_address,
             frame_place: owned_value.frame_place,
@@ -145,11 +148,10 @@ impl Builder {
 
     unsafe fn deepest(&self) -> u32 {
         let depths = self.depths;
-        return if depths.variables > depths.temporaries {
-            depths.variables
-        } else {
-            depths.temporaries
-        };
+        if depths.variables > depths.temporaries {
+            return depths.variables;
+        }
+        return depths.temporaries;
     }
 
     // A block, or a branch that has its own variables. The result is for the end of the scope
@@ -168,7 +170,7 @@ impl Builder {
             let mut i = self.owned_count;
             while i > mark {
                 i -= 1;
-                if (*self.owned.add(i)).depth == depth {
+                if self.owned_with_number(i).depth == depth {
                     self.drop_owned(i);
                 }
             }
@@ -191,14 +193,14 @@ impl Builder {
     // Remove the values from start to end
     unsafe fn forget_owned(&mut self, start: usize, end: usize) {
         let mut i = end;
-        let mut target_place = start;
+        let mut new_number = start;
         while i < self.owned_count {
             let kept_value = *self.owned.add(i);
-            *self.owned.add(target_place) = kept_value;
+            *self.owned_with_number(new_number) = kept_value;
             i += 1;
-            target_place += 1;
+            new_number += 1;
         }
-        self.owned_count = target_place;
+        self.owned_count = new_number;
     }
 
     // Drop the temporary values after mark, but not the variables
@@ -206,7 +208,7 @@ impl Builder {
         let mut i = self.owned_count;
         while i > mark {
             i -= 1;
-            if (*self.owned.add(i)).role == Role::Temporary {
+            if self.owned_with_number(i).role == Role::Temporary {
                 self.drop_owned(i);
                 self.forget_owned(i, i + 1);
             }
@@ -217,7 +219,7 @@ impl Builder {
     unsafe fn end_with_statement(&mut self, mark: usize) {
         let mut i = mark;
         while i < self.owned_count {
-            let owned = &mut *self.owned.add(i);
+            let owned = self.owned_with_number(i);
             if owned.role == Role::Extended {
                 owned.role = Role::Temporary;
                 owned.depth = self.depths.temporaries;
@@ -231,7 +233,7 @@ impl Builder {
         let mut i = self.owned_count;
         while i > mark {
             i -= 1;
-            if (*self.owned.add(i)).role != Role::Extended {
+            if self.owned_with_number(i).role != Role::Extended {
                 self.drop_owned(i);
                 self.forget_owned(i, i + 1);
             }
@@ -242,8 +244,9 @@ impl Builder {
     unsafe fn mark_as_absent(&mut self, mark: usize) {
         let mut i = mark;
         while i < self.owned_count {
-            let path = (*self.owned.add(i)).path;
-            self.write_number_at((*self.paths.add(path as usize)).flag, 1, 1);
+            let path = self.owned_with_number(i).path;
+            let flag = self.path_with_number(path).flag;
+            self.write_number_at(flag, MOVED, 1);
             i += 1;
         }
     }
@@ -273,18 +276,17 @@ impl Builder {
     // Use again the places of the frame after top, but not the ones that live as long as
     // the let around
     unsafe fn free_frame_after(&mut self, top: u32) {
-        self.top = if self.kept_top > top {
-            self.kept_top
-        } else {
-            top
-        };
+        self.top = top;
+        if self.kept_top > top {
+            self.top = self.kept_top;
+        }
     }
 
     // The part value_tree of a value is ready at this place. The trees from next are
     // computed after it
     unsafe fn drop_part_with_scope(&mut self, value_tree: u32, frame_place: u32, next: u32) {
         let type_id = self.type_after_changes(value_tree);
-        let must_own = needs_drop(type_id) && one_can_leave(next);
+        let must_own = needs_drop(type_id) && one_of_them_can_leave(next);
         if must_own {
             let slot = new_place(false, frame_place, type_id);
             self.drop_with_scope(value_tree, &slot, Role::Part);
@@ -296,7 +298,7 @@ impl Builder {
         let mut i = self.owned_count;
         while i > mark {
             i -= 1;
-            if (*self.owned.add(i)).role == Role::Part {
+            if self.owned_with_number(i).role == Role::Part {
                 self.forget_owned(i, i + 1);
             }
         }

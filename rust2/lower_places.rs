@@ -215,7 +215,7 @@ impl Builder {
 
     // The place that the closure has for a part of a variable, or a virtual one
     unsafe fn captured_place(&mut self, path: u32, type_id: u32) -> Slot {
-        let number = (*self.paths.add(path as usize)).capture;
+        let number = self.path_with_number(path).capture;
         if number == 0 {
             let mut slot = new_place(false, 0, type_id);
             slot.path = path;
@@ -258,7 +258,7 @@ impl Builder {
                 step += 1;
             }
             number += 1;
-            (*self.paths.add(path as usize)).capture = number;
+            self.path_with_number(path).capture = number;
             current = capture.next;
         }
     }

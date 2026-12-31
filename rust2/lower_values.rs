@@ -1380,8 +1380,8 @@ impl Builder {
                 // Like a value that is moved
                 let place = new_place(false, frame_place, type_id);
                 let path = self.drop_with_scope(pattern, &place, Role::Variable);
-                let flag = (*self.paths.add(path as usize)).flag;
-                self.write_number_at(flag, 1, 1);
+                let flag = self.path_with_number(path).flag;
+                self.write_number_at(flag, MOVED, 1);
             }
         }
         if tree(pattern).kind == Node::PatternOr {
