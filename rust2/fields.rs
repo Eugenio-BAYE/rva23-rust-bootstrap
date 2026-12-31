@@ -81,7 +81,8 @@ unsafe fn field_number(type_id: u32, name: u32) -> u32 {
     return field_place_number(fields, name);
 }
 
-// Number in v.0, or in the parts of v.0.1
+// Number in v.0. The lexer reads "0.1" of v.0.1 as one float: `other` of the tree is 1 for the part
+// before the dot, and 2 for the part after
 unsafe fn tuple_field_number(value_tree: u32) -> u32 {
     let node = tree(value_tree);
     let text = token_text(token(node.value as usize));
@@ -92,16 +93,19 @@ unsafe fn tuple_field_number(value_tree: u32) -> u32 {
         while text[dot] != b'.' {
             dot += 1;
         }
-        if node.other == 1 {
+        let is_before_dot = node.other == 1;
+        if is_before_dot {
             end = dot;
         } else {
             start = dot + 1;
         }
     }
-    let mut index: u32 = 0;
-    while start < end {
-        index = index * 10 + (text[start] - b'0') as u32;
-        start += 1;
+    let mut number: u32 = 0;
+    let mut place = start;
+    while place < end {
+        let digit = (text[place] - b'0') as u32;
+        number = number * 10 + digit;
+        place += 1;
     }
-    return index;
+    return number;
 }
