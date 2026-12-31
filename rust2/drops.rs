@@ -53,6 +53,7 @@ struct Depths {
 }
 
 // Value to drop at the end of its scope
+#[derive(Clone, Copy)]
 struct Owned {
     path: u32,
     depth: u32,
@@ -490,16 +491,8 @@ impl Builder {
         let mut i = end;
         let mut target_place = start;
         while i < self.owned_count {
-            let operator = &*self.owned.add(i);
-            *self.owned.add(target_place) = Owned {
-                path: operator.path,
-                depth: operator.depth,
-                is_address: operator.is_address,
-                frame_place: operator.frame_place,
-                offset: operator.offset,
-                type_id: operator.type_id,
-                role: operator.role,
-            };
+            let kept_value = *self.owned.add(i);
+            *self.owned.add(target_place) = kept_value;
             i += 1;
             target_place += 1;
         }
