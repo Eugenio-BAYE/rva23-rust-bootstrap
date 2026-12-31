@@ -34,8 +34,8 @@ Start with `seed.hex`. Each line has the bytes and the instruction that they mak
 
 The files of `rust2/` follow the path of a program:
 
-1. Text to tree: `lexer`, `parser`, `operators`, `parse_paths`, `parse_types`, `parse_generics`, `items`, `function_items`, `type_items`, `values`, `patterns`, `statements`, `block_values`, `tree`.
-2. Macros and names: `expand`, `collect_items`, `module_files`, `expand_values`, `macro_operands`, `rules`, `macro_parts`, `match_rules`, `copy_rules`, `new_tokens`, `builtin`, `attributes`, `derive`, `derive_impls`, `outside`, `macro_programs`, `sent_tokens`, `macro_answers`, `macro_crates`, `definitions`, `resolve`.
+1. Text to tree: `files`, `lexer`, `parser`, `operators`, `parse_paths`, `parse_types`, `parse_generics`, `items`, `function_items`, `type_items`, `values`, `patterns`, `statements`, `block_values`, `tree`.
+2. Macros and names: `expand`, `collect_items`, `module_files`, `expand_values`, `macro_operands`, `rules`, `macro_parts`, `match_rules`, `copy_rules`, `new_tokens`, `builtin`, `attributes`, `derive`, `derive_impls`, `outside`, `macro_programs`, `sent_tokens`, `macro_answers`, `macro_crates`, `definitions`, `find_names`, `imports`, `resolve`, `visible_names`, `resolve_patterns`, `format_names`.
 3. Types: `types`, `written_types`, `generics`, `trait_names`, `dyn_types`, `type_constants`, `variables`, `same_types`, `infer`, `infer_values`, `infer_assign`, `infer_literals`, `infer_blocks`, `infer_branches`, `infer_operators`, `infer_fields`, `infer_calls`, `infer_closures`, `infer_paths`, `infer_methods`, `find_members`, `infer_patterns`, `captures`, `captured_places`. These use `core_items`, `members`, `tree_types`, `waits`, `type_changes`, `wanted_signatures`, `type_errors`, `item_variables`, `struct_fields`. For the size of each type: `layout`, `repr`, `field_order`, `enum_layout`. For the traits: `traits`, `conditions`, `facts`, `impls`, `special_impls`, `bounds`, `compiler_traits`, `projections`, `signatures`, `hidden_types`.
 4. Intermediate code: `lower`, then the files `lower_*` for each kind of value. `lower_places` finds where a value is, and `lower_calls` makes the calls with `called_function`, `arguments` and `call_location`. `scopes`, `moved_values`, `extended_life` and `drops` are for the end of the values. `final_types`, `fields`, `shared_values`, `tables`, `format`, `dynamic_size` and the files `intrinsic*` help them. `code` lists the instructions, and `interpreter` runs them with `numbers`.
 5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine` and the files `machine_*`, `registers`, `riscv`, `elf`.
@@ -46,7 +46,7 @@ The files of `rust2/` follow the path of a program:
 
 `linker/` joins object files into one program. `rust2` writes programs directly and does not need it, but `rustc` writes one object file for each part of a crate. `linker/main.rs` explains the steps.
 
-`memory`, `names`, `keywords`, `literal`, `crates`, `wide`, `float` and `float_literals` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
+`memory`, `names`, `keywords`, `literal`, `crates`, `wide`, `float` and `float_literals` are small helpers for these steps, and the files `dump*` write the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
 `rust2` has its own style, because `rust1` only accepts a small part of Rust:
 

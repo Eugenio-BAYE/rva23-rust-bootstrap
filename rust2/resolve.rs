@@ -20,47 +20,6 @@ const MEANS_PARAMETER: u32 = 3;
 // Self: other is the Impl or the Trait, or a struct, union or enum
 const MEANS_SELF: u32 = 4;
 
-#[derive(Clone, Copy, PartialEq)]
-enum RibKind {
-    Variable,
-    TypeName,
-    ConstantName,
-    // Items of a block
-    Block,
-    // Start of an item: its inside does not see the variables outside
-    Item,
-}
-
-// Names of the functions, from outside to inside
-struct Rib {
-    kind: RibKind,
-    name: u32,
-    context: u32,
-    tree: u32,
-}
-
-static mut RIBS: *mut Rib = 0 as *mut Rib;
-static mut RIBS_COUNT: usize = 0;
-// First one that can be seen
-static mut RIBS_START: usize = 0;
-
-unsafe fn rib_with_number<'a>(number: usize) -> &'a mut Rib {
-    return &mut *RIBS.add(number);
-}
-
-unsafe fn is_name_of_rib(rib: &Rib, name: u32, context: u32, space: u32) -> bool {
-    if rib.kind == RibKind::Item {
-        return false;
-    }
-    if rib.kind == RibKind::Block {
-        return find_binding(rib.tree, space, name) != 0;
-    }
-    let is_type = rib.kind == RibKind::TypeName;
-    return rib.name == name
-        && is_type == (space == TYPES)
-        && rib.context == hidden_context(rib.kind, context);
-}
-
 // use a::u8 can hide the type u8: choose the type if the module a::u8 does not have the
 // next name of the path
 unsafe fn module_or_primitive(module: u32, first: u32, rest: u32, space: u32) -> u32 {
@@ -84,39 +43,6 @@ struct Resolver {
     module: u32,
     // Impl, Trait or type around, 0 if there is none
     self_tree: u32,
-}
-
-// macro_rules only hides variables. macro hides all the names
-unsafe fn hidden_context(kind: RibKind, context: u32) -> u32 {
-    if kind == RibKind::Variable {
-        return context;
-    }
-    let mut outer = context;
-    while outer != 0 {
-        let context_info = context_with_number(outer);
-        let macro_info = macro_with_number(context_info.code);
-        let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
-        if is_new_macro {
-            return outer;
-        }
-        outer = context_info.parent;
-    }
-    return 0;
-}
-
-unsafe fn add_rib(kind: RibKind, name: u32, token_id: u32, tree: u32) {
-    let context = if token_id == 0 {
-        0
-    } else {
-        hidden_context(kind, token(token_id as usize).context)
-    };
-    *rib_with_number(RIBS_COUNT) = Rib {
-        kind,
-        name,
-        context,
-        tree,
-    };
-    RIBS_COUNT += 1;
 }
 
 unsafe fn set_meaning(path: u32, meaning: u32, other: u32, rest: u32) {
@@ -147,40 +73,6 @@ unsafe fn is_variable_path(path: &Tree) -> bool {
 
 unsafe fn is_parameter_path(path: &Tree) -> bool {
     return path.kind == Node::Path && path.value == MEANS_PARAMETER && path.rest == 0;
-}
-
-unsafe fn is_format_align(character: u8) -> bool {
-    return character == b'<' || character == b'^' || character == b'>';
-}
-
-// Size in bytes of the character that starts with c
-fn character_size(character: u8) -> usize {
-    return if character >= 0xF0 {
-        4
-    } else if character >= 0xE0 {
-        3
-    } else if character >= 0xC0 {
-        2
-    } else {
-        1
-    };
-}
-
-// In {name:*<+#0width$}, the place after *<+#0
-unsafe fn skip_format_flags(text: &[u8], from: usize) -> usize {
-    let mut i = from;
-    // The character before < ^ > fills the empty places
-    let align = i + character_size(text[i]);
-    let has_fill = align < text.len() && is_format_align(text[align]);
-    if has_fill {
-        i = align;
-    }
-    while is_format_align(text[i]) || text[i] == b'+' || text[i] == b'-' || text[i] == b'#' {
-        i += 1;
-    }
-    // 0width$ is 0 and the variable width
-    let is_zero_fill = text[i] == b'0' && text[i + 1] != b'$';
-    return if is_zero_fill { i + 1 } else { i };
 }
 
 // If names can be directly inside, like in Enum::Variant
@@ -228,40 +120,6 @@ unsafe fn follow_names(
 }
 
 impl Resolver {
-    // Find a name in the function. The result is a rib + 1, or 0. A definition in a
-    // block is given in BLOCK_FOUND
-    // The last name that is visible from this context, 0 if there is none
-    unsafe fn find_rib_in(&self, name: u32, context: u32, space: u32) -> usize {
-        let mut i = RIBS_COUNT;
-        let mut is_outside = false;
-        while i > RIBS_START {
-            let rib_info = rib_with_number(i - 1);
-            // An item does not see the variables and the parameters around it
-            let is_visible = rib_info.kind == RibKind::Block || !is_outside;
-            let is_found = is_visible && is_name_of_rib(rib_info, name, context, space);
-            if is_found {
-                return i;
-            }
-            if rib_info.kind == RibKind::Item {
-                is_outside = true;
-            }
-            i -= 1;
-        }
-        return 0;
-    }
-
-    unsafe fn find_rib(&self, name: u32, token_id: u32, space: u32) -> usize {
-        let mut context = token(token_id as usize).context;
-        loop {
-            let found = self.find_rib_in(name, context, space);
-            let is_finished = found != 0 || context == 0;
-            if is_finished {
-                return found;
-            }
-            context = context_with_number(context).parent;
-        }
-    }
-
     // A path in the space TYPES or VALUES. False if it means nothing
     unsafe fn find_meaning(&self, path: u32, space: u32) -> bool {
         let first = tree(path).first;
@@ -390,107 +248,6 @@ impl Resolver {
             self.resolve_tree(current);
             current = tree(current).next;
         }
-    }
-
-    // The variables of a pattern. first is the first rib of the whole pattern: in
-    // A(x) | B(x), there is one variable
-    unsafe fn resolve_pattern(&mut self, pattern_tree: u32, first: usize) {
-        match tree(pattern_tree).kind {
-            Node::PatternName => self.resolve_pattern_name(pattern_tree, first),
-            Node::PatternPath => {
-                tree(pattern_tree).other = self.module;
-                self.resolve_path(tree(pattern_tree).first, VALUES);
-            }
-            Node::PatternTupleStruct => {
-                self.resolve_path(tree(pattern_tree).first, VALUES);
-                let fields = tree(tree(pattern_tree).first).next;
-                self.resolve_patterns(fields, first);
-            }
-            Node::PatternStruct => {
-                self.resolve_path(tree(pattern_tree).first, TYPES);
-                self.resolve_patterns(tree(tree(pattern_tree).first).next, first);
-            }
-            Node::PatternValue | Node::PatternRange => self.resolve_children(pattern_tree),
-            _ => self.resolve_patterns(tree(pattern_tree).first, first),
-        }
-    }
-
-    unsafe fn resolve_patterns(&mut self, one: u32, first: usize) {
-        let mut current = one;
-        while current != 0 {
-            self.resolve_pattern(current, first);
-            current = tree(current).next;
-        }
-    }
-
-    unsafe fn resolve_pattern_name(&mut self, pattern: u32, first: usize) {
-        let node = tree(pattern);
-        let inside = node.first;
-        let name = node.value;
-        let can_be_constant =
-            node.flags & (FLAG_MUT | FLAG_REF) == 0 && tree(inside).kind == Node::Nothing;
-        if can_be_constant {
-            let meaning = self.find_constant(name, node.token);
-            if meaning != 0 {
-                let path = tree_from(Node::Path, pattern);
-                let segment = tree_from(Node::Segment, pattern);
-                tree(segment).value = name;
-                add_child(segment, new_tree(Node::Nothing, node.start));
-                add_child(path, segment);
-                set_meaning(path, MEANS_DEFINITION, meaning, 0);
-                node.kind = Node::PatternPath;
-                node.first = path;
-                node.last = path;
-                return;
-            }
-        }
-        // The same name in another part of a | b
-        let context = token(node.token as usize).context;
-        let mut i = first;
-        while i < RIBS_COUNT {
-            let rib_info = rib_with_number(i);
-            let is_same_variable = rib_info.name == name
-                && rib_info.context == context
-                && rib_info.kind == RibKind::Variable;
-            if is_same_variable {
-                node.other = rib_info.tree;
-                self.resolve_pattern(inside, first);
-                return;
-            }
-            i += 1;
-        }
-        node.other = pattern;
-        add_rib(RibKind::Variable, name, node.token, pattern);
-        self.resolve_pattern(inside, first);
-    }
-
-    // In a pattern, a name can be a constant, or a struct or variant without fields
-    unsafe fn find_constant(&self, name: u32, token_id: u32) -> u32 {
-        let rib = self.find_rib(name, token_id, VALUES);
-        let mut meaning: u32 = 0;
-        let is_in_block = rib != 0 && rib_with_number(rib - 1).kind == RibKind::Block;
-        if is_in_block {
-            let enum_tree = rib_with_number(rib - 1).tree;
-            meaning = bound_definition(find_binding(enum_tree, VALUES, name));
-        } else {
-            let steps = STEPS_COUNT;
-            add_step(name, token_id);
-            meaning = find_path(steps, STEPS_COUNT, self.module, VALUES, 0, false);
-            STEPS_COUNT = steps;
-        }
-        if meaning == 0 {
-            return 0;
-        }
-        let info = definition(meaning);
-        let is_constant = info.kind == Def::Constant || info.kind == Def::Static;
-        if is_constant {
-            return meaning;
-        }
-        if info.kind != Def::Constructor {
-            return 0;
-        }
-        let has_no_function = tree(variant_fields(info.tree)).flags & FLAG_PAREN == 0;
-        return if has_no_function { meaning } else { 0 };
     }
 
     unsafe fn resolve_generics(&mut self, list: u32) {
@@ -725,78 +482,6 @@ impl Resolver {
             self.fail_path(path);
         }
         tree(tree_id).kind = Node::ValuePath;
-    }
-
-    // format_args!("{x}") uses the variable x
-    unsafe fn resolve_format(&mut self, tree_id: u32) {
-        self.resolve_children(tree_id);
-        let mut literal = tree(tree_id).first;
-        while tree(literal).kind == Node::Paren {
-            literal = tree(literal).first;
-        }
-        if tree(literal).kind != Node::Literal {
-            tree_fail(literal, b"text expected");
-        }
-        let place = tree(literal).value;
-        let text = text_in_token(place as usize);
-        let mut i: usize = 0;
-        while i < text.len() {
-            if text[i] != b'{' {
-                i += 1;
-                continue;
-            }
-            i += 1;
-            if text[i] == b'{' {
-                i += 1;
-                continue;
-            }
-            // {name:width$.precision$}
-            let mut is_first = true;
-            while text[i] != b'}' {
-                let start = i;
-                while is_in_name(text[i]) {
-                    i += 1;
-                }
-                let is_name = i > start && !is_digit(text[start]) && (is_first || text[i] == b'$');
-                if is_name {
-                    self.resolve_capture(tree_id, name_number(&text[start..i]), place);
-                }
-                is_first = false;
-                if text[i] == b':' {
-                    i = skip_format_flags(text, i + 1);
-                } else if text[i] != b'}' && i == start {
-                    i += 1;
-                } else if text[i] == b'$' {
-                    i += 1;
-                }
-            }
-            i += 1;
-        }
-    }
-
-    unsafe fn resolve_capture(&mut self, tree_id: u32, name: u32, place: u32) {
-        let mut argument = tree(tree_id).first;
-        while argument != 0 {
-            let is_captured =
-                tree(argument).kind == Node::StructField && tree(argument).value == name;
-            if is_captured {
-                return;
-            }
-            argument = tree(argument).next;
-        }
-        let field = tree_from(Node::StructField, tree_id);
-        tree(field).value = name;
-        tree(field).flags = FLAG_SHORT;
-        let value_tree = tree_from(Node::ValuePath, tree_id);
-        let path = tree_from(Node::Path, tree_id);
-        let segment = tree_from(Node::Segment, tree_id);
-        tree(segment).token = place;
-        tree(segment).value = name;
-        add_child(path, segment);
-        add_child(value_tree, path);
-        add_child(field, value_tree);
-        add_child(tree_id, field);
-        self.resolve_path(path, VALUES);
     }
 }
 
