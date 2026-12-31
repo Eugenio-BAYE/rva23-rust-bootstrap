@@ -109,9 +109,10 @@ unsafe fn define(kind: Def, name: u32, parent: u32, tree: u32) -> u32 {
     return DEFINITIONS_COUNT;
 }
 
+// The list where a name is. The large numbers mix the bits, to fill all the lists
 fn binding_list(module: u32, space: u32, name: u32) -> usize {
-    let hash =
-        (module as u64 * 4 + space as u64) * 0x9E3779B97F4A7C15 ^ name as u64 * 0xC2B2AE3D27D4EB4F;
+    let place = module as u64 * 4 + space as u64;
+    let hash = (place * 0x9E3779B97F4A7C15) ^ (name as u64 * 0xC2B2AE3D27D4EB4F);
     return (hash >> 32) as usize % BINDING_LISTS;
 }
 
@@ -147,23 +148,59 @@ unsafe fn is_visible(visibility: u32, from: u32) -> bool {
 }
 
 // The one that is visible in fewer places
-unsafe fn smallest(left: u32, second: u32) -> u32 {
-    if left == 0 {
+unsafe fn smallest_visibility(first: u32, second: u32) -> u32 {
+    if first == 0 {
         return second;
     }
-    let is_first_smaller = second == 0 || is_inside(left, second);
+    let is_first_smaller = second == 0 || is_inside(first, second);
     if is_first_smaller {
-        return left;
+        return first;
     }
     return second;
 }
 
-// True if something changed. A name from * never replaces another one
 // The name of an item, which is not from an import
 unsafe fn bind_item(module: u32, space: u32, name: u32, meaning: u32, visibility: u32) {
     bind(module, space, name, meaning, visibility, 0, false);
 }
 
+// The name has a meaning already. True if this changes it. A name from * never replaces another one
+unsafe fn replace_binding(
+    old: u32,
+    meaning: u32,
+    visibility: u32,
+    import: u32,
+    is_star: bool,
+) -> bool {
+    let binding_info = binding_with_number(old);
+    let is_hidden = is_star && !binding_info.is_star;
+    if is_hidden {
+        return false;
+    }
+    let is_hidden_by_other =
+        is_star && binding_info.definition != meaning && binding_info.import != import;
+    if is_hidden_by_other {
+        return false;
+    }
+    let is_same_meaning = binding_info.definition == meaning && binding_info.is_star == is_star;
+    if is_same_meaning {
+        // The same thing by two ways: the largest visibility
+        let is_large_enough = binding_info.visibility == visibility
+            || smallest_visibility(binding_info.visibility, visibility) == visibility;
+        if is_large_enough {
+            return false;
+        }
+        binding_info.visibility = visibility;
+        return true;
+    }
+    binding_info.definition = meaning;
+    binding_info.visibility = visibility;
+    binding_info.import = import;
+    binding_info.is_star = is_star;
+    return true;
+}
+
+// Give a meaning to a name in a module. True if something changed
 unsafe fn bind(
     module: u32,
     space: u32,
@@ -175,32 +212,7 @@ unsafe fn bind(
 ) -> bool {
     let old = find_binding(module, space, name);
     if old != 0 {
-        let binding_info = binding_with_number(old);
-        let is_hidden = is_star && !binding_info.is_star;
-        if is_hidden {
-            return false;
-        }
-        let is_hidden_by_other =
-            is_star && binding_info.definition != meaning && binding_info.import != import;
-        if is_hidden_by_other {
-            return false;
-        }
-        let is_same_meaning = binding_info.definition == meaning && binding_info.is_star == is_star;
-        if is_same_meaning {
-            // The same thing by two ways: the largest visibility
-            let is_large_enough = binding_info.visibility == visibility
-                || smallest(binding_info.visibility, visibility) == visibility;
-            if is_large_enough {
-                return false;
-            }
-            binding_info.visibility = visibility;
-            return true;
-        }
-        binding_info.definition = meaning;
-        binding_info.visibility = visibility;
-        binding_info.import = import;
-        binding_info.is_star = is_star;
-        return true;
+        return replace_binding(old, meaning, visibility, import, is_star);
     }
     BINDINGS_COUNT += 1;
     let first = BINDING_FIRST.add(binding_list(module, space, name));

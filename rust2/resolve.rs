@@ -36,7 +36,21 @@ unsafe fn module_or_primitive(module: u32, first: u32, rest: u32, space: u32) ->
     let second = tree(tree(first).next).value;
     let second_space = if rest == 1 { space } else { TYPES };
     let has_second = find_binding(module, second_space, second) != 0;
-    return if has_second { module } else { type_number };
+    if has_second {
+        return module;
+    }
+    return type_number;
+}
+
+// How many names a path has after this one
+unsafe fn segments_after(segment: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut after = tree(segment).next;
+    while after != 0 {
+        count += 1;
+        after = tree(after).next;
+    }
+    return count;
 }
 
 struct Resolver {
@@ -100,7 +114,8 @@ unsafe fn follow_names(
             let parent = definition(real_module(meaning)).parent;
             meaning = real_module(parent);
         } else if has_names(kind) {
-            let binding = find_binding(meaning, if rest == 1 { space } else { TYPES }, word);
+            let name_space = if rest == 1 { space } else { TYPES };
+            let binding = find_binding(meaning, name_space, word);
             let is_missing_in_module = binding == 0 && kind == Def::Module;
             if is_missing_in_module {
                 return false;
@@ -120,63 +135,71 @@ unsafe fn follow_names(
 }
 
 impl Resolver {
-    // A path in the space TYPES or VALUES. False if it means nothing
+    /// Finds what a path means, for a type or for a value (`space`). False if it means nothing.
+    ///
+    /// For `Vec::new`, `Vec` is not a name of the function, so it is searched from the module: it
+    /// is a struct. `new` is not a name inside a struct, so `rest` is 1: the types will find it.
     unsafe fn find_meaning(&self, path: u32, space: u32) -> bool {
         let first = tree(path).first;
         let name = tree(first).value;
-        let is_alone = tree(first).next == 0;
-        let is_global = tree(path).flags & FLAG_GLOBAL != 0;
-        let mut rest: u32 = 0;
-        let mut segment = tree(first).next;
-        while segment != 0 {
-            rest += 1;
-            segment = tree(segment).next;
-        }
+        let rest = segments_after(first);
         if name == K_SELF_TYPE {
             set_meaning(path, MEANS_SELF, self.self_tree, rest);
             return self.self_tree != 0;
         }
-        let first_space = if is_alone { space } else { TYPES };
+        let first_space = if rest == 0 { space } else { TYPES };
         let mut meaning: u32 = 0;
-        let can_be_local = !is_global
-            && name != K_CRATE
-            && name != K_SUPER
-            && name != K_DOLLAR_CRATE
-            && (name != K_SELF || is_alone);
-        if can_be_local {
+        if self.can_be_local(path) {
             let rib = self.find_rib(name, tree(first).token, first_space);
             if rib != 0 {
                 let rib_info = rib_with_number(rib - 1);
-                let means = if rib_info.kind == RibKind::Variable {
-                    MEANS_VARIABLE
-                } else {
-                    MEANS_PARAMETER
-                };
                 if rib_info.kind != RibKind::Block {
-                    set_meaning(path, means, rib_info.tree, rest);
+                    set_meaning(path, meaning_of_rib(rib_info), rib_info.tree, rest);
                     return true;
                 }
                 meaning = bound_definition(find_binding(rib_info.tree, first_space, name));
             }
         }
-        // The first name, or :: and the first name
-        let mut last = first;
         if meaning == 0 {
-            let steps = STEPS_COUNT;
-            if is_global {
-                add_step(0, tree(path).token);
-            }
-            add_step(name, tree(first).token);
-            meaning = find_path(steps, STEPS_COUNT, self.module, first_space, 0, false);
-            STEPS_COUNT = steps;
-            if meaning == 0 {
-                return false;
-            }
+            meaning = self.find_first_name(path, first_space);
         }
+        if meaning == 0 {
+            return false;
+        }
+        let is_global = tree(path).flags & FLAG_GLOBAL != 0;
         if !is_global {
             meaning = module_or_primitive(meaning, first, rest, space);
         }
-        return follow_names(path, meaning, last, rest, space);
+        return follow_names(path, meaning, first, rest, space);
+    }
+
+    // If the first name of a path can be a name of the function
+    unsafe fn can_be_local(&self, path: u32) -> bool {
+        let is_global = tree(path).flags & FLAG_GLOBAL != 0;
+        if is_global {
+            return false;
+        }
+        let first = tree(path).first;
+        let is_alone = tree(first).next == 0;
+        return match tree(first).value {
+            K_CRATE | K_SUPER | K_DOLLAR_CRATE => false,
+            // self is a parameter, but self::name starts at the module
+            K_SELF => is_alone,
+            _ => true,
+        };
+    }
+
+    // Find the first name of a path, or :: and the first name, from the module. 0 if it is nothing
+    unsafe fn find_first_name(&self, path: u32, space: u32) -> u32 {
+        let first = tree(path).first;
+        let steps = STEPS_COUNT;
+        if tree(path).flags & FLAG_GLOBAL != 0 {
+            add_step(0, tree(path).token);
+        }
+        add_step(tree(first).value, tree(first).token);
+        let meaning = find_path(steps, STEPS_COUNT, self.module, space, 0, false);
+        STEPS_COUNT = steps;
+        return meaning;
     }
 
     unsafe fn fail_path(&self, path: u32) {
@@ -189,49 +212,46 @@ impl Resolver {
     // A Path or a QualifiedPath, with the types that are inside
     unsafe fn resolve_path(&mut self, path_tree: u32, space: u32) {
         if tree(path_tree).kind == Node::QualifiedPath {
-            self.resolve_tree(tree(path_tree).first);
-            let segment = tree(path_tree).last;
-            let count = tree(path_tree).value;
-            self.resolve_arguments(segment);
-            if count == 0 {
-                set_meaning(segment, MEANS_NOTHING, 0, 1);
-                return;
-            }
-            // The first names are the trait: cut the segment for a moment
-            let mut last = tree(segment).first;
-            let mut steps_count: u32 = 1;
-            while steps_count < count {
-                last = tree(last).next;
-                steps_count += 1;
-            }
-            let after = tree(last).next;
-            tree(last).next = 0;
-            if !self.find_meaning(segment, TYPES) {
-                self.fail_path(segment);
-            }
-            tree(last).next = after;
-            let mut rest: u32 = 0;
-            let mut step = after;
-            while step != 0 {
-                rest += 1;
-                step = tree(step).next;
-            }
-            let after_space = if rest == 1 { space } else { TYPES };
-            let after_name = if rest == 0 { 0 } else { tree(after).value };
-            let binding = find_binding(tree(segment).other, after_space, after_name);
-            let is_after_found = tree(segment).value == MEANS_DEFINITION && binding != 0;
-            if is_after_found {
-                tree(segment).other = bound_definition(binding);
-                rest -= 1;
-            }
-            tree(segment).rest = rest;
-            tree(segment).start = tree(path_tree).start;
+            self.resolve_qualified_path(path_tree, space);
             return;
         }
         self.resolve_arguments(path_tree);
         if !self.find_meaning(path_tree, space) {
             self.fail_path(path_tree);
         }
+    }
+
+    // <Type as Trait>::name: the first names of the path are the trait
+    unsafe fn resolve_qualified_path(&mut self, qualified: u32, space: u32) {
+        self.resolve_tree(tree(qualified).first);
+        let path = tree(qualified).last;
+        let trait_names_count = tree(qualified).value;
+        self.resolve_arguments(path);
+        if trait_names_count == 0 {
+            // <Type>::name
+            set_meaning(path, MEANS_NOTHING, 0, 1);
+            return;
+        }
+        let last_of_trait = child(path, trait_names_count - 1);
+        let after = tree(last_of_trait).next;
+        let mut rest = segments_after(last_of_trait);
+        // Cut the path for a moment, to find only the trait
+        tree(last_of_trait).next = 0;
+        if !self.find_meaning(path, TYPES) {
+            self.fail_path(path);
+        }
+        tree(last_of_trait).next = after;
+        let is_trait_found = tree(path).value == MEANS_DEFINITION && after != 0;
+        if is_trait_found {
+            let after_space = if rest == 1 { space } else { TYPES };
+            let binding = find_binding(tree(path).other, after_space, tree(after).value);
+            if binding != 0 {
+                tree(path).other = bound_definition(binding);
+                rest -= 1;
+            }
+        }
+        tree(path).rest = rest;
+        tree(path).start = tree(qualified).start;
     }
 
     unsafe fn resolve_arguments(&mut self, path: u32) {
@@ -250,23 +270,22 @@ impl Resolver {
         }
     }
 
+    // <T, const N: usize>: the parameters can be seen in all of the list
     unsafe fn resolve_generics(&mut self, list: u32) {
         let mut current = tree(list).first;
         while current != 0 {
             let kind = tree(current).kind;
             if kind == Node::TypeParameter {
-                add_rib(
-                    RibKind::TypeName,
-                    tree(current).value,
-                    tree(current).token,
-                    current,
-                );
+                let name_token = tree(current).token;
+                add_rib(RibKind::TypeName, tree(current).value, name_token, current);
             }
             if kind == Node::ConstParameter {
+                // The name is after const
+                let name_token = tree(current).token + 1;
                 add_rib(
                     RibKind::ConstantName,
                     tree(current).value,
-                    tree(current).token + 1,
+                    name_token,
                     current,
                 );
             }
@@ -353,10 +372,8 @@ impl Resolver {
             let kind = tree(current).kind;
             if kind == Node::Generics {
                 self.resolve_generics(current);
-            } else {
-                if kind != Node::Visibility {
-                    self.resolve_member(current);
-                }
+            } else if kind != Node::Visibility {
+                self.resolve_member(current);
             }
             current = tree(current).next;
         }
@@ -485,6 +502,7 @@ impl Resolver {
     }
 }
 
+// The token self of a parameter like &mut self
 unsafe fn self_token(tree_id: u32) -> u32 {
     let mut number = tree(tree_id).token;
     while token(number as usize).kind != TokenKind::Name || token(number as usize).value != K_SELF {
@@ -494,34 +512,34 @@ unsafe fn self_token(tree_id: u32) -> u32 {
 }
 
 unsafe fn resolve_items(first: u32, module: u32) {
-    let mut i = first;
-    while i != 0 {
-        let kind = tree(i).kind;
-        if kind == Node::Items {
-            resolve_items(tree(i).first, module);
+    let mut item = first;
+    while item != 0 {
+        if tree(item).kind == Node::Items {
+            resolve_items(tree(item).first, module);
         } else {
             let mut resolver = Resolver {
                 module,
                 self_tree: 0,
             };
-            resolver.resolve_tree(i);
+            resolver.resolve_tree(item);
         }
-        i = tree(i).next;
+        item = tree(item).next;
     }
 }
 
-unsafe fn resolve_crate(crate_name: u32) {
-    let root = crate_(crate_name).root;
+// Find the meaning of all the paths of a crate, also in what the derives gave
+unsafe fn resolve_crate(crate_number: u32) {
+    let root = crate_(crate_number).root;
     let first_item = tree(definition(root).tree).first;
     resolve_items(first_item, root);
     number_items(definition(root).tree, 0, 0);
     let mut i: usize = 0;
     while i < DERIVED_COUNT {
-        let meaning = &*DERIVED.add(i);
-        resolve_items(tree(meaning.item).first, meaning.module);
-        number_items(meaning.item, 0, 0);
+        let derived = &*DERIVED.add(i);
+        resolve_items(tree(derived.item).first, derived.module);
+        number_items(derived.item, 0, 0);
         i += 1;
     }
     DERIVED_COUNT = 0;
-    find_definers(crate_(crate_name).trees + 1);
+    find_definers(crate_(crate_number).trees + 1);
 }

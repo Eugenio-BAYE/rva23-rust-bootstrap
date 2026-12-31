@@ -2,6 +2,20 @@
 
 // Find the variables and the constants of the patterns
 
+// None is a name for the parser, but it is a path to a variant
+unsafe fn make_constant_pattern(pattern: u32, meaning: u32) {
+    let node = tree(pattern);
+    let path = tree_from(Node::Path, pattern);
+    let segment = tree_from(Node::Segment, pattern);
+    tree(segment).value = node.value;
+    add_child(segment, new_tree(Node::Nothing, node.start));
+    add_child(path, segment);
+    set_meaning(path, MEANS_DEFINITION, meaning, 0);
+    node.kind = Node::PatternPath;
+    node.first = path;
+    node.last = path;
+}
+
 impl Resolver {
     // The variables of a pattern. first is the first rib of the whole pattern: in
     // A(x) | B(x), there is one variable
@@ -34,45 +48,46 @@ impl Resolver {
         }
     }
 
+    // A new variable, a constant, or a variable that another part of a | b has already
     unsafe fn resolve_pattern_name(&mut self, pattern: u32, first: usize) {
         let node = tree(pattern);
         let inside = node.first;
         let name = node.value;
-        let can_be_constant =
-            node.flags & (FLAG_MUT | FLAG_REF) == 0 && tree(inside).kind == Node::Nothing;
+        let can_be_constant = node.flags & (FLAG_MUT | FLAG_REF) == 0 && !is_written(inside);
         if can_be_constant {
             let meaning = self.find_constant(name, node.token);
             if meaning != 0 {
-                let path = tree_from(Node::Path, pattern);
-                let segment = tree_from(Node::Segment, pattern);
-                tree(segment).value = name;
-                add_child(segment, new_tree(Node::Nothing, node.start));
-                add_child(path, segment);
-                set_meaning(path, MEANS_DEFINITION, meaning, 0);
-                node.kind = Node::PatternPath;
-                node.first = path;
-                node.last = path;
+                make_constant_pattern(pattern, meaning);
                 return;
             }
         }
-        // The same name in another part of a | b
-        let context = token(node.token as usize).context;
-        let mut i = first;
-        while i < RIBS_COUNT {
-            let rib_info = rib_with_number(i);
-            let is_same_variable = rib_info.name == name
-                && rib_info.context == context
-                && rib_info.kind == RibKind::Variable;
-            if is_same_variable {
-                node.other = rib_info.tree;
-                self.resolve_pattern(inside, first);
-                return;
-            }
-            i += 1;
+        let same_variable = self.find_variable_from(first, name, node.token);
+        if same_variable != 0 {
+            node.other = same_variable;
+            self.resolve_pattern(inside, first);
+            return;
         }
         node.other = pattern;
         add_rib(RibKind::Variable, name, node.token, pattern);
         self.resolve_pattern(inside, first);
+    }
+
+    // The same name in another part of a | b, 0 if there is none. first is the first rib of the
+    // pattern
+    unsafe fn find_variable_from(&self, first: usize, name: u32, token_id: u32) -> u32 {
+        let context = token(token_id as usize).context;
+        let mut i = first;
+        while i < RIBS_COUNT {
+            let rib_info = rib_with_number(i);
+            let is_same_variable = rib_info.kind == RibKind::Variable
+                && rib_info.name == name
+                && rib_info.context == context;
+            if is_same_variable {
+                return rib_info.tree;
+            }
+            i += 1;
+        }
+        return 0;
     }
 
     // In a pattern, a name can be a constant, or a struct or variant without fields
@@ -81,8 +96,8 @@ impl Resolver {
         let mut meaning: u32 = 0;
         let is_in_block = rib != 0 && rib_with_number(rib - 1).kind == RibKind::Block;
         if is_in_block {
-            let enum_tree = rib_with_number(rib - 1).tree;
-            meaning = bound_definition(find_binding(enum_tree, VALUES, name));
+            let block = rib_with_number(rib - 1).tree;
+            meaning = bound_definition(find_binding(block, VALUES, name));
         } else {
             let steps = STEPS_COUNT;
             add_step(name, token_id);
@@ -101,6 +116,9 @@ impl Resolver {
             return 0;
         }
         let has_no_function = tree(variant_fields(info.tree)).flags & FLAG_PAREN == 0;
-        return if has_no_function { meaning } else { 0 };
+        if has_no_function {
+            return meaning;
+        }
+        return 0;
     }
 }

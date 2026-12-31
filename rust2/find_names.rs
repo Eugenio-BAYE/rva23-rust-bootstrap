@@ -48,13 +48,16 @@ unsafe fn path_steps(path: u32) -> usize {
     return first;
 }
 
+// The first module of a crate that this one can name, 0 if there is none
 unsafe fn extern_crate(owner: u32, name: u32) -> u32 {
-    let step = find_setting(Subject::Use, owner, name);
-    if step == 0 {
+    let setting = find_setting(Subject::Use, owner, name);
+    if setting == 0 {
         return 0;
     }
-    let other = setting_with_number(step - 1).value;
-    return crate_(find_crate(if other == 0 { name } else { other })).root;
+    let other = setting_with_number(setting - 1).value;
+    // use name=other: the crate is other, and this crate calls it name
+    let real_name = if other == 0 { name } else { other };
+    return crate_(find_crate(real_name)).root;
 }
 
 unsafe fn find_scope(scope: u32, name: u32) -> u32 {
@@ -126,6 +129,7 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
             return bound_definition(binding);
         }
     }
+    // The names that are visible everywhere, like Vec
     let prelude = crate_(owner).prelude;
     if prelude != 0 {
         let binding = find_binding(prelude, space, name);
@@ -143,17 +147,11 @@ unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
 // The names in the body of a macro 2.0 have their meaning in the module of the
 // macro. This is not true for macro_rules
 unsafe fn macro_module(token_id: u32) -> u32 {
-    let mut context = token(token_id as usize).context;
-    while context != 0 {
-        let context_info = context_with_number(context);
-        let macro_info = macro_with_number(context_info.code);
-        let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
-        if is_new_macro {
-            return macro_info.module;
-        }
-        context = context_info.parent;
+    let context = context_of_new_macro(token(token_id as usize).context);
+    if context == 0 {
+        return 0;
     }
-    return 0;
+    return macro_with_number(context_with_number(context).code).module;
 }
 
 // ::name, or use name before 2018: a name of the first module, or a crate
@@ -161,21 +159,15 @@ unsafe fn outside_name(owner: u32, name: u32, is_last: bool, space: u32) -> u32 
     if crate_(owner).edition < 2018 {
         let name_space = if is_last { space } else { TYPES };
         let binding = find_binding(crate_(owner).root, name_space, name);
-        let meaning = if binding != 0 {
-            bound_definition(binding)
-        } else {
-            0
-        };
-        if meaning != 0 {
-            return meaning;
+        if binding != 0 {
+            return bound_definition(binding);
         }
     }
     let can_be_crate = !is_last || space == TYPES;
-    return if can_be_crate {
-        extern_crate(owner, name)
-    } else {
-        0
-    };
+    if can_be_crate {
+        return extern_crate(owner, name);
+    }
+    return 0;
 }
 
 // A name of a macro is first a name of the module of this macro
@@ -190,7 +182,11 @@ unsafe fn name_from_here(step: &Step, module: u32, space: u32, scope: u32) -> u3
     return find_name(step.name, module, space, scope);
 }
 
-// Steps from first to end, 0 if it is not found
+/// Finds what the names in STEPS mean, from first to end. 0 if one of them is not found.
+///
+/// For `a::b::c` in a module, `a` is searched from this module (`name_from_here`), then `b` is
+/// searched inside `a`, and `c` inside `b` (`follow_steps`). `space` is for the last name: a type,
+/// a value or a macro. The other names are always types or modules.
 unsafe fn find_path(
     first: usize,
     end: usize,
@@ -201,52 +197,73 @@ unsafe fn find_path(
 ) -> u32 {
     let step = step_with_number(first);
     let owner = definition(module).owner;
-    let mut i = first + 1;
-    let mut meaning: u32 = 0;
-    let first_space = if i == end { space } else { TYPES };
-    // ::name is a crate, or before 2018, a name of the first module
-    let is_old_use = is_use && crate_(owner).edition < 2018;
-    let starts_outside = step.name == 0 || is_old_use;
-    if step.name == K_CRATE {
-        meaning = crate_(owner).root;
-    } else if step.name == K_DOLLAR_CRATE {
-        meaning = crate_(token(step.token as usize).end).root;
-    } else if step.name == K_SELF {
-        meaning = real_module(module);
-    } else if step.name == K_SUPER {
-        let parent = definition(real_module(module)).parent;
-        meaning = real_module(parent);
-    } else if starts_outside {
-        if step.name != 0 {
-            i = first;
-        }
-        let name = step_with_number(i).name;
-        let starts_at_crate = name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF;
-        if starts_at_crate {
-            return find_path(i, end, module, space, scope, false);
-        }
-        if i == end {
-            return crate_(owner).root;
-        }
-        meaning = outside_name(owner, name, i + 1 == end, space);
-        i += 1;
-    } else {
-        meaning = name_from_here(step, module, first_space, scope);
+    if is_module_word(step.name) {
+        let start = module_of_word(step, module);
+        return follow_steps(start, first + 1, end, module, space, is_use);
     }
+    // ::name is a crate, or before 2018, a name of the first module
+    let has_colons = step.name == 0;
+    let is_old_use = is_use && crate_(owner).edition < 2018;
+    let starts_outside = has_colons || is_old_use;
+    if !starts_outside {
+        let first_space = if first + 1 == end { space } else { TYPES };
+        let start = name_from_here(step, module, first_space, scope);
+        return follow_steps(start, first + 1, end, module, space, is_use);
+    }
+    let name_place = if has_colons { first + 1 } else { first };
+    if name_place == end {
+        return crate_(owner).root;
+    }
+    let name = step_with_number(name_place).name;
+    if is_module_word(name) {
+        return find_path(name_place, end, module, space, scope, false);
+    }
+    let after_name = name_place + 1;
+    let start = outside_name(owner, name, after_name == end, space);
+    return follow_steps(start, after_name, end, module, space, is_use);
+}
+
+fn is_module_word(name: u32) -> bool {
+    return name == K_CRATE || name == K_DOLLAR_CRATE || name == K_SELF || name == K_SUPER;
+}
+
+// The module that crate, $crate, self or super is
+unsafe fn module_of_word(step: &Step, module: u32) -> u32 {
+    let own_module = real_module(module);
+    return match step.name {
+        K_CRATE => crate_(definition(module).owner).root,
+        K_DOLLAR_CRATE => crate_(token(step.token as usize).end).root,
+        K_SUPER => real_module(definition(own_module).parent),
+        _ => own_module,
+    };
+}
+
+// Find each name inside the one before. start is what the names before first mean, 0 if nothing
+unsafe fn follow_steps(
+    start: u32,
+    first: usize,
+    end: usize,
+    module: u32,
+    space: u32,
+    is_use: bool,
+) -> u32 {
+    let mut meaning = start;
+    let mut i = first;
     while i < end && meaning != 0 {
         let name = step_with_number(i).name;
+        let is_last = i + 1 == end;
         if name == K_SUPER {
             meaning = definition(meaning).parent;
         } else if name != K_SELF {
-            let is_last = i + 1 == end;
-            let binding = find_binding(meaning, if is_last { space } else { TYPES }, name);
-            // use a::b only takes what it can see: b can be a public function and also a
-            // private module
-            let is_hidden_import = binding != 0
+            let name_space = if is_last { space } else { TYPES };
+            let binding = find_binding(meaning, name_space, name);
+            // use a::b only takes what it can see: b can be a public function and also a private
+            // module
+            let is_hidden = binding != 0
                 && is_use
                 && is_last
                 && !is_visible(binding_with_number(binding).visibility, module);
-            let is_found = binding != 0 && !is_hidden_import;
+            let is_found = binding != 0 && !is_hidden;
             meaning = if is_found {
                 bound_definition(binding)
             } else {
