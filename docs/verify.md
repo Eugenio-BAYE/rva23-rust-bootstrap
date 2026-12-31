@@ -13,6 +13,17 @@ tests/run.sh 40
 
 The test needs about four minutes with 9 cores. It also needs about 12 GB of memory, because many programs run at the same time. The last line must be `ALL OK`. The number is the count of random programs. A second number chooses other programs: `tests/run.sh 40 5000` starts at the program 5000. The same number always gives the same program.
 
+To run only one part, give its name first:
+
+| Command | What it tests |
+| --- | --- |
+| `tests/run.sh rust1 200` | rust1: wrong programs, known results, and 200 random programs |
+| `tests/run.sh programs 40` | rust2: the results of the programs, with 40 random ones |
+| `tests/run.sh std` | rust2: programs with `std`, procedural macros, and the linker |
+| `tests/run.sh library` | rust2: the sources of `core` and `alloc`, and the test where rust2 builds itself |
+
+Each part first builds the chain from `seed`.
+
 `rustc` is not part of the chain. The tests only use it to compare. Each version of `rustc` comes with another `core`, so another version can give differences.
 
 ## What you must trust

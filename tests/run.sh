@@ -1,9 +1,16 @@
 #!/bin/bash
 # Copyright (C) 2026 Eugenio BAYE
 #
-# Test the whole chain. Usage: tests/run.sh [number of random programs] [first]
-# Needs qemu-riscv64, and rustc as a reference.
+# Test the whole chain. Needs qemu-riscv64, and rustc as a reference.
+# Usage: tests/run.sh [part] [number of random programs] [first]
+# Without a part, it runs all of them. Each part starts with the chain from seed:
+#   rust1     rust1 on wrong programs, known results and random programs
+#   programs  programs made by rust2 and by rustc give the same results
+#   std       the same for programs with std, for procedural macros, and for the linker
+#   library   rust2 and rustc agree on the sources of core and alloc, and rust2 builds itself
 
+part=all
+case $1 in rust1 | programs | std | library) part=$1; shift;; esac
 count=${1:-200}
 first=${2:-1}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +29,8 @@ check() { # check "text" command...
     shift
     if "$@"; then echo "ok    $text"; else echo "WRONG $text"; failures=$((failures + 1)); fi
 }
+
+is_wanted() { [ "$part" = all ] || [ "$part" = "$1" ]; }
 
 echo "== Chain from seed"
 small "$root/seed" seed "$root/seed.hex"
@@ -66,71 +75,78 @@ run ./rust1 "$root/rust1.rs" rust1_c
 run ./rust1 "$root/join.rs" join
 check "rust1 compiles itself to the same file" cmp -s rust1 rust1_c
 
-echo "== Wrong programs"
-while IFS= read -r line; do
-    printf '%s' "$line" > wrong.rs
-    run ./rust1 wrong.rs wrong 2> /dev/null
-    [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
-done < "$root/tests/errors.txt"
-echo "$(wc -l < "$root/tests/errors.txt") programs"
+test_rust1() {
+    echo "== Wrong programs"
+    while IFS= read -r line; do
+        printf '%s' "$line" > wrong.rs
+        run ./rust1 wrong.rs wrong 2> /dev/null
+        [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
+    done < "$root/tests/errors.txt"
+    echo "$(wc -l < "$root/tests/errors.txt") programs"
 
-echo "== Programs with a known result"
-while read -r want line; do
-    printf '%s' "$line" > right.rs
-    rm -f right
-    { run ./rust1 right.rs right && run ./right; } 2> /dev/null
-    got=$?
-    [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
-done < "$root/tests/results.txt"
-echo "$(wc -l < "$root/tests/results.txt") programs"
+    echo "== Programs with a known result"
+    while read -r want line; do
+        printf '%s' "$line" > right.rs
+        rm -f right
+        { run ./rust1 right.rs right && run ./right; } 2> /dev/null
+        got=$?
+        [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
+    done < "$root/tests/results.txt"
+    echo "$(wc -l < "$root/tests/results.txt") programs"
 
-# A call goes further than the 1 MiB that jal can reach
-{
-    echo 'fn entry() -> u64 { last() }'
-    for i in $(seq 40); do
-        echo "fn f$i() { let mut x = 1u64;"
-        yes 'x = x * 3 + 1;' | head -600
-        echo '}'
-    done
-    echo 'fn last() -> u64 { 42 }'
-} > large.rs
-run ./rust1 large.rs large
-run ./large
-[ $? = 42 ] || { echo "WRONG call to a function that is far"; failures=$((failures + 1)); }
+    # A call goes further than the 1 MiB that jal can reach
+    {
+        echo 'fn entry() -> u64 { last() }'
+        for i in $(seq 40); do
+            echo "fn f$i() { let mut x = 1u64;"
+            yes 'x = x * 3 + 1;' | head -600
+            echo '}'
+        done
+        echo 'fn last() -> u64 { 42 }'
+    } > large.rs
+    run ./rust1 large.rs large
+    run ./large
+    [ $? = 42 ] || { echo "WRONG call to a function that is far"; failures=$((failures + 1)); }
 
-echo "== $count random programs"
-run ./rust1 "$root/tests/generate.rs" generate
-one() {
-    run ./generate "$1" > "$1.rs" || { echo "WRONG $1: generate"; return; }
-    run ./rust1 "$1.rs" "$1.out" 2> "$1.err" || { echo "WRONG $1: rust1: $(cat "$1.err")"; return; }
-    reference "$1.rs" "$1.ref" 'fn main() { unsafe { entry(); } }' 2> "$1.err" || { echo "WRONG $1: rustc: $(grep -m1 -A6 ^error "$1.err")"; return; }
-    run "./$1.out" > "$1.a"
-    "./$1.ref" > "$1.b"
-    if [ "$(stat -c %s "$1.b")" = 8 ] && cmp -s "$1.a" "$1.b"; then echo "ok $1"; else echo "WRONG $1: different result"; fi
-    rm -f "$1".*
+    echo "== $count random programs"
+    run ./rust1 "$root/tests/generate.rs" generate
+    one() {
+        run ./generate "$1" > "$1.rs" || { echo "WRONG $1: generate"; return; }
+        run ./rust1 "$1.rs" "$1.out" 2> "$1.err" || { echo "WRONG $1: rust1: $(cat "$1.err")"; return; }
+        reference "$1.rs" "$1.ref" 'fn main() { unsafe { entry(); } }' 2> "$1.err" || { echo "WRONG $1: rustc: $(grep -m1 -A6 ^error "$1.err")"; return; }
+        run "./$1.out" > "$1.a"
+        "./$1.ref" > "$1.b"
+        if [ "$(stat -c %s "$1.b")" = 8 ] && cmp -s "$1.a" "$1.b"; then echo "ok $1"; else echo "WRONG $1: different result"; fi
+        rm -f "$1".*
+    }
+    export -f one run reference
+    export root
+    seq "$first" $((first + count - 1)) | xargs -P "$(nproc)" -I{} bash -c 'one {}' > results
+    grep WRONG results | head -20
+    good=$(grep -c '^ok' results)
+    echo "$good of $count give the same result as rustc"
+    failures=$((failures + count - good))
 }
-export -f one run reference
-export root
-seq "$first" $((first + count - 1)) | xargs -P "$(nproc)" -I{} bash -c 'one {}' > results
-grep WRONG results | head -20
-good=$(grep -c '^ok' results)
-echo "$good of $count give the same result as rustc"
-failures=$((failures + count - good))
 
-echo "== rust2"
-# The list of the files is in the documentation
-IFS=, read -ra files < <(grep -oE '\{memory,[^}]*\}' "$root/docs/rust2.md" | tr -d '{}')
-files=("${files[@]/#/$root/rust2/}")
-run ./join rust2.rs "${files[@]/%/.rs}"
-check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
-reference rust2.rs rust2_host "$arguments"
-check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
-check "rust2 made by rustc finds the same tree" cmp -s <(run ./rust2 tree 2021 rust2.rs "$root/rust1.rs") <(./rust2_host tree 2021 rust2.rs "$root/rust1.rs")
-while IFS= read -r line; do
-    printf '%s' "$line" > wrong.rs
-    run ./rust2 tree 2021 wrong.rs > /dev/null 2>&1
-    [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
-done <<'END'
+build_rust2() {
+    echo "== rust2"
+    # The list of the files is in the documentation
+    local files
+    IFS=, read -ra files < <(grep -oE '\{memory,[^}]*\}' "$root/docs/rust2.md" | tr -d '{}')
+    files=("${files[@]/#/$root/rust2/}")
+    run ./join rust2.rs "${files[@]/%/.rs}"
+    check "rust1 compiles rust2" run ./rust1 rust2.rs rust2
+}
+
+test_syntax() {
+    reference rust2.rs rust2_host "$arguments"
+    check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
+    check "rust2 made by rustc finds the same tree" cmp -s <(run ./rust2 tree 2021 rust2.rs "$root/rust1.rs") <(./rust2_host tree 2021 rust2.rs "$root/rust1.rs")
+    while IFS= read -r line; do
+        printf '%s' "$line" > wrong.rs
+        run ./rust2 tree 2021 wrong.rs > /dev/null 2>&1
+        [ $? = 1 ] || { echo "WRONG accepted: $line"; failures=$((failures + 1)); }
+    done <<'END'
 fn f() { (1, 2 }
 fn f() { 1
 }
@@ -167,29 +183,43 @@ trait T { a }
 fn f() -> { }
 fn f<T(a: T) { }
 END
-check "same bytes as LLVM for the instructions of rustc/assembler.rs" "$root/tests/assembler.sh"
+    check "same bytes as LLVM for the instructions of rustc/assembler.rs" "$root/tests/assembler.sh"
+}
+
 core=$(rustc --print sysroot)/lib/rustlib/src/rust/library/core
-if [ -d "$core" ]; then
+library() { "$root/tests/library.sh" "$1" rust2 "${@:2}" > "$1.log" 2>&1; }
+
+test_same_syntax() {
     check "same tokens as rustc in the sources of core and alloc" "$root/tests/lexer.sh" rust2 "$core" "$core/../alloc" "$root/tests/rare_tokens.rs"
     check "same trees as rustc in the sources of core and alloc" "$root/tests/trees.sh" rust2 "$core" "$core/../alloc" "$root/tests/rare_syntax.rs"
     sed -n '/^option /p' "$root/docs/rust2.md" > options
     RUSTC_BOOTSTRAP=1 rustc --target riscv64a23-unknown-linux-gnu --print cfg | sed 's/"//g; s/^/option /' | grep -vE '(debug_assertions|ub_checks|overflow_checks|target_thread_local)$' > options.rustc
     check "same options as rustc in the documentation" cmp options options.rustc
-    # At the same time, because rustc needs some seconds for each, but in two groups: all of them
-    # together need more than 12 GB of memory, and the build of rust2 by itself becomes too slow
-    library() { "$root/tests/library.sh" "$1" rust2 "${@:2}" > "$1.log" 2>&1; }
+}
+
+# The checks of a part run at the same time, because rustc needs some seconds for each. The
+# parts do not: together they need more than 12 GB of memory, and each program becomes too slow
+test_programs() {
     library programs & programs=$!
     library random "$first" "$count" & random=$!
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
+    check "same results as rustc for the programs" wait $programs
+    check "same results as rustc for the programs of the edition 2024" wait $new_edition
+    check "same results as rustc for $count random programs" wait $random
+    cat programs.log new_edition.log random.log
+}
+
+test_std() {
     library std & std=$!
     library outside & outside=$!
     library linker & linker=$!
-    check "same results as rustc for the programs" wait $programs
     check "same results as rustc for the programs with std" wait $std
     check "same results as rustc for a program with procedural macros" wait $outside
     check "same result as the linker of rustc" wait $linker
-    check "same results as rustc for the programs of the edition 2024" wait $new_edition
-    check "same results as rustc for $count random programs" wait $random
+    cat std.log outside.log linker.log
+}
+
+test_library() {
     library self & self=$!
     library macros alloc core & macros=$!
     library names alloc core rare_names & names=$!
@@ -200,9 +230,23 @@ if [ -d "$core" ]; then
     check "same types of functions as rustc in core and alloc" wait $types
     check "same types of values as rustc in core and alloc" wait $values
     check "rust2 builds itself for RVA23, then again to the same file" wait $self
-    cat programs.log std.log outside.log linker.log new_edition.log random.log self.log macros.log names.log types.log values.log
-else
-    echo "      no sources of core here, rust2 is not compared with rustc"
+    cat self.log macros.log names.log types.log values.log
+}
+
+if is_wanted rust1; then test_rust1; fi
+if [ "$part" != rust1 ]; then
+    build_rust2
+    if is_wanted library; then test_syntax; fi
+    if [ -d "$core" ]; then
+        if is_wanted library; then test_same_syntax; fi
+        if is_wanted programs; then test_programs; fi
+        if is_wanted std; then test_std; fi
+        if is_wanted library; then test_library; fi
+    elif [ "$part" = all ]; then
+        echo "      no sources of core here, rust2 is not compared with rustc"
+    else
+        check "the sources of core are here (rustup component add rust-src)" false
+    fi
 fi
 
 if [ $failures = 0 ]; then echo "ALL OK"; else echo "$failures WRONG"; exit 1; fi
