@@ -3,7 +3,8 @@
 // The questions that have no answer yet, like T: Add when T is a variable. They wait in WAITS, and
 // answer_waiting_questions asks them again until nothing changes
 
-// Conditions that wait for the value of some variables
+// A question that waits for the value of some variables: T: Trait, or T::Name == right. It is also
+// a change of type from left to right, in CHANGES and CASTS
 struct Wait {
     left: u32,
     // 0 for a TraitUse
@@ -20,6 +21,7 @@ static mut WAITS_START: usize = 0;
 static mut ITEM_LISTS: *mut List = 0 as *mut List;
 const TURNS_MAX: u32 = 50;
 
+// Ask this question later
 unsafe fn wait(left: u32, right: u32) {
     *WAITS.add(WAITS_COUNT) = Wait {
         left,
@@ -58,32 +60,30 @@ unsafe fn add_waits_of_item(item: u32, arguments: u32) {
 // Use what is known now, until nothing changes
 unsafe fn answer_waiting_questions() {
     let mut turns: u32 = 0;
-    loop {
-        let mut has_changed = false;
-        let mut i = WAITS_START;
-        while i < WAITS_COUNT {
-            let wait_info = &mut *WAITS.add(i);
-            i += 1;
-            if wait_info.is_done {
-                continue;
-            }
-            let before = TRAIL_COUNT;
-            wait_info.is_done = if wait_info.right == 0 {
-                try_trait(wait_info.left)
-            } else {
-                try_equal(wait_info.left, wait_info.right)
-            };
-            let has_learned = wait_info.is_done || TRAIL_COUNT != before;
-            if has_learned {
-                has_changed = true;
-            }
-        }
+    while turns <= TURNS_MAX && learn_from_questions() {
         turns += 1;
-        let is_finished = !has_changed || turns > TURNS_MAX;
-        if is_finished {
-            return;
-        }
     }
+}
+
+// Ask each question again. True if one has its answer, or gave a value to a variable
+unsafe fn learn_from_questions() -> bool {
+    let mut has_learned = false;
+    let mut i = WAITS_START;
+    while i < WAITS_COUNT {
+        let question = &mut *WAITS.add(i);
+        i += 1;
+        if question.is_done {
+            continue;
+        }
+        let before = TRAIL_COUNT;
+        if question.right == 0 {
+            question.is_done = try_trait(question.left);
+        } else {
+            question.is_done = try_equal(question.left, question.right);
+        }
+        has_learned |= question.is_done || TRAIL_COUNT != before;
+    }
+    return has_learned;
 }
 
 // Ask again if T: Trait is true. False if it must still wait
@@ -96,23 +96,22 @@ unsafe fn try_trait(wanted: u32) -> bool {
 // <T as Trait>::Name = right. False if it must still wait
 unsafe fn try_equal(projection: u32, right: u32) -> bool {
     let left = simplest_type(projection);
-    let is_projection_known =
-        type_(left).kind != TypeKind::Projection || type_(left).has & HAS_VARIABLE == 0;
-    if is_projection_known {
-        let value = without_trait_names(left);
-        // right can be a name too, like A::Item for an A that is not known yet
-        if !make_types_equal(value, without_trait_names(right)) {
-            wrong_type(0, right, value);
-        }
+    let must_wait = type_(left).kind == TypeKind::Projection && type_(left).has & HAS_VARIABLE != 0;
+    if must_wait {
+        return false;
     }
-    return is_projection_known;
+    let value = without_trait_names(left);
+    // right can be a name too, like A::Item for an A that is not known yet
+    if !make_types_equal(value, without_trait_names(right)) {
+        wrong_type(0, right, value);
+    }
+    return true;
 }
 
 // The type, after some work if it is a variable
 unsafe fn known_after_work(type_id: u32) -> u32 {
     let known_type = resolve_variable(type_id);
-    let is_solid = !is_unknown(known_type);
-    if is_solid {
+    if !is_unknown(known_type) {
         return known_type;
     }
     answer_waiting_questions();
@@ -131,12 +130,8 @@ unsafe fn without_trait_names(type_id: u32) -> u32 {
         push_type(without_trait_names(type_part(known_type, i)));
         i += 1;
     }
-    let inside = new_type(
-        type_(known_type).kind,
-        type_(known_type).subject,
-        type_(known_type).detail,
-        start,
-    );
+    let type_info = type_(known_type);
+    let inside = new_type(type_info.kind, type_info.subject, type_info.detail, start);
     if type_(inside).kind != TypeKind::Projection {
         return inside;
     }
@@ -184,14 +179,11 @@ unsafe fn with_new_variables(type_id: u32) -> u32 {
         push_type(with_new_variables(type_part(type_id, i)));
         i += 1;
     }
-    return new_type(
-        type_(type_id).kind,
-        type_(type_id).subject,
-        type_(type_id).detail,
-        start,
-    );
+    let type_info = type_(type_id);
+    return new_type(type_info.kind, type_info.subject, type_info.detail, start);
 }
 
+// If T: Trait is true for sure
 unsafe fn is_true(trait_use_id: u32) -> bool {
     let before = TRAIL_COUNT;
     if solve(trait_use_id) == YES {
@@ -201,8 +193,8 @@ unsafe fn is_true(trait_use_id: u32) -> bool {
     return false;
 }
 
-// Before a change of type, find the variables inside
-unsafe fn prepare(type_id: u32) {
+// Before a change of type, more must be known about it
+unsafe fn find_variables_inside(type_id: u32) {
     let known_type = type_(resolve_all_variables(type_id));
     let has_unknown_part = known_type.has & HAS_VARIABLE != 0
         && (known_type.kind != TypeKind::Variable || known_type.detail == ANY);

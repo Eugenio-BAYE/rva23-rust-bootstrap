@@ -9,7 +9,7 @@ static mut VARIABLE_TYPES: *mut u32 = 0 as *mut u32;
 // What a tree uses. For a method call it is the FunctionItem, and for a path it is one
 // too: the function, the constant or the Constructor with its arguments. For the value
 // or the pattern of a struct, it is the tree of the Fields
-static mut CALLS: *mut u32 = 0 as *mut u32;
+static mut USED_ITEMS: *mut u32 = 0 as *mut u32;
 // What happens to a value before its use, in this order. In a pattern, DEREFS and BORROW
 // say how many references are removed and if the variable takes a reference
 // Number of *
@@ -20,11 +20,11 @@ static mut BORROW: *mut u32 = 0 as *mut u32;
 static mut CHANGE: *mut u32 = 0 as *mut u32;
 
 unsafe fn used_by_tree(tree_id: u32) -> u32 {
-    return *CALLS.add(tree_id as usize);
+    return *USED_ITEMS.add(tree_id as usize);
 }
 
 unsafe fn set_used_by_tree(tree_id: u32, value: u32) {
-    *CALLS.add(tree_id as usize) = value;
+    *USED_ITEMS.add(tree_id as usize) = value;
 }
 
 unsafe fn type_of_variable(pattern_tree: u32) -> u32 {

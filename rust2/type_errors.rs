@@ -8,10 +8,11 @@ static mut WRONG_TREE: u32 = 0;
 static mut WRONG_TYPE: u32 = 0;
 static mut WRONG_WANT: u32 = 0;
 
-unsafe fn wrong_type(tree_id: u32, type_kind: u32, wanted_type: u32) {
+// tree_id is 0 if it is not known
+unsafe fn wrong_type(tree_id: u32, found_type: u32, wanted_type: u32) {
     if ERRORS == 0 {
         WRONG_TREE = tree_id;
-        WRONG_TYPE = type_kind;
+        WRONG_TYPE = found_type;
         WRONG_WANT = wanted_type;
     }
     ERRORS += 1;
@@ -30,10 +31,11 @@ unsafe fn check_types(item: u32) {
         put_type(resolve_all_variables(WRONG_WANT));
     }
     put(b"\n");
-    let at = tree(if WRONG_TREE == 0 { item } else { WRONG_TREE });
-    fail_at(
-        token(at.token as usize).file,
-        at.start as usize,
-        b"wrong type here",
-    );
+    let mut wrong_tree = WRONG_TREE;
+    if wrong_tree == 0 {
+        wrong_tree = item;
+    }
+    let node = tree(wrong_tree);
+    let file = token(node.token as usize).file;
+    fail_at(file, node.start as usize, b"wrong type here");
 }

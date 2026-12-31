@@ -54,7 +54,7 @@ impl Body {
             if has_written_type {
                 type_id = self.type_in(child(parameter, PARAMETER_TYPE));
             }
-            let hope = parameter_hope(signature, index);
+            let hope = wanted_parameter(signature, index);
             if hope != 0 {
                 if type_id == 0 {
                     type_id = hope;
@@ -206,7 +206,7 @@ impl Body {
     unsafe fn infer_argument(&mut self, value_tree: u32, type_id: u32, hoped: u32) {
         // The arguments before can give the type T of this one, like in f(&1u8, b"ab") for
         // fn f<W: Write>(to: &W, text: &W::Text)
-        prepare(type_id);
+        find_variables_inside(type_id);
         let mut hope = self.solid_want(hoped);
         let is_hope_unsized = hope != 0 && !can_be_argument(hope);
         // In Box<dyn Fn(u8)> = Box::new(|x| ...), the closure is not the dyn, but its
@@ -217,7 +217,7 @@ impl Body {
             hope = 0;
         }
         let own = self.infer_value(value_tree, if hope == 0 { wanted } else { hope });
-        prepare(own);
+        find_variables_inside(own);
         let before = TRAIL_COUNT;
         let does_not_fit = hope == 0 || !can_become(own, hope) || !make_types_equal(hope, type_id);
         if does_not_fit {
@@ -316,7 +316,7 @@ impl Body {
     unsafe fn path_use(&mut self, value_tree: u32, user: u32) -> u32 {
         PATH_USE = 0;
         let type_id = self.infer_path(value_tree);
-        keep_type(CALLS.add(user as usize), PATH_USE);
+        keep_type(USED_ITEMS.add(user as usize), PATH_USE);
         return type_id;
     }
 
@@ -857,7 +857,7 @@ impl Body {
         let name = tree(segment).value;
         let module = tree(value_tree).other;
         let own = self.infer_value(first, 0);
-        prepare(own);
+        find_variables_inside(own);
         let mut found = self.search_method(first, resolve_variable(own), name, module);
         if found == 0 {
             ALLOWS_UNSTABLE = true;
@@ -924,7 +924,7 @@ impl Body {
         keep_type(BORROW.add(tree(value_tree).first as usize), METHOD_BORROW);
         keep_type(CHANGE.add(tree(value_tree).first as usize), METHOD_CHANGE);
         let type_id = self.function_type(function, MEMBER_ARGUMENTS, segment);
-        keep_type(CALLS.add(value_tree as usize), type_id);
+        keep_type(USED_ITEMS.add(value_tree as usize), type_id);
         let signature = without_trait_names(function_signature(type_id));
         // self: Box<Self, A> gives A
         let before = TRAIL_COUNT;

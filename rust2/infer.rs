@@ -4,7 +4,7 @@
 //
 // The source gives few types: in "let a = 1; let b: u8 = a;" the type of a is only known
 // after the second let. So each value is read once, from top to bottom, and a type that
-// is not known is a variable (see traits.rs). Here 1 is a number of any size, and the
+// is not known is a variable (see variables.rs). Here 1 is a number of any size, and the
 // second let makes it a u8. A number that never needs another type is an i32, or an f64.
 //
 // infer_value(value_tree, wanted_type) reads the value and gives its type. wanted_type is the type
@@ -60,7 +60,7 @@ unsafe fn init_infer() {
     MEMBER_FIRST = reserve_memory() as *mut u32;
     TREE_TYPES = reserve_memory() as *mut u32;
     VARIABLE_TYPES = reserve_memory() as *mut u32;
-    CALLS = reserve_memory() as *mut u32;
+    USED_ITEMS = reserve_memory() as *mut u32;
     init_captures();
     VARIABLE_CLOSURE = reserve_memory() as *mut u32;
     CLOSURE_OUTSIDE = reserve_memory() as *mut u32;
@@ -68,7 +68,7 @@ unsafe fn init_infer() {
     DEREFS = reserve_memory();
     BORROW = reserve_memory() as *mut u32;
     CHANGE = reserve_memory() as *mut u32;
-    AIMS = reserve_memory() as *mut Wait;
+    CHANGES = reserve_memory() as *mut Wait;
     CASTS = reserve_memory() as *mut Wait;
     WAITS = reserve_memory() as *mut Wait;
     KEPT_TYPES = reserve_memory() as *mut u64;
@@ -111,7 +111,7 @@ impl Body {
 
     // The value must have this type, or can become it
     unsafe fn infer_value_as(&mut self, value_tree: u32, wanted_type: u32) {
-        prepare(wanted_type);
+        find_variables_inside(wanted_type);
         let type_id = self.infer_value(value_tree, wanted_type);
         self.become_type(value_tree, type_id, wanted_type);
     }
@@ -121,12 +121,13 @@ impl Body {
         if resolve_variable(type_id) == NEVER {
             mark_lost(wanted_type);
         }
-        prepare(type_id);
+        find_variables_inside(type_id);
         let before = TRAIL_COUNT;
         if can_become(type_id, wanted_type) {
             return;
         }
         go_back(before);
+        // Perhaps more is known now
         answer_waiting_questions();
         if can_become(type_id, wanted_type) {
             return;
@@ -153,9 +154,8 @@ static mut MEMBER_SELF: u32 = 0;
 // The same arguments, then the ones of the method
 static mut METHOD_ARGUMENTS: u32 = 0;
 
-// If a crate can use a function of another one: #[unstable(feature = "a")] needs
-// #![feature(a)]
-// A function that is not stable is only used if there is no other
+// Another crate must write #![feature(a)] to use a function with #[unstable(feature = "a")]. Such a
+// function is only used if there is no other one
 static mut ALLOWS_UNSTABLE: bool = false;
 
 // If the type after as is useful for the value
@@ -218,45 +218,47 @@ unsafe fn type_tree(type_id: u32) -> u32 {
 }
 
 // Types of all the values of a function, a constant or a static
-unsafe fn infer_item(function: u32) {
-    let constant = constant_value(function);
-    let module = if constant == 0 {
-        tree(child(function, FUNCTION_BODY)).rest
+unsafe fn infer_item(item: u32) {
+    let constant = constant_value(item);
+    let is_function = constant == 0;
+    let mut value_tree = constant;
+    let mut module = tree(item).other;
+    if is_function {
+        value_tree = child(item, FUNCTION_BODY);
+        module = tree(value_tree).rest;
+    }
+    let mut item_with_conditions = item;
+    if tree(item).kind == Node::Field {
+        // The default value of a field: its struct has the conditions
+        item_with_conditions = tree(item).rest;
+    }
+    start_inference(item_with_conditions, item);
+    if is_function {
+        infer_function(item, module);
     } else {
-        tree(function).other
-    };
-    let is_field = tree(function).kind == Node::Field;
-    enter_item(if is_field {
-        tree(function).rest
-    } else {
-        function
-    });
+        let mut body = Body {
+            item,
+            module,
+            result: 0,
+            try_output: 0,
+        };
+        let constant_type = body.type_in(written_type(item));
+        body.infer_value_as(constant, constant_type);
+    }
+    end_variables(crate_of(module).edition);
+    find_captures(value_tree);
+    DEFINING_FUNCTION = 0;
+    check_types(item);
+    forget_variables();
+}
+
+unsafe fn start_inference(item: u32, function: u32) {
+    enter_item(item);
     NEEDS_CAPTURES = false;
     DEFINING_FUNCTION = function;
     start_variables();
     LOOPS_COUNT = 0;
     IS_LOST = false;
-    if constant == 0 {
-        infer_function(function, module);
-    } else {
-        let mut body = Body {
-            item: function,
-            module,
-            result: 0,
-            try_output: 0,
-        };
-        let written = written_type(function);
-        body.infer_value_as(constant, body.type_in(written));
-    }
-    end_variables(crate_of(module).edition);
-    find_captures(if constant == 0 {
-        child(function, FUNCTION_BODY)
-    } else {
-        constant
-    });
-    DEFINING_FUNCTION = 0;
-    check_types(function);
-    forget_variables();
 }
 
 unsafe fn infer_function(function: u32, module: u32) {
@@ -278,16 +280,21 @@ unsafe fn infer_function(function: u32, module: u32) {
         parameter = tree(parameter).next;
     }
     add_hidden_waits(result);
+    add_waits_of_aliases(function);
+    body.infer_block_as(child(function, FUNCTION_BODY), result);
+}
+
+// type X = impl Trait, if this function gives the real type
+unsafe fn add_waits_of_aliases(function: u32) {
     let mut i: usize = 0;
     while i < DEFINERS_COUNT {
         let definer = definer_with_number(i);
         if definer.function == function {
-            let hidden_type = child(definer.alias, ALIAS_TYPE);
-            add_hidden_waits(type_from(hidden_type, definer.alias));
+            let alias_type = child(definer.alias, ALIAS_TYPE);
+            add_hidden_waits(type_from(alias_type, definer.alias));
         }
         i += 1;
     }
-    body.infer_block_as(child(function, FUNCTION_BODY), result);
 }
 
 // The value that a function gives for impl Trait must have this trait
@@ -301,12 +308,9 @@ unsafe fn add_hidden_waits(type_id: u32) {
         return;
     }
     let hidden = hidden_type(type_id);
+    let impl_tree = type_(type_id).subject;
     let mut i = CONDITIONS_COUNT;
-    add_bounds(
-        type_id,
-        tree(type_(type_id).subject).first,
-        opaque_item(type_(type_id).subject),
-    );
+    add_bounds(type_id, tree(impl_tree).first, opaque_item(impl_tree));
     let end = CONDITIONS_COUNT;
     while i < end {
         let condition = condition_with_number(i);
@@ -318,10 +322,10 @@ unsafe fn add_hidden_waits(type_id: u32) {
     }
 }
 
-// The type with new_one at the places of old
-unsafe fn with_type(type_id: u32, old: u32, new_one: u32) -> u32 {
-    if type_id == old {
-        return new_one;
+// The type with replacement at the places of replaced
+unsafe fn with_type(type_id: u32, replaced: u32, replacement: u32) -> u32 {
+    if type_id == replaced {
+        return replacement;
     }
     if type_(type_id).count == 0 {
         return type_id;
@@ -329,15 +333,11 @@ unsafe fn with_type(type_id: u32, old: u32, new_one: u32) -> u32 {
     let start = STACK_COUNT;
     let mut i: u32 = 0;
     while i < type_(type_id).count {
-        push_type(with_type(type_part(type_id, i), old, new_one));
+        push_type(with_type(type_part(type_id, i), replaced, replacement));
         i += 1;
     }
-    return new_type(
-        type_(type_id).kind,
-        type_(type_id).subject,
-        type_(type_id).detail,
-        start,
-    );
+    let type_info = type_(type_id);
+    return new_type(type_info.kind, type_info.subject, type_info.detail, start);
 }
 
 // Module of the names in a value, or 0
@@ -364,12 +364,7 @@ unsafe fn infer_length(value_tree: u32, item: u32) {
     if module == 0 {
         module = crate_(CRATES_COUNT).root;
     }
-    enter_item(item);
-    NEEDS_CAPTURES = false;
-    DEFINING_FUNCTION = 0;
-    start_variables();
-    LOOPS_COUNT = 0;
-    IS_LOST = false;
+    start_inference(item, 0);
     let mut body = Body {
         item,
         module,

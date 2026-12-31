@@ -10,25 +10,26 @@ struct WantedSignature {
 }
 
 // Type of a parameter in a signature, or 0 if the signature does not say it
-unsafe fn parameter_hope(signature: u32, index: u32) -> u32 {
+unsafe fn wanted_parameter(signature: u32, index: u32) -> u32 {
     if signature == 0 {
         return 0;
     }
     let parameters = resolve_variable(type_part(signature, SIGNATURE_PARAMETERS));
     let is_known = type_(parameters).kind == TypeKind::Tuple && index < type_(parameters).count;
-    return if is_known {
-        type_part(parameters, index)
-    } else {
-        0
-    };
+    if is_known {
+        return type_part(parameters, index);
+    }
+    return 0;
 }
+
+const NO_SIGNATURE: WantedSignature = WantedSignature {
+    parameters: 0,
+    result: UNKNOWN,
+};
 
 // dyn Fn(parameters) -> result
 unsafe fn dyn_signature(wanted_type: u32) -> WantedSignature {
-    let mut found = WantedSignature {
-        parameters: 0,
-        result: UNKNOWN,
-    };
+    let mut found = NO_SIGNATURE;
     let mut i: u32 = 0;
     while i < type_(wanted_type).count {
         let bound = type_part(wanted_type, i);
@@ -46,34 +47,29 @@ unsafe fn dyn_signature(wanted_type: u32) -> WantedSignature {
 
 // A variable that must have Fn(parameters) -> result, from the list of what waits
 unsafe fn variable_signature(wanted_type: u32) -> WantedSignature {
-    let mut found = WantedSignature {
-        parameters: 0,
-        result: UNKNOWN,
-    };
+    let mut found = NO_SIGNATURE;
     let mut i = WAITS_START;
     while i < WAITS_COUNT {
-        let wait_info = &*WAITS.add(i);
+        let question = &*WAITS.add(i);
         i += 1;
-        let own = resolve_variable(type_part(wait_info.left, USE_SELF));
+        let own = resolve_variable(type_part(question.left, USE_SELF));
         if own != wanted_type {
             continue;
         }
         // T: Fn(parameters), or <T as FnOnce>::Output = result
-        let has_result = wait_info.right != 0;
-        let used = type_(wait_info.left).subject;
-        let used_trait = if has_result {
-            definition(used).parent
-        } else {
-            used
-        };
+        let has_result = question.right != 0;
+        let mut used_trait = type_(question.left).subject;
+        if has_result {
+            used_trait = definition(used_trait).parent;
+        }
         if !is_function_trait(used_trait) {
             continue;
         }
         if has_result {
-            found.result = wait_info.right;
+            found.result = question.right;
         }
         if found.parameters == 0 {
-            found.parameters = resolve_variable(type_part(wait_info.left, USE_ARGUMENT));
+            found.parameters = resolve_variable(type_part(question.left, USE_ARGUMENT));
         }
     }
     return found;
@@ -81,10 +77,7 @@ unsafe fn variable_signature(wanted_type: u32) -> WantedSignature {
 
 // impl Fn(parameters) -> result
 unsafe fn opaque_signature(wanted_type: u32) -> WantedSignature {
-    let mut found = WantedSignature {
-        parameters: 0,
-        result: UNKNOWN,
-    };
+    let mut found = NO_SIGNATURE;
     let impl_tree = type_(wanted_type).subject;
     let first = CONDITIONS_COUNT;
     add_bounds(wanted_type, tree(impl_tree).first, opaque_item(impl_tree));
@@ -109,7 +102,7 @@ unsafe fn is_function_trait(meaning: u32) -> bool {
     return is_core_trait(meaning) && (name == K_FN_TRAIT || name == K_FNMUT || name == K_FNONCE);
 }
 
-// The type of a function or of a closure, that no other one has
+// If this is the type of only one function or closure
 unsafe fn is_one_function(type_id: u32) -> bool {
     return type_(type_id).kind == TypeKind::FunctionItem
         || type_(type_id).kind == TypeKind::Closure;

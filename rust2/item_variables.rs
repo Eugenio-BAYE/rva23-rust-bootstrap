@@ -20,8 +20,7 @@ const LOST: u8 = 3;
 // the type, end_variable does
 unsafe fn mark_lost(wanted_type: u32) {
     let type_id = resolve_variable(wanted_type);
-    let is_open = type_(type_id).kind == TypeKind::Variable && type_(type_id).detail == ANY;
-    if is_open {
+    if is_unknown(type_id) {
         set_kind_of_variable(type_(type_id).subject, LOST);
     }
 }
@@ -37,6 +36,7 @@ unsafe fn start_variables() {
     DRAFTS_COUNT = 0;
 }
 
+// Write a type that is read after the inference
 unsafe fn keep_type(place: *mut u32, type_id: u32) {
     *place = type_id;
     *KEPT_TYPES.add(KEPT_TYPES_COUNT) = place as u64;
@@ -71,53 +71,42 @@ unsafe fn without_variables(type_id: u32) -> u32 {
         push_type(without_variables(type_part(type_id, i)));
         i += 1;
     }
-    return new_type(
-        type_(type_id).kind,
-        type_(type_id).subject,
-        type_(type_id).detail,
-        start,
-    );
+    let type_info = type_(type_id);
+    return new_type(type_info.kind, type_info.subject, type_info.detail, start);
 }
 
 // A lost variable can be the same as another one, which then has the same end
 unsafe fn end_lost_variable(variable: u32, edition: u32) {
     let type_id = resolve_variable(simple_type(TypeKind::Variable, variable, ANY));
-    let is_open = type_(type_id).kind == TypeKind::Variable && type_(type_id).detail == ANY;
-    if is_open {
-        set_variable(type_id, if edition < 2024 { UNIT } else { NEVER });
+    if is_unknown(type_id) {
+        // The rule of Rust changed with the edition 2024
+        let lost_type = if edition < 2024 { UNIT } else { NEVER };
+        set_variable(type_id, lost_type);
     }
 }
 
-unsafe fn end_variable(variable: u32, kind: u32) {
-    let type_id = simple_type(TypeKind::Variable, variable, kind);
-    if kind_of_variable(variable) as u32 == kind {
-        set_variable(
-            type_id,
-            primitive_type(if kind == INTEGER { K_I32 } else { K_F64 }),
-        );
-    }
-}
-
-// Give a type to the variables that nothing decided
+// Give a type to the variables that nothing decided. Numbers without a type are i32 or f64
 unsafe fn end_variables(edition: u32) {
     answer_waiting_questions();
-    // Numbers without a type are i32 or f64
-    let mut turn: u32 = 0;
-    while turn < 2 {
-        let mut variable = FIRST_VARIABLE;
-        while variable <= VARIABLES_COUNT {
-            if kind_of_variable(variable) == LOST {
-                end_lost_variable(variable, edition);
-            }
-            if type_in_variable(variable) == 0 {
-                let kind = if turn == 0 { INTEGER } else { FLOAT };
-                end_variable(variable, kind);
-            }
-            variable += 1;
-        }
-        turn += 1;
-    }
-    end_casts();
+    end_variables_of_kind(INTEGER, K_I32, edition);
+    end_variables_of_kind(FLOAT, K_F64, edition);
+    resolve_casts();
     answer_waiting_questions();
-    end_aims();
+    finish_type_changes();
+}
+
+unsafe fn end_variables_of_kind(kind: u32, name: u32, edition: u32) {
+    let mut variable = FIRST_VARIABLE;
+    while variable <= VARIABLES_COUNT {
+        let own_kind = kind_of_variable(variable);
+        if own_kind == LOST {
+            end_lost_variable(variable, edition);
+        }
+        let has_no_type = type_in_variable(variable) == 0 && own_kind as u32 == kind;
+        if has_no_type {
+            let type_id = simple_type(TypeKind::Variable, variable, kind);
+            set_variable(type_id, primitive_type(name));
+        }
+        variable += 1;
+    }
 }

@@ -102,32 +102,42 @@ unsafe fn find_core() {
     ];
     let mut i: usize = 0;
     while i < CORE_COUNT {
-        let module: &[u8] = if i <= C_FN_ONCE || i >= C_RESIDUAL {
-            b"ops"
-        } else if i <= C_PARTIAL_ORD {
-            b"cmp"
-        } else if i <= C_INTO_ITERATOR {
-            b"iter"
-        } else if i == C_ARGUMENTS {
-            b"fmt"
-        } else if i == C_CSTR {
-            b"ffi"
-        } else {
-            b"future"
-        };
-        CORE[i] = core_item(module, names[i]);
+        CORE[i] = core_item(module_of_core_item(i), names[i]);
         i += 1;
     }
 }
 
-unsafe fn named_type(meaning: u32, left: u32) -> u32 {
+// The items with a number up to C_FN_ONCE are in ops, then up to C_PARTIAL_ORD in cmp...
+fn module_of_core_item(number: usize) -> &'static [u8] {
+    let is_in_ops = number <= C_FN_ONCE || C_RESIDUAL <= number;
+    if is_in_ops {
+        return b"ops";
+    }
+    if number <= C_PARTIAL_ORD {
+        return b"cmp";
+    }
+    if number <= C_INTO_ITERATOR {
+        return b"iter";
+    }
+    if number == C_ARGUMENTS {
+        return b"fmt";
+    }
+    if number == C_CSTR {
+        return b"ffi";
+    }
+    return b"future";
+}
+
+// A struct or an enum with one argument, or without one if it is 0
+unsafe fn named_type(meaning: u32, argument: u32) -> u32 {
     let start = STACK_COUNT;
-    if left != 0 {
-        push_type(left);
+    if argument != 0 {
+        push_type(argument);
     }
     return new_type(TypeKind::Named, meaning, 0, start);
 }
 
+// type_id: Trait<other>, or type_id: Trait if other is 0
 unsafe fn use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
     let start = STACK_COUNT;
     push_type(type_id);
@@ -144,13 +154,12 @@ unsafe fn name_type(core: usize, name: &[u8], type_id: u32, other: u32) -> u32 {
     return without_trait_names(name_of_use(trait_use_id, wanted_name));
 }
 
-// += to +
+// += to +, or <<= to <<. The first character of an operator is in its lowest byte
 fn without_equal(operator: u32) -> u32 {
-    return if operator >= THREE_CHARACTERS {
-        operator & 0xffff
-    } else {
-        operator & 0xff
-    };
+    if operator >= THREE_CHARACTERS {
+        return operator & 0xffff;
+    }
+    return operator & 0xff;
 }
 
 // Place in CORE of the trait for an operator

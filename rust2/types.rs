@@ -55,7 +55,7 @@ enum TypeKind {
     Number,
     // Constant that is not computed yet. subject is its tree
     Computation,
-    // Type that is not known yet, see traits.rs. subject is its number, detail its kind
+    // Type that is not known yet, see variables.rs. subject is its number, detail its kind
     Variable,
 }
 
