@@ -58,20 +58,20 @@ unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
         return 0;
     }
     // This can be in the middle of another search, whose answers must stay
-    let old_resolved = RESOLVED;
-    let old_item = RESOLVED_ITEM;
-    let old_arguments = RESOLVED_ARGUMENTS;
+    let old_kind = CALL_KIND;
+    let old_item = CALLED_ITEM;
+    let old_arguments = CALLED_ARGUMENTS;
     let start = STACK_COUNT;
     push_parts(opaque);
     choose_function(new_type(TypeKind::FunctionItem, item, 0, start));
     let mut found: u32 = 0;
-    if RESOLVED_ITEM != item {
-        let given = concrete(written_result(RESOLVED_ITEM), RESOLVED_ARGUMENTS);
+    if CALLED_ITEM != item {
+        let given = concrete(written_result(CALLED_ITEM), CALLED_ARGUMENTS);
         found = type_at_opaque(written_result(item), given, type_(opaque).subject);
     }
-    RESOLVED = old_resolved;
-    RESOLVED_ITEM = old_item;
-    RESOLVED_ARGUMENTS = old_arguments;
+    CALL_KIND = old_kind;
+    CALLED_ITEM = old_item;
+    CALLED_ARGUMENTS = old_arguments;
     return found;
 }
 

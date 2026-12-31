@@ -629,7 +629,7 @@ impl Builder {
             return;
         }
         choose_function(used);
-        self.load_constant(RESOLVED_ITEM, RESOLVED_ARGUMENTS, target_place, type_id);
+        self.load_constant(CALLED_ITEM, CALLED_ARGUMENTS, target_place, type_id);
     }
 
     unsafe fn load_constant(&mut self, item: u32, arguments: u32, target_place: u32, type_id: u32) {

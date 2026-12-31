@@ -126,10 +126,10 @@ impl Builder {
             return;
         }
         choose_function(type_id);
-        let function = RESOLVED_ITEM;
-        let arguments = RESOLVED_ARGUMENTS;
-        match RESOLVED {
-            FOUND => self.call_instance(
+        let function = CALLED_ITEM;
+        let arguments = CALLED_ARGUMENTS;
+        match CALL_KIND {
+            WRITTEN_FUNCTION => self.call_instance(
                 instance(PLAIN, function, arguments),
                 start,
                 target_place,
