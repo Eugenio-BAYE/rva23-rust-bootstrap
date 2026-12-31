@@ -50,6 +50,29 @@ unsafe fn push_argument(place: u32, type_id: u32) {
     ARGUMENTS_COUNT += 1;
 }
 
+// Put an argument before the ones of this call
+unsafe fn insert_argument(start: usize, place: u32, type_id: u32) {
+    push_argument(place, type_id);
+    let mut i = ARGUMENTS_COUNT - 1;
+    while i > start {
+        let argument = argument_at(i - 1);
+        set_argument(i, argument.place, argument.type_id);
+        i -= 1;
+    }
+    set_argument(start, place, type_id);
+}
+
+// The tuple type (u8, u32) for the arguments of f(a, b)
+unsafe fn type_of_arguments(start: usize) -> u32 {
+    let first = STACK_COUNT;
+    let mut i = start;
+    while i < ARGUMENTS_COUNT {
+        push_type(argument_at(i).type_id);
+        i += 1;
+    }
+    return new_type(TypeKind::Tuple, 0, 0, first);
+}
+
 unsafe fn forget_arguments(start: usize) {
     ARGUMENTS_COUNT = start;
 }

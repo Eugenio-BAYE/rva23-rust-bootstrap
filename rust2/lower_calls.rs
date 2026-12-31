@@ -2,12 +2,12 @@
 
 // Code for the calls
 //
-// push_argument notes where each argument is in the frame of the caller.
-// pass(start, target_place, type_id) makes the list for one call: the place of the result, then
-// the arguments. The call copies the arguments into the frame of the called
-// function, after the space for its result. At the end, the result is copied to target_place.
+// For "y = add(x, 2)", x and 2 have a place in the frame of the caller. push_argument notes these
+// places, then pass makes the list of the call: the place of y, the place of x, the place of 2.
+// The call instruction copies x and 2 into the frame of add, after the space for its result. When
+// add ends, its result is copied to y.
 
-unsafe fn parameters_of(function: u32) -> u32 {
+unsafe fn count_parameters(function: u32) -> u32 {
     let mut count: u32 = 0;
     let mut parameter = first_parameter(function);
     while parameter != 0 {
@@ -38,35 +38,32 @@ impl Builder {
         target_place: u32,
         result: u32,
     ) {
-        let instance_info = instance_with_number(instance);
-        let needs_call_place = instance_info.kind == PLAIN && is_tracked(instance_info.item);
-        if needs_call_place {
-            // The last argument is the address of the place
-            let mut frame_place = self.own_site;
-            if frame_place == NO_PLACE {
-                frame_place = self.reserve_in_frame(8, 8);
-                self.memory_address(
-                    frame_place,
-                    call_location(if self.site == 0 {
-                        instance_info.item
-                    } else {
-                        self.site
-                    }),
-                );
-            }
-            push_argument(frame_place, primitive_type(K_USIZE));
+        let called = instance_with_number(instance);
+        let needs_location = called.kind == PLAIN && is_tracked(called.item);
+        if needs_location {
+            let location_place = self.place_of_location(called.item);
+            push_argument(location_place, primitive_type(K_USIZE));
         }
         let passed = pass(start, target_place, result);
         self.emit_instruction(Op::Call, 0, 0, instance, passed, 0);
     }
 
+    // A function with #[track_caller] has one more argument: the address of the Location of its
+    // call, for the message of a panic. If the caller has this argument too, it gives its own one
+    unsafe fn place_of_location(&mut self, function: u32) -> u32 {
+        if self.own_site != NO_PLACE {
+            return self.own_site;
+        }
+        let call_tree = if self.site == 0 { function } else { self.site };
+        let location_place = self.reserve_in_frame(8, 8);
+        self.memory_address(location_place, call_location(call_tree));
+        return location_place;
+    }
+
     // Call a function of core::panicking::panic_const, that has the message
     unsafe fn call_panic(&mut self, name: &[u8]) {
-        let binding = find_binding(
-            core_item(b"panicking", b"panic_const"),
-            VALUES,
-            name_number(name),
-        );
+        let module = core_item(b"panicking", b"panic_const");
+        let binding = find_binding(module, VALUES, name_number(name));
         let start = begin_arguments();
         let nothing = self.reserve_in_frame(0, 1);
         let function = definition(bound_definition(binding)).tree;
@@ -90,37 +87,22 @@ impl Builder {
         result: u32,
     ) {
         let trait_tree = definition(type_(trait_use_id).subject).tree;
-        let mut function = impl_member(trait_tree, Node::Function, name_number(name));
+        let function = impl_member(trait_tree, Node::Function, name_number(name));
         if function == 0 {
             fail_type(b"method not found in ", trait_use_id);
         }
         let first = STACK_COUNT;
         push_parts(trait_use_id);
-        self.call_function(
-            new_type(TypeKind::FunctionItem, function, 0, first),
-            start,
-            target_place,
-            result,
-        );
+        let function_type = new_type(TypeKind::FunctionItem, function, 0, first);
+        self.call_function(function_type, start, target_place, result);
     }
 
     // Call a function whose type is known, with the arguments from start
     unsafe fn call_function(&mut self, type_id: u32, start: usize, target_place: u32, result: u32) {
         let type_info = type_(type_id);
         if is_constructor(type_info) {
-            // Make a struct or a variant
             let variant = variant_number(result, fields_of(type_info.subject));
-            let mut i = start;
-            let mut index: u32 = 0;
-            while i < ARGUMENTS_COUNT {
-                let argument = argument_at(i);
-                let field_place = target_place + field_offset(result, variant, index) as u32;
-                let size = layout_of(argument.type_id).size;
-                self.write_copy(field_place, argument.place, size);
-                index += 1;
-                i += 1;
-            }
-            forget_arguments(start);
+            self.fill_fields(start, target_place, result, variant);
             self.set_variant(target_place, result, variant);
             return;
         }
@@ -128,12 +110,10 @@ impl Builder {
         let function = CALLED_ITEM;
         let arguments = CALLED_ARGUMENTS;
         match CALL_KIND {
-            WRITTEN_FUNCTION => self.call_instance(
-                instance(PLAIN, function, arguments),
-                start,
-                target_place,
-                result,
-            ),
+            WRITTEN_FUNCTION => {
+                let function_instance = instance(PLAIN, function, arguments);
+                self.call_instance(function_instance, start, target_place, result);
+            }
             INTRINSIC => self.intrinsic(function, arguments, start, target_place, result),
             FUNCTION_TRAIT => self.call_function_trait(start, target_place, result),
             CLONE => {
@@ -143,45 +123,60 @@ impl Builder {
             }
             FOREIGN => self.call_foreign(function, start, target_place, result),
             SAME_ADDRESS => {
-                forget_arguments(start);
                 self.write_copy(target_place, argument_at(start).place, 8);
+                forget_arguments(start);
             }
             _ => self.call_table(type_id, start, target_place, result),
         }
     }
 
+    // Copy the arguments from start into the fields of a struct, of a variant or of a tuple
+    unsafe fn fill_fields(&mut self, start: usize, whole_place: u32, type_id: u32, variant: u32) {
+        let mut i = start;
+        let mut number: u32 = 0;
+        while i < ARGUMENTS_COUNT {
+            let argument = argument_at(i);
+            let field_place = whole_place + field_offset(type_id, variant, number) as u32;
+            let size = layout_of(argument.type_id).size;
+            self.write_copy(field_place, argument.place, size);
+            number += 1;
+            i += 1;
+        }
+        forget_arguments(start);
+    }
+
     // In C, open(path, flags, ...) can have more arguments. The Rust function with the code
     // has all of them, as numbers of 64 bits. The ones that the call does not give are 0
-    unsafe fn fix_arguments(&mut self, declared: u32, found: u32, start: usize) {
-        let declared_count = parameters_of(declared) as usize - 1;
-        let mut i = start + declared_count;
-        let end = start + parameters_of(found) as usize;
+    unsafe fn complete_arguments(&mut self, declared: u32, function: u32, start: usize) {
+        // The ... counts as a parameter
+        let fixed_count = count_parameters(declared) as usize - 1;
+        let number_type = primitive_type(K_I64);
+        let mut i = start + fixed_count;
+        let end = start + count_parameters(function) as usize;
         while i < end {
-            let number = self.reserve_in_frame(8, 8);
-            if i < ARGUMENTS_COUNT {
+            let number_place = self.reserve_in_frame(8, 8);
+            let is_given = i < ARGUMENTS_COUNT;
+            if is_given {
                 let argument = argument_at(i);
-                self.write_cast(
-                    argument.place,
-                    argument.type_id,
-                    number,
-                    primitive_type(K_I64),
-                );
+                self.write_cast(argument.place, argument.type_id, number_place, number_type);
+                set_argument(i, number_place, number_type);
             } else {
-                self.write_number_at(number, 0, 8);
-                ARGUMENTS_COUNT += 1;
+                self.write_number_at(number_place, 0, 8);
+                push_argument(number_place, number_type);
             }
-            set_argument(i, number, primitive_type(K_I64));
             i += 1;
         }
     }
 
+    // A function of another language, or of another crate
     unsafe fn call_foreign(&mut self, function: u32, start: usize, target_place: u32, result: u32) {
-        let found = find_symbol(function);
-        if found != 0 {
+        let function_with_code = find_symbol(function);
+        if function_with_code != 0 {
             if is_variadic(function) {
-                self.fix_arguments(function, found, start);
+                self.complete_arguments(function, function_with_code, start);
             }
-            self.call_instance(instance(PLAIN, found, UNIT), start, target_place, result);
+            let function_instance = instance(PLAIN, function_with_code, UNIT);
+            self.call_instance(function_instance, start, target_place, result);
             return;
         }
         // The functions that only an instruction can do
@@ -198,7 +193,7 @@ impl Builder {
         }
     }
 
-    // The place of the arguments from start, in 8 bytes each
+    // Copy the arguments from start one after the other, in 8 bytes each. Gives their place
     unsafe fn arguments_side_by_side(&mut self, start: usize) -> u32 {
         let numbers = self.reserve_in_frame((ARGUMENTS_COUNT - start) as u64 * 8, 8);
         let mut target_place = numbers;
@@ -216,7 +211,7 @@ impl Builder {
         return numbers;
     }
 
-    // Clone of a tuple, an array, a closure or a function
+    // Clone of a value that has no impl of Clone in the source
     unsafe fn write_clone(&mut self, slot: &Slot, target_place: u32) {
         let type_info = type_(slot.type_id);
         let is_simple_copy = is_copy(slot.type_id) || type_info.kind == TypeKind::FunctionItem;
@@ -225,29 +220,27 @@ impl Builder {
             return;
         }
         let has_parts = type_info.kind == TypeKind::Tuple || type_info.kind == TypeKind::Closure;
-        if has_parts {
-            let count = shape_of(slot.type_id, 0).count;
-            let mut i: u32 = 0;
-            while i < count {
-                let one = self.field_place(slot, 0, i);
-                let own = type_of(TypeKind::Reference, 0, one.type_id);
-                let argument = self.reserve_for_type(own);
-                self.write_address(&one, argument);
-                let start = begin_arguments();
-                push_argument(argument, own);
-                let trait_use_id = trait_use_of(core_item(b"clone", b"Clone"), one.type_id, 0);
-                self.call_method(
-                    trait_use_id,
-                    b"clone",
-                    start,
-                    target_place + field_offset(slot.type_id, 0, i) as u32,
-                    one.type_id,
-                );
-                i += 1;
-            }
-            return;
+        if !has_parts {
+            fail_type(b"clone that is not done: ", slot.type_id);
         }
-        fail_type(b"clone that is not done: ", slot.type_id);
+        let count = shape_of(slot.type_id, 0).count;
+        let mut i: u32 = 0;
+        while i < count {
+            let part = self.field_place(slot, 0, i);
+            let part_target = target_place + field_offset(slot.type_id, 0, i) as u32;
+            self.call_clone(&part, part_target);
+            i += 1;
+        }
+    }
+
+    unsafe fn call_clone(&mut self, slot: &Slot, target_place: u32) {
+        let own = type_of(TypeKind::Reference, 0, slot.type_id);
+        let argument = self.reserve_for_type(own);
+        self.write_address(slot, argument);
+        let start = begin_arguments();
+        push_argument(argument, own);
+        let trait_use_id = trait_use_of(core_item(b"clone", b"Clone"), slot.type_id, 0);
+        self.call_method(trait_use_id, b"clone", start, target_place, slot.type_id);
     }
 
     // f.call((a, b)): the arguments are self, or its address, and a tuple
@@ -272,50 +265,39 @@ impl Builder {
         while type_(slot.type_id).kind == TypeKind::Reference || is_box(type_(slot.type_id)) {
             slot = self.pointed_place(&slot, false);
         }
-        let type_kind = type_(slot.type_id).kind;
-        if type_kind == TypeKind::FunctionItem {
-            self.call_function(slot.type_id, start, target_place, result);
-            return;
-        }
-        if type_kind == TypeKind::FunctionPointer {
-            let frame_place = self.reserve_in_frame(8, 8);
-            self.write_load(&slot, frame_place);
-            let passed = pass(start, target_place, result);
-            self.emit_instruction(Op::CallPointer, 0, 0, frame_place, passed, 0);
-            return;
-        }
-        if type_kind == TypeKind::Closure {
-            let frame_place = self.reserve_in_frame(8, 8);
-            self.write_address(&slot, frame_place);
-            let can_run_once = runs_only_once(type_(slot.type_id).subject);
-            if can_run_once {
-                self.move_out(&slot);
+        match type_(slot.type_id).kind {
+            TypeKind::FunctionItem => {
+                self.call_function(slot.type_id, start, target_place, result);
             }
-            // The address of the closure is the first argument
-            push_argument(0, 0);
-            let mut i = ARGUMENTS_COUNT - 1;
-            while i > start {
-                let argument = argument_at(i - 1);
-                set_argument(i, argument.place, argument.type_id);
-                i -= 1;
-            }
-            set_argument(start, frame_place, primitive_type(K_USIZE));
-            let closure_instance = instance(
-                CLOSURE,
-                type_(slot.type_id).subject,
-                closure_arguments(slot.type_id),
-            );
-            self.call_instance(closure_instance, start, target_place, result);
-            return;
+            TypeKind::FunctionPointer => self.call_pointer(&slot, start, target_place, result),
+            TypeKind::Closure => self.call_closure(&slot, start, target_place, result),
+            TypeKind::Dyn => self.call_dyn(&slot, start, target_place, result),
+            _ => self.call_own_impl(callee, start, target_place, result),
         }
-        if type_kind == TypeKind::Dyn {
-            self.call_dyn(&slot, start, target_place, result);
-            return;
-        }
-        self.call_own_impl(callee, start, target_place, result);
     }
 
-    // Call a value whose type has its own impl of FnMut or of FnOnce
+    unsafe fn call_pointer(&mut self, slot: &Slot, start: usize, target_place: u32, result: u32) {
+        let pointer_place = self.reserve_in_frame(8, 8);
+        self.write_load(slot, pointer_place);
+        let passed = pass(start, target_place, result);
+        self.emit_instruction(Op::CallPointer, 0, 0, pointer_place, passed, 0);
+    }
+
+    // The code of a closure is a function. Its first argument is the address of the captures
+    unsafe fn call_closure(&mut self, slot: &Slot, start: usize, target_place: u32, result: u32) {
+        let closure = type_(slot.type_id).subject;
+        let captures_address = self.reserve_in_frame(8, 8);
+        self.write_address(slot, captures_address);
+        if runs_only_once(closure) {
+            self.move_out(slot);
+        }
+        insert_argument(start, captures_address, primitive_type(K_USIZE));
+        let closure_instance = instance(CLOSURE, closure, closure_arguments(slot.type_id));
+        self.call_instance(closure_instance, start, target_place, result);
+    }
+
+    // Call a value whose type has its own impl of FnMut or of FnOnce. These methods take the
+    // arguments in a tuple
     unsafe fn call_own_impl(
         &mut self,
         callee: &Slot,
@@ -323,49 +305,35 @@ impl Builder {
         target_place: u32,
         result: u32,
     ) {
-        let first = STACK_COUNT;
-        let mut i = start;
-        while i < ARGUMENTS_COUNT {
-            push_type(argument_at(i).type_id);
-            i += 1;
-        }
-        let tuple = new_type(TypeKind::Tuple, 0, 0, first);
-        let all = self.reserve_for_type(tuple);
-        let mut index: u32 = 0;
-        while (index as usize) < ARGUMENTS_COUNT - start {
-            let argument = argument_at(start + index as usize);
-            let field_place = all + field_offset(tuple, 0, index) as u32;
-            let size = layout_of(argument.type_id).size;
-            self.write_copy(field_place, argument.place, size);
-            index += 1;
-        }
-        forget_arguments(start);
+        let tuple_type = type_of_arguments(start);
+        let tuple = self.reserve_for_type(tuple_type);
+        self.fill_fields(start, tuple, tuple_type, 0);
         let mut slot = *callee;
         loop {
-            let trait_use_id = trait_use_of(core_item(b"ops", b"FnMut"), slot.type_id, tuple);
-            if solve(trait_use_id) == YES {
+            let fn_mut = trait_use_of(core_item(b"ops", b"FnMut"), slot.type_id, tuple_type);
+            if solve(fn_mut) == YES {
                 let own = type_of(TypeKind::Reference, 1, slot.type_id);
-                let frame_place = self.reserve_for_type(own);
-                self.write_address(&slot, frame_place);
-                push_argument(frame_place, own);
-                push_argument(all, tuple);
-                self.call_method(trait_use_id, b"call_mut", start, target_place, result);
+                let address_place = self.reserve_for_type(own);
+                self.write_address(&slot, address_place);
+                push_argument(address_place, own);
+                push_argument(tuple, tuple_type);
+                self.call_method(fn_mut, b"call_mut", start, target_place, result);
                 return;
             }
-            let once = trait_use_of(core_item(b"ops", b"FnOnce"), slot.type_id, tuple);
-            if solve(once) == YES {
-                let frame_place = self.reserve_for_type(slot.type_id);
-                self.write_load(&slot, frame_place);
+            let fn_once = trait_use_of(core_item(b"ops", b"FnOnce"), slot.type_id, tuple_type);
+            if solve(fn_once) == YES {
+                let value_place = self.reserve_for_type(slot.type_id);
+                self.write_load(&slot, value_place);
                 self.move_out(&slot);
-                push_argument(frame_place, slot.type_id);
-                push_argument(all, tuple);
-                self.call_method(once, b"call_once", start, target_place, result);
+                push_argument(value_place, slot.type_id);
+                push_argument(tuple, tuple_type);
+                self.call_method(fn_once, b"call_once", start, target_place, result);
                 return;
             }
-            let type_kind = type_(slot.type_id).kind;
-            let is_unknown_function = type_kind != TypeKind::Reference
-                && !(type_kind == TypeKind::Named && is_box_type(type_(slot.type_id).subject));
-            if is_unknown_function {
+            // The function can be behind a reference or a Box
+            let type_info = type_(slot.type_id);
+            let can_go_behind = type_info.kind == TypeKind::Reference || is_box(type_info);
+            if !can_go_behind {
                 fail_type(b"this type cannot be called: ", slot.type_id);
             }
             slot = self.pointed_place(&slot, false);
@@ -390,12 +358,8 @@ impl Builder {
         let mark = self.owned_count;
         self.write_arguments(tree(callee_tree).next);
         self.forget_parts(mark);
-        self.call_place(
-            &callee,
-            start,
-            target_place,
-            self.type_before_changes(value_tree),
-        );
+        let result = self.type_before_changes(value_tree);
+        self.call_place(&callee, start, target_place, result);
         let must_end_callee = gives_function_away(value_tree) && callee.path != 0;
         if must_end_callee {
             // Nothing happens if the call itself took the value
@@ -438,11 +402,7 @@ impl Builder {
         self.write_arguments(other_arguments);
         self.forget_parts(mark);
         let called = self.concrete_type(used_by_tree(value_tree));
-        self.call_function(
-            called,
-            start,
-            target_place,
-            self.type_before_changes(value_tree),
-        );
+        let result = self.type_before_changes(value_tree);
+        self.call_function(called, start, target_place, result);
     }
 }
