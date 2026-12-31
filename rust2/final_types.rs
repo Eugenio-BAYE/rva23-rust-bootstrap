@@ -43,10 +43,11 @@ unsafe fn real_type_of(opaque: u32) -> u32 {
         return in_impl;
     }
     need_types(definer_of(item));
-    if *HIDDEN.add(place as usize) == 0 {
+    let hidden_type = *HIDDEN.add(place as usize);
+    if hidden_type == 0 {
         fail_type(b"unknown type for ", opaque);
     }
-    return replace_parameters(resolve_all_variables(*HIDDEN.add(place as usize)), opaque);
+    return replace_parameters(resolve_all_variables(hidden_type), opaque);
 }
 
 // For a function of a trait: what its impl gives there. 0 if the code is in the trait
@@ -56,9 +57,10 @@ unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
     if !is_in_trait {
         return 0;
     }
-    let resolved = RESOLVED;
-    let resolved_item = RESOLVED_ITEM;
-    let resolved_arguments = RESOLVED_ARGUMENTS;
+    // This can be in the middle of another search, whose answers must stay
+    let old_resolved = RESOLVED;
+    let old_item = RESOLVED_ITEM;
+    let old_arguments = RESOLVED_ARGUMENTS;
     let start = STACK_COUNT;
     push_parts(opaque);
     choose_function(new_type(TypeKind::FunctionItem, item, 0, start));
@@ -67,9 +69,9 @@ unsafe fn result_in_impl(opaque: u32, item: u32) -> u32 {
         let given = concrete(written_result(RESOLVED_ITEM), RESOLVED_ARGUMENTS);
         found = type_at_opaque(written_result(item), given, type_(opaque).subject);
     }
-    RESOLVED = resolved;
-    RESOLVED_ITEM = resolved_item;
-    RESOLVED_ARGUMENTS = resolved_arguments;
+    RESOLVED = old_resolved;
+    RESOLVED_ITEM = old_item;
+    RESOLVED_ARGUMENTS = old_arguments;
     return found;
 }
 
@@ -90,44 +92,60 @@ unsafe fn type_at_opaque(written: u32, given: u32, place: u32) -> u32 {
     return 0;
 }
 
-// By type
+// By type: the answer of finish_type, or 0
 static mut FINISHED: *mut u32 = 0 as *mut u32;
 
-// Replace what is left: names of traits, impl Trait, and constants that are not computed
+unsafe fn finished_type_of(type_id: u32) -> u32 {
+    return *FINISHED.add(type_id as usize);
+}
+
+unsafe fn set_finished_type_of(type_id: u32, finished_type: u32) {
+    *FINISHED.add(type_id as usize) = finished_type;
+}
+
+/// Replaces what is not a real type yet: `T::Name`, `impl Trait`, and lengths to compute.
+///
+/// `<Vec<u8> as IntoIterator>::Item` becomes `u8`, and `[u8; 2 + 2]` becomes `[u8; 4]`.
 unsafe fn finish_type(type_id: u32) -> u32 {
-    if type_(type_id).has & (HAS_PROJECTION | HAS_HIDDEN) == 0 {
+    let is_finished = type_(type_id).has & (HAS_PROJECTION | HAS_HIDDEN) == 0;
+    if is_finished {
         return type_id;
     }
-    let old = *FINISHED.add(type_id as usize);
-    if old != 0 {
-        return old;
+    let known_answer = finished_type_of(type_id);
+    if known_answer != 0 {
+        return known_answer;
     }
-    let type_info = type_(type_id);
-    let mut answer: u32 = 0;
-    if type_info.kind == TypeKind::Computation {
-        answer = compute_constant(type_id);
+    let is_computation = type_(type_id).kind == TypeKind::Computation;
+    let finished_type = if is_computation {
+        compute_constant(type_id)
     } else {
-        let start = STACK_COUNT;
-        let mut i: u32 = 0;
-        while i < type_info.count {
-            push_type(finish_type(type_part(type_id, i)));
-            i += 1;
-        }
-        let rebuilt = new_type(type_info.kind, type_info.subject, type_info.detail, start);
-        if type_info.kind == TypeKind::Projection {
-            let simpler = resolve_all_variables(without_projections(rebuilt));
-            if simpler == rebuilt {
-                fail_type(b"no type for ", rebuilt);
-            }
-            answer = finish_type(simpler);
-        } else if type_info.kind == TypeKind::Opaque {
-            answer = finish_type(real_type_of(rebuilt));
-        } else {
-            answer = rebuilt;
-        }
+        finish_type_with_parts(type_id)
+    };
+    set_finished_type_of(type_id, finished_type);
+    return finished_type;
+}
+
+// The parts are finished first: Vec<T::Name> needs T::Name
+unsafe fn finish_type_with_parts(type_id: u32) -> u32 {
+    let type_info = type_(type_id);
+    let start = STACK_COUNT;
+    let mut i: u32 = 0;
+    while i < type_info.count {
+        push_type(finish_type(type_part(type_id, i)));
+        i += 1;
     }
-    *FINISHED.add(type_id as usize) = answer;
-    return answer;
+    let rebuilt = new_type(type_info.kind, type_info.subject, type_info.detail, start);
+    if type_info.kind == TypeKind::Opaque {
+        return finish_type(real_type_of(rebuilt));
+    }
+    if type_info.kind != TypeKind::Projection {
+        return rebuilt;
+    }
+    let simpler = resolve_all_variables(without_projections(rebuilt));
+    if simpler == rebuilt {
+        fail_type(b"no type for ", rebuilt);
+    }
+    return finish_type(simpler);
 }
 
 // By instance: address of the value, 0 if it is not computed
@@ -154,18 +172,21 @@ unsafe fn value_type_of(number: u32) -> u32 {
     return concrete(closure_type, instance_info.arguments);
 }
 
+/// Gives the address of a constant or of a static, and computes its value the first time.
 unsafe fn value_address(number: u32) -> u64 {
-    let at = VALUES_AT.add(number as usize);
-    if *at == 0 {
-        let own_layout = layout_of(value_type_of(number));
-        let size = own_layout.size;
-        let memory = new_memory(size, own_layout.align);
-        *at = memory as u64;
-        IN_CONSTANT += 1;
-        run(number, memory, size);
-        IN_CONSTANT -= 1;
+    let known_address = VALUES_AT.add(number as usize);
+    if *known_address != 0 {
+        return *known_address;
     }
-    return *at;
+    let value_layout = layout_of(value_type_of(number));
+    let size = value_layout.size;
+    let memory = new_memory(size, value_layout.align);
+    // A static can have its own address in its value, so the address is known before the value
+    *known_address = memory as u64;
+    IN_CONSTANT += 1;
+    run(number, memory, size);
+    IN_CONSTANT -= 1;
+    return memory as u64;
 }
 
 // A constant in a type that is not a simple number
@@ -176,12 +197,12 @@ unsafe fn compute_constant(type_id: u32) -> u32 {
     let memory = value_address(length_instance) as *mut u8;
     let length_type = value_type_of(length_instance);
     let size = layout_of(length_type).size;
-    let high = if size == 16 {
-        read_number(memory.add(8), 8)
-    } else {
-        0
-    };
-    return wide_number(read_number(memory, size), high);
+    let mut high: u64 = 0;
+    if size == 16 {
+        high = read_number(memory.add(8), 8);
+    }
+    let low = read_number(memory, size);
+    return wide_number(low, high);
 }
 
 // A constant in a type
