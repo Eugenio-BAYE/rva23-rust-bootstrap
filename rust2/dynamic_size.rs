@@ -3,16 +3,14 @@
 // Size of a value whose type does not say it: a slice, a dyn, or a struct that ends with one
 
 impl Builder {
-    // Size and alignment of a value. extra is the length or the table
+    // Write the size and the alignment of a value at two places. extra is the place of its length
+    // or of its table
     unsafe fn value_size(&mut self, type_id: u32, extra: u32, size: u32, align: u32) {
         let own_layout = layout_of(type_id);
-        let fixed = own_layout.size;
-        let own_align = own_layout.align;
-        self.write_number_at(align, own_align, 8);
-        let what = extra_of(type_id);
         let type_info = type_(type_id);
-        if what == THIN {
-            self.write_number_at(size, fixed, 8);
+        self.write_number_at(align, own_layout.align, 8);
+        if extra_of(type_id) == THIN {
+            self.write_number_at(size, own_layout.size, 8);
             return;
         }
         if type_info.kind == TypeKind::Dyn {
@@ -22,12 +20,11 @@ impl Builder {
         }
         let is_list = type_info.kind == TypeKind::Slice || is_primitive(type_id, K_STR);
         if is_list {
-            let one = if type_info.kind == TypeKind::Slice {
-                layout_of(type_part(type_id, INSIDE_TYPE)).size
-            } else {
-                1
-            };
-            self.with_number(Op::Mul, 0, size, extra, one);
+            let mut item_size: u64 = 1;
+            if type_info.kind == TypeKind::Slice {
+                item_size = layout_of(type_part(type_id, INSIDE_TYPE)).size;
+            }
+            self.with_number(Op::Mul, 0, size, extra, item_size);
             return;
         }
         // Struct: the last field starts after the others, with its own alignment
@@ -36,10 +33,10 @@ impl Builder {
         let last_size = self.reserve_in_frame(8, 8);
         let last_align = self.reserve_in_frame(8, 8);
         self.value_size(last, extra, last_size, last_align);
-        let less_answer_place = self.reserve_in_frame(1, 1);
+        let is_less = self.reserve_in_frame(1, 1);
         let end = self.new_label();
-        self.emit_instruction(Op::Less, 8, 0, less_answer_place, align, last_align);
-        self.jump_if_zero(less_answer_place, end);
+        self.emit_instruction(Op::Less, 8, 0, is_less, align, last_align);
+        self.jump_if_zero(is_less, end);
         self.write_copy(align, last_align, 8);
         self.place_label(end);
         self.write_number_at(size, self.end_before_last(type_id), 8);
@@ -54,17 +51,15 @@ impl Builder {
         let mut end: u64 = 0;
         let mut i: u32 = 0;
         while i + 1 < count {
-            let one =
-                field_offset(type_id, 0, i) + layout_of(type_of_variant_field(type_id, 0, i)).size;
-            if one > end {
-                end = one;
-            }
+            let field_size = layout_of(type_of_variant_field(type_id, 0, i)).size;
+            let end_of_field = field_offset(type_id, 0, i) + field_size;
+            end = higher_of(end, end_of_field);
             i += 1;
         }
         return end;
     }
 
-    // at = the next multiple of the number in align
+    // Change a number to the next multiple of align: (number + align - 1) & !(align - 1)
     unsafe fn round_to(&mut self, frame_place: u32, align: u32) {
         let mask = self.reserve_in_frame(8, 8);
         self.with_number(Op::Sub, 0, mask, align, 1);
