@@ -398,11 +398,7 @@ impl Builder {
             let type_id = self.type_before_changes(value_tree);
             return self.place_from_index(&base, index, index_type, type_id, is_mut);
         }
-        let mut length = base.extra;
-        if is_array {
-            let count = constant_number(type_part(base.type_id, ARRAY_COUNT));
-            length = self.new_number(count);
-        }
+        let length = self.place_of_length(&base);
         self.check_index(index, length);
         return self.element(&base, type_part(base.type_id, INSIDE_TYPE), index);
     }
@@ -436,6 +432,14 @@ impl Builder {
         self.call_method(trait_use_id, name, start, result_place, result);
         IS_INDEX_CALL = false;
         return place_behind_pointer(result_place, type_id);
+    }
+
+    // The length of an array is in its type, and the one of a slice is after its address
+    unsafe fn place_of_length(&mut self, list: &Slot) -> u32 {
+        if type_(list.type_id).kind == TypeKind::Slice {
+            return list.extra;
+        }
+        return self.new_number(array_length(list.type_id));
     }
 
     unsafe fn check_index(&mut self, index: u32, length: u32) {

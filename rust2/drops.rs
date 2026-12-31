@@ -40,8 +40,7 @@ unsafe fn search_drop(type_id: u32) -> bool {
         TypeKind::Dyn => return true,
         TypeKind::Slice => return needs_drop(type_part(type_id, INSIDE_TYPE)),
         TypeKind::Array => {
-            return needs_drop(type_part(type_id, INSIDE_TYPE))
-                && constant_number(type_part(type_id, ARRAY_COUNT)) != 0
+            return needs_drop(type_part(type_id, INSIDE_TYPE)) && array_length(type_id) != 0
         }
         TypeKind::Named => {
             if is_core_type(type_info.subject, b"ManuallyDrop") {
@@ -147,7 +146,7 @@ impl Builder {
     // the last item to the first one, but the items between two that can move are a group,
     // and the first one of the group is dropped first
     unsafe fn drop_items(&mut self, slot: &Slot) {
-        let mut end = constant_number(type_part(slot.type_id, ARRAY_COUNT)) as u32;
+        let mut end = array_length(slot.type_id) as u32;
         while end > 0 {
             let mut start = end - 1;
             while start > 0
@@ -259,11 +258,7 @@ impl Builder {
         let is_list = type_info.kind == TypeKind::Array || type_info.kind == TypeKind::Slice;
         if is_list {
             let one = type_part(type_id, INSIDE_TYPE);
-            let length = if type_info.kind == TypeKind::Array {
-                self.new_number(constant_number(type_part(type_id, ARRAY_COUNT)))
-            } else {
-                slot.extra
-            };
+            let length = self.place_of_length(&slot);
             let index = self.new_number(0);
             let inside_answer_place = self.reserve_in_frame(1, 1);
             let next = self.new_label();

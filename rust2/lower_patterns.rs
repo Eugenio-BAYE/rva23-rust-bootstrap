@@ -627,11 +627,7 @@ impl Builder {
         let item_type = type_part(place.type_id, INSIDE_TYPE);
         let size = layout_of(item_type).size as u32;
         let is_slice = type_(place.type_id).kind == TypeKind::Slice;
-        let length = if is_slice {
-            place.extra
-        } else {
-            self.new_number(constant_number(type_part(place.type_id, ARRAY_COUNT)))
-        };
+        let length = self.place_of_length(place);
         let checks_length = is_slice && no_match != ALWAYS_MATCHES;
         if checks_length {
             self.check_slice_length(length, count, has_rest(first), no_match);
@@ -677,7 +673,7 @@ impl Builder {
     }
 
     unsafe fn bind_array(&mut self, first: u32, place: &Slot, count: u32) {
-        let total = constant_number(type_part(place.type_id, ARRAY_COUNT)) as u32;
+        let total = array_length(place.type_id) as u32;
         let mut index: u32 = 0;
         let mut current = first;
         while current != 0 {

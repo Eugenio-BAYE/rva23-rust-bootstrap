@@ -549,7 +549,7 @@ unsafe fn pointer_layout(own_layout: &mut Layout, type_id: u32) {
 
 unsafe fn array_layout(own_layout: &mut Layout, type_id: u32) {
     let one = layout_of(type_part(type_id, INSIDE_TYPE));
-    own_layout.size = one.size * constant_number(type_part(type_id, ARRAY_COUNT));
+    own_layout.size = one.size * array_length(type_id);
     own_layout.align = one.align;
     own_layout.has_cell = one.has_cell;
     if own_layout.size != 0 {
@@ -624,6 +624,11 @@ unsafe fn one_shape(own_layout: &mut Layout, start: usize) {
 }
 
 // Size of an array, or value of a parameter
+// The number 3 of [u8; 3]
+unsafe fn array_length(array_type: u32) -> u64 {
+    return constant_number(type_part(array_type, ARRAY_COUNT));
+}
+
 unsafe fn constant_number(type_id: u32) -> u64 {
     let constant = finish_type(type_id);
     if type_(constant).kind != TypeKind::Number {

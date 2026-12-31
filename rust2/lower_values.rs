@@ -7,7 +7,7 @@ const NO_PART: u32 = 0xffffffff;
 
 unsafe fn parts_count(type_id: u32) -> u32 {
     return if type_(type_id).kind == TypeKind::Array {
-        constant_number(type_part(type_id, ARRAY_COUNT)) as u32
+        array_length(type_id) as u32
     } else {
         shape_of(type_id, 0).count
     };
@@ -1045,7 +1045,7 @@ impl Builder {
     unsafe fn write_repeat(&mut self, value_tree: u32, target_place: u32) {
         let type_id = self.type_before_changes(value_tree);
         let one = type_part(type_id, INSIDE_TYPE);
-        let count = constant_number(type_part(type_id, ARRAY_COUNT));
+        let count = array_length(type_id);
         let size = layout_of(one).size;
         if count == 0 {
             let unused = new_place(false, self.new_value(tree(value_tree).first), one);
@@ -1750,7 +1750,7 @@ impl Builder {
             return;
         }
         if type_(to_info).kind == TypeKind::Slice {
-            let count = constant_number(type_part(from_info, ARRAY_COUNT));
+            let count = array_length(from_info);
             self.write_number_at(target_place + 8, count, 8);
             return;
         }
