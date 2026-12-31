@@ -51,30 +51,36 @@ const CODE_BITS: u32 = 0x707f;
 // The same for an instruction with two registers, that uses 7 more bits
 const FULL_CODE_BITS: u32 = 0xfe00707f;
 const NO_SIGN: u32 = 0x4000;
+const SIZE_BITS: u32 = 0x3000;
+const REGISTER_MASK: u32 = 31;
 
 fn target_register(bits: u32) -> u32 {
-    return bits >> 7 & 31;
+    return (bits >> TO_REGISTER_BIT) & REGISTER_MASK;
 }
 
 fn first_register(bits: u32) -> u32 {
-    return bits >> 15 & 31;
+    return (bits >> FIRST_REGISTER_BIT) & REGISTER_MASK;
 }
 
 fn second_register(bits: u32) -> u32 {
-    return bits >> 20 & 31;
+    return (bits >> SECOND_REGISTER_BIT) & REGISTER_MASK;
 }
 
 fn number_of_instruction(bits: u32) -> i64 {
-    return (bits as i32 >> 20) as i64;
+    return ((bits as i32) >> NUMBER_BIT) as i64;
 }
 
 // Bytes from sp in a store: the number is in two parts
 fn store_distance(bits: u32) -> i64 {
-    return (bits as i32 >> 25 << 5) as i64 | target_register(bits) as i64;
+    let high_part = ((bits as i32) >> 25) << 5;
+    let low_part = target_register(bits);
+    return (high_part as i64) | (low_part as i64);
 }
 
+// Bytes that a load or a store reads or writes: 1, 2, 4 or 8
 fn access_size(bits: u32) -> i64 {
-    return 1 << (bits >> 12 & 3);
+    let size_bits = (bits & SIZE_BITS) >> 12;
+    return 1 << size_bits;
 }
 
 // Forget
@@ -100,6 +106,7 @@ unsafe fn note_arrival() {
     }
 }
 
+// The last known place takes its position in the list
 unsafe fn forget_known_place(i: usize) {
     KNOWN_PLACES_COUNT -= 1;
     let last = &*KNOWN_PLACES.add(KNOWN_PLACES_COUNT);
@@ -127,8 +134,9 @@ unsafe fn forget_bytes(distance: i64, size: i64) {
     while i > 0 {
         i -= 1;
         let known = &*KNOWN_PLACES.add(i);
-        let is_touched =
-            known.distance < distance + size && distance < known.distance + access_size(known.load);
+        let end = distance + size;
+        let known_end = known.distance + access_size(known.load);
+        let is_touched = known.distance < end && distance < known_end;
         if is_touched {
             forget_known_place(i);
         }
@@ -154,7 +162,8 @@ unsafe fn register_with_place(distance: i64, load: u32, wanted_register: u32) ->
     let mut i: usize = 0;
     while i < KNOWN_PLACES_COUNT {
         let known = &*KNOWN_PLACES.add(i);
-        if known.distance == distance && known.load == load {
+        let is_same_load = known.distance == distance && known.load == load;
+        if is_same_load {
             if known.register == wanted_register {
                 return wanted_register;
             }
@@ -184,7 +193,8 @@ unsafe fn note_load(bits: u32) {
     let size = access_size(bits) as u8;
     let base = first_register(bits);
     forget_register(register);
-    if bits & NO_SIGN != 0 {
+    let has_no_sign = (bits & NO_SIGN) != 0;
+    if has_no_sign {
         remember_sizes(register, size, size_with_sign(size));
     } else {
         remember_sizes(register, 8, size);
@@ -207,7 +217,7 @@ unsafe fn note_store(bits: u32) {
         return;
     }
     // LB, LH, LW or LD: the size has the same bits in a store
-    let load = LOAD | bits & 0x3000;
+    let load = LOAD | (bits & SIZE_BITS);
     if size == 8 {
         remember_place(register, distance, LD);
         return;
@@ -246,21 +256,25 @@ fn larger_size(left: u8, right: u8) -> u8 {
     return if left > right { left } else { right };
 }
 
-// The new number of a register, when the instruction only uses registers and a number
+/// Notes what is known about the result of an instruction that does not use the memory.
+///
+/// After `mv a1, a0`, a1 has the same known places as a0. After `sltu a2, a0, a1`, a2 is 0 or 1,
+/// so one byte is enough for it.
 unsafe fn note_compute(bits: u32) {
     let register = target_register(bits);
     if register == SP {
         forget_registers();
         return;
     }
-    let first = first_register(bits) as usize;
+    let first_register = first_register(bits);
     let number = number_of_instruction(bits);
     let code = bits & CODE_BITS;
-    let is_move = code == ADDI && number == 0 && first as u32 != ZERO;
+    let is_move = code == ADDI && number == 0 && first_register != ZERO;
     if is_move {
-        note_move(register, first as u32);
+        note_move(register, first_register);
         return;
     }
+    let first = first_register as usize;
     let first_unsigned = UNSIGNED_SIZE[first];
     let first_signed = SIGNED_SIZE[first];
     let second = second_register(bits) as usize;
@@ -268,7 +282,8 @@ unsafe fn note_compute(bits: u32) {
     let second_signed = SIGNED_SIZE[second];
     forget_register(register);
     let full_code = bits & FULL_CODE_BITS;
-    let is_small_number = code == ADDI && first as u32 == ZERO && number >= 0 && number < 128;
+    let is_load_of_number = code == ADDI && first_register == ZERO;
+    let is_small_number = is_load_of_number && 0 <= number && number < 128;
     let is_comparison = code == SLTIU || full_code == SLT || full_code == SLTU;
     if is_small_number || is_comparison {
         remember_sizes(register, 1, 1);
@@ -279,10 +294,10 @@ unsafe fn note_compute(bits: u32) {
         remember_sizes(register, first_unsigned, first_signed);
         return;
     }
-    let is_32 = bits & OPERATION_BITS == WITH_NUMBER_32
-        || bits & OPERATION_BITS == WITH_REGISTERS_32
-        || bits & OPERATION_BITS == LUI;
-    if is_32 {
+    let operation = bits & OPERATION_BITS;
+    let has_32_bit_result =
+        operation == WITH_NUMBER_32 || operation == WITH_REGISTERS_32 || operation == LUI;
+    if has_32_bit_result {
         remember_sizes(register, 8, 4);
         return;
     }
@@ -296,7 +311,9 @@ unsafe fn note_compute(bits: u32) {
     }
 }
 
-// After each instruction
+/// Changes what is known about the registers and the frame, after each instruction.
+///
+/// After `sd a0, 16(sp)`, the 8 bytes at sp + 16 are known to be in a0.
 unsafe fn note_instruction(bits: u32) {
     if IS_LEAVING {
         return;
@@ -326,16 +343,14 @@ unsafe fn note_instruction(bits: u32) {
 ///
 /// It returns false if the instruction is still necessary.
 unsafe fn reuse_value_in_register(bits: u32) -> bool {
-    let is_load_from_frame = bits & OPERATION_BITS == LOAD && first_register(bits) == SP;
+    let is_load_from_frame = (bits & OPERATION_BITS) == LOAD && first_register(bits) == SP;
     if !is_load_from_frame || IS_LEAVING {
         return false;
     }
     let wanted_register = target_register(bits);
-    let register = register_with_place(
-        number_of_instruction(bits),
-        bits & CODE_BITS,
-        wanted_register,
-    );
+    let distance = number_of_instruction(bits);
+    let load = bits & CODE_BITS;
+    let register = register_with_place(distance, load, wanted_register);
     if register == NO_REGISTER {
         return false;
     }

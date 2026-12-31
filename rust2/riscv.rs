@@ -129,6 +129,9 @@ const VSE8: u32 = 0x2000027;
 const VMV: u32 = 0x5e004057;
 const VMSNE: u32 = 0x66000057;
 const VFIRST: u32 = 0x4208a057;
+const V0: u32 = 0;
+const V8: u32 = 8;
+const V16: u32 = 16;
 
 static mut CODE: *mut u8 = 0 as *mut u8;
 static mut CODE_SIZE: usize = 0;
@@ -287,6 +290,10 @@ unsafe fn finish_jump(jump_place: usize) {
     note_arrival();
 }
 
+unsafe fn put_return() {
+    put_instruction_with_number(JALR, ZERO, RA, 0);
+}
+
 unsafe fn move_register(to_register: u32, from_register: u32) {
     put_instruction_with_number(ADDI, to_register, from_register, 0);
 }
@@ -296,6 +303,17 @@ const NUMBER_LIMIT: i64 = 2048;
 
 fn fits_in_instruction(number: i64) -> bool {
     return -NUMBER_LIMIT <= number && number < NUMBER_LIMIT;
+}
+
+// The part of a large number that ADDI, LD or JALR can add. It has a sign: -2048 to 2047
+fn low_12_bits(number: i64) -> i64 {
+    return (number << 52) >> 52;
+}
+
+// The other part, for LUI and AUIPC. The two parts together give the number
+fn high_20_bits(number: i64) -> u32 {
+    let high_part = number - low_12_bits(number);
+    return high_part as u32 & HIGH_20;
 }
 
 /// Writes the instructions that put a number in a register.
@@ -314,13 +332,11 @@ unsafe fn load_number(to_register: u32, number: i64) {
         return;
     }
 
-    // The last 12 bits, with a sign: the part that ADDI can add
-    let low_part = (number << 52) >> 52;
+    let low_part = low_12_bits(number);
     let high_part = number - low_part;
     let fits_in_32_bits = number == (number as i32 as i64);
     if fits_in_32_bits {
-        let instruction_bits =
-            LUI | (to_register << TO_REGISTER_BIT) | (high_part as u32 & HIGH_20);
+        let instruction_bits = LUI | (to_register << TO_REGISTER_BIT) | high_20_bits(number);
         put_instruction_bits(instruction_bits);
         // ADDIW stays on 32 bits, for the numbers near the largest one
         add_instruction = ADDIW;
