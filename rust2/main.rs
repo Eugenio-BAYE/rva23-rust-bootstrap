@@ -15,6 +15,7 @@
 //   rust2 values program         write the type of each value
 //   rust2 sizes program          write the size of each type
 
+// Read all the crates. The names are not searched for the command expand
 unsafe fn load_program(path: *mut u8, with_names: bool) {
     init_expand();
     read_program(path);
@@ -96,6 +97,33 @@ unsafe fn program_command(command: &[u8], program: *mut u8) -> bool {
     return true;
 }
 
+// The commands for files that are read alone. last is after the last file. False if it is another
+// command
+unsafe fn file_command(command: &[u8], argv: *mut *mut u8, last: usize) -> bool {
+    let with_shape = same_text(command, b"shape");
+    let is_tree_command = with_shape || same_text(command, b"tree");
+    if is_tree_command {
+        let edition = edition_number(argument(argv, 2));
+        let mut i: usize = 3;
+        while i < last {
+            put_file_tree(*argv.add(i), edition, with_shape);
+            i += 1;
+        }
+        return true;
+    }
+    let with_hash = same_text(command, b"hash");
+    let is_token_command = with_hash || same_text(command, b"tokens");
+    if !is_token_command {
+        return false;
+    }
+    let mut i: usize = 2;
+    while i < last {
+        put_file_tokens(*argv.add(i), with_hash);
+        i += 1;
+    }
+    return true;
+}
+
 // rust2 build program.txt output second: at the other place
 unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
     if argc < 3 {
@@ -131,27 +159,9 @@ unsafe fn entry(argc: u64, argv: *mut *mut u8) -> u64 {
         flush();
         return 0;
     }
-    let with_shape = same_text(command, b"shape");
-    let is_tree_command = with_shape || same_text(command, b"tree");
-    if is_tree_command {
-        let edition = edition_number(argument(argv, 2));
-        let mut i: usize = 3;
-        while i < argc as usize {
-            put_file_tree(*argv.add(i), edition, with_shape);
-            i += 1;
-        }
-        flush();
-        return 0;
-    }
-    let with_hash = same_text(command, b"hash");
-    let is_unknown = !with_hash && !same_text(command, b"tokens");
-    if is_unknown {
+    let last = argc as usize;
+    if !file_command(command, argv, last) {
         stop_with_message(b"unknown command");
-    }
-    let mut i: usize = 2;
-    while i < argc as usize {
-        put_file_tokens(*argv.add(i), with_hash);
-        i += 1;
     }
     flush();
     return 0;

@@ -38,30 +38,56 @@ unsafe fn token_value<'a>(token_info: &Token) -> &'a [u8] {
             return text_value(token_info.kind, text)
         }
         TokenKind::Character | TokenKind::Byte => {
-            let slot = character_value(text, quote_place(text) + 1).value;
-            add_number(slot as u64, 4);
+            let character = character_value(text, quote_place(text) + 1).value;
+            add_number(character as u64, 4);
         }
         TokenKind::Integer => {
             let number_info = integer_value(text);
             add_number(number_info.low, 8);
             add_number(number_info.high, 8);
-            let mut i = number_info.suffix;
-            while i < text.len() {
-                add_text(text[i]);
-                i += 1;
-            }
+            add_all_text(&text[number_info.suffix..]);
         }
         _ => {}
     }
     return text_since(start);
 }
 
+// The bytes of a number, from the smallest one
 unsafe fn add_number(number: u64, size: u32) {
     let mut i: u32 = 0;
     while i < size {
-        add_text((number >> i * 8) as u8);
+        add_text((number >> (i * 8)) as u8);
         i += 1;
     }
+}
+
+unsafe fn mix_token(hash: u64, token_info: &Token, value: &[u8]) -> u64 {
+    let with_kind = mix(hash, kind_letter(token_info.kind) as u64);
+    let with_start = mix(with_kind, token_info.start as u64);
+    let mut new_hash = mix(with_start, token_info.end as u64);
+    let mut i: usize = 0;
+    while i < value.len() {
+        new_hash = mix(new_hash, value[i] as u64);
+        i += 1;
+    }
+    return new_hash;
+}
+
+// Kind, start, end, and the bytes of the value
+unsafe fn put_token(token_info: &Token, value: &[u8]) {
+    put_byte(kind_letter(token_info.kind));
+    put(b" ");
+    put_number(token_info.start as u64);
+    put(b" ");
+    put_number(token_info.end as u64);
+    put(b" ");
+    let mut i: usize = 0;
+    while i < value.len() {
+        put_byte(b"0123456789ABCDEF"[(value[i] >> 4) as usize]);
+        put_byte(b"0123456789ABCDEF"[(value[i] & 0xF) as usize]);
+        i += 1;
+    }
+    put(b"\n");
 }
 
 unsafe fn put_tokens(with_hash: bool) {
@@ -77,30 +103,10 @@ unsafe fn put_tokens(with_hash: bool) {
         let texts = TEXTS_SIZE;
         let value = token_value(token_info);
         TEXTS_SIZE = texts;
-        if !with_hash {
-            put_byte(kind_letter(token_info.kind));
-            put(b" ");
-            put_number(token_info.start as u64);
-            put(b" ");
-            put_number(token_info.end as u64);
-            put(b" ");
-        }
-        let with_kind = mix(hash, kind_letter(token_info.kind) as u64);
-        hash = mix(
-            mix(with_kind, token_info.start as u64),
-            token_info.end as u64,
-        );
-        let mut column: usize = 0;
-        while column < value.len() {
-            hash = mix(hash, value[column] as u64);
-            if !with_hash {
-                put_byte(b"0123456789ABCDEF"[(value[column] >> 4) as usize]);
-                put_byte(b"0123456789ABCDEF"[(value[column] & 15) as usize]);
-            }
-            column += 1;
-        }
-        if !with_hash {
-            put(b"\n");
+        if with_hash {
+            hash = mix_token(hash, token_info, value);
+        } else {
+            put_token(token_info, value);
         }
         i += 1;
     }
