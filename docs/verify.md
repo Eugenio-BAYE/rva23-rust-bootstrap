@@ -70,6 +70,8 @@ rust2 made by rust1 and rust2 made by rust2 have different instructions, but the
 
 `tests/run.sh` does not do this test, because it needs more than 4 hours. The commands are in `rustc.md`.
 
+This is the result of 30 December 2026, without `-Copt-level=2`:
+
 1. The first `rustc`, made by rust2, compiles the library and `hello`. Then it compiles its own source. The result is a second `rustc`.
 2. Move the directory `build` to another place, and use `build/rustc_again` from it as the new `rustc`.
 3. The second `rustc` compiles the library and `hello` again, with the same paths. All the files must be the same.
@@ -87,6 +89,12 @@ The two `rustc` have different instructions, because rust2 made one and Cranelif
 5. It runs a program with `std` and 8 threads.
 
 It writes the time of each step. Step 4 does not find an error that is before the machine code, because the processor and the interpreter use the same intermediate code.
+
+### The proof that rustc makes itself
+
+`tests/proof.sh DIRECTORY` goes further than the test above. The second `rustc` compiles the library and also its own source, and this gives a third `rustc`. All the files made on the way to the second and to the third one must be the same, and the two programs too.
+
+It needs many hours. If you stop it, the next start continues. GitHub can also run it: `.github/workflows/proof.yml` does the work in several jobs, one after the other, and you start it by hand. It did not finish yet, so this is not proved.
 
 ### The test of the documentation
 

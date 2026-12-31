@@ -1,0 +1,126 @@
+#!/bin/bash
+# Copyright (C) 2026 Eugenio BAYE
+#
+# The longest test: rustc makes itself. It needs several hours, in this order:
+#   1. The chain of docs/chain.md, rust2.md and rustc.md makes the first rustc, from seed.
+#   2. The first rustc compiles the library and its own source: this is the second rustc.
+#   3. The second rustc does the same work again, at the same paths: this is the third rustc.
+#   4. The files of 2 and 3 must be the same, byte by byte.
+# Usage: tests/proof.sh DIRECTORY
+# JOBS says how many crates to compile at the same time, 1 if it is not there.
+#
+# If you stop it, the next start continues: DIRECTORY/done has one file for each step that is
+# finished, and rustc/compile.sh has one for each crate. DIRECTORY/sources can be deleted between
+# two starts. Needs qemu-riscv64, curl, patch, make, 16 GB of memory and 20 GB on the disk.
+
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$1"/{done,sources}
+cd "$1"
+here=$PWD
+run="qemu-riscv64 -cpu rva23s64"
+
+export SOURCE=$here/sources/rustc-1.100.0-src CRATES=$here/sources/crates
+export OPTIONS=$here/options.txt GENERATED=$here/generated MACROS=$here/macros
+export RUN=$run RUST2="$run $here/rust2" LINKER=$here/linker BUILD=$here/build
+# The rustc of the chain must not speak to the make that starts it
+export RUSTC="env -u MAKEFLAGS -u MAKELEVEL $run $here/rustc"
+
+step() { # step name command...: only if it is not done
+    local name=$1 start=$SECONDS
+    shift
+    [ ! -e "done/$name" ] || { echo "done before: $name"; return; }
+    echo "== $name, at $(date +%T)"
+    "$@"
+    touch "done/$name"
+    echo "ok    $name in $((SECONDS - start)) s"
+}
+
+download() { # download address file sum
+    [ -e "$2" ] || curl -sSf --retry 3 -o "$2" "$1"
+    echo "$3  $2" | sha256sum --quiet -c
+}
+
+get_sources() {
+    local archive=rustc-1.100.0-src.tar.xz name version sum
+    [ ! -e sources/ready ] || return 0
+    rm -rf "$SOURCE" "$CRATES"
+    mkdir -p "$CRATES"
+    download "https://static.rust-lang.org/dist/$archive" "sources/$archive" \
+        90dab90b8084eb57c35ae2b1d0b70c8e5138ace6023b22c60a5a400f586f63b2
+    # The other directories are not necessary. The sources of LLVM are in one of them
+    tar xf "sources/$archive" -C sources rustc-1.100.0-src/{compiler,library,vendor}
+    rm "sources/$archive"
+    patch -s -d "$SOURCE" -p1 < "$root/rustc/no_generators.patch"
+    patch -s -d "$SOURCE" -p1 < "$root/rustc/macro_programs.patch"
+    while read -r name version sum; do
+        download "https://static.crates.io/crates/$name/$name-$version.crate" "$CRATES/$name.crate" "$sum"
+        tar xf "$CRATES/$name.crate" -C "$CRATES"
+    done < <(grep -v '^#' "$root/rustc/downloads.txt")
+    touch sources/ready
+}
+
+make_rust2() {
+    local files
+    $run "$root/seed" asm "$root/asm.hex"
+    $run ./asm rust0 "$root/riscv.txt" "$root/elf.txt" "$root/rust0.txt"
+    $run ./rust0 "$root/rust1.rs" rust1.txt
+    $run ./asm rust1_a "$root/riscv.txt" "$root/elf.txt" rust1.txt
+    $run ./rust1_a "$root/rust1.rs" rust1
+    $run ./rust1 "$root/join.rs" join
+    # The list of the files is in the documentation, and also the options
+    IFS=, read -ra files < <(grep -oE '\{memory,[^}]*\}' "$root/docs/rust2.md" | tr -d '{}')
+    files=("${files[@]/#/$root/rust2/}")
+    $run ./join rust2.rs "${files[@]/%/.rs}"
+    $run ./rust1 rust2.rs rust2_a
+    grep '^option ' "$root/docs/rust2.md" > options.txt
+    # rust2 made by rust2 is faster than rust2 made by rust1
+    { echo '#![no_std]'; cat rust2.rs "$root/tests/self.rs"; } > self.rs
+    {
+        cat options.txt
+        sed "/^crate alloc/,\$d; s#LIBRARY#$SOURCE/library#" "$root/runtime/std.txt"
+        printf '%s\n' "crate program 2021 self.rs" "use core" "use compiler_builtins"
+    } > self.txt
+    $run ./rust2_a build self.txt rust2
+}
+
+make_linker() {
+    {
+        cat options.txt
+        sed "s#LIBRARY#$SOURCE/library#; s#REPOSITORY#$root#; s#PROGRAM#$root/linker/main.rs#; s#^crate program 2021#crate program 2024#" "$root/runtime/std.txt"
+    } > linker.txt
+    $RUST2 build linker.txt linker
+}
+
+# The second rustc takes the place of the first one, so that all the paths are the same
+use_second_rustc() {
+    [ -d build_first ] || mv build build_first
+    cp build_first/rustc_again rustc
+    $run ./rustc --version
+}
+
+compare() { # compare list...: the crates of these lists, and the programs that they make
+    local file name count=0 different=0
+    while read -r file; do
+        name=${file#build_first/}
+        count=$((count + 1))
+        cmp "$file" "build/$name" || different=$((different + 1))
+    done < <(find "$@" -type f \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.so' -o -name rustc_again \) | sort)
+    echo "$count files, $different different"
+    [ $count -gt 0 ] && [ $different = 0 ]
+}
+
+if [ ! -e done/same_rustc ]; then get_sources; fi
+step rust2 make_rust2
+step generated_files "$root/rustc/build.sh" generated
+step macro_programs "$root/rustc/build.sh" macros
+step first_rustc "$root/rustc/build.sh" rustc
+step linker make_linker
+step first_library "$root/rustc/compile.sh" library
+step second_rustc "$root/rustc/compile.sh" rustc
+step use_second_rustc use_second_rustc
+step second_library "$root/rustc/compile.sh" library
+step same_library compare build_first/library
+step third_rustc "$root/rustc/compile.sh" rustc
+step same_rustc compare build_first
+echo "ALL OK: rustc makes itself"
