@@ -22,7 +22,8 @@ export RUSTC_BOOTSTRAP=1 STD_ENV_ARCH=riscv64
 library=$BUILD/library
 
 # std must not use thread-local data of the processor: linker/ does not know it
-common=(--target riscv64a23-unknown-linux-gnu -Cpanic=abort -Zhas-thread-local=no -L "$library")
+common=(--target riscv64a23-unknown-linux-gnu -Copt-level=2 -Cpanic=abort -Zhas-thread-local=no
+    -L "$library")
 link=(-Crelocation-model=static -Ccodegen-units=1 -Clinker="$LINKER" -Clinker-flavor=ld
     -Clink-arg="$library/libruntime.rlib" -Clink-arg="$library/libinstructions.rlib")
 
