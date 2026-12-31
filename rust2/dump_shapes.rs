@@ -53,102 +53,113 @@ unsafe fn put_derived() {
     SHOWS_DERIVED = false;
 }
 
-// Write the tree after the macros, to compare it with the one of rustc
+// format_args!, asm!, naked_asm! and global_asm! are parts of their own for rustc
+unsafe fn keep_builtin_macro(tree_id: u32) {
+    let node = tree(tree_id);
+    let path = match node.kind {
+        Node::MacroValue | Node::StatementMacro => node.first,
+        Node::MacroItem => child(tree_id, MACRO_ITEM_PATH),
+        _ => return,
+    };
+    let last_segment = tree(path).last;
+    match tree(last_segment).value {
+        K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS => node.kind = Node::FormatArguments,
+        K_ASM | K_NAKED_ASM | K_GLOBAL_ASM => node.kind = Node::Assembly,
+        _ => {}
+    }
+}
+
+// $crate is the name of the crate of the macro, or crate
+unsafe fn write_crate_name(node: &mut Tree) {
+    let is_crate_name = node.kind == Node::Segment && node.value == K_DOLLAR_CRATE;
+    if !is_crate_name {
+        return;
+    }
+    let owner = token(node.token as usize).end;
+    node.value = K_CRATE;
+    if owner != CRATES_COUNT {
+        node.value = crate_(owner).name;
+    }
+}
+
+// The impls of the derives do not have the same code as in rustc, and rustc adds the names of std
+unsafe fn is_not_compared(tree_id: u32) -> bool {
+    let node = tree(tree_id);
+    if node.kind == Node::ExternCrate {
+        return true;
+    }
+    if node.kind == Node::Use {
+        return find_attribute(tree_id, K_PRELUDE_IMPORT) != 0;
+    }
+    let item = if node.kind == Node::StatementItem {
+        node.first
+    } else {
+        tree_id
+    };
+    return !SHOWS_DERIVED
+        && tree(item).kind == Node::Impl
+        && find_attribute(item, K_AUTOMATICALLY_DERIVED) != 0;
+}
+
+// The name, the operator, or the text of a part
+unsafe fn put_shape_value(node: &Tree) {
+    if node.kind == Node::TupleField {
+        return;
+    }
+    if node.kind == Node::Literal {
+        put_literal(token(node.value as usize));
+        return;
+    }
+    let has_name = node.value != 0
+        && node.value <= NAMES_COUNT
+        && node.kind != Node::QualifiedPath
+        && !has_operator(node.kind);
+    if has_name {
+        put(name_text(node.value));
+    } else {
+        put_number(node.value as u64);
+    }
+}
+
+unsafe fn put_literal(literal: &Token) {
+    let written = token_text(literal);
+    if literal.kind == TokenKind::Integer {
+        let number_info = integer_value(written);
+        put_number(number_info.high);
+        put(b":");
+        put_number(number_info.low);
+        put(&written[number_info.suffix..]);
+    } else if literal.kind == TokenKind::Text {
+        let start = TEXTS_SIZE;
+        put_text(text_value(literal.kind, written));
+        TEXTS_SIZE = start;
+    } else {
+        put(written);
+    }
+}
+
+// Write the tree after the macros, to compare it with the one of rustc. Each line has the depth,
+// the kind and the value
 unsafe fn put_shape(tree_id: u32, depth: u32) {
     let node = tree(tree_id);
     let mut inside = depth;
     if node.kind == Node::TypeMacro {
         node.kind = Node::TypePattern;
     }
-    let is_macro = node.kind == Node::MacroValue
-        || node.kind == Node::StatementMacro
-        || node.kind == Node::MacroItem;
-    if is_macro {
-        // The ones that rustc also keeps
-        let name = tree(
-            tree(if node.kind == Node::MacroItem {
-                child(tree_id, MACRO_ITEM_PATH)
-            } else {
-                node.first
-            })
-            .last,
-        )
-        .value;
-        let is_format =
-            name == K_FORMAT_ARGS || name == K_FORMAT_ARGS_NL || name == K_CONST_FORMAT_ARGS;
-        let is_builtin_kept =
-            is_format || name == K_ASM || name == K_NAKED_ASM || name == K_GLOBAL_ASM;
-        if is_builtin_kept {
-            node.kind = if is_format {
-                Node::FormatArguments
-            } else {
-                Node::Assembly
-            };
-        }
-    }
-    let is_crate_name = node.kind == Node::Segment && node.value == K_DOLLAR_CRATE;
-    if is_crate_name {
-        let owner = token(node.token as usize).end;
-        node.value = if owner == CRATES_COUNT {
-            K_CRATE
-        } else {
-            crate_(owner).name
-        };
-    }
-    // Not the same code as rustc, or added by rustc
-    let is_derived_impl = !SHOWS_DERIVED
-        && node.kind == Node::StatementItem
-        && tree(node.first).kind == Node::Impl
-        && find_attribute(node.first, K_AUTOMATICALLY_DERIVED) != 0;
-    if is_derived_impl {
-        return;
-    }
-    let is_derived = !SHOWS_DERIVED
-        && node.kind == Node::Impl
-        && find_attribute(tree_id, K_AUTOMATICALLY_DERIVED) != 0;
-    if is_derived {
-        return;
-    }
-    let is_added_by_compiler = node.kind == Node::Use
-        && find_attribute(tree_id, K_PRELUDE_IMPORT) != 0
-        || node.kind == Node::ExternCrate;
-    if is_added_by_compiler {
+    keep_builtin_macro(tree_id);
+    write_crate_name(node);
+    if is_not_compared(tree_id) {
         return;
     }
     let is_statement = node.kind == Node::StatementValue || node.kind == Node::StatementSemicolon;
     let is_assembly = is_statement && is_assembly_call(node.first);
-    let is_written = !is_silent(node.kind) && !is_assembly;
-    if is_written {
+    let has_line = !is_silent(node.kind) && !is_assembly;
+    if has_line {
         put_number(depth as u64);
         put(b" ");
         put_number(node.kind as u64);
         put(b" ");
-        let has_name = node.value != 0
-            && node.value <= NAMES_COUNT
-            && node.kind != Node::TupleField
-            && node.kind != Node::QualifiedPath
-            && !has_operator(node.kind);
-        if node.kind == Node::Literal {
-            let label = token(node.value as usize);
-            if label.kind == TokenKind::Integer {
-                let number_info = integer_value(token_text(label));
-                put_number(number_info.high);
-                put(b":");
-                put_number(number_info.low);
-                put(&token_text(label)[number_info.suffix..]);
-            } else if label.kind == TokenKind::Text {
-                let start = TEXTS_SIZE;
-                let written = token_text(label);
-                put_text(text_value(label.kind, written));
-                TEXTS_SIZE = start;
-            } else {
-                put(token_text(label));
-            }
-        } else if has_name {
-            put(name_text(node.value));
-        } else if node.kind != Node::TupleField {
-            put_number(node.value as u64);
-        }
+        put_shape_value(node);
         put(b"\n");
         inside += 1;
     }

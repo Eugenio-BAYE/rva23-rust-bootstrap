@@ -31,60 +31,63 @@ unsafe fn put_name(path: u32) {
         put_file_place(node.token, node.start - is_dollar as u32);
     }
     put(b"\t");
-    let mut count: u32 = 0;
-    let mut step = node.first;
-    while step != 0 {
-        count += 1;
-        step = tree(step).next;
-    }
-    step = node.first;
-    while count > node.rest {
-        if step != node.first {
+    put_known_names(node);
+    put(b"\t");
+    put_meaning(node);
+    put(b"\n");
+}
+
+// a::b in a::b::c, if only a::b has a meaning before the types
+unsafe fn put_known_names(path: &Tree) {
+    let mut names_left = 1 + segments_after(path.first) - path.rest;
+    let mut segment = path.first;
+    while names_left > 0 {
+        if segment != path.first {
             put(b"::");
         }
-        if tree(step).value == K_DOLLAR_CRATE {
+        if tree(segment).value == K_DOLLAR_CRATE {
             put(b"$crate");
         } else {
-            put(tree_name(step));
+            put(tree_name(segment));
         }
-        step = tree(step).next;
-        count -= 1;
+        segment = tree(segment).next;
+        names_left -= 1;
     }
-    put(b"\t");
-    let other = tree(node.other);
-    if node.value == MEANS_DEFINITION {
-        let meaning = definition(node.other);
-        put(if meaning.kind == Def::Constructor {
-            b"value "
-        } else if meaning.kind == Def::Primitive {
-            b"primitive "
-        } else {
-            b"item "
-        });
-        put_definition(node.other);
-    } else if node.value == MEANS_SELF {
+}
+
+unsafe fn put_meaning(path: &Tree) {
+    if path.value == MEANS_SELF {
         put(b"Self");
-    } else {
-        put(b"local ");
-        let start = if other.kind == Node::TypeParameter {
-            token(other.token as usize).start
-        } else {
-            other.start
-        };
-        // The place is the one of ref or mut, that can be in another file
-        let before = other.kind == Node::PatternName && other.flags & (FLAG_REF | FLAG_MUT) != 0;
-        put_file_place(other.token - before as u32, start);
+        return;
     }
-    put(b"\n");
+    if path.value == MEANS_DEFINITION {
+        match definition(path.other).kind {
+            Def::Constructor => put(b"value "),
+            Def::Primitive => put(b"primitive "),
+            _ => put(b"item "),
+        }
+        put_definition(path.other);
+        return;
+    }
+    put(b"local ");
+    let local = tree(path.other);
+    let mut start = local.start;
+    if local.kind == Node::TypeParameter {
+        start = token(local.token as usize).start;
+    }
+    // The place is the one of ref or mut, that can be in another file
+    let has_word = local.kind == Node::PatternName && local.flags & (FLAG_REF | FLAG_MUT) != 0;
+    put_file_place(local.token - has_word as u32, start);
 }
 
 unsafe fn put_file_place(token_id: u32, start: u32) {
     let file_info = file_with_number(token(token_id as usize).file);
-    put(bytes(file_info.path, length(file_info.path)));
+    put(text_of_path(file_info.path));
     put(b" ");
     put_number(start as u64);
 }
 
+// core::option::Option
 unsafe fn put_definition(meaning: u32) {
     let info = definition(meaning);
     if info.kind == Def::Constructor {
@@ -92,11 +95,12 @@ unsafe fn put_definition(meaning: u32) {
         return;
     }
     if info.parent == 0 {
-        put(if info.kind == Def::Primitive {
-            name_text(info.name)
-        } else {
-            name_text(crate_(info.owner).name)
-        });
+        let mut name = info.name;
+        if info.kind != Def::Primitive {
+            // The first module has the name of the crate
+            name = crate_(info.owner).name;
+        }
+        put(name_text(name));
         return;
     }
     put_definition(info.parent);

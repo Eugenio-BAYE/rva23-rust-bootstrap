@@ -33,19 +33,13 @@ unsafe fn put_type(type_id: u32) {
             put_arguments(type_id);
         }
         TypeKind::Reference => {
-            put(if type_info.subject != 0 {
-                b"&mut "
-            } else {
-                b"&"
-            });
+            let is_mut = type_info.subject != 0;
+            put(if is_mut { b"&mut " } else { b"&" });
             put_type(type_part(type_id, INSIDE_TYPE));
         }
         TypeKind::Pointer => {
-            put(if type_info.subject != 0 {
-                b"*mut "
-            } else {
-                b"*const "
-            });
+            let is_mut = type_info.subject != 0;
+            put(if is_mut { b"*mut " } else { b"*const " });
             put_type(type_part(type_id, INSIDE_TYPE));
         }
         TypeKind::Slice => {
@@ -73,11 +67,11 @@ unsafe fn put_type(type_id: u32) {
         }
         TypeKind::FunctionItem => {
             put(b"fn ");
-            put(name_text(if is_constructor(type_info) {
-                definition(type_info.subject).name
+            if is_constructor(type_info) {
+                put(definition_name(type_info.subject));
             } else {
-                tree(type_info.subject).value
-            }));
+                put(tree_name(type_info.subject));
+            }
             put_arguments(type_id);
         }
         TypeKind::Closure => put(b"closure"),
@@ -148,10 +142,8 @@ unsafe fn put_signature(function: u32) {
         } else {
             tree(parameter).first
         };
-        put_typed(
-            written,
-            without_projections(parameter_type(parameter, function)),
-        );
+        let known = without_projections(parameter_type(parameter, function));
+        put_typed(written, known);
         parameter = tree(parameter).next;
     }
     let result = without_projections(written_result(function));
@@ -174,52 +166,65 @@ fn is_pattern(kind: Node) -> bool {
     return kind as u32 >= Node::PatternAny as u32 && kind as u32 <= Node::PatternMacro as u32;
 }
 
+// The function that a method call uses, at the place of its name
+unsafe fn put_called_method(call: u32) {
+    let called = used_by_tree(call);
+    if called == 0 {
+        return;
+    }
+    let segment = child(call, METHOD_SEGMENT);
+    let name = token(tree(segment).token as usize);
+    let is_made_by_compiler = name.file == 0;
+    if is_made_by_compiler {
+        return;
+    }
+    put_file_place(tree(segment).token, name.start);
+    put(b" ");
+    put_number(name.end as u64);
+    put(b"\t");
+    put_type(simplest_type(called));
+    put(b"\n");
+}
+
+// The type of a value, then its type after each change that the compiler adds: * and &
+unsafe fn put_types_of_value(tree_id: u32) {
+    let found = type_of_tree(tree_id);
+    if found == 0 {
+        return;
+    }
+    put_typed(tree_id, simplest_type(found));
+    if !is_pattern(tree(tree_id).kind) {
+        let mut inside = simplest_type(found);
+        let mut derefs_left = derefs_count_of(tree_id);
+        while derefs_left > 0 {
+            inside = resolve_all_variables(without_projections(type_after_deref(inside)));
+            put_typed(tree_id, inside);
+            derefs_left -= 1;
+        }
+        let borrow = borrow_type_of(tree_id);
+        if borrow != 0 {
+            put_typed(tree_id, simplest_type(borrow));
+        }
+    }
+    let changed = changed_type_of(tree_id);
+    if changed != 0 {
+        put_typed(tree_id, simplest_type(changed));
+    }
+}
+
 // Types of the values and of the patterns inside a tree
 unsafe fn put_value_types(tree_id: u32) {
-    // The function that a method call uses is at its name
-    let is_method_found = tree(tree_id).kind == Node::MethodCall && used_by_tree(tree_id) != 0;
-    if is_method_found {
-        let segment = child(tree_id, METHOD_SEGMENT);
-        let name = token(tree(segment).token as usize);
-        if name.file != 0 {
-            put_file_place(tree(segment).token, name.start);
-            put(b" ");
-            put_number(name.end as u64);
-            put(b"\t");
-            let called = used_by_tree(tree_id);
-            put_type(simplest_type(called));
-            put(b"\n");
-        }
+    if tree(tree_id).kind == Node::MethodCall {
+        put_called_method(tree_id);
     }
     let kind = tree(tree_id).kind;
     let has_no_type = is_item(kind) || kind == Node::Nothing;
     if has_no_type {
         return;
     }
-    let found = type_of_tree(tree_id);
-    let has_type = found != 0 && kind != Node::Paren && kind != Node::PatternParen;
-    if has_type {
-        put_typed(tree_id, simplest_type(found));
-        // After each change
-        let has_deref = derefs_count_of(tree_id) != 0 && !is_pattern(kind);
-        if has_deref {
-            let mut inside = simplest_type(found);
-            let mut i = derefs_count_of(tree_id);
-            while i > 0 {
-                inside = resolve_all_variables(without_projections(type_after_deref(inside)));
-                put_typed(tree_id, inside);
-                i -= 1;
-            }
-        }
-        let has_borrow = borrow_type_of(tree_id) != 0 && !is_pattern(kind);
-        if has_borrow {
-            let borrow = borrow_type_of(tree_id);
-            put_typed(tree_id, simplest_type(borrow));
-        }
-        if changed_type_of(tree_id) != 0 {
-            let changed = changed_type_of(tree_id);
-            put_typed(tree_id, simplest_type(changed));
-        }
+    let is_parenthesis = kind == Node::Paren || kind == Node::PatternParen;
+    if !is_parenthesis {
+        put_types_of_value(tree_id);
     }
     let mut current = tree(tree_id).first;
     while current != 0 {
