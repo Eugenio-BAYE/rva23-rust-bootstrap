@@ -42,7 +42,7 @@ download() { # download address file sum
 }
 
 get_sources() {
-    local archive=rustc-1.100.0-src.tar.xz name version sum
+    local archive=rustc-1.100.0-src.tar.xz name version sum crate
     [ ! -e sources/ready ] || return 0
     rm -rf "$SOURCE" "$CRATES"
     mkdir -p "$CRATES"
@@ -54,8 +54,10 @@ get_sources() {
     patch -s -d "$SOURCE" -p1 < "$root/rustc/no_generators.patch"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/macro_programs.patch"
     while read -r name version sum; do
-        download "https://static.crates.io/crates/$name/$name-$version.crate" "$CRATES/$name.crate" "$sum"
-        tar xf "$CRATES/$name.crate" -C "$CRATES"
+        # Two versions of the same crate can be in the list
+        crate=$name-$version.crate
+        download "https://static.crates.io/crates/$name/$crate" "$CRATES/$crate" "$sum"
+        tar xf "$CRATES/$crate" -C "$CRATES"
     done < <(grep -v '^#' "$root/rustc/downloads.txt")
     touch sources/ready
 }
