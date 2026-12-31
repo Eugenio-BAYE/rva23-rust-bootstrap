@@ -40,14 +40,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # rust-src: the sources of core, alloc and std
+          # riscv64gc: a core made by rustc, for the tests of the linker and of the assembler
           - part: rust1
             random_programs: 200
           - part: programs
             random_programs: 40
+            more_of_rustc: --component rust-src
           - part: std
-            random_programs: 0
+            more_of_rustc: --component rust-src --target riscv64gc-unknown-linux-gnu
           - part: library
-            random_programs: 0
+            more_of_rustc: --component rust-src --target riscv64gc-unknown-linux-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +62,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
       - name: Install rustc to compare with
         run: |
-          rustup toolchain install 1.100.0 --profile minimal --component rust-src --target riscv64gc-unknown-linux-gnu
+          rustup toolchain install 1.100.0 --profile minimal ${{ matrix.more_of_rustc }}
           rustup default 1.100.0
       - run: tests/run.sh ${{ matrix.part }} ${{ matrix.random_programs }}
