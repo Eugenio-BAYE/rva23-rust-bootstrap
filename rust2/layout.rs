@@ -36,14 +36,30 @@ struct Layout {
     first_tag: u64,
     tag_variant: u32,
     tag_count: u32,
-    // Values of a field that the type never has: free_count from free_first
-    free_offset: u64,
-    free_size: u64,
-    free_first: u64,
-    free_count: u64,
+    free: FreeValues,
 }
 
+// Numbers that a field never has: count numbers from first. A bool is 0 or 1, so it has 254 free
+// values from 2
+#[derive(Clone, Copy)]
+struct FreeValues {
+    // Place and size of the field
+    offset: u64,
+    size: u64,
+    first: u64,
+    count: u64,
+}
+
+const NO_FREE_VALUES: FreeValues = FreeValues {
+    offset: 0,
+    size: 0,
+    first: 0,
+    count: 0,
+};
+
 const NO_VARIANT: u32 = 0xffffffff;
+// Size of the tag before the fields, if there is none
+const NO_TAG: u64 = 0;
 
 struct Shape {
     // Place of the fields in FIELD_OFFSETS and in FIELD_TYPES
@@ -144,28 +160,36 @@ unsafe fn add_shape(discriminant: u64) {
 
 const LAST_CHARACTER: u64 = 0x10ffff;
 
-// Free values of a number from first to last. The values can go after the largest one
-// and continue at 0
+// All the bits of a number of this size are 1
+fn largest_number(size: u64) -> u64 {
+    if size >= 8 {
+        return 0xffffffffffffffff;
+    }
+    return (1 << (size * 8)) - 1;
+}
+
+// The valid numbers are the ones from first to last, and the others are free. first can be after
+// last: then the valid numbers go up to the largest one, and continue at 0
 fn set_valid(own_layout: &mut Layout, size: u64, first: u64, last: u64) {
     if size > 8 {
         // Only the 0 of NonZero<u128> is used
         if first == 1 {
-            own_layout.free_size = size;
-            own_layout.free_offset = 0;
-            own_layout.free_first = 0;
-            own_layout.free_count = 1;
+            own_layout.free = FreeValues {
+                offset: 0,
+                size,
+                first: 0,
+                count: 1,
+            };
         }
         return;
     }
-    let mask: u64 = if size == 8 {
-        0xffffffffffffffff
-    } else {
-        (1 << size * 8) - 1
+    let mask = largest_number(size);
+    own_layout.free = FreeValues {
+        offset: 0,
+        size,
+        first: (last + 1) & mask,
+        count: (first - last - 1) & mask,
     };
-    own_layout.free_size = size;
-    own_layout.free_offset = 0;
-    own_layout.free_first = last + 1 & mask;
-    own_layout.free_count = first - last - 1 & mask;
 }
 
 // Size, alignment and places of the fields of a type. It is computed once
@@ -199,7 +223,7 @@ unsafe fn layout_of<'a>(type_id: u32) -> &'a mut Layout {
         TypeKind::FunctionPointer => {
             own_layout.size = 8;
             own_layout.align = 8;
-            set_valid(own_layout, 8, 1, 0xffffffffffffffff);
+            set_valid(own_layout, 8, 1, largest_number(8));
         }
         TypeKind::Array => array_layout(own_layout, type_id),
         TypeKind::Slice => {
@@ -251,27 +275,24 @@ unsafe fn pointer_layout(own_layout: &mut Layout, type_id: u32) {
     };
     own_layout.align = 8;
     if type_info.kind == TypeKind::Reference {
-        set_valid(own_layout, 8, 1, 0xffffffffffffffff);
+        set_valid(own_layout, 8, 1, largest_number(8));
     }
     // The address of a table of methods is never 0
     let has_table =
         type_info.kind == TypeKind::Pointer && extra_of(type_part(type_id, INSIDE_TYPE)) == TABLE;
     if has_table {
-        set_valid(own_layout, 8, 1, 0xffffffffffffffff);
-        own_layout.free_offset = 8;
+        set_valid(own_layout, 8, 1, largest_number(8));
+        own_layout.free.offset = 8;
     }
 }
 
 unsafe fn array_layout(own_layout: &mut Layout, type_id: u32) {
-    let one = layout_of(type_part(type_id, INSIDE_TYPE));
-    own_layout.size = one.size * array_length(type_id);
-    own_layout.align = one.align;
-    own_layout.has_cell = one.has_cell;
+    let item = layout_of(type_part(type_id, INSIDE_TYPE));
+    own_layout.size = item.size * array_length(type_id);
+    own_layout.align = item.align;
+    own_layout.has_cell = item.has_cell;
     if own_layout.size != 0 {
-        own_layout.free_offset = one.free_offset;
-        own_layout.free_size = one.free_size;
-        own_layout.free_first = one.free_first;
-        own_layout.free_count = one.free_count;
+        own_layout.free = item.free;
     }
 }
 
@@ -290,14 +311,9 @@ unsafe fn tuple_layout(own_layout: &mut Layout, type_id: u32) {
         push_parts(type_id);
     }
     one_shape(own_layout, start);
-    place_fields(
-        own_layout,
-        start,
-        0,
-        &plain,
-        type_info.kind == TypeKind::Tuple,
-    );
-    use_placed(own_layout);
+    let keep_last = type_info.kind == TypeKind::Tuple;
+    let placed = place_fields(own_layout, start, NO_TAG, &plain, keep_last);
+    use_placed(own_layout, &placed);
 }
 
 // Types of what a closure keeps
@@ -338,12 +354,12 @@ unsafe fn one_shape(own_layout: &mut Layout, start: usize) {
     own_layout.count = 1;
 }
 
-// Size of an array, or value of a parameter
 // The number 3 of [u8; 3]
 unsafe fn array_length(array_type: u32) -> u64 {
     return constant_number(type_part(array_type, ARRAY_COUNT));
 }
 
+// Length of an array, or value of a parameter
 unsafe fn constant_number(type_id: u32) -> u64 {
     let constant = finish_type(type_id);
     if type_(constant).kind != TypeKind::Number {
@@ -354,11 +370,7 @@ unsafe fn constant_number(type_id: u32) -> u64 {
 
 // !null, or u32 is 1.., or i32 is ..0 | 1..
 unsafe fn set_pattern(own_layout: &mut Layout, pattern: u32, size: u64) {
-    let last: u64 = if size >= 8 {
-        0xffffffffffffffff
-    } else {
-        (1 << size * 8) - 1
-    };
+    let last = largest_number(size);
     if tree(pattern).kind == Node::PatternOr {
         // The free values are between the two ranges
         let one = tree(pattern).first;
@@ -451,15 +463,16 @@ unsafe fn named_layout(own_layout: &mut Layout, type_id: u32) {
         if kind == Def::Union {
             union_layout(own_layout, start, repr.packed);
         } else {
-            place_fields(own_layout, start, 0, &repr, has_unsized_parameter(item));
-            use_placed(own_layout);
+            let keep_last = has_unsized_parameter(item);
+            let placed = place_fields(own_layout, start, NO_TAG, &repr, keep_last);
+            use_placed(own_layout, &placed);
         }
         if is_core_type(meaning, b"UnsafeCell") {
             own_layout.has_cell = true;
         }
         let hides_free_values = is_core_type(meaning, b"UnsafeCell") || kind == Def::Union;
         if hides_free_values {
-            own_layout.free_count = 0;
+            own_layout.free.count = 0;
         }
     }
     if repr.align > own_layout.align {

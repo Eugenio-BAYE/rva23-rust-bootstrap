@@ -1,28 +1,34 @@
 // Copyright (C) 2026 Eugenio BAYE
 
 // The order of the fields of a struct or of a variant in memory, and their places
+//
+// For struct S { a: u8, b: u32, c: u8 }, the order is b, a, c: b is at 0, a at 4 and c at 5. The
+// size must be a multiple of 4, so S takes 8 bytes. In the order of the source, it would take 12.
 
-// The fields of the last struct or variant that got their places
-// There is no field with a size: larger than all the alignments
-const NO_FIRST: u64 = 256;
-static mut PLACED_SIZE: u64 = 0;
-static mut PLACED_ALIGN: u64 = 1;
-static mut PLACED_FREE_OFFSET: u64 = 0;
-static mut PLACED_FREE_SIZE: u64 = 0;
-static mut PLACED_FREE_FIRST: u64 = 0;
-static mut PLACED_FREE_COUNT: u64 = 0;
-// Alignment of its first field in memory, 256 if there is none
-static mut PLACED_FIRST_ALIGN: u64 = 0;
-// How the fields of a struct or a variant are put in order
+// How the fields are put in order
 struct Order {
-    // For a variant, bytes of the tag before
-    used: u64,
+    // For a variant, size of the tag before the fields
+    tag_size: u64,
     packed: u64,
     // The free values are near the end, and not near the start
-    is_end: bool,
+    is_free_at_end: bool,
     most_align: u64,
     most_free: u64,
 }
+
+// What the places of the fields give for the whole struct or variant
+#[derive(Clone, Copy)]
+struct Placed {
+    size: u64,
+    align: u64,
+    // The best free values among all the fields
+    free: FreeValues,
+    // Alignment of the first field in memory, NO_FIRST if no field has a size
+    first_align: u64,
+}
+
+// Larger than all the alignments
+const NO_FIRST: u64 = 256;
 
 fn higher_of(left: u64, right: u64) -> u64 {
     return if left > right { left } else { right };
@@ -32,6 +38,7 @@ fn lower_of(left: u64, right: u64) -> u64 {
     return if left < right { left } else { right };
 }
 
+// 3 for 8, that is 1000 in binary
 fn zeros_after(number: u64) -> u64 {
     if number == 0 {
         return 64;
@@ -45,183 +52,194 @@ fn zeros_after(number: u64) -> u64 {
     return count;
 }
 
-fn alignment_group(own_layout: &Layout, order: &Order) -> u64 {
+fn alignment_group(field: &Layout, order: &Order) -> u64 {
     if order.packed != 0 {
-        return lower_of(own_layout.align, order.packed);
+        return lower_of(field.align, order.packed);
     }
-    let group = zeros_after(higher_of(own_layout.align, own_layout.size));
+    let group = zeros_after(higher_of(field.align, field.size));
     if order.most_free == 0 {
         return group;
     }
-    if !order.is_end {
+    if !order.is_free_at_end {
         return lower_of(zeros_after(order.most_align), group);
     }
-    return if own_layout.free_count == order.most_free {
-        zeros_after(own_layout.align)
-    } else {
-        group
-    };
+    if field.free.count == order.most_free {
+        return zeros_after(field.align);
+    }
+    return group;
+}
+
+fn bytes_after_free_values(field: &Layout) -> u64 {
+    return field.size - field.free.size - field.free.offset;
 }
 
 // The order of rustc, so that the types have the same size
 fn is_before(left: &Layout, right: &Layout, order: &Order) -> bool {
-    let first = alignment_group(left, order);
-    let second = alignment_group(right, order);
-    if order.used != 0 {
-        if first != second {
-            return first < second;
+    let left_group = alignment_group(left, order);
+    let right_group = alignment_group(right, order);
+    let is_after_tag = order.tag_size != 0;
+    if is_after_tag {
+        // The small fields can fill the space between the tag and the large ones
+        if left_group != right_group {
+            return left_group < right_group;
         }
-        return left.free_count < right.free_count;
+        return left.free.count < right.free.count;
     }
-    if first != second {
-        return first > second;
+    if left_group != right_group {
+        return left_group > right_group;
     }
-    if left.free_count != right.free_count {
-        return (left.free_count > right.free_count) != order.is_end;
+    if left.free.count != right.free.count {
+        let has_more_free = left.free.count > right.free.count;
+        return has_more_free != order.is_free_at_end;
     }
-    if left.free_count == 0 {
+    if left.free.count == 0 {
         return false;
     }
-    if !order.is_end {
-        return left.free_offset < right.free_offset;
+    if order.is_free_at_end {
+        return bytes_after_free_values(left) > bytes_after_free_values(right);
     }
-    return left.size - left.free_size - left.free_offset
-        > right.size - right.free_size - right.free_offset;
+    return left.free.offset < right.free.offset;
 }
 
-// Give a place to the fields whose types are on STACK from start. The first ones, whose
-// count is ordered, can change their order
-unsafe fn place_ordered(start: usize, count: usize, ordered: usize, rules: &Order) {
-    let fields = FIELDS_COUNT as usize;
-    let order = STACK_COUNT;
+// Put the numbers of the fields on STACK, in their order in memory. Only the first ones, up to
+// movable_count, can change their order. Gives the start of the list
+unsafe fn sort_fields(start: usize, count: usize, movable_count: usize, order: &Order) -> usize {
+    let sorted = STACK_COUNT;
     let mut i: usize = 0;
     while i < count {
         push_type(i as u32);
         let mut place = i;
         // Move the fields that must be after this one
-        while i < ordered && place > 0 {
-            let before = *STACK.add(order + place - 1);
-            let own_layout = layout_of(*STACK.add(start + i));
-            let layout_before = layout_of(*STACK.add(start + before as usize));
-            if !is_before(own_layout, layout_before, rules) {
+        while i < movable_count && place > 0 {
+            let number_before = *STACK.add(sorted + place - 1);
+            let field = layout_of(*STACK.add(start + i));
+            let field_before = layout_of(*STACK.add(start + number_before as usize));
+            if !is_before(field, field_before, order) {
                 break;
             }
-            *STACK.add(order + place) = before;
+            *STACK.add(sorted + place) = number_before;
             place -= 1;
         }
-        *STACK.add(order + place) = i as u32;
+        *STACK.add(sorted + place) = i as u32;
         i += 1;
     }
-    let mut offset = rules.used;
-    PLACED_ALIGN = if rules.used == 0 { 1 } else { rules.used };
-    PLACED_FREE_COUNT = 0;
-    PLACED_FIRST_ALIGN = NO_FIRST;
-    i = 0;
-    while i < count {
-        let field_number = *STACK.add(order + i) as usize;
-        let type_id = *STACK.add(start + field_number);
-        let field_layout = layout_of(type_id);
-        let own = if rules.packed != 0 {
-            lower_of(field_layout.align, rules.packed)
-        } else {
-            field_layout.align
-        };
-        offset = round_up(offset, own);
-        *FIELD_OFFSETS.add(fields + field_number) = offset;
-        *FIELD_TYPES.add(fields + field_number) = type_id;
-        PLACED_ALIGN = higher_of(PLACED_ALIGN, own);
-        let is_first_with_size =
-            PLACED_FIRST_ALIGN == NO_FIRST && (field_layout.size != 0 || field_layout.align != 1);
-        if is_first_with_size {
-            PLACED_FIRST_ALIGN = field_layout.align;
-        }
-        let is_better_place = field_layout.free_count > PLACED_FREE_COUNT
-            || rules.is_end
-                && field_layout.free_count != 0
-                && field_layout.free_count == PLACED_FREE_COUNT;
-        if is_better_place {
-            PLACED_FREE_OFFSET = offset + field_layout.free_offset;
-            PLACED_FREE_SIZE = field_layout.free_size;
-            PLACED_FREE_FIRST = field_layout.free_first;
-            PLACED_FREE_COUNT = field_layout.free_count;
-        }
-        offset += field_layout.size;
-        i += 1;
-    }
-    PLACED_SIZE = round_up(offset, PLACED_ALIGN);
-    STACK_COUNT = order;
+    return sorted;
 }
 
-// Give a place to the fields whose types are on STACK from start, after the bytes that
-// are used, and write what is found in PLACED_SIZE... If the size depends on the last
-// field, it is last in memory too
+unsafe fn set_field_place(field: u32, offset: u64, type_id: u32) {
+    *FIELD_OFFSETS.add(field as usize) = offset;
+    *FIELD_TYPES.add(field as usize) = type_id;
+}
+
+// Give a place to each field, in this order
+unsafe fn place_in_order(start: usize, count: usize, movable: usize, order: &Order) -> Placed {
+    let sorted = sort_fields(start, count, movable, order);
+    let mut placed = Placed {
+        size: 0,
+        align: higher_of(order.tag_size, 1),
+        free: NO_FREE_VALUES,
+        first_align: NO_FIRST,
+    };
+    let mut offset = order.tag_size;
+    let mut i: usize = 0;
+    while i < count {
+        let number = *STACK.add(sorted + i);
+        let type_id = *STACK.add(start + number as usize);
+        let field = layout_of(type_id);
+        let mut align = field.align;
+        if order.packed != 0 {
+            align = lower_of(align, order.packed);
+        }
+        offset = round_up(offset, align);
+        set_field_place(FIELDS_COUNT + number, offset, type_id);
+        placed.align = higher_of(placed.align, align);
+        let has_size = field.size != 0 || field.align != 1;
+        let is_first_with_size = placed.first_align == NO_FIRST && has_size;
+        if is_first_with_size {
+            placed.first_align = field.align;
+        }
+        let has_as_many_free = field.free.count != 0 && field.free.count == placed.free.count;
+        let is_better =
+            field.free.count > placed.free.count || (order.is_free_at_end && has_as_many_free);
+        if is_better {
+            placed.free = field.free;
+            placed.free.offset += offset;
+        }
+        offset += field.size;
+        i += 1;
+    }
+    placed.size = round_up(offset, placed.align);
+    STACK_COUNT = sorted;
+    return placed;
+}
+
+/// Gives a place to the fields whose types are on STACK from `start`, after the tag if there is
+/// one.
+///
+/// With `keep_last`, the last field in the source is the last one in memory too, because the size
+/// can depend on it.
 unsafe fn place_fields(
     own_layout: &mut Layout,
     start: usize,
-    used: u64,
+    tag_size: u64,
     repr: &Repr,
     keep_last: bool,
-) {
+) -> Placed {
     let count = STACK_COUNT - start;
-    let mut operator = Order {
-        used,
+    let has_order_of_source = repr.is_c || repr.integer != 0;
+    let mut movable_count = if has_order_of_source { 0 } else { count };
+    let is_last_fixed = keep_last && movable_count != 0;
+    if is_last_fixed {
+        movable_count -= 1;
+    }
+    let mut order = Order {
+        tag_size,
         packed: repr.packed,
-        is_end: false,
+        is_free_at_end: false,
         most_align: 1,
         most_free: 0,
     };
-    let has_fixed_tag = repr.is_c || repr.integer != 0;
-    let mut ordered = if has_fixed_tag { 0 } else { count };
-    let has_unplaced_last = keep_last && ordered != 0;
-    if has_unplaced_last {
-        ordered -= 1;
-    }
-    // The layouts inside can add fields too
     let mut i: usize = 0;
     while i < count {
-        let field_layout = layout_of(*STACK.add(start + i));
-        let can_be_first = i < ordered || !keep_last;
+        // It can add fields too, for the types inside, so it is before the use of FIELDS_COUNT
+        let field = layout_of(*STACK.add(start + i));
+        let can_be_first = i < movable_count || !keep_last;
         if can_be_first {
-            operator.most_align = higher_of(operator.most_align, field_layout.align);
-            operator.most_free = higher_of(operator.most_free, field_layout.free_count);
+            order.most_align = higher_of(order.most_align, field.align);
+            order.most_free = higher_of(order.most_free, field.free.count);
         }
-        if field_layout.is_unsized {
-            own_layout.is_unsized = true;
-        }
-        if field_layout.is_void {
-            own_layout.is_void = true;
-        }
-        if field_layout.has_cell {
-            own_layout.has_cell = true;
-        }
+        own_layout.is_unsized |= field.is_unsized;
+        own_layout.is_void |= field.is_void;
+        own_layout.has_cell |= field.has_cell;
         i += 1;
     }
     shape_with_number(SHAPES_COUNT).fields = FIELDS_COUNT;
     shape_with_number(SHAPES_COUNT).count = count as u32;
-    place_ordered(start, count, ordered, &operator);
-    let before = PLACED_FREE_OFFSET;
-    let can_move_free_place = !keep_last && PLACED_FREE_COUNT != 0 && count > 1 && before != 0;
-    if can_move_free_place {
-        let after = PLACED_SIZE - before - PLACED_FREE_SIZE;
-        if after > 0 {
-            operator.is_end = true;
-            place_ordered(start, count, ordered, &operator);
-            let is_free_place_good = PLACED_FREE_OFFSET <= before || PLACED_FREE_OFFSET <= after;
-            if is_free_place_good {
-                operator.is_end = false;
-                place_ordered(start, count, ordered, &operator);
+    let mut placed = place_in_order(start, count, movable_count, &order);
+    let can_move_free = !keep_last && placed.free.count != 0 && count > 1;
+    if can_move_free {
+        // The free values are more useful near the start or near the end, so that the fields of the
+        // other variants have a large space
+        let before = placed.free.offset;
+        let after = placed.size - before - placed.free.size;
+        let is_in_middle = before != 0 && after > 0;
+        if is_in_middle {
+            order.is_free_at_end = true;
+            placed = place_in_order(start, count, movable_count, &order);
+            let is_not_better = placed.free.offset <= before || placed.free.offset <= after;
+            if is_not_better {
+                order.is_free_at_end = false;
+                placed = place_in_order(start, count, movable_count, &order);
             }
         }
     }
     FIELDS_COUNT += count as u32;
     STACK_COUNT = start;
+    return placed;
 }
 
-unsafe fn use_placed(own_layout: &mut Layout) {
-    own_layout.size = PLACED_SIZE;
-    own_layout.align = PLACED_ALIGN;
-    own_layout.free_offset = PLACED_FREE_OFFSET;
-    own_layout.free_size = PLACED_FREE_SIZE;
-    own_layout.free_first = PLACED_FREE_FIRST;
-    own_layout.free_count = PLACED_FREE_COUNT;
+fn use_placed(own_layout: &mut Layout, placed: &Placed) {
+    own_layout.size = placed.size;
+    own_layout.align = placed.align;
+    own_layout.free = placed.free;
 }

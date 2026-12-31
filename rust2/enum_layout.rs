@@ -116,12 +116,12 @@ unsafe fn enum_layout(own_layout: &mut Layout, type_id: u32, repr: &Repr) {
     let fields = FIELDS_COUNT;
     let has_free = is_normal && step.count > 1 && free_layout(own_layout, list, type_id, repr);
     let free_size = own_layout.size;
-    let free_count = own_layout.free_count;
+    let free_count = own_layout.free.count;
     SHAPES_COUNT = shapes;
     FIELDS_COUNT = fields;
     tag_layout(own_layout, list, type_id, repr, &step);
     let is_tag_better = own_layout.size < free_size
-        || own_layout.size == free_size && own_layout.free_count >= free_count;
+        || own_layout.size == free_size && own_layout.free.count >= free_count;
     let is_free_layout_better = has_free && !is_tag_better;
     if is_free_layout_better {
         SHAPES_COUNT = shapes;
@@ -136,9 +136,9 @@ unsafe fn one_variant_layout(own_layout: &mut Layout, list: u32, type_id: u32, r
     let mut index: u32 = 0;
     let mut variant_tree = list;
     while variant_tree != 0 {
-        place_variant(own_layout, variant_tree, type_id, 0, 0, repr);
+        let placed = place_variant(own_layout, variant_tree, type_id, NO_TAG, 0, repr);
         if index == own_layout.data_variant {
-            use_placed(own_layout);
+            use_placed(own_layout, &placed);
         }
         index += 1;
         variant_tree = tree(variant_tree).next;
@@ -180,10 +180,10 @@ unsafe fn tag_layout(
     own_layout.align = 1;
     let mut variant_tree = list;
     while variant_tree != 0 {
-        place_variant(own_layout, variant_tree, type_id, used, 0, repr);
-        first_align = lower_of(first_align, PLACED_FIRST_ALIGN);
-        own_layout.size = higher_of(own_layout.size, PLACED_SIZE);
-        own_layout.align = higher_of(own_layout.align, PLACED_ALIGN);
+        let placed = place_variant(own_layout, variant_tree, type_id, used, 0, repr);
+        first_align = lower_of(first_align, placed.first_align);
+        own_layout.size = higher_of(own_layout.size, placed.size);
+        own_layout.align = higher_of(own_layout.align, placed.align);
         variant_tree = tree(variant_tree).next;
     }
     let is_normal = repr.integer == 0 && !repr.is_c;
@@ -194,15 +194,15 @@ unsafe fn tag_layout(
     }
     own_layout.size = round_up(higher_of(own_layout.size, tag), own_layout.align);
     own_layout.tag_size = tag;
-    own_layout.free_count = 0;
+    own_layout.free.count = 0;
     if tag <= 8 {
         set_valid(own_layout, tag, statement.lowest, statement.highest);
         return;
     }
-    own_layout.free_size = tag;
-    own_layout.free_offset = 0;
-    own_layout.free_first = statement.highest + 1;
-    own_layout.free_count = statement.lowest - statement.highest - 1;
+    own_layout.free.size = tag;
+    own_layout.free.offset = 0;
+    own_layout.free.first = statement.highest + 1;
+    own_layout.free.count = statement.lowest - statement.highest - 1;
 }
 
 unsafe fn is_void_variant(variant_tree: u32, type_id: u32) -> bool {
@@ -249,13 +249,13 @@ unsafe fn place_variant(
     used: u64,
     forward: u64,
     repr: &Repr,
-) {
+) -> Placed {
     let start = STACK_COUNT;
     push_field_types(child(variant_tree, VARIANT_FIELDS), type_id);
     add_shape(0);
-    place_fields(own_layout, start, used, repr, false);
-    PLACED_ALIGN = higher_of(PLACED_ALIGN, repr.align);
-    PLACED_SIZE = round_up(PLACED_SIZE, PLACED_ALIGN);
+    let mut placed = place_fields(own_layout, start, used, repr, false);
+    placed.align = higher_of(placed.align, repr.align);
+    placed.size = round_up(placed.size, placed.align);
     let step = shape_with_number(SHAPES_COUNT);
     let mut i: usize = 0;
     while i < step.count as usize {
@@ -273,18 +273,19 @@ unsafe fn place_variant(
         one = tree(one).next;
     }
     step.discriminant = next;
+    return placed;
 }
 
 // The other variants use count of the free values. first_tag is the first one that they use
 unsafe fn take_free_values(own_layout: &mut Layout, count: u64) {
     // Valid values now, from start to end
-    let mask: u64 = if own_layout.free_size >= 8 {
+    let mask: u64 = if own_layout.free.size >= 8 {
         0xffffffffffffffff
     } else {
-        (1 << own_layout.free_size * 8) - 1
+        (1 << own_layout.free.size * 8) - 1
     };
-    let start = own_layout.free_first + own_layout.free_count & mask;
-    let end = own_layout.free_first - 1 & mask;
+    let start = own_layout.free.first + own_layout.free.count & mask;
+    let end = own_layout.free.first - 1 & mask;
     let new_end = end + count & mask;
     // 0 is used first if it is free
     let mut is_before_start = false;
@@ -295,12 +296,12 @@ unsafe fn take_free_values(own_layout: &mut Layout, count: u64) {
             new_end >= 1 && new_end <= end
         };
     }
-    own_layout.free_count -= count;
+    own_layout.free.count -= count;
     if is_before_start {
         own_layout.first_tag = start - count & mask;
     } else {
-        own_layout.first_tag = own_layout.free_first;
-        own_layout.free_first = own_layout.free_first + count & mask;
+        own_layout.first_tag = own_layout.free.first;
+        own_layout.free.first = own_layout.free.first + count & mask;
     }
 }
 
@@ -316,11 +317,11 @@ unsafe fn place_around_free_values(
     let mut index: u32 = 0;
     let mut variant_tree = list;
     while variant_tree != 0 {
-        place_variant(own_layout, variant_tree, type_id, 0, 0, repr);
-        let reaches_free_place = index != data && PLACED_SIZE > own_layout.free_offset;
+        let placed = place_variant(own_layout, variant_tree, type_id, NO_TAG, 0, repr);
+        let reaches_free_place = index != data && placed.size > own_layout.free.offset;
         if reaches_free_place {
-            let forward = round_up(own_layout.free_offset + own_layout.free_size, PLACED_ALIGN);
-            if forward + PLACED_SIZE > own_layout.size {
+            let forward = round_up(own_layout.free.offset + own_layout.free.size, placed.align);
+            if forward + placed.size > own_layout.size {
                 return false;
             }
             SHAPES_COUNT -= 1;
@@ -344,11 +345,11 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, type_id: u32, repr: &R
     own_layout.size = 0;
     let mut variant_tree = list;
     while variant_tree != 0 {
-        place_variant(own_layout, variant_tree, type_id, 0, 0, repr);
-        align = higher_of(align, PLACED_ALIGN);
-        if PLACED_SIZE >= own_layout.size {
+        let placed = place_variant(own_layout, variant_tree, type_id, NO_TAG, 0, repr);
+        align = higher_of(align, placed.align);
+        if placed.size >= own_layout.size {
             data = index;
-            use_placed(own_layout);
+            use_placed(own_layout, &placed);
         }
         index += 1;
         variant_tree = tree(variant_tree).next;
@@ -371,7 +372,7 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, type_id: u32, repr: &R
         variant_tree = tree(variant_tree).next;
     }
     let count = (last - first + 1) as u64;
-    if count > own_layout.free_count {
+    if count > own_layout.free.count {
         return false;
     }
     own_layout.align = align;
@@ -380,8 +381,8 @@ unsafe fn free_layout(own_layout: &mut Layout, list: u32, type_id: u32, repr: &R
         return false;
     }
     own_layout.data_variant = data;
-    own_layout.tag_offset = own_layout.free_offset;
-    own_layout.tag_size = own_layout.free_size;
+    own_layout.tag_offset = own_layout.free.offset;
+    own_layout.tag_size = own_layout.free.size;
     own_layout.tag_variant = first;
     own_layout.tag_count = count as u32;
     take_free_values(own_layout, count);
