@@ -46,7 +46,7 @@ The files of `rust2/` follow the path of a program:
 
 `linker/` joins object files into one program. `rust2` writes programs directly and does not need it, but `rustc` writes one object file for each part of a crate. `linker/main.rs` explains the steps.
 
-`memory`, `names`, `keywords`, `literal`, `crates`, `wide` and `float` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
+`memory`, `names`, `keywords`, `literal`, `crates`, `wide`, `float` and `float_literals` are small helpers for these steps, and `dump` writes the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
 
 `rust2` has its own style, because `rust1` only accepts a small part of Rust:
 
