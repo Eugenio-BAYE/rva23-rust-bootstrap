@@ -301,6 +301,13 @@ unsafe fn is_named(type_info: &Type, kind: Def) -> bool {
     return type_info.kind == TypeKind::Named && definition(type_info.subject).kind == kind;
 }
 
+// detail of the function that makes a struct or a variant, like Some in Some(3)
+const CONSTRUCTOR: u32 = 1;
+
+unsafe fn is_constructor(type_info: &Type) -> bool {
+    return type_info.kind == TypeKind::FunctionItem && type_info.detail == CONSTRUCTOR;
+}
+
 unsafe fn is_box(type_info: &Type) -> bool {
     return type_info.kind == TypeKind::Named && is_box_type(type_info.subject);
 }

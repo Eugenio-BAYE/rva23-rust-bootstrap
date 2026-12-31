@@ -457,7 +457,7 @@ impl Builder {
 
     unsafe fn write_path_pattern(&mut self, pattern: u32, other: u32, place: &Slot) {
         let used = self.concrete_type(used_by_tree(pattern));
-        if type_(used).detail == 1 {
+        if is_constructor(type_(used)) {
             let variant = variant_number(place.type_id, fields_of(type_(used).subject));
             self.test_variant(place, variant, other);
             return;

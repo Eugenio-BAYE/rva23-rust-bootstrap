@@ -107,7 +107,7 @@ impl Builder {
     // Call a function whose type is known, with the arguments from start
     unsafe fn call_function(&mut self, type_id: u32, start: usize, target_place: u32, result: u32) {
         let type_info = type_(type_id);
-        if type_info.detail == 1 {
+        if is_constructor(type_info) {
             // Make a struct or a variant
             let variant = variant_number(result, fields_of(type_info.subject));
             let mut i = start;

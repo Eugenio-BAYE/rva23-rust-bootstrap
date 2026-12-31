@@ -540,7 +540,7 @@ impl Body {
         self.add_waits(constructor_item(meaning), type_id);
         let start = STACK_COUNT;
         push_parts(type_id);
-        PATH_USE = new_type(TypeKind::FunctionItem, meaning, 1, start);
+        PATH_USE = new_type(TypeKind::FunctionItem, meaning, CONSTRUCTOR, start);
         let has_no_fields = tree(fields_of(meaning)).flags & FLAG_PAREN == 0;
         return if has_no_fields { type_id } else { PATH_USE };
     }

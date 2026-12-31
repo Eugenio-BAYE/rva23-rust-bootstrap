@@ -535,7 +535,7 @@ unsafe fn put_type(type_id: u32) {
         }
         TypeKind::FunctionItem => {
             put(b"fn ");
-            put(name_text(if type_info.detail == 1 {
+            put(name_text(if is_constructor(type_info) {
                 definition(type_info.subject).name
             } else {
                 tree(type_info.subject).value

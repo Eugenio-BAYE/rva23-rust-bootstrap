@@ -175,8 +175,7 @@ impl Body {
             }
             Node::Call => {
                 let constructor = self.infer_value(node.first, 0);
-                let is_constructor = type_(constructor).kind == TypeKind::FunctionItem
-                    && type_(constructor).detail == 1;
+                let is_constructor = is_constructor(type_(constructor));
                 if !is_constructor {
                     wrong_type(value_tree, type_id, 0);
                     return;

@@ -617,7 +617,7 @@ impl Builder {
 
     // Value of a constant, or of a struct or variant without fields
     unsafe fn use_item(&mut self, used: u32, target_place: u32, type_id: u32) {
-        if type_(used).detail == 1 {
+        if is_constructor(type_(used)) {
             if type_(type_id).kind == TypeKind::Named {
                 let variant = variant_number(type_id, fields_of(type_(used).subject));
                 self.set_variant(target_place, type_id, variant);
@@ -1777,7 +1777,7 @@ impl Builder {
                 type_info.subject,
                 closure_arguments(type_id),
             );
-        } else if type_info.detail == 1 {
+        } else if is_constructor(type_info) {
             index = instance(SHIM, type_id, UNIT);
         } else {
             choose_function(type_id);

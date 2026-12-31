@@ -1661,7 +1661,7 @@ unsafe fn function_signature(type_id: u32) -> u32 {
     }
     if type_info.kind == TypeKind::FunctionItem {
         let mut result = UNKNOWN;
-        if type_info.detail == 1 {
+        if is_constructor(type_info) {
             result = constructor_type(type_info.subject, type_id);
             let mut field = tree(fields_of(type_info.subject)).first;
             while field != 0 {

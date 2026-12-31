@@ -170,8 +170,7 @@ impl Body {
             let value_tree = new_tree(Node::ValuePath, node.start);
             tree(value_tree).first = node.first;
             let constructor = self.infer_path(value_tree);
-            let is_constructor =
-                type_(constructor).kind == TypeKind::FunctionItem && type_(constructor).detail == 1;
+            let is_constructor = is_constructor(type_(constructor));
             if is_constructor {
                 fields = fields_of(type_(constructor).subject);
                 STRUCT_TYPE = constructor_type(type_(constructor).subject, constructor);

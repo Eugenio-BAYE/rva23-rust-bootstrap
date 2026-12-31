@@ -177,7 +177,7 @@ unsafe fn is_fixed(value_tree: u32) -> bool {
         }
         Node::Call => {
             let type_info = type_(known_type_of(node.first));
-            let is_constructor = type_info.kind == TypeKind::FunctionItem && type_info.detail == 1;
+            let is_constructor = is_constructor(type_info);
             if !is_constructor {
                 return false;
             }

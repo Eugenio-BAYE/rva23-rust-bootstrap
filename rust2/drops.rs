@@ -165,7 +165,7 @@ unsafe fn extend_life(value_tree: u32) {
         }
         Node::Call => {
             let type_info = type_(known_type_of(node.first));
-            let makes_a_value = type_info.kind == TypeKind::FunctionItem && type_info.detail == 1;
+            let makes_a_value = is_constructor(type_info);
             if makes_a_value {
                 extend_all(tree(node.first).next);
             }
