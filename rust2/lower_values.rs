@@ -25,7 +25,11 @@ unsafe fn is_pause(assembly: u32) -> bool {
 }
 
 impl Builder {
-    // Write the value in the frame, with its last type
+    /// Writes the code that computes a value and puts it at `target_place` in the frame.
+    ///
+    /// The type checker can add changes that the source does not write. When `f` takes a slice and
+    /// `v` is a Vec, `f(&v)` becomes `f(&**&v)`. In `f(&[1, 2])`, the type `&[i32; 2]` changes to
+    /// `&[i32]`.
     unsafe fn write_value(&mut self, value_tree: u32, target_place: u32) {
         MAKING_TREE = value_tree;
         let borrow = borrow_type_of(value_tree);
@@ -36,15 +40,11 @@ impl Builder {
                 self.write_plain_value(value_tree, target_place);
                 return;
             }
-            let type_id = self.type_before_changes(value_tree);
-            let source_place = self.reserve_for_type(type_id);
+            let old_type = self.type_before_changes(value_tree);
+            let source_place = self.reserve_for_type(old_type);
             self.write_plain_value(value_tree, source_place);
-            self.write_changed_value(
-                source_place,
-                type_id,
-                target_place,
-                self.concrete_type(change),
-            );
+            let new_type = self.concrete_type(change);
+            self.write_changed_value(source_place, old_type, target_place, new_type);
             return;
         }
         if borrow == 0 {
@@ -53,24 +53,17 @@ impl Builder {
             self.move_out(&slot);
             return;
         }
-        let type_id = self.concrete_type(borrow);
-        let slot = self.place_behind(
-            value_tree,
-            type_(type_id).subject != 0 && type_(type_id).kind != TypeKind::Pointer
-                || type_(type_id).subject != 0,
-        );
+        let address_type = self.concrete_type(borrow);
+        let is_mut = type_(address_type).subject != 0;
+        let slot = self.place_behind(value_tree, is_mut);
         if change == 0 {
             self.write_address(&slot, target_place);
             return;
         }
-        let source_place = self.reserve_for_type(type_id);
+        let source_place = self.reserve_for_type(address_type);
         self.write_address(&slot, source_place);
-        self.write_changed_value(
-            source_place,
-            type_id,
-            target_place,
-            self.concrete_type(change),
-        );
+        let new_type = self.concrete_type(change);
+        self.write_changed_value(source_place, address_type, target_place, new_type);
     }
 
     unsafe fn new_value(&mut self, value_tree: u32) -> u32 {
@@ -113,12 +106,9 @@ impl Builder {
             }
             Node::Cast => {
                 let source_place = self.new_value(node.first);
-                self.write_cast(
-                    source_place,
-                    self.type_after_changes(node.first),
-                    target_place,
-                    self.type_before_changes(value_tree),
-                );
+                let old_type = self.type_after_changes(node.first);
+                let new_type = self.type_before_changes(value_tree);
+                self.write_cast(source_place, old_type, target_place, new_type);
             }
             Node::Range => self.write_range(value_tree, target_place),
             Node::Call => self.write_call(value_tree, target_place),
@@ -169,35 +159,34 @@ impl Builder {
         self.move_out(&slot);
     }
 
+    // (a, b) or [a, b]
     unsafe fn write_list_value(&mut self, value_tree: u32, target_place: u32) {
         let node = tree(value_tree);
         let type_id = self.type_before_changes(value_tree);
-        let mut current = node.first;
-        let mut index: u32 = 0;
         let mark = self.owned_count;
-        let step = if node.kind == Node::Array {
-            layout_of(type_part(type_id, INSIDE_TYPE)).size as u32
-        } else {
-            0
-        };
+        let mut current = node.first;
+        let mut number: u32 = 0;
         while current != 0 {
-            let offset = if node.kind == Node::Array {
-                index * step
+            let part_place = if node.kind == Node::Array {
+                let item_size = layout_of(type_part(type_id, INSIDE_TYPE)).size as u32;
+                target_place + number * item_size
             } else {
-                field_offset(type_id, 0, index) as u32
+                place_of_field(target_place, type_id, 0, number)
             };
-            self.write_value(current, target_place + offset);
-            index += 1;
+            self.write_value(current, part_place);
+            number += 1;
             let next = tree(current).next;
-            self.drop_part_with_scope(current, target_place + offset, next);
+            self.drop_part_with_scope(current, part_place, next);
             current = next;
         }
         self.forget_parts(mark);
     }
 
+    // A block with a label can end with break 'label value
     unsafe fn write_block_as_value(&mut self, value_tree: u32, target_place: u32) {
         let node = tree(value_tree);
-        if node.value == 0 {
+        let has_label = node.value != 0;
+        if !has_label {
             self.keep_block(node.first, target_place);
             return;
         }
@@ -229,32 +218,33 @@ impl Builder {
             }
             TokenKind::Float => self.write_float_literal(text, size, target_place),
             TokenKind::Character => {
+                // The character is after '
                 self.write_number_at(target_place, character_value(text, 1).value as u64, 4)
             }
             TokenKind::Byte => {
+                // The character is after b'
                 self.write_number_at(target_place, character_value(text, 2).value as u64, 1)
             }
             TokenKind::Text | TokenKind::ByteText | TokenKind::CText => {
-                let value = text_value(token_info.kind, text);
-                let memory = new_memory(value.len() as u64 + 1, 1);
-                copy_bytes(memory, value.as_ptr() as *mut u8, value.len() as u64);
-                self.emit_instruction(
-                    Op::Memory,
-                    8,
-                    0,
-                    target_place,
-                    memory as u64 as u32,
-                    (memory as u64 >> 32) as u32,
-                );
-                if size == 16 {
-                    self.write_number_at(
-                        target_place + 8,
-                        value.len() as u64 + (token_info.kind == TokenKind::CText) as u64,
-                        8,
-                    );
-                }
+                self.write_text_literal(token_info, target_place, size);
             }
+            // true or false
             _ => self.write_number_at(target_place, (token_info.value == K_TRUE) as u64, 1),
+        }
+    }
+
+    // The text is in the memory of the program, and the value is its address, then its length
+    unsafe fn write_text_literal(&mut self, literal: &Token, target_place: u32, size: u64) {
+        let text = text_value(literal.kind, token_text(literal));
+        let length = text.len() as u64;
+        let memory = new_memory(length + 1, 1);
+        copy_bytes(memory, text.as_ptr() as *mut u8, length);
+        self.memory_address(target_place, memory as u64);
+        let has_length = size == 16;
+        if has_length {
+            // The 0 at the end is a part of c"text"
+            let end_size = (literal.kind == TokenKind::CText) as u64;
+            self.write_number_at(target_place + 8, length + end_size, 8);
         }
     }
 
@@ -287,11 +277,8 @@ impl Builder {
         if used == 0 {
             return;
         }
-        self.use_item(
-            self.concrete_type(used),
-            target_place,
-            self.type_before_changes(value_tree),
-        );
+        let type_id = self.type_before_changes(value_tree);
+        self.use_item(self.concrete_type(used), target_place, type_id);
     }
 
     // Value of a constant, or of a struct or variant without fields
@@ -313,20 +300,13 @@ impl Builder {
 
     unsafe fn load_constant(&mut self, item: u32, arguments: u32, target_place: u32, type_id: u32) {
         let size = layout_of(type_id).size;
-        let memory = value_address(instance(VALUE, item, arguments));
+        let address = value_address(instance(VALUE, item, arguments));
         if size == 0 {
             return;
         }
-        let frame_place = self.reserve_in_frame(8, 8);
-        self.emit_instruction(
-            Op::Memory,
-            8,
-            0,
-            frame_place,
-            memory as u32,
-            (memory >> 32) as u32,
-        );
-        self.emit_instruction(Op::Load, 0, 0, target_place, frame_place, size as u32);
+        let address_place = self.reserve_in_frame(8, 8);
+        self.memory_address(address_place, address);
+        self.emit_instruction(Op::Load, 0, 0, target_place, address_place, size as u32);
     }
 
     // Write the tag of a variant, after its fields
@@ -338,11 +318,8 @@ impl Builder {
         if has_no_tag {
             return;
         }
-        self.write_number_at(
-            target_place + own_layout.tag_offset as u32,
-            tag_of(type_id, variant),
-            own_layout.tag_size,
-        );
+        let tag_place = target_place + own_layout.tag_offset as u32;
+        self.write_number_at(tag_place, tag_of(type_id, variant), own_layout.tag_size);
     }
 
     unsafe fn write_range(&mut self, value_tree: u32, target_place: u32) {
@@ -369,36 +346,38 @@ impl Builder {
         }
     }
 
+    // [v; 5]
     unsafe fn write_repeat(&mut self, value_tree: u32, target_place: u32) {
         let type_id = self.type_before_changes(value_tree);
-        let one = type_part(type_id, INSIDE_TYPE);
+        let item_type = type_part(type_id, INSIDE_TYPE);
         let count = array_length(type_id);
-        let size = layout_of(one).size;
+        let item_size = layout_of(item_type).size;
+        let item = tree(value_tree).first;
         if count == 0 {
-            let unused = new_place(false, self.new_value(tree(value_tree).first), one);
+            let unused = new_place(false, self.new_value(item), item_type);
             self.drop_place(&unused);
             return;
         }
-        self.write_value(tree(value_tree).first, target_place);
-        let has_nothing_to_repeat = size == 0 || count == 1;
+        self.write_value(item, target_place);
+        let has_nothing_to_repeat = item_size == 0 || count == 1;
         if has_nothing_to_repeat {
             return;
         }
-        // Copy the first value to the others, with more and more bytes
-        let mut done = size;
-        while done < size * count {
-            let mut index = done;
-            if done + index > size * count {
-                index = size * count - done;
+        // Each copy takes all that is already written: 1 item, then 2, then 4
+        let total = item_size * count;
+        let mut done = item_size;
+        while done < total {
+            let mut copied = done;
+            if done + copied > total {
+                copied = total - done;
             }
-            self.write_copy(target_place + done as u32, target_place, index);
-            done += index;
+            self.write_copy(target_place + done as u32, target_place, copied);
+            done += copied;
         }
     }
 
-    // ..v in a struct value. done has one bit for each field that is already written
-    // a, .. or a, ..base: the fields that are not written come from the base, or from their
-    // default values
+    // Name { a, ..base } or Name { a, .. }: the fields that are not written come from the base, or
+    // from their default values
     unsafe fn load_other_fields(
         &mut self,
         value_tree: u32,
@@ -421,9 +400,9 @@ impl Builder {
             let is_missing = !has_field_value(value_tree, fields, field);
             let comes_from_base = is_missing && has_base;
             if comes_from_base {
-                let one = self.field_place(&base_place, variant, number);
-                self.write_load(&one, frame_place);
-                self.move_out(&one);
+                let base_field = self.field_place(&base_place, variant, number);
+                self.write_load(&base_field, frame_place);
+                self.move_out(&base_field);
             } else if is_missing {
                 self.default_field(value_tree, field, frame_place, type_id);
             }
@@ -440,11 +419,8 @@ impl Builder {
         type_id: u32,
     ) {
         if constant_value(field) == 0 {
-            fail_at(
-                tree_file(value_tree),
-                tree(value_tree).start as usize,
-                b"a field has no value",
-            );
+            let start = tree(value_tree).start as usize;
+            fail_at(tree_file(value_tree), start, b"a field has no value");
         }
         let field_type = finish_type(type_of_field(field, type_id));
         self.load_constant(field, type_id, target_place, field_type);
@@ -472,21 +448,23 @@ impl Builder {
         self.set_variant(target_place, type_id, variant);
     }
 
+    // The variable that a closure captures, or a part of it, like a.b
     unsafe fn capture_source(&mut self, capture: &Capture) -> Slot {
         let mut slot = self.variable_place(capture.variable);
         let mut step: u32 = 0;
         while step < capture.steps_count {
-            let one = capture_step(capture.steps + step);
-            slot = if one == STEP_DEREF {
+            let field = capture_step(capture.steps + step);
+            slot = if field == STEP_DEREF {
                 self.pointed_place(&slot, capture.mode == BY_MUT)
             } else {
-                self.field_place(&slot, 0, one)
+                self.field_place(&slot, 0, field)
             };
             step += 1;
         }
         return slot;
     }
 
+    // The value of a closure is its captures, like the fields of a struct
     unsafe fn write_closure_value(&mut self, value_tree: u32, target_place: u32) {
         let type_id = self.type_before_changes(value_tree);
         let mut capture_number = first_capture_of(value_tree);
