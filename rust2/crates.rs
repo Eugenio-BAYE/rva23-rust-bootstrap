@@ -74,6 +74,7 @@ unsafe fn seen_crate<'a>(owner: u32, other: u32) -> &'a mut u8 {
     return &mut *SEEN_CRATES.add((owner * CRATES_MAX + other) as usize);
 }
 
+// A crate sees itself, and the crates that it uses, directly or not
 unsafe fn can_see_crate(owner: u32, other: u32) -> bool {
     return owner == other || *seen_crate(owner, other) != 0;
 }
@@ -102,11 +103,7 @@ unsafe fn crate_with_tree(tree_id: u32) -> u32 {
 // A text in TEXTS with 0 at the end, for Linux
 unsafe fn copy_path(text: &[u8]) -> *mut u8 {
     let start = TEXTS.add(TEXTS_SIZE);
-    let mut i: usize = 0;
-    while i < text.len() {
-        add_text(text[i]);
-        i += 1;
-    }
+    add_all_text(text);
     add_text(0);
     return start;
 }
@@ -130,11 +127,10 @@ unsafe fn add_setting(kind: Subject, text: &[u8]) {
     while i < text.len() && text[i] != b'=' {
         i += 1;
     }
-    let value = if i < text.len() {
-        name_number(&text[i + 1..])
-    } else {
-        0
-    };
+    let mut value: u32 = 0;
+    if i < text.len() {
+        value = name_number(&text[i + 1..]);
+    }
     new_setting(kind, CRATES_COUNT, name_number(&text[..i]), value);
 }
 
@@ -156,11 +152,11 @@ unsafe fn find_setting(kind: Subject, owner: u32, name: u32) -> usize {
 unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
     let mut i: usize = 0;
     while i < SETTINGS_COUNT {
-        let step = setting_with_number(i);
-        let is_wanted = step.kind == Subject::Option
-            && step.name == name
-            && step.value == value
-            && (step.owner == owner || step.owner == 0);
+        let setting = setting_with_number(i);
+        let is_wanted = setting.kind == Subject::Option
+            && setting.name == name
+            && setting.value == value
+            && (setting.owner == owner || setting.owner == 0);
         if is_wanted {
             return true;
         }
@@ -169,14 +165,15 @@ unsafe fn has_option(owner: u32, name: u32, value: u32) -> bool {
     return false;
 }
 
+// 2021 for b"2021"
 fn year(text: &[u8]) -> u32 {
-    let mut index: u32 = 0;
+    let mut number: u32 = 0;
     let mut i: usize = 0;
     while i < text.len() {
-        index = index * 10 + (text[i] - b'0') as u32;
+        number = number * 10 + (text[i] - b'0') as u32;
         i += 1;
     }
-    return index;
+    return number;
 }
 
 unsafe fn add_crate(name: &[u8], edition: u32, path: &[u8]) {
@@ -210,66 +207,98 @@ unsafe fn add_macros_crate(text: &[u8]) {
     crate_(CRATES_COUNT).is_program = true;
 }
 
-// Read the description of a program: a line for each crate, with its name, its edition and
-// the path of its first file, and lines for its settings
+const WORDS_MAX: usize = 4;
+
+// The words of one line of the description
+struct Line {
+    // Up to WORDS_MAX words, from starts to ends
+    starts: [usize; 4],
+    ends: [usize; 4],
+    count: usize,
+    // End of the line
+    end: usize,
+}
+
+fn word_of<'a>(line: &Line, text: &'a [u8], number: usize) -> &'a [u8] {
+    return &text[line.starts[number]..line.ends[number]];
+}
+
+/// Cuts a line of the description in words.
+///
+/// `crate core 2024 core/lib.rs` has 4 words. The other lines have 2 words, and the second one can
+/// have spaces: `env TITLE=a b` is `env` and `TITLE=a b`.
+unsafe fn read_line(text: &[u8], from: usize) -> Line {
+    let mut line = Line {
+        starts: [0; 4],
+        ends: [0; 4],
+        count: 0,
+        end: from,
+    };
+    let mut at = from;
+    while at < text.len() && text[at] != b'\n' {
+        let start = at;
+        let is_crate = text[from] == b'c';
+        let has_spaces = line.count > 0 && !is_crate;
+        while at < text.len() && text[at] != b'\n' && (text[at] != b' ' || has_spaces) {
+            at += 1;
+        }
+        if line.count < WORDS_MAX {
+            line.starts[line.count] = start;
+            line.ends[line.count] = at;
+        }
+        line.count += 1;
+        while at < text.len() && text[at] == b' ' {
+            at += 1;
+        }
+    }
+    line.end = at;
+    return line;
+}
+
+// Read the description of a program
 unsafe fn read_program(path: *mut u8) {
     let text = read_file(path);
     let mut at: usize = 0;
-    // Start and end of the words of a line. The last one goes to the end of the line
-    let mut starts: [usize; 4] = [0; 4];
-    let mut ends: [usize; 4] = [0; 4];
     while at < text.len() {
-        let mut count: usize = 0;
-        while at < text.len() && text[at] != b'\n' {
-            if count < 4 {
-                starts[count] = at;
-            }
-            let is_crate = count > 0 && text[starts[0]] == b'c';
-            while at < text.len()
-                && text[at] != b'\n'
-                && (text[at] != b' ' || count > 0 && !is_crate)
-            {
-                at += 1;
-            }
-            if count < 4 {
-                ends[count] = at;
-            }
-            count += 1;
-            while at < text.len() && text[at] == b' ' {
-                at += 1;
-            }
+        let line = read_line(text, at);
+        if line.count > 0 {
+            follow_line(&line, text);
         }
-        at += 1;
-        if count == 0 {
-            continue;
-        }
-        let word = &text[starts[0]..ends[0]];
-        let is_new_crate = same_text(word, b"crate") && count == 4;
-        if is_new_crate {
-            let edition = year(&text[starts[2]..ends[2]]);
-            add_crate(
-                &text[starts[1]..ends[1]],
-                edition,
-                &text[starts[3]..ends[3]],
-            );
-        } else if count != 2 {
-            stop_with_message(b"wrong line in the description of the program");
-        } else if same_text(word, b"macros") {
-            add_macros_crate(&text[starts[1]..ends[1]]);
-        } else if same_text(word, b"option") {
-            add_setting(Subject::Option, &text[starts[1]..ends[1]]);
-        } else if same_text(word, b"use") {
-            add_setting(Subject::Use, &text[starts[1]..ends[1]]);
-            let setting = setting_with_number(SETTINGS_COUNT - 1);
-            add_seen_crate(if setting.value == 0 {
-                setting.name
-            } else {
-                setting.value
-            });
-        } else if same_text(word, b"env") {
-            add_setting(Subject::Env, &text[starts[1]..ends[1]]);
+        at = line.end + 1;
+    }
+}
+
+unsafe fn follow_line(line: &Line, text: &[u8]) {
+    let first = word_of(line, text, 0);
+    let is_new_crate = same_text(first, b"crate") && line.count == 4;
+    if is_new_crate {
+        let name = word_of(line, text, 1);
+        let edition = year(word_of(line, text, 2));
+        let path = word_of(line, text, 3);
+        add_crate(name, edition, path);
+        return;
+    }
+    if line.count != 2 {
+        stop_with_message(b"wrong line in the description of the program");
+    }
+    let second = word_of(line, text, 1);
+    if same_text(first, b"macros") {
+        add_macros_crate(second);
+    } else if same_text(first, b"option") {
+        add_setting(Subject::Option, second);
+    } else if same_text(first, b"use") {
+        add_setting(Subject::Use, second);
+        let setting = setting_with_number(SETTINGS_COUNT - 1);
+        // use name=other: the crate is other, and this crate calls it name
+        let used_crate = if setting.value == 0 {
+            setting.name
         } else {
-            stop_with_message(b"unknown word in the description of the program");
-        }
+            setting.value
+        };
+        add_seen_crate(used_crate);
+    } else if same_text(first, b"env") {
+        add_setting(Subject::Env, second);
+    } else {
+        stop_with_message(b"unknown word in the description of the program");
     }
 }
