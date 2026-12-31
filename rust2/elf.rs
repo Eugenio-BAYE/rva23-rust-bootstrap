@@ -37,13 +37,13 @@ unsafe fn put_segment(header: *mut u8, i: usize, flags: u64, place: u64, address
 }
 
 unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
-    let mut done: u64 = 0;
-    while done < size {
+    let mut written_size: u64 = 0;
+    while written_size < size {
         let written = syscall(
             LINUX_WRITE,
             file,
-            from.add(done as usize) as u64,
-            size - done,
+            from.add(written_size as usize) as u64,
+            size - written_size,
             0,
             0,
             0,
@@ -51,7 +51,7 @@ unsafe fn write_all(file: u64, from: *mut u8, size: u64) {
         if written <= 0 {
             stop_with_message(b"cannot write the program");
         }
-        done += written as u64;
+        written_size += written as u64;
     }
 }
 
@@ -67,23 +67,15 @@ unsafe fn write_program(path: *mut u8) {
     let functions = first.add(PAGE as usize);
     let mut i: u32 = 0;
     while i < STUBS_COUNT {
-        let at = i as u64 * STUB_SIZE;
+        let stub_place = i as u64 * STUB_SIZE;
         let distance = (PROGRAM_START + TEXT_PLACE) as i64
             + code_place_of_instance(instance_of_stub(i)) as i64
-            - (PROGRAM_START + at) as i64;
-        let low = (distance << 52) >> 52;
-        put_long(
-            functions,
-            at as usize,
-            (AUIPC | T5 << 7) as u64 | (distance - low) as u64 & HIGH_20 as u64,
-            4,
-        );
-        put_long(
-            functions,
-            at as usize + 4,
-            (JALR | T5 << 15) as u64 | (low as u64 & 0xfff) << 20,
-            4,
-        );
+            - (PROGRAM_START + stub_place) as i64;
+        let load_high_part = AUIPC | (T5 << TO_REGISTER_BIT) | high_20_bits(distance);
+        let low_part = (low_12_bits(distance) as u32) << NUMBER_BIT;
+        let jump = JALR | (T5 << FIRST_REGISTER_BIT) | low_part;
+        put_long(functions, stub_place as usize, load_high_part as u64, 4);
+        put_long(functions, stub_place as usize + 4, jump as u64, 4);
         i += 1;
     }
     let functions_size = round_up(STUBS_COUNT as u64 * STUB_SIZE + 1, PAGE);
