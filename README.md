@@ -91,6 +91,12 @@ This command builds the chain from `seed`. Then it compares `rust1` with `rustc`
 - `rust2` expects a program that `rustc` accepts. It does not check borrows or lifetimes.
 - The programs that `rust2` makes are slower than the ones of `rustc`. It only does a few simple optimizations, and most variables stay in memory.
 
+## License
+
+GNU General Public License, version 3 or later: see [`LICENSE`](LICENSE). The programs that you compile can have any license, because [`LICENSE-EXCEPTION`](LICENSE-EXCEPTION) covers the code that the tools copy into them.
+
+The sources of Rust are not in this repository, and they keep their own licenses. The `.patch` files of `rustc/` change these sources, and they have the same licenses as the files that they change.
+
 ## Origin
 
 The idea of starting from hexadecimal text comes from [stage0](https://github.com/oriansj/stage0). The first version of this chain used modified stage0 tools. `docs/chain.md` explains what replaced them.

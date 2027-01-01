@@ -1,0 +1,22 @@
+Exception for the programs that these tools make
+
+This file gives an additional permission under section 7 of the GNU General Public License,
+version 3. The license itself is in the file LICENSE.
+
+The compilers and the linker of this repository copy some of its code into each program that
+they make. This code is:
+
+- the files of the directory runtime/, in source or compiled form,
+- the instructions that the tools of this repository write in the programs that they make.
+
+As an additional permission, the copyright holders of this code allow you to convey a program that
+contains it, under terms of your choice, if the rest of the program is independent of this
+repository. The program must be the result of a compilation or of a link. The presence of this
+code alone does not put the program under the GNU General Public License.
+
+This permission does not apply to the tools themselves, or to a modified version of them. It does
+not apply to the files of runtime/ when you convey them separately, or as a C library for other
+programs.
+
+If you modify this code, you can extend this permission to your version, but you do not have to.
+If you do not want to, remove this file from your version.
