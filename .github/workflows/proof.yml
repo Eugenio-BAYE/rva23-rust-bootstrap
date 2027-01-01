@@ -7,9 +7,14 @@ name: proof
 
 on:
   workflow_dispatch:
+    inputs:
+      earlier_run:
+        description: The number of an earlier run, to continue with its files. Empty to start from seed
+        required: false
 
 permissions:
   contents: read
+  actions: read # to get the files of an earlier run
 
 concurrency:
   group: proof
@@ -38,13 +43,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt patch
       - name: Get the files of the turn before
-        if: matrix.turn > 1
+        if: matrix.turn > 1 || inputs.earlier_run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: files
           path: saved
+          run-id: ${{ matrix.turn == 1 && inputs.earlier_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Unpack them
-        if: matrix.turn > 1
+        if: matrix.turn > 1 || inputs.earlier_run
         run: |
           mkdir "$PROOF"
           tar xf saved/files.tar.zst -C "$PROOF"
@@ -56,11 +63,12 @@ jobs:
           # The rest of the 6 hours is to save the files
           result=0
           JOBS=$(nproc) timeout 310m tests/proof.sh "$PROOF" || result=$?
+          # Also after an error, so that another run can continue
+          echo "must_save=yes" >> "$GITHUB_OUTPUT"
           stopped_by_timeout=124
           [ $result = 0 ] || [ $result = $stopped_by_timeout ] || exit $result
-          echo "must_save=yes" >> "$GITHUB_OUTPUT"
       - name: Pack the files
-        if: steps.proof.outputs.must_save == 'yes'
+        if: always() && steps.proof.outputs.must_save == 'yes'
         run: |
           df -h .
           rm -rf "$PROOF/sources"
@@ -68,7 +76,7 @@ jobs:
           tar --zstd -cf saved/files.tar.zst -C "$PROOF" .
           ls -lh saved
       - name: Save them for the next turn
-        if: steps.proof.outputs.must_save == 'yes'
+        if: always() && steps.proof.outputs.must_save == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: files
