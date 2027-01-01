@@ -33,18 +33,20 @@ unsafe extern "C" fn first_function(stack: *mut usize) -> ! {
 
 #[repr(C)]
 pub struct Start {
-    code: [u32; 4],
+    code: [u32; 5],
     next: unsafe extern "C" fn(*mut usize) -> !,
 }
 
-// Linux starts the program here, with the arguments of the program at the address in sp
+// Linux starts the program here, with the arguments of the program at the address in sp. In tp, it
+// leaves a number of the program before. 0 says that this is the first thread: see threads.rs
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text._start")]
 pub static _start: Start = Start {
     code: [
+        0x00000213, // mv     tp, zero
         0x00010513, // mv     a0, sp
         0x00000297, // auipc  t0, 0         the address of this instruction
-        0x00c2b283, // ld     t0, 12(t0)    next
+        0x0102b283, // ld     t0, 16(t0)    next, at a multiple of 8
         0x000280e7, // jalr   t0
     ],
     next: first_function,

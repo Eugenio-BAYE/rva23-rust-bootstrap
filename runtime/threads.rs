@@ -6,8 +6,8 @@
 // use, so that a stack that is too long stops the program, the stack, and its Thread at the
 // end. The number that std uses for a thread is the address of its Thread.
 //
-// Linux keeps this address in the register tp of each thread. It is 0 for the first one,
-// that Linux started, not new_thread.
+// Each thread has this address in its register tp: new_thread gives it to Linux. It is 0 for the
+// first thread, because the first instruction of a program writes 0 there.
 //
 // A thread cannot free its own stack, because it uses it until its last instruction.
 // pthread_join does it, or the next pthread_create if nobody waits for the thread.
