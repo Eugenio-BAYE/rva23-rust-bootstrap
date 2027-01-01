@@ -25,9 +25,10 @@ fn main() {
     let map = Mutex::new(HashMap::new());
     let rw = RwLock::new(0u64);
     thread::scope(|s| {
+        let mut threads = Vec::new();
         for i in 0..8u64 {
             let (count, map, rw) = (&count, &map, &rw);
-            s.spawn(move || {
+            let thread = s.spawn(move || {
                 for j in 0..2000u64 {
                     count.fetch_add(j, Relaxed);
                     BYTES[(j % 4) as usize].fetch_add(1, SeqCst);
@@ -45,6 +46,11 @@ fn main() {
                 assert_eq!(v.iter().map(|x| **x).sum::<u64>(), 124750);
                 ONCE.get_or_init(|| "once".to_string());
             });
+            threads.push(thread);
+        }
+        // scope does not wait for the drop of the values of OWN, but join does
+        for thread in threads {
+            thread.join().unwrap();
         }
     });
     let mut all: Vec<_> = map.into_inner().unwrap().into_iter().collect();
