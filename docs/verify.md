@@ -94,7 +94,7 @@ It writes the time of each step. Step 4 does not find an error that is before th
 
 `tests/proof.sh DIRECTORY` goes further than the test above. The second `rustc` compiles the library and also its own source, and this gives a third `rustc`. All the files made on the way to the second and to the third one must be the same, and the two programs too.
 
-It needs many hours. If you stop it, the next start continues. GitHub can also run it: `.github/workflows/proof.yml` does the work in several jobs, one after the other, and you start it by hand. It did not finish yet, so this is not proved.
+It needs many hours. If you stop it, the next start continues. GitHub can also run it: `.github/workflows/proof.yml` does the work in several jobs, one after the other, and you start it by hand. On a RISC-V computer, the script does not use qemu. To share the computer with other people, give a time in `STOP_AT`: the script then stops between two crates. It did not finish yet, so this is not proved.
 
 ### The test of the documentation
 

@@ -11,7 +11,11 @@
 #
 # If you stop it, the next start continues: DIRECTORY/done has one file for each step that is
 # finished, and rustc/compile.sh has one for each crate. DIRECTORY/sources can be deleted between
-# two starts. Needs qemu-riscv64, curl, patch, make, 16 GB of memory and 20 GB on the disk.
+# two starts. Needs curl, patch, make, 16 GB of memory and 20 GB on the disk, and qemu-riscv64 if
+# the computer is not a RISC-V one.
+#
+# STOP_AT can give a time, in seconds like $EPOCHSECONDS. After it, no new step and no new crate
+# starts. The ones that run finish, then the exit code is 75: start again to continue.
 
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,6 +23,8 @@ mkdir -p "$1"/{done,sources}
 cd "$1"
 here=$PWD
 run="qemu-riscv64 -cpu rva23s64"
+[ "$(uname -m)" != riscv64 ] || run=
+NO_MORE_TIME=75
 
 export SOURCE=$here/sources/rustc-1.100.0-src CRATES=$here/sources/crates
 export OPTIONS=$here/options.txt GENERATED=$here/generated MACROS=$here/macros
@@ -26,10 +32,20 @@ export RUN=$run RUST2="$run $here/rust2" LINKER=$here/linker BUILD=$here/build
 # The rustc of the chain must not speak to the make that starts it
 export RUSTC="env -u MAKEFLAGS -u MAKELEVEL $run $here/rustc"
 
+stop_here() {
+    echo "no more time: start again to continue"
+    exit $NO_MORE_TIME
+}
+
+# rustc/compile.sh writes build/stopped if it did not start a crate because of STOP_AT
+rm -f build/stopped
+trap 'if [ -e build/stopped ]; then stop_here; fi' EXIT
+
 step() { # step name command...: only if it is not done
     local name=$1 start=$SECONDS
     shift
     [ ! -e "done/$name" ] || { echo "done before: $name"; return; }
+    if [ -n "$STOP_AT" ] && [ $EPOCHSECONDS -ge "$STOP_AT" ]; then stop_here; fi
     echo "== $name, at $(date +%T)"
     "$@"
     touch "done/$name"
@@ -42,20 +58,22 @@ download() { # download address file sum
 }
 
 get_sources() {
-    local archive=rustc-1.100.0-src.tar.xz name version sum
+    local archive=rustc-1.100.0-src.tar.xz name version sum crate
     [ ! -e sources/ready ] || return 0
     rm -rf "$SOURCE" "$CRATES"
     mkdir -p "$CRATES"
     download "https://static.rust-lang.org/dist/$archive" "sources/$archive" \
         90dab90b8084eb57c35ae2b1d0b70c8e5138ace6023b22c60a5a400f586f63b2
-    # The other directories are not necessary. The sources of LLVM are in one of them
-    tar xf "sources/$archive" -C sources rustc-1.100.0-src/{compiler,library,vendor}
+    # The sources of LLVM are not necessary, and they need 1.4 GB
+    tar xf "sources/$archive" -C sources --exclude=rustc-1.100.0-src/src/llvm-project
     rm "sources/$archive"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/no_generators.patch"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/macro_programs.patch"
     while read -r name version sum; do
-        download "https://static.crates.io/crates/$name/$name-$version.crate" "$CRATES/$name.crate" "$sum"
-        tar xf "$CRATES/$name.crate" -C "$CRATES"
+        # Two versions of the same crate can be in the list
+        crate=$name-$version.crate
+        download "https://static.crates.io/crates/$name/$crate" "$CRATES/$crate" "$sum"
+        tar xf "$CRATES/$crate" -C "$CRATES"
     done < <(grep -v '^#' "$root/rustc/downloads.txt")
     touch sources/ready
 }
