@@ -11,7 +11,11 @@
 #
 # If you stop it, the next start continues: DIRECTORY/done has one file for each step that is
 # finished, and rustc/compile.sh has one for each crate. DIRECTORY/sources can be deleted between
-# two starts. Needs qemu-riscv64, curl, patch, make, 16 GB of memory and 20 GB on the disk.
+# two starts. Needs curl, patch, make, 16 GB of memory and 20 GB on the disk, and qemu-riscv64 if
+# the computer is not a RISC-V one.
+#
+# STOP_AT can give a time, in seconds like $EPOCHSECONDS. After it, no new step and no new crate
+# starts. The ones that run finish, then the exit code is 75: start again to continue.
 
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,6 +23,8 @@ mkdir -p "$1"/{done,sources}
 cd "$1"
 here=$PWD
 run="qemu-riscv64 -cpu rva23s64"
+[ "$(uname -m)" != riscv64 ] || run=
+NO_MORE_TIME=75
 
 export SOURCE=$here/sources/rustc-1.100.0-src CRATES=$here/sources/crates
 export OPTIONS=$here/options.txt GENERATED=$here/generated MACROS=$here/macros
@@ -26,10 +32,20 @@ export RUN=$run RUST2="$run $here/rust2" LINKER=$here/linker BUILD=$here/build
 # The rustc of the chain must not speak to the make that starts it
 export RUSTC="env -u MAKEFLAGS -u MAKELEVEL $run $here/rustc"
 
+stop_here() {
+    echo "no more time: start again to continue"
+    exit $NO_MORE_TIME
+}
+
+# rustc/compile.sh writes build/stopped if it did not start a crate because of STOP_AT
+rm -f build/stopped
+trap 'if [ -e build/stopped ]; then stop_here; fi' EXIT
+
 step() { # step name command...: only if it is not done
     local name=$1 start=$SECONDS
     shift
     [ ! -e "done/$name" ] || { echo "done before: $name"; return; }
+    if [ -n "$STOP_AT" ] && [ $EPOCHSECONDS -ge "$STOP_AT" ]; then stop_here; fi
     echo "== $name, at $(date +%T)"
     "$@"
     touch "done/$name"

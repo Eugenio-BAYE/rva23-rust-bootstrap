@@ -10,12 +10,14 @@
 #   LINKER   the program made from linker/
 #   BUILD    the directory for the crates
 #   JOBS     how many crates to compile at the same time, 1 if it is not there
+#   STOP_AT  after this time, in seconds like $EPOCHSECONDS, no new crate starts. It can be empty
 # and SOURCE, CRATES and GENERATED, for rustc/describe.sh.
 #
 # BUILD has one directory for each list: library for the standard library, macros for the crates
 # of rustc/macros.txt, and rustc for the ones of rustc/crates.txt. The crates of macros are
 # programs, in the directory programs. The messages for a crate are in NAME.log, and NAME.done
-# says that it is ready: a second start continues the work.
+# says that it is ready: a second start continues the work. The file stopped says that a crate did
+# not start because of STOP_AT.
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 export RUSTC_BOOTSTRAP=1 STD_ENV_ARCH=riscv64
@@ -71,6 +73,10 @@ rules_of() {
 # Compile the crate $2 of the list $1
 compile_crate() {
     local list=$1 name edition file features uses feature use crate
+    if [ -n "$STOP_AT" ] && [ $EPOCHSECONDS -ge "$STOP_AT" ]; then
+        touch "$BUILD/stopped"
+        fail "no more time for $list/$2"
+    fi
     read -r name edition file features uses < <(lines_of "$list" | grep "^$2 ")
     # The name of a directory can have a * in place of its version
     file=$(echo $file)
