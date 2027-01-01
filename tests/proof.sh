@@ -48,8 +48,8 @@ get_sources() {
     mkdir -p "$CRATES"
     download "https://static.rust-lang.org/dist/$archive" "sources/$archive" \
         90dab90b8084eb57c35ae2b1d0b70c8e5138ace6023b22c60a5a400f586f63b2
-    # The other directories are not necessary. The sources of LLVM are in one of them
-    tar xf "sources/$archive" -C sources rustc-1.100.0-src/{compiler,library,vendor}
+    # The sources of LLVM are not necessary, and they need 1.4 GB
+    tar xf "sources/$archive" -C sources --exclude=rustc-1.100.0-src/src/llvm-project
     rm "sources/$archive"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/no_generators.patch"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/macro_programs.patch"
