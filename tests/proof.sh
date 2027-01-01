@@ -42,20 +42,22 @@ download() { # download address file sum
 }
 
 get_sources() {
-    local archive=rustc-1.100.0-src.tar.xz name version sum
+    local archive=rustc-1.100.0-src.tar.xz name version sum crate
     [ ! -e sources/ready ] || return 0
     rm -rf "$SOURCE" "$CRATES"
     mkdir -p "$CRATES"
     download "https://static.rust-lang.org/dist/$archive" "sources/$archive" \
         90dab90b8084eb57c35ae2b1d0b70c8e5138ace6023b22c60a5a400f586f63b2
-    # The other directories are not necessary. The sources of LLVM are in one of them
-    tar xf "sources/$archive" -C sources rustc-1.100.0-src/{compiler,library,vendor}
+    # The sources of LLVM are not necessary, and they need 1.4 GB
+    tar xf "sources/$archive" -C sources --exclude=rustc-1.100.0-src/src/llvm-project
     rm "sources/$archive"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/no_generators.patch"
     patch -s -d "$SOURCE" -p1 < "$root/rustc/macro_programs.patch"
     while read -r name version sum; do
-        download "https://static.crates.io/crates/$name/$name-$version.crate" "$CRATES/$name.crate" "$sum"
-        tar xf "$CRATES/$name.crate" -C "$CRATES"
+        # Two versions of the same crate can be in the list
+        crate=$name-$version.crate
+        download "https://static.crates.io/crates/$name/$crate" "$CRATES/$crate" "$sum"
+        tar xf "$CRATES/$crate" -C "$CRATES"
     done < <(grep -v '^#' "$root/rustc/downloads.txt")
     touch sources/ready
 }
