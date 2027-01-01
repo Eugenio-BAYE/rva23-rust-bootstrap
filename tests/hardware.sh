@@ -141,6 +141,8 @@ END
 { options; fill threads.rs; } > threads.txt
 check "rust2 compiles it" ./rust2 build threads.txt threads
 check "8 threads run" sh -c './threads > threads_result'
+# A wrong start of the program only stops some of the runs
+check "50 more runs" sh -c 'for run in $(seq 50); do ./threads > more_result && cmp more_result threads_result || exit 1; done'
 # 8 times 100,000, and 8 times the sum of the numbers below 100,000
 echo "800000 39999600000" > threads_expected
 check "the result is right" cmp threads_result threads_expected

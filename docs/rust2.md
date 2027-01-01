@@ -289,17 +289,17 @@ Before the machine code, two files change the intermediate code. The interpreter
 `machine.rs` then changes each intermediate instruction to a few RISC-V instructions. This is the code of `Square::area` in `entry`:
 
 ```
-1010000168:  addi  s2,sp,48       the address of the Square, for &self
-101000016c:  ld    s3,0(s2)       self.0
-1010000170:  ld    s4,0(s2)       self.0 again
-1010000174:  mul   s2,s3,s4       the result
+101000016c:  addi  s2,sp,48       the address of the Square, for &self
+1010000170:  ld    s3,0(s2)       self.0
+1010000174:  ld    s4,0(s2)       self.0 again
+1010000178:  mul   s2,s3,s4       the result
 ```
 
 And this is the `+` of `total`:
 
 ```
-101000018c:  add   a2,s2,s5       result of a.area() + result of b.area()
-1010000190:  sd    a2,96(sp)      result of entry
+1010000190:  add   a2,s2,s5       result of a.area() + result of b.area()
+1010000194:  sd    a2,96(sp)      result of entry
 ```
 
 The registers `s2` to `s11` are only for these values. `a0` to `a7` are for the work inside one intermediate instruction. No function saves the registers of the function that called it, so nothing stays in a register during a call.

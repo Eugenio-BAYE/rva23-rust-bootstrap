@@ -86,7 +86,7 @@ The two `rustc` have different instructions, because rust2 made one and Cranelif
 2. It runs the 120 small programs with a known result.
 3. rust2 builds itself, with the same comparison as above.
 4. It runs `tests/programs/` with the processor and with the interpreter of rust2. The results must be the same.
-5. It runs a program with `std` and 8 threads.
+5. It runs a program with `std` and 8 threads, 51 times.
 
 It writes the time of each step. Step 4 does not find an error that is before the machine code, because the processor and the interpreter use the same intermediate code.
 

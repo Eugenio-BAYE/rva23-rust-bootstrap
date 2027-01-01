@@ -92,6 +92,9 @@ unsafe fn make_stop() {
 
 // Linux gives the arguments at sp. The functions have their own stack
 unsafe fn make_start(entry: u32) {
+    // 0 says that this is the first thread: see runtime/threads.rs. On a real processor, Linux
+    // leaves a number of the program before
+    move_register(TP, ZERO);
     move_register(S0, SP);
     load_number(A0, 0);
     load_number(A1, STACK_SIZE as i64);
