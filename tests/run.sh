@@ -203,11 +203,13 @@ test_same_syntax() {
 test_programs() {
     library programs & programs=$!
     library random "$first" "$count" & random=$!
+    library refused & refused=$!
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
     check "same results as rustc for the programs" wait $programs
     check "same results as rustc for the programs of the edition 2024" wait $new_edition
     check "same results as rustc for $count random programs" wait $random
-    cat programs.log new_edition.log random.log
+    check "rust2 refuses the programs that it cannot make" wait $refused
+    cat programs.log new_edition.log random.log refused.log
 }
 
 test_std() {

@@ -10,12 +10,14 @@
 # outside, it builds the procedural macros in tests/macros, then a program that uses them.
 # With linker, rust2 builds linker/, which must make a program that gives the same output as
 # the one of the linker of rustc.
+# With refused, rust2 must stop with the right message for the programs of refused_by_rust2.txt.
 # With self, rust2 builds itself, and the result must build the same file again.
 # Usage: tests/library.sh macros|names|types|values rust2 [crate...]
 #        tests/library.sh programs rust2 [program...]
 #        EDITION=2024 tests/library.sh programs rust2 [program...]
 #        tests/library.sh random rust2 first count
 #        tests/library.sh self rust2
+#        tests/library.sh refused rust2
 #        tests/library.sh std rust2 [program...]
 #        tests/library.sh outside rust2 [macros...]
 #        tests/library.sh linker rust2
@@ -173,6 +175,30 @@ if [ "$what" = random ]; then
     { echo '#![no_std]'; echo '#![feature(core_float_math)]'; echo 'extern crate alloc;'; cat programs.rs "$root/tests/entry.rs" "$root/tests/heap.rs"; } > all.rs
     compare_programs
     exit
+fi
+
+# A program of one line with the message that rust2 must give, in the directory $1
+check_refused() {
+    local message=$2 program=$3
+    mkdir "$1"
+    { echo '#![no_std]'; echo "$program"; echo '#[panic_handler] fn stop(_: &core::panic::PanicInfo) -> ! { loop {} }'; } > "$1/main.rs"
+    describe_program core "$1/main.rs" > "$1/build.txt"
+    limited qemu-riscv64 "$rust2" build "$1/build.txt" "$1/program" > "$1/found" 2>&1
+    grep -qF "$message" "$1/found" && [ ! -e "$1/program" ] && return
+    echo "WRONG, without the message \"$message\": $program"
+    return 1
+}
+
+if [ "$what" = refused ]; then
+    jobs=()
+    while IFS='|' read -r message program; do
+        check_refused "refused${#jobs[@]}" "$message" "$program" & jobs+=($!)
+    done < "$root/tests/refused_by_rust2.txt"
+    [ ${#jobs[@]} -gt 0 ] || exit 1
+    result=0
+    for job in "${jobs[@]}"; do wait "$job" || result=1; done
+    echo "${#jobs[@]} programs"
+    exit $result
 fi
 
 # The programs of tests/std, with std and the C library of runtime/: same output and same exit code
