@@ -56,7 +56,6 @@ const SLTIU: u32 = 0x3013;
 const XORI: u32 = 0x4013;
 const SRLI: u32 = 0x5013;
 const SRAI: u32 = 0x40005013;
-const ORI: u32 = 0x6013;
 const SEXT_B: u32 = 0x60401013;
 const SEXT_H: u32 = 0x60501013;
 const ZEXT_H: u32 = 0x800403b;

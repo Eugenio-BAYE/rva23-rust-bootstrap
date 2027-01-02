@@ -52,10 +52,6 @@ unsafe fn init_infer() {
     ITEM_LISTS = reserve_memory() as *mut List;
 }
 
-fn is_number_kind(type_kind: TypeKind) -> bool {
-    return type_kind == TypeKind::Primitive || type_kind == TypeKind::Variable;
-}
-
 unsafe fn is_numeric(type_id: u32) -> bool {
     let type_info = type_(type_id);
     if type_info.kind == TypeKind::Variable {
@@ -133,10 +129,6 @@ unsafe fn is_type_useful(value_tree: u32) -> bool {
         return is_type_useful(node.first);
     }
     return node.kind == Node::Literal || node.kind == Node::Closure;
-}
-
-unsafe fn type_or_extern(tree_id: u32) -> bool {
-    return tree(tree_id).kind == Node::Function;
 }
 
 // If a bound can be about this type or one of its parts

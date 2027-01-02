@@ -198,7 +198,6 @@ const CONSTRAINT_VALUE: u32 = 1;
 const REFERENCE_TARGET: u32 = 1;
 const ARRAY_LENGTH: u32 = 1;
 const POINTER_PARAMETERS: u32 = 1;
-const POINTER_RESULT: u32 = 2;
 const BINDER_TYPE: u32 = 1;
 const TYPE_PATTERN: u32 = 1;
 const RANGE_LAST: u32 = 1;
