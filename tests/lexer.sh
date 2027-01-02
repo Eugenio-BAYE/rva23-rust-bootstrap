@@ -70,5 +70,5 @@ awk 'FILENAME == "files" { path[FNR] = $0; next }
             else if (++wrong <= 20) print "WRONG", p, "rustc:", wanted[p], "rust2:", got[p]
         }
         print good + 0, "the same,", wrong + 0, "wrong,", refused + 0, "not compared"
-        exit wrong > 0
+        exit wrong > 0 || !good
     }' files expected found

@@ -40,4 +40,4 @@ compare() {
 export -f compare
 find "$@" -name '*.rs' -type f -print0 | xargs -0 realpath -z | xargs -0 -n 20 -P "$(nproc)" bash -c 'compare "$@"' _ > "$work/results"
 grep '^wrong' "$work/results" | sort | head -"${SHOW:-20}"
-awk '{ count[$1]++ } END { print count["same"] + 0, "the same,", count["wrong"] + 0, "wrong,", count["refused"] + 0, "not compared"; exit count["wrong"] > 0 }' "$work/results"
+awk '{ count[$1]++ } END { print count["same"] + 0, "the same,", count["wrong"] + 0, "wrong,", count["refused"] + 0, "not compared"; exit count["wrong"] > 0 || !count["same"] }' "$work/results"

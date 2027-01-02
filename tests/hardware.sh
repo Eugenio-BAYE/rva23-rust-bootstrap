@@ -57,8 +57,10 @@ programs=0
 while read -r want line; do
     printf '%s' "$line" > right.rs
     rm -f right
+    # A refusal of rust1 has the exit code 1, which is also the result of some programs
     { ./rust1 right.rs right && timeout 10 ./right; } 2> /dev/null
     got=$?
+    [ -e right ] || got=refused
     [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
     programs=$((programs + 1))
 done < "$root/tests/results.txt"

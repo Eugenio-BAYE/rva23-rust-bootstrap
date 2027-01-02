@@ -457,7 +457,7 @@ fn main() {
         }
     }
     println!("{same} the same, {wrong} wrong, {later} not computed, {elsewhere} at another place");
-    let has_failed = wrong > 0 || expected.is_empty();
+    let has_failed = wrong > 0 || same == 0;
     if has_failed {
         std::process::exit(1);
     }

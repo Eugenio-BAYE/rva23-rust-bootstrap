@@ -117,4 +117,4 @@
 5 fn entry() -> u64 { let mut x = 1u64; (x) = 5; x }
 7 struct P { a: [u64; 2] } fn entry() -> u64 { let mut x = P { a: [1, 2] }; let r = &mut ((x).a[1]); *r = 7; (x.a[1]) }
 2 enum K { A, B } impl K { fn next(&mut self) { *self = K::B; } } fn entry() -> u64 { let mut k = K::A; let p: *mut K = &mut k; unsafe { (*p).next(); } match k { K::A => 1, K::B => 2 } }
-1 fn entry() -> u64 { let n = 5; let m = n; let a = [1, 2]; a[0] }
+7 fn entry() -> u64 { let n = 5; let m = n; let a = [7u64, 2]; a[0] }
