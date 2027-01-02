@@ -230,5 +230,5 @@ rust1 adds what `rust2` needs: structs, enums, `match`, references, slices, and 
 
 - The first version of the chain had five small tools before rust0: hex0, hex1, hex2, catm and M0. They were modified versions of tools from [stage0](https://github.com/oriansj/stage0), and the idea of starting from hexadecimal text comes from there too. seed and asm replace them. They are new programs, written from a description and not from the code of stage0. There are fewer tools and formats to read, but seed is larger than hex0, which had 220 bytes.
 - rust0 wrote hexadecimal text for M0. It now writes normal assembly. The rust1 that it makes did not change by one byte.
-- One reading of the source is not enough for a compiler. A call needs the result type of a function that can come later, so rust0 and rust1 read their source several times.
+- One reading of the source is not enough for a compiler. A call needs the result type of a function that can come later, so rust0 reads its source two times, and rust1 reads it several times.
 - `rust1.rs` cannot have the usual style of Rust. `const` does not exist in rust0, so the constants of `rust1.rs` are `static mut`. This is why the file does not look like normal Rust.
