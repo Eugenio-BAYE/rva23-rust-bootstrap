@@ -695,6 +695,13 @@ impl Builder {
     /// captures for a closure, then the parameters. The variables are after them.
     unsafe fn write_function(&mut self, kind: u32) {
         need_types(self.item);
+        let is_async = self.closure == 0 && tree(self.item).flags & FLAG_ASYNC != 0;
+        if is_async {
+            self.fail(
+                self.item,
+                b"rust2 cannot make the code of an async function",
+            );
+        }
         self.result = self.reserve_for_type(self.result_type());
         if self.closure != 0 {
             if kind == CLOSURE {

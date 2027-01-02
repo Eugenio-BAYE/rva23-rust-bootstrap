@@ -18,8 +18,9 @@
 # the exit code. The input is read twice.
 # Limits: from 2^31, the 32 high bits of a number become 1. Types only choose
 # signed or unsigned code, a wrong one is not reported. Also not detected:
-# overflow, a missing argument, a function defined twice, and break outside a
-# loop. asm refuses letters after a decimal number, and more than 256 variables
+# overflow, a missing argument, a function defined twice, break outside a loop,
+# and other letters after \: "\x41" gives x41, not A. asm refuses letters
+# after a decimal number, and more than 256 variables
 # at the same time in a function, with its parameters. There is no division: a /
 # starts a comment, even alone. In *pointer = value, the pointer is computed
 # before the value. Keywords and type names cannot be used as names.

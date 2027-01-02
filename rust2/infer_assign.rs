@@ -26,6 +26,8 @@ impl Body {
         let is_list = node.kind == Node::Tuple
             || node.kind == Node::Array
             || node.kind == Node::Call
+            || node.kind == Node::StructValue
+            || node.kind == Node::StructField
             || node.kind == Node::Paren;
         if !is_list {
             return false;
@@ -76,10 +78,26 @@ impl Body {
                 let first_place = tree(node.first).next;
                 self.parts_type(first_place, whole, fields, children_count(fields));
             }
+            Node::StructValue => self.fields_type(value_tree, type_id),
             _ => {
                 let place_type = self.infer_value(value_tree, 0);
                 make_types_equal(place_type, type_id);
             }
+        }
+    }
+
+    // The places in Name { field: place, .. }
+    unsafe fn fields_type(&mut self, value_tree: u32, type_id: u32) {
+        let path = tree(value_tree).first;
+        let whole = self.type_of_struct_value(value_tree);
+        make_types_equal(whole, type_id);
+        let mut part = tree(path).next;
+        while part != 0 {
+            if tree(part).kind == Node::StructField {
+                let field_type = self.type_of_written_field(part, used_by_tree(value_tree), whole);
+                self.places_type(tree(part).first, field_type);
+            }
+            part = tree(part).next;
         }
     }
 

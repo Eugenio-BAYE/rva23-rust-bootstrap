@@ -31,6 +31,32 @@ fn half(x: u32) -> Result<u32, u8> {
         Err(3)
     }
 }
+// Numbers with a sign in types
+const BELOW_ZERO: i8 = -1;
+const MINUS_FIVE: i32 = -5;
+const LARGE: u16 = 300;
+struct Long<const NUMBER: i64>;
+impl<const NUMBER: i64> Long<NUMBER> {
+    fn number(&self) -> u64 {
+        NUMBER as u64
+    }
+}
+struct Short<const NUMBER: i8>;
+impl<const NUMBER: i8> Short<NUMBER> {
+    fn number(&self) -> u64 {
+        NUMBER as u64
+    }
+}
+fn signed_numbers_in_types() -> u64 {
+    let one: Short<1> = Short::<{ -1 + 2 }>;
+    let bytes = [0u8; { (MINUS_FIVE + 9) as usize }];
+    let mut sum = Long::<{ BELOW_ZERO as i64 }>.number();
+    sum = sum * 31 + Long::<{ MINUS_FIVE as i64 }>.number();
+    sum = sum * 31 + Long::<{ LARGE as u8 as i64 }>.number();
+    sum = sum * 31 + Short::<{ MINUS_FIVE as i8 }>.number();
+    sum = sum * 31 + Short::<{ -6 / 2 }>.number();
+    sum * 31 + one.number() * 10 + bytes.len() as u64
+}
 pub fn test() -> u64 {
     let mut s = T[3] as u64;
     unsafe {
@@ -47,5 +73,6 @@ pub fn test() -> u64 {
     s ^= (-7i32).rem_euclid(5) as u64
         ^ i8::MAX.saturating_add(3) as u64
         ^ (-100i8).checked_sub(100).is_none() as u64;
-    s ^ 12345u32.leading_zeros() as u64 ^ (0x1234u16.swap_bytes() as u64) << 8
+    (s ^ 12345u32.leading_zeros() as u64 ^ (0x1234u16.swap_bytes() as u64) << 8)
+        ^ signed_numbers_in_types()
 }

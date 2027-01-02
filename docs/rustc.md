@@ -17,7 +17,7 @@ rust2 needs 5 GB of memory to compile `rustc`. On a small computer, start each c
 | --- | --- | --- |
 | Code generator | LLVM, in C++ | Cranelift, in Rust. The sources of `rustc` have the part that connects them, `rustc_codegen_cranelift`. |
 | How it is loaded | `dlopen`, from another file | `rustc/main.rs` contains it. |
-| Text of `asm!` | LLVM | `rustc/assembler.rs`, which knows 9 instructions: `nop`, `ret`, `ecall`, `ebreak`, `pause`, `mv`, `addi`, `ld` and `sd`. The library only needs `pause`. |
+| Text of `asm!` | LLVM | `rustc/assembler.rs`. It knows the 9 instructions of `rustc/instructions.rs`: `nop`, `ret`, `ecall`, `ebreak`, `pause`, `mv`, `addi`, `ld` and `sd`. The library only needs `pause`. |
 | Linker | `lld` or GNU `ld` | `linker/` |
 | C library | glibc | `runtime/` |
 | Procedural macros | `dlopen`, from a shared library | Each crate of macros is a program that `rustc` starts. See below. |

@@ -31,7 +31,8 @@
 // - if c { f() } else { f() }; when f gives a value that nothing uses: write let x = f().
 //
 // Correct program that gives another result: &5 is a place in the frame of the function, so
-// it cannot be used after a loop turn or a return. In Rust it stays until the end.
+// it cannot be used after a loop turn or a return, or after the statement r = &5; that gives it
+// to a variable made before. In Rust it stays until the end.
 //
 // Generated code: RV64IMC, the result is in a0, s0 is the frame. For a struct or
 // an array, a0 is the address of the value. Addresses and places in the frame

@@ -7,7 +7,7 @@ unsafe fn file_folder(path: *mut u8) -> u32 {
     let size = length(path);
     let folder_size = folder_size(path);
     let name = bytes(path.add(folder_size), size - folder_size);
-    let owns_folder = same_text(name, b"mod.rs") || folder_size == 0;
+    let owns_folder = same_text(name, b"mod.rs");
     if owns_folder {
         return name_number(bytes(path, folder_size));
     }

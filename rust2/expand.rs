@@ -20,6 +20,8 @@ static mut BODIES: *mut Later = 0 as *mut Later;
 static mut BODIES_COUNT: usize = 0;
 
 const CONTEXTS_MAX: u32 = 0x10000000;
+// rustc stops at 128, or at the recursion_limit of the crate. This is more than the crates ask
+const NESTED_CALLS_MAX: u32 = 1024;
 // Added to the number of the import of the prelude, until it is found
 const PRELUDE_IMPORT: u32 = 0x80000000;
 
@@ -62,11 +64,25 @@ unsafe fn find_macro(path: u32, module: u32) -> u32 {
     return meaning;
 }
 
+// How many macros made this call: 1 for b!() if a!() gives b!()
+unsafe fn calls_around(call: u32) -> u32 {
+    let mut count: u32 = 0;
+    let mut context = token(call as usize).context;
+    while context != 0 {
+        count += 1;
+        context = token(context_with_number(context).call as usize).context;
+    }
+    return count;
+}
+
 // Expand a call. The result is the first new token, 0 if the tree must stay
 unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usize {
     let code = definition(meaning).code;
     if CONTEXTS_COUNT > CONTEXTS_MAX {
         call_fail(call, b"too many macros");
+    }
+    if calls_around(call) > NESTED_CALLS_MAX {
+        call_fail(call, b"this macro calls itself too many times");
     }
     let macro_info = macro_with_number(code);
     if macro_info.builtin == 0 {

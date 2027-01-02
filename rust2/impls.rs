@@ -66,6 +66,8 @@ unsafe fn collect_impls() {
             check_lengths(impl_type(tree_id));
             add_members(tree_id, tree_id);
         } else if !is_negative {
+            check_lengths(impl_type(tree_id));
+            check_lengths(trait_use_id);
             add_trait_impl(tree_id, trait_use_id);
         }
     }

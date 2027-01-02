@@ -415,6 +415,8 @@ Three things differ from `rustc`:
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
 - It does not support `asm!`, `async`, and the recovery after a panic.
 - It does not check that a program asks for the unstable parts of the language that it uses. For example, `[first, ..]` is accepted for a `Vec` without `#![feature(deref_patterns)]`.
+- A number that is too large does not stop the program: `255u8 + 1` gives 0, like in `rustc` with `-C overflow-checks=off`.
+- It ignores `impl !Send for X`. It then finds that `Rc<u8>` is `Send`, and can choose a method that `rustc` does not choose.
 - It does not make code as fast as `rustc` does. It only has the simple optimizations of step 6.
 - With `type X = impl Trait`, the function that gives the real type must use the same names for its type parameters as `X`.
 - With `impl X<{ length }>`, rust2 only computes simple lengths, such as `2 + 2` or `size_of::<u32>()`. For another one, it stops with an error.

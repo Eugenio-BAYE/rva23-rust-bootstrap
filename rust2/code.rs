@@ -106,6 +106,8 @@ const WITH_FLOAT: u8 = 2;
 const RESULT_SIZE: u32 = 255;
 const TO_SIGNED: u32 = 0x100;
 const TO_FLOAT: u32 = 0x200;
+// Flag of an Op::Load for read_volatile: the read happens even if nothing uses the value
+const MUST_STAY: u8 = 1;
 
 #[derive(Clone, Copy)]
 struct Code {

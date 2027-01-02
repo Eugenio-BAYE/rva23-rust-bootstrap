@@ -431,7 +431,16 @@ unsafe fn discriminant_of(variant_tree: u32, item: u32, next: u64) -> u64 {
     } else {
         repr.integer
     };
-    let value = constant_number(constant_from(written, item, primitive_type(name)));
+    let constant = finish_type(constant_from(written, item, primitive_type(name)));
+    let value = constant_number(constant);
+    let upper_bits = upper_value(constant);
+    let is_small_negative =
+        !is_unsigned_repr(&repr) && upper_bits == ALL_BITS && (value as i64) < 0;
+    let fits_in_64_bits = upper_bits == 0 || is_small_negative;
+    if !fits_in_64_bits {
+        let message = b"rust2 cannot use a variant number above 64 bits";
+        fail_at(tree_file(written), tree(written).start as usize, message);
+    }
     if is_unsigned_repr(&repr) {
         return value;
     }

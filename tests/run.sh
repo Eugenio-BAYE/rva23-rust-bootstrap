@@ -41,7 +41,7 @@ for tool in seed asm rust0; do
 done
 
 # rust0 only keeps the number hash = hash * 129 + c of a name
-python3 -I - "$root" > same_numbers <<'END'
+find_same_numbers() { python3 -I - "$root" > same_numbers <<'END'
 import re, sys
 words = {}
 for word in re.findall(r"\w+", open(sys.argv[1] + "/rust1.rs").read()):
@@ -51,7 +51,9 @@ for word in re.findall(r"\w+", open(sys.argv[1] + "/rust1.rs").read()):
     if words.setdefault(number, word) != word:
         print(word, words[number])
 END
-check "all the names of rust1 have different numbers for rust0" [ ! -s same_numbers ]
+}
+has_no_same_numbers() { find_same_numbers && [ ! -s same_numbers ]; }
+check "all the names of rust1 have different numbers for rust0" has_no_same_numbers
 
 # reference source output: compile a program for rust1 with rustc
 reference() {
@@ -88,8 +90,10 @@ test_rust1() {
     while read -r want line; do
         printf '%s' "$line" > right.rs
         rm -f right
+        # A refusal of rust1 has the exit code 1, which is also the result of some programs
         { run ./rust1 right.rs right && run ./right; } 2> /dev/null
         got=$?
+        [ -e right ] || got=refused
         [ $got = "$want" ] || { echo "WRONG $got, not $want: $line"; failures=$((failures + 1)); }
     done < "$root/tests/results.txt"
     echo "$(wc -l < "$root/tests/results.txt") programs"
@@ -99,7 +103,7 @@ test_rust1() {
         echo 'fn entry() -> u64 { last() }'
         for i in $(seq 40); do
             echo "fn f$i() { let mut x = 1u64;"
-            yes 'x = x * 3 + 1;' | head -600
+            for i in {1..600}; do echo 'x = x * 3 + 1;'; done
             echo '}'
         done
         echo 'fn last() -> u64 { 42 }'
@@ -139,10 +143,15 @@ build_rust2() {
     check "rust1 compiles rust2" timeout 60 qemu-riscv64 ./rust1 rust2.rs rust2
 }
 
+# Both programs must also succeed: two empty results are the same
+same_output() {
+    run ./rust2 "$@" > output.rust2 && ./rust2_host "$@" > output.host && cmp -s output.rust2 output.host
+}
+
 test_syntax() {
     reference rust2.rs rust2_host "$arguments"
-    check "rust2 made by rustc finds the same tokens" cmp -s <(run ./rust2 tokens rust2.rs "$root/rust1.rs") <(./rust2_host tokens rust2.rs "$root/rust1.rs")
-    check "rust2 made by rustc finds the same tree" cmp -s <(run ./rust2 tree 2021 rust2.rs "$root/rust1.rs") <(./rust2_host tree 2021 rust2.rs "$root/rust1.rs")
+    check "rust2 made by rustc finds the same tokens" same_output tokens rust2.rs "$root/rust1.rs"
+    check "rust2 made by rustc finds the same tree" same_output tree 2021 rust2.rs "$root/rust1.rs"
     while IFS= read -r line; do
         printf '%s' "$line" > wrong.rs
         run ./rust2 tree 2021 wrong.rs > /dev/null 2>&1
@@ -203,11 +212,13 @@ test_same_syntax() {
 test_programs() {
     library programs & programs=$!
     library random "$first" "$count" & random=$!
+    library refused & refused=$!
     EDITION=2024 "$root/tests/library.sh" programs rust2 temporaries unfinished once assignments > new_edition.log 2>&1 & new_edition=$!
     check "same results as rustc for the programs" wait $programs
     check "same results as rustc for the programs of the edition 2024" wait $new_edition
     check "same results as rustc for $count random programs" wait $random
-    cat programs.log new_edition.log random.log
+    check "rust2 refuses the programs that it cannot make" wait $refused
+    cat programs.log new_edition.log random.log refused.log
 }
 
 test_std() {

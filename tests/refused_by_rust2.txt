@@ -1,0 +1,4 @@
+cannot make the code of an async function|async fn later() {} pub unsafe fn entry(_: u64, _: *mut *mut u8) -> u64 { let _x = later(); 0 }
+this macro calls itself too many times|macro_rules! again { () => { again!(); } } pub unsafe fn entry(_: u64, _: *mut *mut u8) -> u64 { again!(); 0 }
+cannot use a variant number above 64 bits|#[repr(u128)] enum Far { A = 0, B = 0x1_0000_0000_0000_0000 } pub unsafe fn entry(count: u64, _: *mut *mut u8) -> u64 { let far = if count > 1 { Far::A } else { Far::B }; match far { Far::A => 0, Far::B => 1 } }
+cannot compute a length here|struct Sized<const N: usize>; const fn three() -> usize { 3 } trait Number { fn number(&self) -> u64; } impl Number for Sized<{ three() }> { fn number(&self) -> u64 { 3 } } impl Number for Sized<4> { fn number(&self) -> u64 { 4 } } pub unsafe fn entry(_: u64, _: *mut *mut u8) -> u64 { Sized::<4>.number() }

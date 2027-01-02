@@ -142,6 +142,23 @@ fn add<T>(s: u64) -> u64 {
     return s.wrapping_mul(1000003) ^ (size_of::<T>() * 256 + align_of::<T>()) as u64;
 }
 
+// The packing also limits the alignment of a last field without a known size
+#[repr(C, packed(2))]
+struct PackedEnd<T: ?Sized> {
+    first: u8,
+    last: ManuallyDrop<T>,
+}
+fn packed_sizes() -> u64 {
+    let numbers = PackedEnd {
+        first: 1,
+        last: ManuallyDrop::new([2u32; 3]),
+    };
+    let list: &PackedEnd<[u32]> = &numbers;
+    let debug: &PackedEnd<dyn core::fmt::Debug> = &numbers;
+    let distance = (&raw const debug.last).cast::<u8>() as usize - &raw const debug.first as usize;
+    let sizes = size_of_val(list) * 100 + size_of_val(debug);
+    (sizes * 100 + align_of_val(debug) * 10 + distance) as u64
+}
 pub fn test() -> u64 {
     let mut s = 0;
     s = add::<T1>(s);
@@ -202,5 +219,5 @@ pub fn test() -> u64 {
     s = add::<T56>(s);
     s = add::<T57>(s);
     s = add::<T58>(s);
-    return s;
+    return s * 31 + packed_sizes();
 }
