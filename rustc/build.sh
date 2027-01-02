@@ -51,6 +51,8 @@ run_generator() {
         export GIT_DIR=none
         $RUN "$here/generator_$name" > "$here/generator_$name.log"
     )
+    # The comments of these files have the places of the sources. rustc/compile.sh uses the same names
+    find "$GENERATED/$name" -type f -exec sed -i "s#$CRATES/#/crates/#g; s#$GENERATED/#/generated/#g" {} +
     echo "generated $name"
 }
 

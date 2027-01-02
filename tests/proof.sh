@@ -6,6 +6,8 @@
 #   2. The first rustc compiles the library and its own source: this is the second rustc.
 #   3. The second rustc does the same work again, at the same paths: this is the third rustc.
 #   4. The files of 2 and 3 must be the same, byte by byte.
+# At the end, it writes the SHA-256 sums of the files in DIRECTORY/sums.txt, to compare them with
+# the ones of another computer.
 # Usage: tests/proof.sh DIRECTORY
 # JOBS says how many crates to compile at the same time, 1 if it is not there.
 #
@@ -128,6 +130,17 @@ compare() { # compare list...: the crates of these lists, and the programs that 
     [ $count -gt 0 ] && [ $different = 0 ]
 }
 
+# One line for each file, always in the same order
+write_sums() {
+    (
+        cd build
+        find . -type f \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.so' -o -name rustc_again \) |
+            LC_ALL=C sort | xargs sha256sum
+    ) > sums.txt
+    grep rustc_again sums.txt
+    sha256sum sums.txt
+}
+
 if [ ! -e done/same_rustc ]; then get_sources; fi
 step rust2 make_rust2
 step generated_files "$root/rustc/build.sh" generated
@@ -141,4 +154,5 @@ step second_library "$root/rustc/compile.sh" library
 step same_library compare build_first/library
 step third_rustc "$root/rustc/compile.sh" rustc
 step same_rustc compare build_first
+step sums write_sums
 echo "ALL OK: rustc makes itself"
