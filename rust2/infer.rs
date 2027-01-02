@@ -66,9 +66,7 @@ unsafe fn is_primitive(type_id: u32, name: u32) -> bool {
 }
 
 unsafe fn has_size(type_id: u32) -> bool {
-    return type_(type_id).kind != TypeKind::Slice
-        && type_(type_id).kind != TypeKind::Dyn
-        && !is_primitive(type_id, K_STR);
+    return !is_never_sized(type_id);
 }
 
 impl Body {

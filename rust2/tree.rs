@@ -376,14 +376,27 @@ unsafe fn tree_name<'a>(tree_id: u32) -> &'a [u8] {
     return name_text(tree(tree_id).value);
 }
 
-unsafe fn children_count(tree_id: u32) -> u32 {
+// The value in name: value, or the value itself
+unsafe fn value_without_name(value_tree: u32) -> u32 {
+    if tree(value_tree).kind == Node::StructField {
+        return tree(value_tree).first;
+    }
+    return value_tree;
+}
+
+// How many trees a list has from this one
+unsafe fn count_from(first: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut current = tree(tree_id).first;
+    let mut current = first;
     while current != 0 {
         count += 1;
         current = tree(current).next;
     }
     return count;
+}
+
+unsafe fn children_count(tree_id: u32) -> u32 {
+    return count_from(tree(tree_id).first);
 }
 
 // The child with this number, from 0

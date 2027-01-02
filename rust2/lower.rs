@@ -359,10 +359,6 @@ impl Builder {
     }
 }
 
-unsafe fn trait_use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
-    return use_of(meaning, type_id, other);
-}
-
 // The arguments of the function around are after the signature
 unsafe fn closure_arguments(type_id: u32) -> u32 {
     let start = STACK_COUNT;

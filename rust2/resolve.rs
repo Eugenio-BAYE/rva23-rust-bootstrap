@@ -44,13 +44,7 @@ unsafe fn module_or_primitive(module: u32, first: u32, rest: u32, space: u32) ->
 
 // How many names a path has after this one
 unsafe fn segments_after(segment: u32) -> u32 {
-    let mut count: u32 = 0;
-    let mut after = tree(segment).next;
-    while after != 0 {
-        count += 1;
-        after = tree(after).next;
-    }
-    return count;
+    return count_from(tree(segment).next);
 }
 
 struct Resolver {

@@ -54,7 +54,7 @@ impl Body {
             return 0;
         }
         let parameters = unknown_arguments(first_argument);
-        if !is_true(use_of(CORE[C_FN_ONCE], type_id, parameters)) {
+        if !is_true(trait_use_of(CORE[C_FN_ONCE], type_id, parameters)) {
             return 0;
         }
         NEEDS_CAPTURES = true;

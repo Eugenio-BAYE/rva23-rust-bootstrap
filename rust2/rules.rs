@@ -139,7 +139,8 @@ unsafe fn compile_pattern(from: usize, to: usize) {
             add_location(Place::Part, 0, name, kind);
             token_id += 4;
         } else {
-            let is_compared = !is_part_bracket(token_id) && token(token_id).kind != TokenKind::Doc;
+            let is_compared =
+                !is_hidden_bracket(token_id) && token(token_id).kind != TokenKind::Doc;
             if is_compared {
                 add_location(Place::Token, token_id as u32, 0, 0);
             }
@@ -166,7 +167,7 @@ unsafe fn compile_repetition(open: usize) -> usize {
 }
 
 // A bracket that cannot be seen, around a part like $a:expr of another macro
-unsafe fn is_part_bracket(token_id: usize) -> bool {
+unsafe fn is_hidden_bracket(token_id: usize) -> bool {
     let kind = token(token_id).kind;
     let is_bracket = kind == TokenKind::Open || kind == TokenKind::Close;
     return is_bracket && token(token_id).symbol == 0;

@@ -429,7 +429,7 @@ unsafe fn use_plain_value(value_tree: u32) {
         Node::FormatArguments => {
             let mut current = tree(node.first).next;
             while current != 0 {
-                use_new(format_value(current), BY_REFERENCE);
+                use_new(value_without_name(current), BY_REFERENCE);
                 current = tree(current).next;
             }
             return;
@@ -515,10 +515,10 @@ unsafe fn call_mode(type_id: u32, first_argument: u32) -> u32 {
     let function_type = simplest_type(known_type);
     // The impls for Box ask for a tuple, so one unknown type for all the arguments is not enough
     let arguments = unknown_arguments(first_argument);
-    if is_true(use_of(FN_TRAIT, function_type, arguments)) {
+    if is_true(trait_use_of(FN_TRAIT, function_type, arguments)) {
         return BY_REFERENCE;
     }
-    if is_true(use_of(FN_MUT_TRAIT, function_type, arguments)) {
+    if is_true(trait_use_of(FN_MUT_TRAIT, function_type, arguments)) {
         return BY_MUT;
     }
     return BY_COPY;

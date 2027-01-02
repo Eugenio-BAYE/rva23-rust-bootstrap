@@ -161,11 +161,11 @@ impl Body {
             if is_count {
                 let count_type = primitive_type(K_USIZE);
                 make_types_equal(
-                    self.infer_value(format_value(current), count_type),
+                    self.infer_value(value_without_name(current), count_type),
                     count_type,
                 );
             } else {
-                self.infer_value(format_value(current), 0);
+                self.infer_value(value_without_name(current), 0);
             }
             index += 1;
             current = tree(current).next;

@@ -18,7 +18,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     let mut before: usize = 0;
     let mut token_id = from;
     while token_id < to {
-        if is_part_bracket(token_id) {
+        if is_hidden_bracket(token_id) {
             token_id += 1;
             continue;
         }

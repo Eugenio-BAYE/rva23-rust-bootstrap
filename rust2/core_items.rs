@@ -138,7 +138,7 @@ unsafe fn named_type(meaning: u32, argument: u32) -> u32 {
 }
 
 // type_id: Trait<other>, or type_id: Trait if other is 0
-unsafe fn use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
+unsafe fn trait_use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
     let start = STACK_COUNT;
     push_type(type_id);
     if other != 0 {
@@ -149,7 +149,7 @@ unsafe fn use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
 
 // Type of <type_id as Trait<other>>::Name
 unsafe fn name_type(core: usize, name: &[u8], type_id: u32, other: u32) -> u32 {
-    let trait_use_id = use_of(CORE[core], type_id, other);
+    let trait_use_id = trait_use_of(CORE[core], type_id, other);
     let wanted_name = trait_name(CORE[core], name_number(name));
     return without_trait_names(name_of_use(trait_use_id, wanted_name));
 }

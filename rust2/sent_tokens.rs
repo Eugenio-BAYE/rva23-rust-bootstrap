@@ -39,8 +39,7 @@ unsafe fn send_token(token_id: usize, place: u32) {
     send_number(place);
     let is_name = token_info.kind == TokenKind::Name || token_info.kind == TokenKind::RawName;
     // The brackets around what $a:expr found have no text
-    let is_without_text = is_hidden_bracket(token_id, TokenKind::Open)
-        || is_hidden_bracket(token_id, TokenKind::Close);
+    let is_without_text = is_hidden_bracket(token_id);
     if is_name {
         send_text(name_text(token_info.value));
     } else if is_without_text {
@@ -50,16 +49,9 @@ unsafe fn send_token(token_id: usize, place: u32) {
     }
 }
 
-// What $a:vis found is between brackets without text
-unsafe fn is_hidden_bracket(token_id: usize, kind: TokenKind) -> bool {
-    return token(token_id).kind == kind && token(token_id).symbol == 0;
-}
-
 // An item can start or end inside hidden brackets, then only one of the two is in its tokens
 unsafe fn is_hidden_bracket_without_other(token_id: usize, from: usize, to: usize) -> bool {
-    let is_hidden = is_hidden_bracket(token_id, TokenKind::Open)
-        || is_hidden_bracket(token_id, TokenKind::Close);
-    if !is_hidden {
+    if !is_hidden_bracket(token_id) {
         return false;
     }
     let other = token(token_id).value as usize;
@@ -118,14 +110,7 @@ unsafe fn send_docs_before(place: usize) -> u32 {
     return send_part(first, place);
 }
 
-unsafe fn send_symbol(symbol: &[u8], place: usize) -> u32 {
-    send_number(SENT_SYMBOL);
-    send_number(place as u32);
-    send_text(symbol);
-    return 1;
-}
-
-unsafe fn send_bracket(kind: u32, symbol: &[u8], place: usize) -> u32 {
+unsafe fn send_symbol(kind: u32, symbol: &[u8], place: usize) -> u32 {
     send_number(kind);
     send_number(place as u32);
     send_text(symbol);
@@ -177,10 +162,10 @@ unsafe fn send_attribute(attribute: u32) -> u32 {
         hash = first - 2;
         count += send_docs_before(hash);
     }
-    count += send_symbol(b"#", hash);
-    count += send_bracket(SENT_OPEN, b"[", first);
+    count += send_symbol(SENT_SYMBOL, b"#", hash);
+    count += send_symbol(SENT_OPEN, b"[", first);
     count += send_part(first, end);
-    count += send_bracket(SENT_CLOSE, b"]", first);
+    count += send_symbol(SENT_CLOSE, b"]", first);
     return count;
 }
 
@@ -193,7 +178,7 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
         count += send_attributes(member);
         count += send_docs_before(first_token(member));
         count += send_type(member);
-        count += send_symbol(b",", close);
+        count += send_symbol(SENT_SYMBOL, b",", close);
         member = tree(member).next;
     }
     count += send_part(close, close + 1);
@@ -203,14 +188,16 @@ unsafe fn send_members(open: usize, first: u32) -> u32 {
 // The token before from is a hidden bracket, closed at to or before
 unsafe fn is_opened_before(from: usize, to: usize) -> bool {
     let bracket = from - 1;
+    let is_open = token(bracket).kind == TokenKind::Open;
     let is_closed_inside = token(bracket).value as usize <= to;
-    return is_hidden_bracket(bracket, TokenKind::Open) && is_closed_inside;
+    return is_open && is_hidden_bracket(bracket) && is_closed_inside;
 }
 
 // The token at to is a hidden bracket, opened at from or after
 unsafe fn is_closed_after(from: usize, to: usize) -> bool {
+    let is_close = token(to).kind == TokenKind::Close;
     let is_opened_inside = token(to).value as usize >= from;
-    return is_hidden_bracket(to, TokenKind::Close) && is_opened_inside;
+    return is_close && is_hidden_bracket(to) && is_opened_inside;
 }
 
 // The first token of an item or a field, with the hidden brackets around its start

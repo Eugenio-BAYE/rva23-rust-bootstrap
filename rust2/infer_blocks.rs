@@ -166,7 +166,10 @@ impl Body {
             make_types_equal(self.result, block_type);
         }
         if self.result != 0 {
-            wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
+            wait(
+                trait_use_of(CORE[C_FROM_RESIDUAL], self.result, residual),
+                0,
+            );
         }
         return name_type(C_TRY, b"Output", type_id, 0);
     }
@@ -179,7 +182,10 @@ impl Body {
             type_id = self.infer_value(inside, 0);
         }
         let residual = type_of(TypeKind::Named, CORE[C_YEET], type_id);
-        wait(use_of(CORE[C_FROM_RESIDUAL], self.result, residual), 0);
+        wait(
+            trait_use_of(CORE[C_FROM_RESIDUAL], self.result, residual),
+            0,
+        );
         return NEVER;
     }
 
