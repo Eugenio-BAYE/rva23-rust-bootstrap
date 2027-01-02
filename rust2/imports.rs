@@ -11,25 +11,12 @@ struct Import {
     scope: u32,
     visibility: u32,
     is_star: bool,
-    // For use a::b as _: what it is, and the next one of the module
-    definition: u32,
-    after: u32,
 }
 
-// First import with the name _ of each module
-static mut UNNAMED: *mut u32 = 0 as *mut u32;
 static mut IMPORTS: *mut Import = 0 as *mut Import;
 static mut IMPORTS_COUNT: u32 = 0;
 // The ones before are finished, for a block
 static mut IMPORTS_DONE: u32 = 0;
-
-unsafe fn first_unnamed_import_of(module: u32) -> u32 {
-    return *UNNAMED.add(module as usize);
-}
-
-unsafe fn set_first_unnamed_import_of(module: u32, value: u32) {
-    *UNNAMED.add(module as usize) = value;
-}
 
 unsafe fn import_with_number<'a>(number: u32) -> &'a mut Import {
     return &mut *IMPORTS.add(number as usize);
@@ -87,9 +74,6 @@ unsafe fn resolve_import(import: u32) -> bool {
     if import_info.is_star {
         return resolve_star(import, import_info);
     }
-    if import_info.name == K__ {
-        return resolve_unnamed_import(import, import_info);
-    }
     // use a::{self} takes the module a, but not a function or a macro with the same name
     let is_module_only = step_with_number(import_info.end - 1).name == K_SELF;
     if is_module_only {
@@ -99,20 +83,6 @@ unsafe fn resolve_import(import: u32) -> bool {
     let has_new_value = resolve_import_in(VALUES, import, import_info);
     let has_new_macro = resolve_import_in(MACROS, import, import_info);
     return has_new_type || has_new_value || has_new_macro;
-}
-
-// use a::b as _: a trait whose methods can be called, but which has no name here
-unsafe fn resolve_unnamed_import(import: u32, import_info: &mut Import) -> bool {
-    if import_info.definition != 0 {
-        return false;
-    }
-    import_info.definition = find_import(import_info, TYPES);
-    if import_info.definition == 0 {
-        return false;
-    }
-    import_info.after = first_unnamed_import_of(import_info.module);
-    set_first_unnamed_import_of(import_info.module, import);
-    return true;
 }
 
 // use a::b, for the type b, the value b or the macro b

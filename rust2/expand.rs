@@ -365,7 +365,6 @@ unsafe fn init_expand() {
     init_types();
     init_traits();
     init_infer();
-    UNNAMED = reserve_memory() as *mut u32;
     DERIVED = reserve_memory() as *mut Later;
     VISIBLE_NAMES = reserve_memory() as *mut VisibleName;
     *FILES = File {

@@ -58,8 +58,6 @@ unsafe fn add_import(first: usize, module: u32, name: u32, visibility: u32, is_s
         scope: SCOPE,
         visibility,
         is_star,
-        definition: 0,
-        after: 0,
     };
 }
 
