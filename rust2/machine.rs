@@ -829,7 +829,9 @@ impl Machine {
             // The value first: make_longer can change its register, which can also have the
             // address before
             let value = self.register_with_value(A0, instruction.source, size, false);
-            let base = self.register_with_value(A3, instruction.target, 8, false);
+            // In "let x = *p; *out = p;", the value p is still in a3: out needs another register
+            let free_register = if value == A3 { A2 } else { A3 };
+            let base = self.register_with_value(free_register, instruction.target, 8, false);
             put_store(store_instruction(size), value, base, 0);
             return;
         }
