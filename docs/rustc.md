@@ -123,7 +123,7 @@ JOBS=4 "$S/rustc/compile.sh" library
 
 The script uses `make`, only to start the crates in the right order.
 
-To compare two builds byte by byte, use the same path for `BUILD`, and move the first result to another place before the second build. `rustc` runs in this directory and writes its path in the crates, so another path gives other files.
+`rustc` writes the paths of the sources in the crates. The script gives it fixed names, such as `/source` and `/build`, in place of your directories. Without them, the same build in another directory gives other files. An error message also shows these names.
 
 ## A program
 

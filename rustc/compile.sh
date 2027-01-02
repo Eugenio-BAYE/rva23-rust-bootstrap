@@ -26,6 +26,15 @@ library=$BUILD/library
 # std must not use thread-local data of the processor: linker/ does not know it
 common=(--target riscv64a23-unknown-linux-gnu -Copt-level=2 -Cpanic=abort -Zhas-thread-local=no
     -L "$library")
+# rustc writes the paths of the sources in the crates. With these names in place of the real
+# directories, the files are the same on every computer. If two directories match, the last one wins
+common+=(
+    --remap-path-prefix "$root=/bootstrap"
+    --remap-path-prefix "$SOURCE=/source"
+    --remap-path-prefix "$CRATES=/crates"
+    --remap-path-prefix "$GENERATED=/generated"
+    --remap-path-prefix "$BUILD=/build"
+)
 link=(-Crelocation-model=static -Ccodegen-units=1 -Clinker="$LINKER" -Clinker-flavor=ld
     -Clink-arg="$library/libruntime.rlib" -Clink-arg="$library/libinstructions.rlib")
 
