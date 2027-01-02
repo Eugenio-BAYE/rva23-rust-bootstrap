@@ -13,9 +13,17 @@ impl Builder {
 
     // Read or write one value
     unsafe fn access_intrinsic(&mut self, call: &IntrinsicCall) -> bool {
-        let is_load = same_text(call.name, b"read_via_copy")
-            || same_text(call.name, b"volatile_load")
+        let is_volatile_load = same_text(call.name, b"volatile_load")
             || same_text(call.name, b"unaligned_volatile_load");
+        if is_volatile_load {
+            let size = layout_of(call.type_id).size as u32;
+            if size != 0 {
+                let target = call.target_place;
+                self.emit_instruction(Op::Load, 0, MUST_STAY, target, call.first, size);
+            }
+            return true;
+        }
+        let is_load = same_text(call.name, b"read_via_copy");
         if is_load {
             let slot = new_place(true, call.first, call.type_id);
             self.write_load(&slot, call.target_place);

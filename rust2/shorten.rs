@@ -515,7 +515,9 @@ unsafe fn go_before_instruction(instruction: &Code) {
 
 // If nothing reads what the instruction makes
 unsafe fn is_unread(instruction: &Code) -> bool {
-    if !is_only_a_value(instruction.op) {
+    let must_stay = instruction.op == Op::Load && instruction.flag == MUST_STAY;
+    let has_effect = must_stay || !is_only_a_value(instruction.op);
+    if has_effect {
         return false;
     }
     let bytes = written_bytes(instruction);
