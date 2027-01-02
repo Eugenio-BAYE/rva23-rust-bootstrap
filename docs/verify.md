@@ -76,7 +76,7 @@ This is the result of 30 December 2026, without `-Copt-level=2`:
 2. Move the directory `build` to another place, and use `build/rustc_again` from it as the new `rustc`.
 3. The second `rustc` compiles the library and `hello` again, with the same paths. All the files must be the same.
 
-The two `rustc` have different instructions, because rust2 made one and Cranelift made the other. They gave the same 36 files for the library, and the same `hello`. An error of rust2 or Cranelift that changes these files in only one of the two is therefore visible. The parts of `rustc` that this work does not use are not tested. The second `rustc` did not compile `rustc` again, so this does not prove that it makes itself.
+The two `rustc` have different instructions, because rust2 made one and Cranelift made the other. They gave the same 36 files for the library, and the same `hello`. An error of rust2 or Cranelift that changes these files in only one of the two is therefore visible. The parts of `rustc` that this work does not use are not tested. In this test, the second `rustc` does not compile `rustc` again. The proof below does it.
 
 ### The test for a real processor
 
@@ -94,7 +94,18 @@ It writes the time of each step. Step 4 does not find an error that is before th
 
 `tests/proof.sh DIRECTORY` goes further than the test above. The second `rustc` compiles the library and also its own source, and this gives a third `rustc`. All the files made on the way to the second and to the third one must be the same, and the two programs too.
 
-It needs many hours. If you stop it, the next start continues. GitHub can also run it: `.github/workflows/proof.yml` does the work in several jobs, one after the other, and you start it by hand. On a RISC-V computer, the script does not use qemu. To share the computer with other people, give a time in `STOP_AT`: the script then stops between two crates. It did not finish yet, so this is not proved.
+It needs many hours. If you stop it, the next start continues. GitHub can also run it: `.github/workflows/proof.yml` does the work in several jobs, one after the other, and you start it by hand. On a RISC-V computer, the script does not use qemu. To share the computer with other people, give a time in `STOP_AT`: the script then stops between two crates.
+
+The proof finished two times on 2 January 2027, with the same result:
+
+| Where | Commit | Result |
+| --- | --- | --- |
+| GitHub, in qemu: [log](https://github.com/Eugenio-BAYE/rva23-rust-bootstrap/actions/runs/53147933868) | `8556f76` | `626 files, 0 different` |
+| Milk-V Jupiter 2, a real RVA23 processor: [log](https://github.com/Eugenio-BAYE/rva23-hardware-tests/actions/runs/53286485528) | `bf3aad9` | `626 files, 0 different` |
+
+The second commit has a correction that real processors need: a program now writes 0 in the register `tp` at its start. On the board, every step ran on the board itself, from `seed`. GitHub deletes the logs after 90 days.
+
+The second and the third `rustc` are the same file, so `rustc` makes itself. This does not prove that the compiler has no error: an error that gives the same wrong file each time stays invisible. The parts of `rustc` that this work does not use are not tested.
 
 ### The test of the documentation
 
@@ -127,7 +138,7 @@ tests/library.sh values /tmp/chain/rust2 alloc
 
 ## Known limits
 
-- Most tests only run in qemu. On a real RISC-V processor, only the steps of `tests/hardware.sh` are tested, on one board: a Milk-V Jupiter 2.
+- Most tests only run in qemu. On a real RISC-V processor, only `tests/hardware.sh` and `tests/proof.sh` ran, on one board: a Milk-V Jupiter 2.
 - The programs of the tests are correct Rust. `tests/run.sh` checks that the parser of rust2 refuses 35 lines with a syntax error. Nothing checks what rust2 does with a wrong type, name or borrow.
 - The random programs only have the shapes that `tests/generate.rs` (for rust1) and `tests/generate_rust.rs` (for rust2) write. The programs for rust2 never use threads, raw pointers, or input.
 - rust0 knows a name only by a number computed from it. Two names with the same number would be mixed up without a message. `tests/run.sh` computes the number of every word of `rust1.rs`, and no two are equal. seed only knows the last 8 characters of a label.
