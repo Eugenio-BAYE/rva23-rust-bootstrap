@@ -33,6 +33,7 @@ impl Builder {
         let last_size = self.reserve_in_frame(8, 8);
         let last_align = self.reserve_in_frame(8, 8);
         self.value_size(last, extra, last_size, last_align);
+        self.limit_to_packing(type_id, last_align);
         let is_less = self.reserve_in_frame(1, 1);
         let end = self.new_label();
         self.emit_instruction(Op::Less, 8, 0, is_less, align, last_align);
@@ -43,6 +44,24 @@ impl Builder {
         self.round_to(size, last_align);
         self.emit_instruction(Op::Add, 8, 0, size, size, last_size);
         self.round_to(size, align);
+    }
+
+    // In a struct with #[repr(packed(2))], no field has an alignment above 2
+    unsafe fn limit_to_packing(&mut self, struct_type: u32, align: u32) {
+        if type_(struct_type).kind != TypeKind::Named {
+            return;
+        }
+        let packing = repr_of(type_tree(struct_type)).packed;
+        if packing == 0 {
+            return;
+        }
+        let largest_align = self.new_number(packing);
+        let is_larger = self.reserve_in_frame(1, 1);
+        let end = self.new_label();
+        self.emit_instruction(Op::Less, 8, 0, is_larger, largest_align, align);
+        self.jump_if_zero(is_larger, end);
+        self.write_copy(align, largest_align, 8);
+        self.place_label(end);
     }
 
     // First byte that is free for the last field of a struct

@@ -95,6 +95,7 @@ impl Builder {
         let size = self.reserve_in_frame(8, 8);
         let align = self.reserve_in_frame(8, 8);
         self.value_size(type_id, slot.extra, size, align);
+        self.limit_to_packing(slot.type_id, align);
         let offset = self.new_number(self.end_before_last(slot.type_id));
         self.round_to(offset, align);
         let start = self.reserve_in_frame(16, 8);
