@@ -108,13 +108,6 @@ unsafe fn new_format<'a>(tree_id: u32) -> Format<'a> {
     };
 }
 
-unsafe fn format_value(format_call: u32) -> u32 {
-    if tree(format_call).kind == Node::StructField {
-        return tree(format_call).first;
-    }
-    return format_call;
-}
-
 fn align_flag(character: u8) -> u32 {
     return match character {
         b'<' => 0,
@@ -488,7 +481,7 @@ impl Builder {
         let mut address_place = addresses;
         let mut current = values;
         while current != 0 {
-            let slot = self.changed_place(format_value(current), false);
+            let slot = self.changed_place(value_without_name(current), false);
             // The address can have a length or a table after it, that is not needed
             let whole_address = self.reserve_in_frame(16, 8);
             self.write_address(&slot, whole_address);
@@ -567,7 +560,7 @@ impl Builder {
     ) -> u32 {
         // The first child is the text
         let value = child(tree_id, number + 1);
-        let type_id = self.type_after_changes(format_value(value));
+        let type_id = self.type_after_changes(value_without_name(value));
         let start = begin_arguments();
         let address_place = template.addresses + number * 8;
         push_argument(address_place, type_of(TypeKind::Reference, 0, type_id));

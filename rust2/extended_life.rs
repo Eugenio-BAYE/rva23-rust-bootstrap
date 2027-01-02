@@ -45,7 +45,7 @@ unsafe fn extend_life(value_tree: u32) {
         Node::FormatArguments => {
             let mut current = tree(node.first).next;
             while current != 0 {
-                extend_place(format_value(current));
+                extend_place(value_without_name(current));
                 current = tree(current).next;
             }
         }

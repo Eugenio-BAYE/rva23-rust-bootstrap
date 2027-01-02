@@ -91,7 +91,7 @@ unsafe fn is_copy(type_id: u32) -> bool {
     }
     let variables_before = VARIABLES_COUNT;
     let trail_before = TRAIL_COUNT;
-    let answer = is_true(use_of(COPY_TRAIT, known_type, 0));
+    let answer = is_true(trait_use_of(COPY_TRAIT, known_type, 0));
     // The next question uses the variables of this one again. A long function asks this so
     // often that their types would need 1 GB
     let is_only_a_question = type_(known_type).has & HAS_VARIABLE == 0;

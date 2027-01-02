@@ -23,7 +23,7 @@ unsafe fn add_scope(name: u32, meaning: u32) {
     SCOPES_COUNT += 1;
     *SCOPES.add(SCOPES_COUNT as usize) = Scope {
         name,
-        code: meaning,
+        meaning,
         before: SCOPE,
     };
     SCOPE = SCOPES_COUNT;
@@ -58,8 +58,6 @@ unsafe fn add_import(first: usize, module: u32, name: u32, visibility: u32, is_s
         scope: SCOPE,
         visibility,
         is_star,
-        definition: 0,
-        after: 0,
     };
 }
 
@@ -170,7 +168,7 @@ unsafe fn collect_macro(item: u32, module: u32, visibility: u32) {
         };
     }
     let meaning = define(Def::Macro, name, module, item);
-    definition(meaning).code = new_macro(item, builtin, module);
+    definition(meaning).macro_number = new_macro(item, builtin, module);
     if tree(item).kind == Node::Macro {
         bind_item(module, MACROS, name, meaning, visibility);
         return;

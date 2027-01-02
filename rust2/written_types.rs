@@ -382,7 +382,7 @@ unsafe fn written_result(function: u32) -> u32 {
     return result_from(child(function, FUNCTION_RESULT), function);
 }
 
-// Type of a field of the struct type t
+// Type of a field of the struct type_id
 unsafe fn type_of_field(field: u32, type_id: u32) -> u32 {
     let written = type_from(child(field, FIELD_TYPE), type_tree(type_id));
     return replace_parameters(written, type_id);

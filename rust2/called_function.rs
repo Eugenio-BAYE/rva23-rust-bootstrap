@@ -66,7 +66,7 @@ unsafe fn choose_in_trait(type_id: u32, trait_tree: u32) {
         return;
     }
     let used_trait = tree(trait_tree).other;
-    if is_core_trait(used_trait) {
+    if is_in_core(used_trait) {
         choose_without_impl(function, used_trait);
     }
 }

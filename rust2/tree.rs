@@ -198,7 +198,6 @@ const CONSTRAINT_VALUE: u32 = 1;
 const REFERENCE_TARGET: u32 = 1;
 const ARRAY_LENGTH: u32 = 1;
 const POINTER_PARAMETERS: u32 = 1;
-const POINTER_RESULT: u32 = 2;
 const BINDER_TYPE: u32 = 1;
 const TYPE_PATTERN: u32 = 1;
 const RANGE_LAST: u32 = 1;
@@ -247,6 +246,7 @@ const FLAG_BRACE: u32 = 0x20000;
 const FLAG_REST: u32 = 0x40000;
 const FLAG_SHORT: u32 = 0x80000;
 const FLAG_RAW: u32 = 0x100000;
+// use a::*, or format_args_nl!()
 const FLAG_STAR: u32 = 0x200000;
 const FLAG_LIST: u32 = 0x400000;
 const FLAG_OUTSIDE: u32 = 0x800000;
@@ -377,14 +377,27 @@ unsafe fn tree_name<'a>(tree_id: u32) -> &'a [u8] {
     return name_text(tree(tree_id).value);
 }
 
-unsafe fn children_count(tree_id: u32) -> u32 {
+// The value in name: value, or the value itself
+unsafe fn value_without_name(value_tree: u32) -> u32 {
+    if tree(value_tree).kind == Node::StructField {
+        return tree(value_tree).first;
+    }
+    return value_tree;
+}
+
+// How many trees a list has from this one
+unsafe fn count_from(first: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut current = tree(tree_id).first;
+    let mut current = first;
     while current != 0 {
         count += 1;
         current = tree(current).next;
     }
     return count;
+}
+
+unsafe fn children_count(tree_id: u32) -> u32 {
+    return count_from(tree(tree_id).first);
 }
 
 // The child with this number, from 0

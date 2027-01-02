@@ -716,7 +716,7 @@ impl Machine {
             Op::Move => {
                 let distance = instruction.other as i64;
                 let base = self.register_with_value(A0, instruction.source, 8, false);
-                // For a far distance, add_far writes in the result before it reads the base
+                // For a far distance, put_add_number writes in the result before it reads the base
                 let result = if fits_in_instruction(distance) {
                     self.register_for_result(A1, instruction.target)
                 } else {

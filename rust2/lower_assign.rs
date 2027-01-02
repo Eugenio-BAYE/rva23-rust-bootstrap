@@ -20,14 +20,6 @@ unsafe fn first_place(list: u32) -> u32 {
     return tree(list).first;
 }
 
-// The place in x: place, or the place itself
-unsafe fn written_place(value_tree: u32) -> u32 {
-    if tree(value_tree).kind == Node::StructField {
-        return tree(value_tree).first;
-    }
-    return value_tree;
-}
-
 // Number of the part that goes to this place of a list. In (a, .., b), b has the last part
 unsafe fn part_of_place(list: u32, place: u32, total: u32) -> u32 {
     if tree(place).kind == Node::StructField {
@@ -54,7 +46,7 @@ unsafe fn place_of_part(list: u32, number: u32, total: u32) -> u32 {
     let mut current = first_place(list);
     while current != 0 {
         if part_of_place(list, current, total) == number {
-            return written_place(current);
+            return value_without_name(current);
         }
         current = tree(current).next;
     }
@@ -215,7 +207,11 @@ impl Builder {
             let number = part_of_place(value_tree, current, total);
             if number != NO_PART {
                 let part = self.value_part(number, source_place, type_id);
-                self.write_assign_parts(written_place(current), part.frame_place, part.type_id);
+                self.write_assign_parts(
+                    value_without_name(current),
+                    part.frame_place,
+                    part.type_id,
+                );
             }
             current = tree(current).next;
         }

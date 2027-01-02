@@ -8,13 +8,7 @@
 // add ends, its result is copied to y.
 
 unsafe fn count_parameters(function: u32) -> u32 {
-    let mut count: u32 = 0;
-    let mut parameter = first_parameter(function);
-    while parameter != 0 {
-        count += 1;
-        parameter = tree(parameter).next;
-    }
-    return count;
+    return count_from(first_parameter(function));
 }
 
 // If the last parameter is ...

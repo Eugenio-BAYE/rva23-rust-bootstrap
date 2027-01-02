@@ -218,7 +218,7 @@ unsafe fn type_after_deref(type_id: u32) -> u32 {
     }
     // Arc<_, _> can be enough to know what is inside
     let before = TRAIL_COUNT;
-    let answer = solve(use_of(CORE[C_DEREF], known_type, 0));
+    let answer = solve(trait_use_of(CORE[C_DEREF], known_type, 0));
     if answer != YES {
         go_back(before);
     }

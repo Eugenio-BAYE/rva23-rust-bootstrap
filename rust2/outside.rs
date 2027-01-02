@@ -31,7 +31,7 @@ unsafe fn init_outside() {
 
 unsafe fn is_outside_macro(meaning: u32, kind: u32) -> bool {
     let is_macro = meaning != 0 && definition(meaning).kind == Def::Macro;
-    return is_macro && macro_with_number(definition(meaning).code).builtin == kind;
+    return is_macro && macro_with_number(definition(meaning).macro_number).builtin == kind;
 }
 
 // name!( )
@@ -68,9 +68,9 @@ unsafe fn expand_outside_derive(item: u32, path: u32, module: u32) -> bool {
     }
     let call = tree(path).token;
     let edition = call_edition(call);
-    let code = definition(meaning).code;
-    if macro_with_number(code).builtin == 0 {
-        let first = expand_rules(code, copy_item(item), call, K_DERIVE);
+    let macro_number = definition(meaning).macro_number;
+    if macro_with_number(macro_number).builtin == 0 {
+        let first = expand_rules(macro_number, copy_item(item), call, K_DERIVE);
         read_items_of(first, module, edition, meaning);
         return true;
     }

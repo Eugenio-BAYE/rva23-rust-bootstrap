@@ -38,8 +38,8 @@ struct Definition {
     parent: u32,
     owner: u32,
     tree: u32,
-    // Number in MACROS
-    code: u32,
+    // For a macro: its number in MACROS_
+    macro_number: u32,
     // For a module: folder of its modules that are in other files
     folder: u32,
     // For a block: the closest impl or trait around it, or 0
@@ -102,7 +102,7 @@ unsafe fn define(kind: Def, name: u32, parent: u32, tree: u32) -> u32 {
         parent,
         owner: definition(parent).owner,
         tree,
-        code: 0,
+        macro_number: 0,
         folder: 0,
         impl_around: 0,
     };

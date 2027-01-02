@@ -18,7 +18,7 @@ unsafe fn init_drops() {
 }
 
 unsafe fn has_drop(type_id: u32) -> bool {
-    return type_(type_id).kind == TypeKind::Named && is_true(use_of(DROP_TRAIT, type_id, 0));
+    return type_(type_id).kind == TypeKind::Named && is_true(trait_use_of(DROP_TRAIT, type_id, 0));
 }
 
 unsafe fn needs_drop(type_id: u32) -> bool {
@@ -224,7 +224,7 @@ impl Builder {
         let start = begin_arguments();
         push_argument(frame_place, own);
         let nothing = self.reserve_in_frame(0, 1);
-        let trait_use_id = use_of(DROP_TRAIT, slot.type_id, 0);
+        let trait_use_id = trait_use_of(DROP_TRAIT, slot.type_id, 0);
         self.call_method(trait_use_id, b"drop", start, nothing, UNIT);
     }
 

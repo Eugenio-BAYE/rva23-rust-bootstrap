@@ -145,7 +145,7 @@ unsafe fn extra_of(type_id: u32) -> u32 {
     return THIN;
 }
 
-// A type of an item with the arguments of a copy, without names of traits
+// A type of an item with the types of one use of the item, without names of traits
 unsafe fn concrete(type_id: u32, arguments: u32) -> u32 {
     return finish_type(replace_parameters(type_id, arguments));
 }
@@ -401,7 +401,7 @@ unsafe fn pattern_number(value_tree: u32) -> u64 {
 }
 
 unsafe fn is_core_type(meaning: u32, name: &[u8]) -> bool {
-    return is_core_trait(meaning) && same_text(definition_name(meaning), name);
+    return is_in_core(meaning) && same_text(definition_name(meaning), name);
 }
 
 // The types of the fields are on STACK from start. All the fields begin at 0

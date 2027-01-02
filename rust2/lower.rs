@@ -24,7 +24,7 @@ struct Slot {
     is_address: bool,
     frame_place: u32,
     offset: u32,
-    // Slot in the frame of the length or of the table of the methods, or NO_PLACE
+    // Place in the frame of the length or of the table of the methods, or NO_PLACE
     extra: u32,
     type_id: u32,
     // See drops.rs. 0 if the value is not from a variable
@@ -59,7 +59,7 @@ struct Builder {
     arguments: u32,
     // Tree of the closure, or 0
     closure: u32,
-    // Slot in the frame of the address of the closure, or NO_PLACE
+    // Place in the frame of the address of the closure, or NO_PLACE
     captured: u32,
     result: u32,
     code: *mut Code,
@@ -72,7 +72,7 @@ struct Builder {
     // The variables that have a place
     used: *mut u32,
     used_count: usize,
-    // Slot of the instruction of each label
+    // Number of the instruction of each label
     labels: *mut u32,
     labels_count: u32,
     exits: *mut Exit,
@@ -96,13 +96,13 @@ struct Builder {
     is_binding: bool,
     // If the variables of the pattern already have their places
     has_variables: bool,
-    // Slot that is 1 if the side of A | B that is bound now matched, NO_PLACE outside of one
+    // Place in the frame that is 1 if the side of A | B that is bound now matched, NO_PLACE outside of one
     matched: u32,
     is_constant: bool,
     condition_mark: usize,
     // The value that is made, for the place of a panic
     site: u32,
-    // Slot of the place that a #[track_caller] function receives, or NO_PLACE
+    // Place in the frame of the location that a #[track_caller] function receives, or NO_PLACE
     own_site: u32,
 }
 
@@ -357,10 +357,6 @@ impl Builder {
         }
         return type_id;
     }
-}
-
-unsafe fn trait_use_of(meaning: u32, type_id: u32, other: u32) -> u32 {
-    return use_of(meaning, type_id, other);
 }
 
 // The arguments of the function around are after the signature

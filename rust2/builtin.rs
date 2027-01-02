@@ -18,7 +18,7 @@ unsafe fn tokens_text<'a>(from: usize, to: usize) -> &'a [u8] {
     let mut before: usize = 0;
     let mut token_id = from;
     while token_id < to {
-        if is_part_bracket(token_id) {
+        if is_hidden_bracket(token_id) {
             token_id += 1;
             continue;
         }
@@ -228,8 +228,8 @@ unsafe fn emit_select(open: usize, owner: u32, call: u32) {
 }
 
 // Write the tokens that a macro gives. False if the call has a tree of its own, like asm!()
-unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool {
-    let macro_info = macro_with_number(code);
+unsafe fn expand_builtin(macro_number: u32, open: usize, call: u32, module: u32) -> bool {
+    let macro_info = macro_with_number(macro_number);
     let close = token(open).value as usize;
     let place = first_call(call);
     match macro_info.builtin {
@@ -250,7 +250,7 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
         K_CFG_SELECT => emit_select(open, definition(module).owner, call),
         K_STRINGIFY => add_text_token(TokenKind::Text, tokens_text(open + 1, close)),
         K_CONCAT => expand_concat(open, call, module),
-        K_LINE | K_COLUMN => expand_position(code, call),
+        K_LINE | K_COLUMN => expand_position(macro_number, call),
         K_FILE => {
             let path = file_with_number(place.file).path;
             add_text_token(TokenKind::Text, text_of_path(path));
@@ -260,8 +260,8 @@ unsafe fn expand_builtin(code: u32, open: usize, call: u32, module: u32) -> bool
             add_module_path(module);
             add_text_token(TokenKind::Text, text_since(start));
         }
-        K_INCLUDE_STR | K_INCLUDE_BYTES => expand_included_text(code, open, call, module),
-        K_ENV | K_OPTION_ENV => expand_env(code, open, call, module),
+        K_INCLUDE_STR | K_INCLUDE_BYTES => expand_included_text(macro_number, open, call, module),
+        K_ENV | K_OPTION_ENV => expand_env(macro_number, open, call, module),
         K_COMPILE_ERROR => call_fail(call, text_argument(open, module, call)),
         K_LOG_SYNTAX | K_TRACE_MACROS => {}
         K_FORMAT_ARGS | K_FORMAT_ARGS_NL | K_CONST_FORMAT_ARGS | K_ASM | K_GLOBAL_ASM
@@ -338,8 +338,8 @@ unsafe fn count_lines<'a>(file: u16, place: usize) -> &'a Counted {
     return counted;
 }
 
-unsafe fn expand_position(code: u32, call: u32) {
-    let macro_info = macro_with_number(code);
+unsafe fn expand_position(macro_number: u32, call: u32) {
+    let macro_info = macro_with_number(macro_number);
     let place = first_call(call);
     let counted = count_lines(place.file, place.start as usize);
     let is_line = macro_info.builtin == K_LINE;
@@ -351,8 +351,8 @@ unsafe fn expand_position(code: u32, call: u32) {
     add_number_token(number + 1);
 }
 
-unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
-    let macro_info = macro_with_number(code);
+unsafe fn expand_included_text(macro_number: u32, open: usize, call: u32, module: u32) {
+    let macro_info = macro_with_number(macro_number);
     let place = first_call(call);
     let path = text_argument(open, module, call);
     let text = read_file(path_near(place.file, path));
@@ -366,8 +366,8 @@ unsafe fn expand_included_text(code: u32, open: usize, call: u32, module: u32) {
 
 // env!("NAME") and option_env!("NAME"). The values come from the description of the
 // program
-unsafe fn expand_env(code: u32, open: usize, call: u32, module: u32) {
-    let macro_info = macro_with_number(code);
+unsafe fn expand_env(macro_number: u32, open: usize, call: u32, module: u32) {
+    let macro_info = macro_with_number(macro_number);
     let name = text_argument(open, module, call);
     let number = find_setting(Subject::Env, definition(module).owner, name_number(name));
     let is_known = number != 0;

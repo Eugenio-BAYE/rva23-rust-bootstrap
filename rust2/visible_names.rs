@@ -18,6 +18,7 @@ struct VisibleName {
     kind: VisibleKind,
     name: u32,
     context: u32,
+    // For a block, its module
     tree: u32,
 }
 
@@ -58,7 +59,7 @@ unsafe fn context_of_new_macro(context: u32) -> u32 {
     let mut outer = context;
     while outer != 0 {
         let context_info = context_with_number(outer);
-        let macro_info = macro_with_number(context_info.code);
+        let macro_info = macro_with_number(context_info.macro_number);
         let is_new_macro = macro_info.tree != 0 && tree(macro_info.tree).kind == Node::Macro;
         if is_new_macro {
             return outer;

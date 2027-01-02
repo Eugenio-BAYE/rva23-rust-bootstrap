@@ -8,7 +8,7 @@
 unsafe fn wanted_right_type(operator_trait: u32, left: u32, is_compare: bool) -> u32 {
     let variable = new_variable(ANY);
     let before = TRAIL_COUNT;
-    if solve(use_of(operator_trait, left, variable)) == NO {
+    if solve(trait_use_of(operator_trait, left, variable)) == NO {
         go_back(before);
     }
     let wanted = resolve_all_variables(variable);
@@ -71,7 +71,7 @@ impl Body {
         if is_same_type {
             return;
         }
-        wait(use_of(CORE[trait_number], left_type, right_type), 0);
+        wait(trait_use_of(CORE[trait_number], left_type, right_type), 0);
     }
 
     // first_trait is C_ADD for a + b, or C_ADD_ASSIGN for a += b
@@ -132,7 +132,7 @@ impl Body {
             }
         }
         // Also 1 + x.into(): the impls say later what x becomes
-        let trait_use_id = use_of(CORE[trait_number + first_trait], left_type, right_type);
+        let trait_use_id = trait_use_of(CORE[trait_number + first_trait], left_type, right_type);
         if is_assign {
             wait(trait_use_id, 0);
             return UNIT;
@@ -167,14 +167,14 @@ impl Body {
         }
         let before = TRAIL_COUNT;
         let wanted = new_variable(ANY);
-        let answer = solve(use_of(CORE[C_INDEX], type_id, wanted));
+        let answer = solve(trait_use_of(CORE[C_INDEX], type_id, wanted));
         let can_change =
             answer != NO && !is_unknown(resolve_variable(wanted)) && can_become(index_type, wanted);
         go_back(before);
         if !can_change {
             return 0;
         }
-        solve(use_of(CORE[C_INDEX], type_id, wanted));
+        solve(trait_use_of(CORE[C_INDEX], type_id, wanted));
         self.become_type(index, index_type, wanted);
         return resolve_all_variables(wanted);
     }
@@ -211,7 +211,7 @@ impl Body {
             return type_part(type_id, INSIDE_TYPE);
         }
         let before = TRAIL_COUNT;
-        let answer = solve(use_of(CORE[C_INDEX], type_id, index_type));
+        let answer = solve(trait_use_of(CORE[C_INDEX], type_id, index_type));
         if answer == NO {
             go_back(before);
         }

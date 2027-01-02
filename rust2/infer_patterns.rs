@@ -265,7 +265,7 @@ impl Body {
         if cannot_be_pointer {
             return false;
         }
-        return is_true(use_of(CORE[C_DEREF_PURE], type_id, 0));
+        return is_true(trait_use_of(CORE[C_DEREF_PURE], type_id, 0));
     }
 
     unsafe fn infer_patterns(&mut self, first: u32, type_id: u32, mode: u32) {

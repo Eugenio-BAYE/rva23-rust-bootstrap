@@ -10,7 +10,7 @@
 // infer_value(value_tree, wanted_type) reads the value and gives its type. wanted_type is the type
 // that the code around hopes for, or 0. It is only a help: the type of the result can be
 // another one.
-// infer_value_as(value_tree, type_id) is for a value that must get this type. Rust can
+// infer_value_as(value_tree, wanted_type) is for a value that must get this type. Rust can
 // change some values without a cast, like &[u8; 4] to &[u8], or &Box<T> to &T: can_become says if
 // it is possible.
 //
@@ -52,10 +52,6 @@ unsafe fn init_infer() {
     ITEM_LISTS = reserve_memory() as *mut List;
 }
 
-fn is_number_kind(type_kind: TypeKind) -> bool {
-    return type_kind == TypeKind::Primitive || type_kind == TypeKind::Variable;
-}
-
 unsafe fn is_numeric(type_id: u32) -> bool {
     let type_info = type_(type_id);
     if type_info.kind == TypeKind::Variable {
@@ -70,9 +66,7 @@ unsafe fn is_primitive(type_id: u32, name: u32) -> bool {
 }
 
 unsafe fn has_size(type_id: u32) -> bool {
-    return type_(type_id).kind != TypeKind::Slice
-        && type_(type_id).kind != TypeKind::Dyn
-        && !is_primitive(type_id, K_STR);
+    return !is_never_sized(type_id);
 }
 
 impl Body {
@@ -133,10 +127,6 @@ unsafe fn is_type_useful(value_tree: u32) -> bool {
         return is_type_useful(node.first);
     }
     return node.kind == Node::Literal || node.kind == Node::Closure;
-}
-
-unsafe fn type_or_extern(tree_id: u32) -> bool {
-    return tree(tree_id).kind == Node::Function;
 }
 
 // If a bound can be about this type or one of its parts

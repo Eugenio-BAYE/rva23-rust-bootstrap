@@ -81,15 +81,6 @@ unsafe fn has_name_in(module: u32, wanted_trait: u32) -> bool {
             }
             binding = binding_info.after;
         }
-        // use Trait as _
-        let mut unnamed = first_unnamed_import_of(around);
-        while unnamed != 0 {
-            let import_info = import_with_number(unnamed);
-            if import_info.definition == wanted_trait {
-                return true;
-            }
-            unnamed = import_info.after;
-        }
         if definition(around).kind == Def::Module {
             return false;
         }
