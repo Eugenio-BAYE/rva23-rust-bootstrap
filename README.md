@@ -82,3 +82,7 @@ GNU General Public License, version 3 or later: see [`LICENSE`](LICENSE). The pr
 The idea of starting from hexadecimal text comes from [stage0](https://github.com/oriansj/stage0). The first version of this chain used modified stage0 tools.
 
 > 451 bytes of seed, like the book about burning books. No book burned here, but I cooked my computer for several hours to test the whole chain.
+
+I know what I am
+
+<img src="docs/readme.png" width="250" alt="Meme: a crying nerd with a crab on his forehead says: NOOO you don't understand, I HAVE to rewrite the entire toolchain in rust for the 42 people that use RVA23">
