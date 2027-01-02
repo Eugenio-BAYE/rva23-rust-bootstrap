@@ -131,14 +131,20 @@ impl Body {
     }
 
     // Name { a: 1, ..other }
-    unsafe fn infer_struct_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
-        let path = tree(value_tree).first;
-        let fields = self.struct_path(path);
+    unsafe fn type_of_struct_value(&mut self, value_tree: u32) -> u32 {
+        let fields = self.struct_path(tree(value_tree).first);
         set_used_by_tree(value_tree, fields);
         let type_id = STRUCT_TYPE;
         if type_(type_id).kind == TypeKind::Named {
             self.add_waits(type_tree(type_id), type_id);
         }
+        return type_id;
+    }
+
+    unsafe fn infer_struct_value(&mut self, value_tree: u32, wanted_type: u32) -> u32 {
+        let path = tree(value_tree).first;
+        let type_id = self.type_of_struct_value(value_tree);
+        let fields = used_by_tree(value_tree);
         if wanted_type != 0 {
             try_unify(type_id, wanted_type);
         }
@@ -157,17 +163,20 @@ impl Body {
 
     // name: value, in the value of a struct
     unsafe fn infer_struct_field(&mut self, field_value: u32, fields: u32, struct_type: u32) {
-        let value = tree(field_value).first;
+        let field_type = self.type_of_written_field(field_value, fields, struct_type);
+        self.infer_value_as(tree(field_value).first, field_type);
+    }
+
+    // The type of the field in name: value. Any type if the struct does not have it
+    unsafe fn type_of_written_field(&self, field_value: u32, fields: u32, struct_type: u32) -> u32 {
         let mut field: u32 = 0;
         if fields != 0 {
             field = named_field(fields, tree(field_value).value, 0);
         }
         if field == 0 {
             wrong_type(field_value, struct_type, 0);
-            self.infer_value(value, 0);
-            return;
+            return new_variable(ANY);
         }
-        let field_type = without_trait_names(type_of_field(field, struct_type));
-        self.infer_value_as(value, field_type);
+        return without_trait_names(type_of_field(field, struct_type));
     }
 }

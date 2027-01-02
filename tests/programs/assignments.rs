@@ -47,6 +47,21 @@ fn keeps_unused_in_variable(takes_inside: bool) -> u64 {
     }
     unsafe { DROPS }
 }
+struct Group {
+    pair: (u64, u8),
+    list: [u64; 4],
+}
+fn takes_parts_of_fields() -> u64 {
+    let (first, second, last);
+    Group {
+        pair: (first, ..),
+        list: [second, .., last],
+    } = Group {
+        pair: (1, 2),
+        list: [3, 4, 5, 6],
+    };
+    first * 100 + second * 10 + last
+}
 fn exchanges_parts_of_itself() -> u64 {
     let mut pair = (7u64, 8u64);
     (pair.1, pair.0) = pair;
@@ -82,5 +97,9 @@ pub fn test() -> u64 {
     for x in list {
         s = s * 31 + x;
     }
-    s * 10000 + unsafe { DROPS } + first_drops * 7 + from_variables + exchanges_parts_of_itself()
+    s * 10000
+        + unsafe { DROPS }
+        + first_drops * 7
+        + from_variables * takes_parts_of_fields()
+        + exchanges_parts_of_itself()
 }
