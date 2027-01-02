@@ -131,8 +131,7 @@ unsafe fn size_of_call(call: u32, item: u32) -> u64 {
     if !is_path_to(path, Def::Function) {
         return 0;
     }
-    let is_size_of =
-        is_core_trait(path.other) && same_text(definition_name(path.other), b"size_of");
+    let is_size_of = is_in_core(path.other) && same_text(definition_name(path.other), b"size_of");
     let arguments = tree(path.last).first;
     let has_type = is_size_of && tree(arguments).kind == Node::GenericArguments;
     if !has_type {

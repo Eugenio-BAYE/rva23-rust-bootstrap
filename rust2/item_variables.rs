@@ -17,7 +17,7 @@ const FIRST_OF_ITEM: u32 = 0x1000000;
 const LOST: u8 = 3;
 
 // The value for this type never exists, like the result of || loop {}. If nothing else gives
-// the type, end_variable does
+// the type, end_variables_of_kind does
 unsafe fn mark_lost(wanted_type: u32) {
     let type_id = resolve_variable(wanted_type);
     if is_unknown(type_id) {

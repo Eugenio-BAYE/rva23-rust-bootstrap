@@ -32,8 +32,8 @@ unsafe fn inner_macros_crate(token_id: u32) -> u32 {
     if context == 0 {
         return 0;
     }
-    let code = context_with_number(context).code;
-    let macro_info = macro_with_number(code);
+    let macro_number = context_with_number(context).macro_number;
+    let macro_info = macro_with_number(macro_number);
     let after_name = find_attribute(macro_info.tree, K_MACRO_EXPORT);
     let has_option = after_name != 0
         && is_open(after_name, b'(')
@@ -77,16 +77,16 @@ unsafe fn calls_around(call: u32) -> u32 {
 
 // Expand a call. The result is the first new token, 0 if the tree must stay
 unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usize {
-    let code = definition(meaning).code;
+    let macro_number = definition(meaning).macro_number;
     if CONTEXTS_COUNT > CONTEXTS_MAX {
         call_fail(call, b"too many macros");
     }
     if calls_around(call) > NESTED_CALLS_MAX {
         call_fail(call, b"this macro calls itself too many times");
     }
-    let macro_info = macro_with_number(code);
+    let macro_info = macro_with_number(macro_number);
     if macro_info.builtin == 0 {
-        return expand_rules(code, open, call, 0);
+        return expand_rules(macro_number, open, call, 0);
     }
     if macro_info.builtin == K_PROC_MACRO {
         return expand_outside(meaning, open, call, module);
@@ -97,7 +97,7 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
         return read_tokens(path_near(place.file, written_path), call_edition(call));
     }
     let start = TOKENS_COUNT;
-    if !expand_builtin(code, open, call, module) {
+    if !expand_builtin(macro_number, open, call, module) {
         return 0;
     }
     note_call(start, call);
@@ -113,7 +113,7 @@ unsafe fn expand_call(meaning: u32, open: usize, call: u32, module: u32) -> usiz
 unsafe fn note_call(start: usize, call: u32) {
     CONTEXTS_COUNT += 1;
     *context_with_number(CONTEXTS_COUNT) = Context {
-        code: 0,
+        macro_number: 0,
         parent: 0,
         call,
     };
@@ -130,7 +130,7 @@ unsafe fn note_call(start: usize, call: u32) {
 
 // To read the tokens that a macro made
 unsafe fn macro_parser(meaning: u32, first: usize, call: u32) -> Parser {
-    let macro_info = macro_with_number(definition(meaning).code);
+    let macro_info = macro_with_number(definition(meaning).macro_number);
     let mut edition = if macro_info.builtin == 0 {
         crate_(macro_info.owner).edition
     } else if macro_info.builtin == K_PROC_MACRO {

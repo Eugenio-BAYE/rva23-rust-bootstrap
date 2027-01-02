@@ -85,10 +85,10 @@ unsafe fn add_new_tokens(kind: u32, text: &[u8]) {
 }
 
 // The names that a macro makes for itself have their own context, like in rules.rs
-unsafe fn new_context(code: u32, call: u32) -> u32 {
+unsafe fn new_context(macro_number: u32, call: u32) -> u32 {
     CONTEXTS_COUNT += 1;
     *context_with_number(CONTEXTS_COUNT) = Context {
-        code,
+        macro_number,
         parent: token(call as usize).context,
         call,
     };
@@ -150,7 +150,7 @@ unsafe fn call_of_made_text(place: usize) -> u32 {
 // The message of a call starts with the new variables, the number of the macro and the count
 // of its lists
 unsafe fn start_call(meaning: u32, lists: u32, module: u32) {
-    let macro_info = macro_with_number(definition(meaning).code);
+    let macro_info = macro_with_number(definition(meaning).macro_number);
     start_message();
     send_variables(crate_(macro_info.owner), definition(module).owner);
     send_number(macro_info.number);
@@ -186,8 +186,8 @@ unsafe fn send_variables(program: &mut Crate, caller: u32) {
 /// Before its answer, the macro program can ask questions. For example ASK_TOKENS comes with the
 /// text `a + 1`, and rust2 sends back the three tokens `a`, `+` and `1`.
 unsafe fn finish_call(meaning: u32, call: u32) -> usize {
-    let code = definition(meaning).code;
-    let link = crate_(macro_with_number(code).owner).link;
+    let macro_number = definition(meaning).macro_number;
+    let link = crate_(macro_with_number(macro_number).owner).link;
     finish_message(link);
     loop {
         if !read_message(link) {
@@ -203,12 +203,12 @@ unsafe fn finish_call(meaning: u32, call: u32) -> usize {
             _ => stop_with_message(b"unknown message from a macro program"),
         }
     }
-    return add_answer(code, call);
+    return add_answer(macro_number, call);
 }
 
 // Add the tokens of the result. The result is the first one
-unsafe fn add_answer(code: u32, call: u32) -> usize {
-    let context_inside = new_context(code, call);
+unsafe fn add_answer(macro_number: u32, call: u32) -> usize {
+    let context_inside = new_context(macro_number, call);
     let start = (*FILES).size;
     let first = TOKENS_COUNT;
     let count = answer_number();

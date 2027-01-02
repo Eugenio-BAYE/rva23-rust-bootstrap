@@ -99,7 +99,7 @@ unsafe fn opaque_signature(wanted_type: u32) -> WantedSignature {
 
 unsafe fn is_function_trait(meaning: u32) -> bool {
     let name = definition(meaning).name;
-    return is_core_trait(meaning) && (name == K_FN_TRAIT || name == K_FNMUT || name == K_FNONCE);
+    return is_in_core(meaning) && (name == K_FN_TRAIT || name == K_FNMUT || name == K_FNONCE);
 }
 
 // If this is the type of only one function or closure

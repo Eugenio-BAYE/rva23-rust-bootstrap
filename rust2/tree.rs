@@ -246,6 +246,7 @@ const FLAG_BRACE: u32 = 0x20000;
 const FLAG_REST: u32 = 0x40000;
 const FLAG_SHORT: u32 = 0x80000;
 const FLAG_RAW: u32 = 0x100000;
+// use a::*, or format_args_nl!()
 const FLAG_STAR: u32 = 0x200000;
 const FLAG_LIST: u32 = 0x400000;
 const FLAG_OUTSIDE: u32 = 0x800000;

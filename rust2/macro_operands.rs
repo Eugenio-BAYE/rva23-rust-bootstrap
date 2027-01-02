@@ -5,7 +5,7 @@
 // The values of format_args!("text {}", a, b = c)
 unsafe fn read_format(tree_id: u32, open: usize, module: u32) {
     let path = tree(tree_id).first;
-    let macro_number = definition(find_macro(path, module)).code;
+    let macro_number = definition(find_macro(path, module)).macro_number;
     let has_new_line = macro_with_number(macro_number).builtin == K_FORMAT_ARGS_NL;
     if has_new_line {
         tree(tree_id).flags = FLAG_STAR;

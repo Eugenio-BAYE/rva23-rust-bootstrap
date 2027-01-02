@@ -33,7 +33,7 @@ unsafe fn expand_value(tree_id: u32, module: u32) {
     let open = tree(tree_id).other as usize;
     let first = expand_call(meaning, open, call, module);
     if first == 0 {
-        let builtin = macro_with_number(definition(meaning).code).builtin;
+        let builtin = macro_with_number(definition(meaning).macro_number).builtin;
         let is_format = builtin == K_FORMAT_ARGS
             || builtin == K_FORMAT_ARGS_NL
             || builtin == K_CONST_FORMAT_ARGS;
@@ -76,7 +76,8 @@ unsafe fn put_in_parentheses(tree_id: u32, value_tree: u32) {
 
 unsafe fn expand_type_macro(tree_id: u32, module: u32) {
     let meaning = macro_or_fail(tree(tree_id).first, module);
-    let is_other_macro = macro_with_number(definition(meaning).code).builtin != K_PATTERN_TYPE;
+    let is_other_macro =
+        macro_with_number(definition(meaning).macro_number).builtin != K_PATTERN_TYPE;
     if is_other_macro {
         expand_value(tree_id, module);
         return;

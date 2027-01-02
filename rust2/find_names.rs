@@ -14,7 +14,7 @@ static mut STEPS_COUNT: usize = 0;
 // Macros made by macro_rules, by the order in the source
 struct Scope {
     name: u32,
-    code: u32,
+    meaning: u32,
     before: u32,
 }
 
@@ -65,7 +65,7 @@ unsafe fn find_scope(scope: u32, name: u32) -> u32 {
     while step != 0 {
         let scope_info = &*SCOPES.add(step as usize);
         if scope_info.name == name {
-            return scope_info.code;
+            return scope_info.meaning;
         }
         step = scope_info.before;
     }
@@ -107,9 +107,9 @@ unsafe fn find_exported_macro(name: u32, owner: u32) -> u32 {
 // A name alone, or the first one of a path
 unsafe fn find_name(name: u32, module: u32, space: u32, scope: u32) -> u32 {
     if space == MACROS {
-        let code = find_scope(scope, name);
-        if code != 0 {
-            return code;
+        let meaning = find_scope(scope, name);
+        if meaning != 0 {
+            return meaning;
         }
     }
     let near = find_around(name, module, space);
@@ -151,7 +151,7 @@ unsafe fn macro_module(token_id: u32) -> u32 {
     if context == 0 {
         return 0;
     }
-    return macro_with_number(context_with_number(context).code).module;
+    return macro_with_number(context_with_number(context).macro_number).module;
 }
 
 // ::name, or use name before 2018: a name of the first module, or a crate

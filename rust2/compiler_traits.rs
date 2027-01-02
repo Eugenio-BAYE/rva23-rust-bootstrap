@@ -7,7 +7,7 @@ static mut FREEZE_TRAIT: u32 = 0;
 // Turn of the facts when there are no parameters
 static mut CONCRETE_TURN: u32 = 0;
 
-unsafe fn is_core_trait(meaning: u32) -> bool {
+unsafe fn is_in_core(meaning: u32) -> bool {
     return crate_of(meaning).name == K_CORE;
 }
 
@@ -108,7 +108,7 @@ unsafe fn solve_compiler_trait(trait_use_id: u32, type_id: u32) -> u32 {
     if definition(wanted_trait).kind == Def::TraitAlias {
         return solve_conditions(trait_conditions(wanted_trait), trait_use_id);
     }
-    if !is_core_trait(wanted_trait) {
+    if !is_in_core(wanted_trait) {
         return NO_ANSWER;
     }
     let name = definition(wanted_trait).name;

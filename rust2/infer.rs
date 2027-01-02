@@ -10,7 +10,7 @@
 // infer_value(value_tree, wanted_type) reads the value and gives its type. wanted_type is the type
 // that the code around hopes for, or 0. It is only a help: the type of the result can be
 // another one.
-// infer_value_as(value_tree, type_id) is for a value that must get this type. Rust can
+// infer_value_as(value_tree, wanted_type) is for a value that must get this type. Rust can
 // change some values without a cast, like &[u8; 4] to &[u8], or &Box<T> to &T: can_become says if
 // it is possible.
 //

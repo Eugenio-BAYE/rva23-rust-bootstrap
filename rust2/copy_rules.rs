@@ -19,7 +19,7 @@ static mut FOUNDS_COUNT: u32 = 0;
 // Each call of a macro makes new names: a variable x of the macro is not the
 // variable x of the call. A context says which macro wrote a name
 struct Context {
-    code: u32,
+    macro_number: u32,
     // Context of the name in the body, when a macro writes a macro
     parent: u32,
     // First token of the call
@@ -38,7 +38,7 @@ unsafe fn is_name_of_part(token_id: usize) -> bool {
 }
 
 struct Copier {
-    code: u32,
+    macro_number: u32,
     rule: u32,
     call: u32,
     // The contexts from here are for this call
@@ -65,7 +65,7 @@ impl Copier {
         }
         CONTEXTS_COUNT += 1;
         *context_with_number(CONTEXTS_COUNT) = Context {
-            code: self.code,
+            macro_number: self.macro_number,
             parent,
             call: self.call,
         };
@@ -74,14 +74,14 @@ impl Copier {
 
     // The crate of $crate. If another macro wrote this macro, it is the crate of the first one
     unsafe fn own_crate(&self, crate_name: &Token) -> u32 {
-        let mut code = self.code;
+        let mut macro_number = self.macro_number;
         let mut context = crate_name.context;
         while context != 0 {
             let context_info = context_with_number(context);
-            code = context_info.code;
+            macro_number = context_info.macro_number;
             context = context_info.parent;
         }
-        return macro_with_number(code).owner;
+        return macro_with_number(macro_number).owner;
     }
 
     // The part of the rule that has this name, 0 if there is none

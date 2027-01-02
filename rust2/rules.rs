@@ -253,10 +253,10 @@ unsafe fn text_since<'a>(start: usize) -> &'a [u8] {
 /// `open` is the bracket of the call. `word` is K_DERIVE for `#[derive(name)]`, and 0 for
 /// `name!()`.
 /// The first rule that fits the tokens of the call gives the body to copy.
-unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
-    let macro_info = macro_with_number(code);
+unsafe fn expand_rules(macro_number: u32, open: usize, call: u32, word: u32) -> usize {
+    let macro_info = macro_with_number(macro_number);
     if macro_info.first_rule == 0 {
-        compile_macro(code);
+        compile_macro(macro_number);
     }
     let mut from = open + 1;
     let mut to = token(open).value as usize;
@@ -277,7 +277,7 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
         }
         if last_event != 0 {
             read_events(rule, last_event);
-            return copy_body(code, rule, call);
+            return copy_body(macro_number, rule, call);
         }
         rule = rule_info.next;
     }
@@ -286,11 +286,11 @@ unsafe fn expand_rules(code: u32, open: usize, call: u32, word: u32) -> usize {
 }
 
 // Write the right side of a rule. The result is the first new token
-unsafe fn copy_body(code: u32, rule: u32, call: u32) -> usize {
+unsafe fn copy_body(macro_number: u32, rule: u32, call: u32) -> usize {
     let first = TOKENS_COUNT;
     let body = rule_with_number(rule).body as usize;
     let mut copier = Copier {
-        code,
+        macro_number,
         rule,
         call,
         first_context: CONTEXTS_COUNT + 1,

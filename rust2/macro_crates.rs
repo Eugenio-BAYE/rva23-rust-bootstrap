@@ -54,9 +54,9 @@ unsafe fn add_outside_macro(root: u32, number: u32, kind: u32, name: u32) {
         _ => K_PROC_MACRO_ATTRIBUTE,
     };
     let meaning = define(Def::Macro, name, root, 0);
-    let code = new_macro(0, builtin, root);
-    macro_with_number(code).number = number;
-    definition(meaning).code = code;
+    let macro_number = new_macro(0, builtin, root);
+    macro_with_number(macro_number).number = number;
+    definition(meaning).macro_number = macro_number;
     bind_item(root, MACROS, name, meaning, 0);
     if kind == ATTRIBUTE_MACRO {
         *ATTRIBUTE_MACROS.add(ATTRIBUTE_MACROS_COUNT) = name;

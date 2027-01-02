@@ -236,7 +236,7 @@ unsafe fn value_without_impl(projection: u32, trait_use_id: u32) -> u32 {
         return found;
     }
     let used_trait = type_(trait_use_id).subject;
-    if !is_core_trait(used_trait) {
+    if !is_in_core(used_trait) {
         return 0;
     }
     return match definition(used_trait).name {

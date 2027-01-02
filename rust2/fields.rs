@@ -2,7 +2,7 @@
 
 // The numbers of the variants and of the fields, from their names or their trees.
 
-// Slot of a variant from the tree of its fields, 0 for a struct
+// Number of a variant from the tree of its fields, 0 for a struct
 unsafe fn variant_number(type_id: u32, fields: u32) -> u32 {
     if !is_named(type_(type_id), Def::Enum) {
         return 0;
