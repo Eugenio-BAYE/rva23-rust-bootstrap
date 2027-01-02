@@ -9,7 +9,8 @@ use core::ffi::CStr;
 
 const LINUX_EXIT_GROUP: u64 = 94;
 const LINUX_CLOCK_NANOSLEEP: u64 = 115;
-const LINUX_KILL: u64 = 129;
+const LINUX_KILL_THREAD: u64 = 131;
+const LINUX_THREAD_NUMBER: u64 = 178;
 const LINUX_RT_SIGACTION: u64 = 134;
 const LINUX_PPOLL: u64 = 73;
 
@@ -171,7 +172,10 @@ pub unsafe extern "C" fn exit(code: i32) -> ! {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn abort() -> ! {
     unsafe {
-        linux(LINUX_KILL, [getpid() as u64, SIGNAL_ABORT, 0, 0, 0, 0]);
+        // A signal for the whole process can come later, when this thread is already at _exit
+        let thread = linux(LINUX_THREAD_NUMBER, [0; 6]) as u64;
+        let arguments = [getpid() as u64, thread, SIGNAL_ABORT, 0, 0, 0];
+        linux(LINUX_KILL_THREAD, arguments);
         _exit(ABORT_CODE)
     }
 }
