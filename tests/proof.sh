@@ -53,7 +53,7 @@ step() { # step name command...: only if it is not done
 }
 
 download() { # download address file sum
-    [ -e "$2" ] || curl -sSf --retry 3 -o "$2" "$1"
+    [ -e "$2" ] || curl -sSf --retry 5 --retry-all-errors -o "$2" "$1"
     echo "$3  $2" | sha256sum --quiet -c
 }
 

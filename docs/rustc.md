@@ -157,7 +157,7 @@ It writes `hello 36`. The command for the program gives these options to `rustc`
 JOBS=4 "$S/rustc/compile.sh" rustc
 ```
 
-It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is the program `build/rustc_again`. A large crate such as `rustc_hir_analysis` needs about 20 minutes on a recent computer. Without `-Copt-level=2`, it needs 14, and the whole work needs about 2 hours and 30 minutes with `JOBS=7`. The whole work with this option is not measured yet. The last step, the linker, needs about 5 minutes and 4 GB of memory.
+It compiles 304 crates: 46 for the macros, and the 258 of `rustc`. The result is the program `build/rustc_again`. A large crate such as `rustc_hir_analysis` needs about 20 minutes on a recent computer. Without `-Copt-level=2`, it needs 14, and the whole work needs about 2 hours and 30 minutes with `JOBS=7`. With the option, the whole work needs about 2 hours and 20 minutes on a Milk-V Jupiter 2, without qemu and with `JOBS=8`. The last step, the linker, needs about 5 minutes and 4 GB of memory.
 
 `rustc` can use several threads for one crate: add `-Zthreads=8` at the end of `RUSTC`. With it, `rustc_ast` needs 3 minutes and not 8, and its files are the same byte by byte.
 
@@ -178,12 +178,11 @@ If a macro panics, its program stops. Then `rustc` gives the normal error `proc 
 - After an error in a program, `rustc` writes the normal message, but it ends with the code 134 and not 1. It uses a panic to stop, and rust2 has no recovery after a panic.
 - The three kinds of procedural macros work. `tests/macros/` gives the same output with this `rustc` and with the official one.
 - `rustc` compiles its own source: 304 crates, then a new `rustc`. The new one compiles the 18 crates of the library again. The 36 files (`.rlib` and `.rmeta`) are the same as the ones of the first `rustc`, byte by byte. `hello` is also the same.
-- The result above comes from a build without `-Copt-level=2`. This option was added later, and `rustc` did not compile its own source with it yet.
-- Without the option, the new `rustc` is about 5 times slower than the first one: it needs 1 hour and 50 minutes for the library.
+- With `-Copt-level=2`, the new `rustc` also compiles the 304 crates again. The third `rustc` is the same file as the second one, in qemu and on a real processor: see `verify.md`.
+- Without the option, the new `rustc` is about 5 times slower than the first one: it needs 1 hour and 50 minutes for the library. With the option, both need about the same time for the 304 crates on a real processor.
 - With the option for the library and for the program, `linker/` needs 0.8 seconds for a small program, and not 7.9. It writes the same file. These times are in qemu, where a call of a function is slow, so a real processor can give another difference.
-- The new `rustc` did not compile the 304 crates again yet. So it is not proved that it makes itself, byte by byte.
 - `asm!` with another instruction than these 9 stops with an error.
-- `rustc` is only tested in qemu, never on real hardware.
+- On a real processor, `rustc` only compiled the library and itself. The other results of this list are from qemu.
 
 ## How it is tested
 
