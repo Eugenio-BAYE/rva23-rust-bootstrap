@@ -326,7 +326,9 @@ unsafe fn count_lines<'a>(file: u16, place: usize) -> &'a Counted {
     }
     let text = file_text(file);
     while counted.at < place {
-        counted.column += 1;
+        if is_first_byte_of_character(text[counted.at]) {
+            counted.column += 1;
+        }
         if text[counted.at] == b'\n' {
             counted.line += 1;
             counted.column = 0;

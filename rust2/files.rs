@@ -146,13 +146,16 @@ unsafe fn column_of(file: u16, place: u32, line: u32) -> u64 {
     return column_in_line(file_text(file), line_start, place);
 }
 
+// The other bytes of a character are 10xxxxxx
+fn is_first_byte_of_character(byte: u8) -> bool {
+    return byte & 0xC0 != 0x80;
+}
+
 unsafe fn column_in_line(text: &[u8], line_start: u32, place: u32) -> u64 {
     let mut column: u64 = 1;
     let mut i = line_start as usize;
     while i < place as usize {
-        // Only the first byte of a character counts. The other ones are 10xxxxxx
-        let is_first_byte = text[i] & 0xC0 != 0x80;
-        if is_first_byte {
+        if is_first_byte_of_character(text[i]) {
             column += 1;
         }
         i += 1;

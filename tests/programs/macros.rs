@@ -105,8 +105,19 @@ fn conditions() -> u64 {
     )
 }
 
+// A column counts the characters, not their bytes
+fn column_after_accent() -> u64 {
+    let (_text, column) = ("é", column!());
+    column as u64
+}
+
 pub fn test() -> u64 {
     let first = user::sum() * 100 + ALWAYS * 10 + WIDE;
     let second = high_bit!(u64, 12) + held(Holder { value: (1, 20) });
-    docs() * 10_000_000_000 + first * 100000 + second * 100 + lines() + conditions()
+    docs() * 10_000_000_000
+        + first * 100000
+        + second * 100
+        + lines()
+        + conditions()
+        + column_after_accent()
 }
