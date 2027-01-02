@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Eugenio BAYE
 #
-# The tests of docs/verify.md, on the computers of GitHub, for each pull request.
+# The tests of docs/verify.md, on the computers of GitHub, for each pull request. They do nothing
+# if it only changes README.md or images.
 # rustc is only there to compare the results: it is not part of the chain.
 name: tests
 
@@ -17,8 +18,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: changed files
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      needs_tests: ${{ steps.files.outputs.needs_tests }}
+    steps:
+      # The commit of a pull request is a merge: its first parent is main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for a file that is not README.md or an image
+        id: files
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          if echo "$files" | grep -qvE '^README\.md$|\.(png|jpg|svg)$'; then needs_tests=true; else needs_tests=false; fi
+          echo "needs_tests=$needs_tests" >> "$GITHUB_OUTPUT"
+
+  # If the job above fails, the tests run
   first-tools:
     name: seed and asm
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.needs_tests != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -33,6 +58,8 @@ jobs:
 
   docs:
     name: commands of the documentation
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.needs_tests != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -48,6 +75,12 @@ jobs:
 
   chain:
     name: ${{ matrix.part }}
+    needs: changes
+    # Without this job, main waits forever for the names of the four parts. So each step has the
+    # condition, not the job
+    if: ${{ !cancelled() }}
+    env:
+      NEEDS_TESTS: ${{ needs.changes.outputs.needs_tests != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     strategy:
@@ -68,15 +101,19 @@ jobs:
             more_of_rustc: --component rust-src --target riscv64gc-unknown-linux-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NEEDS_TESTS == 'true'
         with:
           persist-credentials: false
       # qemu-user-binfmt: rust2 starts the procedural macros itself, as RISC-V programs
       - name: Install qemu
+        if: env.NEEDS_TESTS == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user qemu-user-binfmt
       - name: Install rustc to compare with
+        if: env.NEEDS_TESTS == 'true'
         run: |
           rustup toolchain install 1.100.0 --profile minimal ${{ matrix.more_of_rustc }}
           rustup default 1.100.0
       - run: tests/run.sh ${{ matrix.part }} ${{ matrix.random_programs }}
+        if: env.NEEDS_TESTS == 'true'
