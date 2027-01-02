@@ -70,13 +70,34 @@ unsafe fn is_place_list(value_tree: u32) -> bool {
     };
 }
 
+// If a value stays where it is when only some of its parts move: pair, a.b, list[0], *pointer
+unsafe fn stays_in_place(value_tree: u32) -> bool {
+    let node = tree(value_tree);
+    return match node.kind {
+        Node::Paren => stays_in_place(node.first),
+        Node::FieldValue | Node::TupleField | Node::Index => true,
+        Node::Unary => node.value == operator_made_of(b'*', 0, 0),
+        Node::ValuePath => {
+            let path = tree(node.first);
+            let is_variable = path.kind == Node::Path && path.value == MEANS_VARIABLE;
+            is_variable || is_path_to(path, Def::Static)
+        }
+        _ => false,
+    };
+}
+
 impl Builder {
     // left = right. In (a, _) = right, the parts without a place are dropped first
     unsafe fn write_assign(&mut self, left: u32, right: u32) {
+        let is_one_place = !is_place_list(left);
+        let has_other_owner = !is_one_place && stays_in_place(right);
+        if has_other_owner {
+            self.write_assign_from_place(left, right);
+            return;
+        }
         let mark = self.owned_count;
         let source_place = self.new_value(right);
         let type_id = self.type_after_changes(right);
-        let is_one_place = !is_place_list(left);
         if is_one_place {
             let parts = self.owned_count;
             self.drop_part_with_scope(right, source_place, left);
@@ -87,6 +108,46 @@ impl Builder {
         self.drop_unused_parts(left, source_place, type_id);
         self.end_temporary(mark);
         self.write_assign_parts(left, source_place, type_id);
+    }
+
+    // (a, _) = pair. Only the first part moves: pair keeps the other one, and drops it later
+    unsafe fn write_assign_from_place(&mut self, left: u32, right: u32) {
+        let mark = self.owned_count;
+        let slot = self.changed_place(right, false);
+        let type_id = slot.type_id;
+        // All the parts are read before the first one is written, for (pair.1, pair.0) = pair
+        let source_place = self.reserve_for_type(type_id);
+        self.write_load(&slot, source_place);
+        self.move_assigned_parts(left, &slot);
+        self.end_temporary(mark);
+        self.write_assign_parts(left, source_place, type_id);
+    }
+
+    // The parts that have a place at the left of = leave their old place
+    unsafe fn move_assigned_parts(&mut self, value_tree: u32, slot: &Slot) {
+        let is_unused = value_tree == 0 || tree(value_tree).kind == Node::AnyPlace;
+        if is_unused {
+            return;
+        }
+        if tree(value_tree).kind == Node::Paren {
+            self.move_assigned_parts(tree(value_tree).first, slot);
+            return;
+        }
+        if !is_place_list(value_tree) {
+            self.move_out(slot);
+            return;
+        }
+        let total = parts_count(slot.type_id);
+        let mut number: u32 = 0;
+        while number < total {
+            let part = if type_(slot.type_id).kind == TypeKind::Array {
+                self.array_part(slot, number)
+            } else {
+                self.field_place(slot, 0, number)
+            };
+            self.move_assigned_parts(place_of_part(value_tree, number, total), &part);
+            number += 1;
+        }
     }
 
     // The old value of the place is dropped before the new one is written

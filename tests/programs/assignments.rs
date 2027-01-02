@@ -30,7 +30,31 @@ fn drops_unused_first() {
     };
     let _ = kept.0;
 }
+// A variable keeps the parts without a place, and drops them at its end
+fn keeps_unused_in_variable(takes_inside: bool) -> u64 {
+    unsafe { DROPS = 0 }
+    {
+        let values = (Loud(1), (Loud(2), Loud(3)), [Loud(4), Loud(5)]);
+        let mut kept = Loud(6);
+        if takes_inside {
+            (_, (kept, _), _) = values;
+        } else {
+            (kept, ..) = values;
+            let (_, still_there) = &values.1;
+            unsafe { DROPS = DROPS * 10 + still_there.0 }
+        }
+        unsafe { DROPS = DROPS * 10 + kept.0 }
+    }
+    unsafe { DROPS }
+}
+fn exchanges_parts_of_itself() -> u64 {
+    let mut pair = (7u64, 8u64);
+    (pair.1, pair.0) = pair;
+    pair.0 * 10 + pair.1
+}
 pub fn test() -> u64 {
+    let from_variables = keeps_unused_in_variable(true) * 3 + keeps_unused_in_variable(false);
+    unsafe { DROPS = 0 }
     drops_unused_first();
     let first_drops = unsafe { DROPS };
     unsafe { DROPS = 0 }
@@ -58,5 +82,5 @@ pub fn test() -> u64 {
     for x in list {
         s = s * 31 + x;
     }
-    s * 10000 + unsafe { DROPS } + first_drops * 7
+    s * 10000 + unsafe { DROPS } + first_drops * 7 + from_variables + exchanges_parts_of_itself()
 }
