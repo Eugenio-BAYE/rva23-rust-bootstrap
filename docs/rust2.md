@@ -410,6 +410,41 @@ Three things differ from `rustc`:
 - `Span::join` always gives `None`.
 - If a macro panics, rust2 stops at the first one.
 
+## How to read the source
+
+The files of `rust2/` follow the path of a program:
+
+1. Text to tree: `files`, `lexer`, `parser`, `operators`, `parse_paths`, `parse_types`, `parse_generics`, `items`, `function_items`, `type_items`, `values`, `patterns`, `statements`, `block_values`, `tree`.
+2. Macros and names: `expand`, `collect_items`, `module_files`, `expand_values`, `macro_operands`, `rules`, `macro_parts`, `match_rules`, `copy_rules`, `new_tokens`, `builtin`, `attributes`, `derive`, `derive_impls`, `outside`, `macro_programs`, `sent_tokens`, `macro_answers`, `macro_crates`, `definitions`, `find_names`, `imports`, `resolve`, `visible_names`, `resolve_patterns`, `format_names`.
+3. Types: `types`, `written_types`, `generics`, `trait_names`, `dyn_types`, `type_constants`, `variables`, `same_types`, `infer`, `infer_values`, `infer_assign`, `infer_literals`, `infer_blocks`, `infer_branches`, `infer_operators`, `infer_fields`, `infer_calls`, `infer_closures`, `infer_paths`, `infer_methods`, `find_members`, `infer_patterns`, `captures`, `captured_places`. These use `core_items`, `members`, `tree_types`, `waits`, `type_changes`, `wanted_signatures`, `type_errors`, `item_variables`, `struct_fields`. For the size of each type: `layout`, `repr`, `field_order`, `enum_layout`. For the traits: `traits`, `conditions`, `facts`, `impls`, `special_impls`, `bounds`, `compiler_traits`, `projections`, `signatures`, `hidden_types`.
+4. Intermediate code: `lower`, then the files `lower_*` for each kind of value. `lower_places` finds where a value is, and `lower_calls` makes the calls with `called_function`, `arguments` and `call_location`. `scopes`, `moved_values`, `extended_life` and `drops` are for the end of the values. `final_types`, `fields`, `shared_values`, `tables`, `format`, `dynamic_size` and the files `intrinsic*` help them. `code` lists the instructions, and `interpreter` runs them with `numbers`.
+5. RISC-V program: `inline`, `shorten`, `temporaries`, `machine` and the files `machine_*`, `registers`, `riscv`, `elf`.
+
+`memory`, `names`, `keywords`, `literal`, `crates`, `wide`, `float` and `float_literals` are small helpers for these steps, and the files `dump*` write the outputs for the tests. `main.rs` has the list of the commands. The difficult files start with an explanation and an example, so you do not need to know how a compiler works.
+
+`rust2` has its own style, because `rust1` only accepts a small part of Rust:
+
+- There are no generics, traits, or `Option`. The number 0 often means "nothing".
+- Trees, types, and names are numbers. `tree(tree_id)` gives the tree with this number, and `type_(type_id)` gives the type with this number. In the same way, `capture_with_number(3)` gives the capture number 3.
+- Tables are global. Each one has its own area of memory, and most of them only grow.
+- `type_id`, `tree_id` and `token_id` are the numbers of a type, a tree and a token. `value_tree` is the tree of a value, for example `a + 1`. `i` is a counter.
+- The first word of a function says which step it belongs to. For an `if`, `read_if_value` reads the source and makes the tree, `resolve_tree` finds what the names in it mean, `infer_if_value` finds its type, and `write_if` writes its instructions.
+- A constant gives the place of a child or of a part: `child(predicate, PREDICATE_TYPE)`, `type_part(signature, SIGNATURE_RESULT)`. The lists are in `tree.rs` and `types.rs`.
+
+You will see these words often in the source:
+
+| Word | Meaning |
+| --- | --- |
+| token | One word, number, or symbol of the source. |
+| tree | The source after the parser: each part contains its smaller parts. |
+| definition | Something that has a name, such as a function, a type, or a module. |
+| impl | The code that gives the functions of a trait to a type. |
+| instance | One function with real types in place of its parameters. |
+| frame | The memory on the stack for one call of a function. |
+| slot | The place of a value: in the frame, or at an address. |
+| layout | The size of a type and the place of its fields. |
+| drop | The end of a value, when it gives its memory back. |
+
 ## What rust2 does not do
 
 - It does not check borrows and lifetimes. It expects a program that `rustc` accepts. A wrong program can be compiled without an error.
